@@ -272,6 +272,8 @@ mod tests {
         assert!(Shelf::new(&[], &draft).is_empty());
         store.trash_paper(&hairs).unwrap();
         assert_eq!(Shelf::new(&shelf, &ours).text(&found[0]), None);
-        std::fs::remove_dir_all(root).unwrap();
+        // The libraries' databases are still open here, and Windows removes no folder that holds an open file: what
+        // can go goes, as in the tests beside this one.
+        let _ = std::fs::remove_dir_all(root);
     }
 }

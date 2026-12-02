@@ -195,8 +195,11 @@ mod tests {
         // A second time, or after another PDF came in meanwhile: the one there stays alone, and no file is left over.
         assert!(!ours.take_pdf(&id, &theirs, &file.id).unwrap());
         assert_eq!(std::fs::read_dir(ours.root().join("papers")).unwrap().count(), 1);
-        // The other library may go: the file here is this one's.
-        std::fs::remove_dir_all(theirs.root()).unwrap();
+        // The other library may go: the file here is this one's. Its database is let go of first: Windows removes
+        // no folder that holds a file still open.
+        let gone = theirs.root().to_path_buf();
+        drop(theirs);
+        std::fs::remove_dir_all(gone).unwrap();
         assert!(ours.file_path(&files[0]).is_file());
         let _ = std::fs::remove_dir_all(root);
     }
