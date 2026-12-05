@@ -178,7 +178,10 @@ impl PdfView {
     /// No view shows the column: its pictures go.
     pub(super) fn let_gallery_go(&mut self, cx: &mut Context<Self>) {
         if self.gallery.pictures.is_empty() && !self.gallery.drawing { return }
-        for picture in self.gallery.drain() { cx.drop_image(picture, None) }
+        let pictures = self.gallery.drain();
+        // After the update this is called in: a window being updated (a click, a frame) is not among the app's then,
+        // `drop_image` passes it by, and its atlas would keep every picture for good.
+        cx.defer(move |cx| for picture in pictures { cx.drop_image(picture, None) });
     }
 
     /// The n-th figure is marked wrong for this reason, or (`None`) no longer. Nothing is kept or changed: it is what the report will say.
