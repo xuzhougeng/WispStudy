@@ -28,6 +28,9 @@ unicode-normalization = "0.1"
 icu_segmenter = "2"
 # CSL citation styles, the files Zotero uses (`csl.rs`); `archive` carries the common styles and every locale.
 hayagriva = { version = "0.10", default-features = false, features = ["archive", "csl-json"] }
+# Read Zotero's alternative bibliography layouts alongside the ordinary CSL style.
+roxmltree = "0.20"
+quick-xml = { version = "0.38", features = ["serialize"] }
 # Mermaid diagrams as SVG without a browser (`mermaid.rs`). Not the default features: those bring the ELK layout, which is EPL-2.0.
 merman = { version = "0.11", default-features = false, features = ["svg", "layout-cytoscape", "all-diagrams"] }
 # A table saved as text by a spreadsheet program that does not write UTF-8 (`table.rs`); already in the tree through gpui.

@@ -49,6 +49,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Wind
 # vendor/PATCHES.md.
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
+hayagriva = { path = "vendor/hayagriva" }
 hayro-interpret = { path = "vendor/hayro-interpret" }
 lopdf = { path = "vendor/lopdf" }
 taffy = { path = "vendor/taffy" }

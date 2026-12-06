@@ -111,7 +111,17 @@ impl<'a, T: EntryLike> BibliographyDriver<'a, T> {
 /// Implementations for finishing the bibliography.
 impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
     /// Render the bibliography.
-    pub fn finish(mut self, request: BibliographyRequest<'_>) -> Rendered {
+    pub fn finish(self, request: BibliographyRequest<'_>) -> Rendered {
+        self.finish_with_layout(request, |_| None)
+    }
+
+    /// Render with an optional localized bibliography layout for each entry.
+    /// Sorting, numbering and disambiguation belong to the whole bibliography.
+    pub fn finish_with_layout<'s>(
+        mut self,
+        request: BibliographyRequest<'s>,
+        mut layout_for: impl FnMut(&T) -> Option<(&'s Layout, &'s LocaleCode)>,
+    ) -> Rendered {
         // 1.  Assign citation numbers by bibliography ordering or by citation
         //     order and render them a first time without their locators.
         let bib_style = request.style();
@@ -484,10 +494,18 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
                     .find(|item| item.entry == entry.entry)
                     .unwrap();
 
+                let selected = layout_for(entry.entry);
+                let localized = selected.map(|(_, lang)| {
+                    StyleContext::new(request.style, Some(lang.clone()), request.locale_files)
+                });
+                let (layout, term_locale) = selected
+                    .map(|(layout, lang)| (layout, Some(lang)))
+                    .unwrap_or((&bibliography.layout, request.locale.as_ref()));
                 items.push((
                     simplify_children(
-                        bib_style
+                        localized.as_ref().unwrap_or(&bib_style)
                             .bibliography(
+                                layout,
                                 entry.entry,
                                 CiteProperties {
                                     certain: cited_item.cite_props.certain,
@@ -497,7 +515,7 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
                                         .for_bibliography(),
                                 },
                                 cited_item.locale.as_ref(),
-                                request.locale.as_ref(),
+                                term_locale,
                             )
                             .unwrap(),
                     ),
@@ -1685,12 +1703,13 @@ impl<'a> StyleContext<'a> {
     /// Render the given item within a bibliography.
     fn bibliography<T: EntryLike>(
         &self,
+        layout: &Layout,
         entry: &T,
         props: CiteProperties<'a>,
         locale: Option<&LocaleCode>,
         term_locale: Option<&LocaleCode>,
     ) -> Option<ElemChildren> {
-        self.do_bibliography(entry, props, locale, term_locale)
+        self.do_bibliography(layout, entry, props, locale, term_locale)
             .map(|ctx| ctx.flush())
     }
 
@@ -1876,6 +1895,7 @@ impl<'a> StyleContext<'a> {
     /// Render the given item within a bibliography.
     fn do_bibliography<'b, T: EntryLike>(
         &'b self,
+        layout: &'b Layout,
         entry: &'b T,
         props: CiteProperties<'a>,
         locale: Option<&'b LocaleCode>,
@@ -1885,7 +1905,6 @@ impl<'a> StyleContext<'a> {
         ctx.writing
             .push_name_options(&self.csl.bibliography.as_ref()?.name_options);
 
-        let layout = &self.csl.bibliography.as_ref()?.layout;
         let affixes = layout.to_affixes();
 
         let affix_loc = ctx.apply_prefix(&affixes);
