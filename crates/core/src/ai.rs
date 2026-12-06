@@ -2221,8 +2221,9 @@ pub const KEEP_FORMULAS: &str = "公式（$…$ 和 $$…$$，连同两边的 $�
 
 /// What a writing request is made of: the instructions and the message. `language` is what the result is written
 /// in: the manuscript's, or for a translation the one asked for. `ask` is what the request carries besides the
-/// text: the terms of the glossary that occur in it, the manuscript's standing requirement, and for the actions
-/// that give versions the paragraph around it and a requirement for this once (`versions::Ask`).
+/// text: the terms of the glossary that occur in it, the manuscript's standing requirement, the memories marked
+/// 写作时也带上, and for the actions that give versions the paragraph around it and a requirement for this once
+/// (`versions::Ask`). None of these goes into a person's own command.
 pub fn assist_prompt(assist: &Assist, language: &str, paragraph: &str, examples: &[Example], own: &[Command], ask: &crate::versions::Ask) -> Result<(String, String), String> {
     let paragraph = paragraph.trim();
     if paragraph.is_empty() { return Err("没有要处理的文字：先选中一段，或把光标放在要处理的段落里。".into()) }
@@ -2267,7 +2268,7 @@ pub fn assist_prompt(assist: &Assist, language: &str, paragraph: &str, examples:
         // Its answer is a list of papers found in the library, not a version of the paragraph.
         Assist::Cite => return Err("配引用不改写文字：它在文献库里查找，见 citefind。".into()),
         Assist::Own(name) => {
-            // The person's own command is said as they wrote it: the glossary and the requirement are not put into it.
+            // The person's own command is said as they wrote it: the glossary, the requirement and the memories are not put into it.
             let Some(command) = own.iter().find(|command| command.name == *name) else { return Err(format!("没有 /{name} 这个命令了，可能已在「设置 › 命令」里删掉。")) };
             return Ok((
                 format!(
@@ -2279,8 +2280,10 @@ pub fn assist_prompt(assist: &Assist, language: &str, paragraph: &str, examples:
             ));
         }
     };
-    // 润色 and 仿写 keep the glossary's terms the paragraph has, and follow the manuscript's requirement.
+    // 润色 and 仿写 keep the glossary's terms the paragraph has, and follow the manuscript's requirement and the memories for 写作.
     let message = crate::glossary::instructions(&message, &ask.terms, &ask.requirement);
+    let remembered = crate::memory::writing_said(&ask.memories);
+    let message = if remembered.is_empty() { message } else { format!("{}\n\n{remembered}", message.trim_end()) };
     Ok((system, message))
 }
 
@@ -3108,6 +3111,17 @@ mod tests {
         for (assist, ask, kept) in [(Assist::Polish, &none, true), (Assist::Rewrite, &none, true), (Assist::Reword, &none, true), (Assist::Translate, &none, true), (Assist::Reword, &one, true), (Assist::Translate, &one, true), (Assist::Own("short".into()), &none, false)] {
             assert_eq!(assist_prompt(&assist, "en", "The rate is $v = \\frac{V_{max}[S]}{K_m + [S]}$.", &example, &own, ask).unwrap().0.ends_with(KEEP_FORMULAS), kept, "{assist:?}");
         }
+        // The memories marked for 写作 go with everything that writes the passage anew, after the requirement and in the
+        // message, never into the instructions (the formulas stay their last line) nor into the person's own command.
+        let remembered = crate::versions::Ask { requirement: "American spelling".into(), memories: vec!["用英式拼写".into(), "数字和单位之间留一个空格".into()], ..Default::default() };
+        for assist in [Assist::Polish, Assist::Rewrite, Assist::Reword, Assist::Translate] {
+            let (system, message) = assist_prompt(&assist, "en", "The rate rose by 5mm.", &example, &own, &remembered).unwrap();
+            assert!(system.ends_with(KEEP_FORMULAS) && !system.contains("英式拼写"), "{assist:?}");
+            assert!(message.contains("在写作时一直照做的约定") && message.contains("- 用英式拼写\n- 数字和单位之间留一个空格"), "{assist:?}");
+            assert!(message.find("American spelling") < message.find("用英式拼写"), "{assist:?}");
+        }
+        assert_eq!(assist_prompt(&Assist::Own("short".into()), "English", "Roots.", &[], &own, &remembered).unwrap().1, "缩短到两句。\n\nRoots.");
+        assert!(assist_prompt(&Assist::Polish, "", "Roots.", &[], &[], &remembered).unwrap().1.ends_with("这份稿件的要求：American spelling\n\n用户让你在写作时一直照做的约定。适用于这段文字的每一条都要照做，每个版本都是，哪怕因此要多改几处；不适用的不管（例如英文的拼写之于中文）：\n- 用英式拼写\n- 数字和单位之间留一个空格"));
         assert!(assist_prompt(&Assist::Own("gone".into()), "English", "Roots.", &[], &own, &none).is_err());
         // Nothing to work on, and too much, are refused before anything is sent.
         assert!(assist_prompt(&Assist::Polish, "English", " \n ", &[], &[], &none).is_err());

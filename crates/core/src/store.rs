@@ -635,6 +635,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("papers", "pages", "TEXT NOT NULL DEFAULT ''"),
     // The name a person gave a conversation (重命名); empty, its first question is its title.
     ("conversations", "name", "TEXT NOT NULL DEFAULT ''"),
+    // 写作时也带上: a memory given to the actions of 写作 on a passage too (`memory::Memory::writing`).
+    ("memories", "writing", "INTEGER NOT NULL DEFAULT 0"),
     // Where a figure without a paper is from, and the file it was (`figure::UPLOADED`).
     ("figures", "origin", "TEXT NOT NULL DEFAULT ''"),
     ("figures", "file_name", "TEXT NOT NULL DEFAULT ''"),

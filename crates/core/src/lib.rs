@@ -178,6 +178,7 @@ pub mod storage;
 pub mod table;
 pub mod taglook;
 pub mod talks;
+pub mod tidy;
 pub mod template;
 pub mod store;
 pub mod structure;

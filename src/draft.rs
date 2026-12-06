@@ -376,6 +376,8 @@ impl Workspace {
             "promote_library" => self.in_draft(),
             // 记住 while memory is on; one about the library only in a library, a conversation of the home page having none yet.
             "remember" => !self.settings.memory_off && self.lib.is_some() && (action.scope != wisp_core::memory::Scope::Library.key() || !self.in_draft()),
+            // 替换 while memory is on: the memory it replaces is found when it is pressed, and one not found is kept as a new one.
+            "replace_memory" => !self.settings.memory_off && self.lib.is_some(),
             "glossary_term" | "screening_criteria" => library,
             "manuscript_requirement" => talk == crate::app::Talk::Write && self.lib.as_ref().is_some_and(|lib| lib.writing.current().is_some()),
             _ => library,
