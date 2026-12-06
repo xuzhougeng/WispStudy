@@ -141,7 +141,7 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
         let first = if options.table == Table::Window { catalog.iter_mut().find(|tool| tools::group_of(tool.name).is_none()) } else { catalog.first_mut() };
         if let Some(first) = first { first.description = Box::leak(format!("{mark}{}", first.description).into_boxed_str()) }
     }
-    let late = [connector::Tool { name: "notes__search".into(), tool: "search".into(), description: "在用户的笔记应用里按关键词查找笔记，返回标题和摘要。".into(), input_schema: json!({"type": "object", "properties": {"query": {"type": "string", "description": "关键词"}}, "required": ["query"]}), read_only: true }];
+    let late = [connector::Tool { name: "notes__search".into(), tool: "search".into(), description: "在用户的笔记应用里按关键词查找笔记，返回标题和摘要。".into(), input_schema: json!({"type": "object", "properties": {"query": {"type": "string", "description": "关键词"}}, "required": ["query"]}), read_only: true, pictures: None }];
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
     println!("{:>3} {:>3} {:>5} {:>8} {:>8} {:>8} {:>6} {:>7}  {:>9} {:>9}  calls", "#", "ask", "tools", "input", "cached", "missed", "hit", "output", "est.all", "est.tools");
     let (mut wire, mut sent, mut all, mut later) = (vec![], 0, Usage::default(), Usage::default());

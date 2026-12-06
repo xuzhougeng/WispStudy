@@ -22,6 +22,15 @@ use wisp_core::connector::{self, Connector, Events, Heard, Tool};
 /// person to sign in in a browser (`mcp-remote`), so it is generous.
 const PATIENCE: Duration = Duration::from_secs(180);
 
+/// How long a tool call has to answer: a tool may be a whole application
+/// that works for minutes before its result.
+const CALL_PATIENCE: Duration = Duration::from_secs(30 * 60);
+
+/// How long the server has to answer `message`.
+fn patience(message: &Value) -> Duration {
+    if message["method"] == "tools/call" { CALL_PATIENCE } else { PATIENCE }
+}
+
 /// How long a server's event stream has to say where messages go: at once, as a rule.
 const ENDPOINT_WAIT: Duration = Duration::from_secs(30);
 
@@ -110,7 +119,7 @@ impl Http {
         let (url, body) = (self.auth.url.clone(), message.to_string());
         let (session, version) = (&self.session, &self.version);
         self.auth.send(|authorization| {
-            let mut call = agent(Some(PATIENCE), "")?.post(url.as_str()).header("content-type", "application/json").header("accept", "application/json, text/event-stream");
+            let mut call = agent(Some(patience(message)), "")?.post(url.as_str()).header("content-type", "application/json").header("accept", "application/json, text/event-stream");
             if !version.is_empty() { call = call.header("mcp-protocol-version", version.as_str()) }
             if let Some(authorization) = authorization { call = call.header("authorization", authorization) }
             if let Some(session) = session.as_deref() { call = call.header("mcp-session-id", session) }
@@ -198,7 +207,7 @@ impl Sse {
     fn post(&mut self, message: &Value) -> Result<(), Failure> {
         let (endpoint, body) = (self.endpoint.clone(), message.to_string());
         let mut response = self.auth.send(|authorization| {
-            let mut call = agent(Some(PATIENCE), "")?.post(endpoint.as_str()).header("content-type", "application/json");
+            let mut call = agent(Some(patience(message)), "")?.post(endpoint.as_str()).header("content-type", "application/json");
             if let Some(authorization) = authorization { call = call.header("authorization", authorization) }
             call.send(body.as_str()).map_err(network_error)
         })?;
@@ -210,7 +219,7 @@ impl Sse {
     fn exchange(&mut self, message: &Value, id: Option<u64>) -> Result<Value, Failure> {
         self.post(message)?;
         let Some(id) = id else { return Ok(Value::Null) };
-        let deadline = Instant::now() + PATIENCE;
+        let deadline = Instant::now() + patience(message);
         loop {
             let event = self.next(deadline)?;
             if event.name != "message" { continue }
@@ -283,7 +292,7 @@ impl Client {
                 if send(message).is_err() { return Err(Failure::Failed(gone(errors))) }
                 let Some(id) = id else { return Ok(Value::Null) };
                 loop {
-                    let line = match lines.recv_timeout(PATIENCE) {
+                    let line = match lines.recv_timeout(patience(message)) {
                         Ok(line) => line,
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(Failure::Failed("连接器等待应答超时；如浏览器已打开，请完成授权后重新连接。".into())),
                         Err(_) => return Err(Failure::Failed(gone(errors))),

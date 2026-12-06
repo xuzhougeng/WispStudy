@@ -477,7 +477,7 @@ pub fn tools(plugins: &[Plugin], on: &[String], runtime: &Runtime) -> Vec<(Tool,
     for plugin in plugins.iter().filter(|plugin| on.contains(&plugin.folder)) {
         for tool in &plugin.tools {
             if tools.iter().any(|(known, _)| known.name == tool.name) { continue }
-            tools.push((Tool { name: tool.name.clone(), tool: tool.name.clone(), description: format!("{}{note}", tool.description), input_schema: tool.input_schema.clone(), read_only: !tool.confirm }, Run::of(plugin, tool, runtime)));
+            tools.push((Tool { name: tool.name.clone(), tool: tool.name.clone(), description: format!("{}{note}", tool.description), input_schema: tool.input_schema.clone(), read_only: !tool.confirm, pictures: None }, Run::of(plugin, tool, runtime)));
         }
     }
     tools

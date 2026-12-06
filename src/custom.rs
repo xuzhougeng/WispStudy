@@ -77,12 +77,30 @@ impl PartialEq for Stop {
 /// What a tool from outside the catalog runs as.
 #[derive(Clone, Debug)]
 pub enum Outside {
-    /// A connector's tool, by the server's name for it.
-    Connector(Connector, String),
+    /// A connector's tool, by the server's name for it, and what goes with its arguments.
+    Connector(Connector, String, Attach),
     /// Answered already: a skill's instructions.
     Said(Result<String, String>),
     /// A plugin's tool: the command that runs it (`wisp_net::plugin::run`).
     Plugin(wisp_core::plugin::Run),
+}
+
+/// What a connector's call is sent with besides the model's arguments: the
+/// person's pictures, for a tool that takes them.
+#[derive(Clone, Debug, Default)]
+pub struct Attach {
+    pub pictures: Option<wisp_core::connector::Pictures>,
+    pub images: Vec<wisp_core::ai::ImageData>,
+}
+
+impl Attach {
+    /// The arguments as they are sent.
+    pub fn apply(&self, args: serde_json::Value) -> serde_json::Value {
+        match &self.pictures {
+            Some(pictures) => wisp_core::connector::with_pictures(&args, pictures, &self.images),
+            None => args,
+        }
+    }
 }
 
 /// Where a tool from outside the catalog comes from.
@@ -498,7 +516,7 @@ impl Workspace {
         let line = format!("{} · {}", connector.name.trim(), wisp_core::tools::describe_call(&tool.tool, given));
         // The arguments as they will be sent, for the card that asks.
         let details: Vec<String> = serde_json::to_string_pretty(given).unwrap_or_default().lines().take(40).map(|line| line.chars().take(200).collect()).collect();
-        Some((Outside::Connector(connector, tool.tool), args.is_ok() && !tool.read_only, line, details))
+        Some((Outside::Connector(connector, tool.tool, Attach { pictures: tool.pictures, images: vec![] }), args.is_ok() && !tool.read_only, line, details))
     }
 
     pub fn run_custom(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {

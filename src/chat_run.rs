@@ -1410,13 +1410,19 @@ impl Workspace {
         // The tools a call of `more_tools` brings: those of the conversation's kind (`tools::bring`).
         let kind = if lib.info.draft && talk == Talk::Library { tools::draft_catalog() } else { tools::library_catalog() };
         let chat = chat_of!(lib, talk);
+        // The pictures of the person's question, for a connector's tool that takes them.
+        let takes = outside.iter().flatten().any(|(outside, ..)| matches!(outside, crate::custom::Outside::Connector(_, _, attach) if attach.pictures.is_some()));
+        let images = if !takes { vec![] } else {
+            chat.messages.iter().rev().find_map(|item| match item { ChatItem::User { images, .. } => Some(wire_images(images)), _ => None }).unwrap_or_default()
+        };
         let first = chat.messages.len();
         let catalog = tools::catalog();
         let mut prepared = vec![];
         // A section the conversation that writes wants to write anew and that would lose most of its words: shown in its place while the yes is waited for.
         let mut proposal = None;
         for call in calls {
-            if let Some((outside, confirm, line, details)) = outside.pop().flatten() {
+            if let Some((mut outside, confirm, line, details)) = outside.pop().flatten() {
+                if let crate::custom::Outside::Connector(_, _, attach) = &mut outside { attach.images = images.clone() }
                 chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![] });
                 prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside) });
                 continue;
@@ -2041,7 +2047,7 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         let mut pictures = vec![];
         let result = match outside {
             crate::custom::Outside::Said(said) => said,
-            crate::custom::Outside::Connector(connector, tool) => call.args.and_then(|args| wisp_net::mcp::call(&connector, &tool, &args)),
+            crate::custom::Outside::Connector(connector, tool, attach) => call.args.and_then(|args| wisp_net::mcp::call(&connector, &tool, &attach.apply(args))),
             crate::custom::Outside::Plugin(run) => call.args.and_then(|args| {
                 // What the program may read the library with: the `wisp` beside this one, and the library the conversation is in.
                 let wisp = std::env::current_exe().ok().and_then(|exe| wisp_core::extension::wisp_beside(&exe));
@@ -2106,7 +2112,7 @@ mod tests {
 
     // As `outside_call` makes them: a connector's tool that is not read-only is asked about, a read-only one and a skill are not.
     fn connector(read_only: bool) -> PreparedCall {
-        call(false, !read_only, Some(Outside::Connector(Connector::default(), "pages.create".into())))
+        call(false, !read_only, Some(Outside::Connector(Connector::default(), "pages.create".into(), Default::default())))
     }
 
     fn skill() -> PreparedCall {
@@ -2151,7 +2157,7 @@ mod tests {
     #[test]
     fn a_connector_write_that_cannot_run_as_written_is_no_write() {
         // Arguments that did not parse: not asked about (`outside_call`), and the call fails by itself.
-        let broken = PreparedCall { args: Err("参数不是 JSON".into()), ..call(false, false, Some(Outside::Connector(Connector::default(), "pages.create".into()))) };
+        let broken = PreparedCall { args: Err("参数不是 JSON".into()), ..call(false, false, Some(Outside::Connector(Connector::default(), "pages.create".into(), Default::default()))) };
         assert!(!in_order(&[broken, connector(true)], true));
     }
 
