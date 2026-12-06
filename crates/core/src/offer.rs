@@ -6,8 +6,9 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 /// The kinds of button, with what each does, as the tool's schema tells the model.
-pub const KINDS: [(&str, &str); 4] = [
+pub const KINDS: [(&str, &str); 5] = [
     ("reply", "替用户说一句话：按下后把 text 作为用户的下一句发出，用来给出几个可选的下一步"),
+    ("remember", "记住：用户要你以后一直照做某件事时，提议把它记下。text 是一句以后照做的话，scope 是 me（关于用户本人）或 library（只关于这个文献库）；按下后由窗口记下，旁边自带「只这一次」"),
     ("promote_library", "建成文献库：打开把这次对话建成文献库的对话框（只在还没有建文献库的对话里）"),
     ("find_pdfs", "找全文：为还没有全文的文献找开放获取的 PDF（只在文献库里）"),
     ("open_page", "打开文献库的一个页面：page 是 screen（筛选）、write（写作）、figures（图片库）、extract（提取）、sources（检索）或 papers（文献列表）（只在文献库里）"),
@@ -32,8 +33,10 @@ pub struct Action {
     pub kind: String,
     /// The button's words; empty for the kind's own (the window's label).
     pub label: String,
-    /// For `reply`, what is said; for `open_page`, the page.
+    /// For `reply`, what is said; for `open_page`, the page; for `remember`, the sentence to keep to.
     pub arg: String,
+    /// For `remember`, which home the memory is to have (`memory::Scope::key`); empty for the others.
+    pub scope: String,
 }
 
 /// The arguments' schema, for the tool's entry in the catalog.
@@ -48,7 +51,8 @@ pub fn properties() -> Value {
             "items": {"type": "object", "properties": {
                 "kind": {"type": "string", "enum": kinds},
                 "label": {"type": "string", "description": "按钮上的字，四五个字；省略时用这种按钮的默认名称。"},
-                "text": {"type": "string", "description": "reply 时按下后发出的那句话，用用户的口吻。"},
+                "text": {"type": "string", "description": "reply 时按下后发出的那句话，用用户的口吻；remember 时要记住的那句以后照做的话。"},
+                "scope": {"type": "string", "enum": ["me", "library"], "description": "remember 时这条记忆关于谁：me 是用户本人（在所有文献库里照做），library 是这个文献库。"},
                 "page": {"type": "string", "enum": PAGES, "description": "open_page 时要打开的页面。"}
             }, "required": ["kind"]}
         }
@@ -72,6 +76,10 @@ pub fn parse(args: &Value) -> Result<Offer> {
                 if said.is_empty() { bail!("reply 按钮需要 text：按下后发出的那句话。") }
                 said.to_string()
             }
+            "remember" => {
+                let said = action["text"].as_str().unwrap_or_default();
+                crate::memory::cleaned(said).map_err(|err| anyhow!("remember 按钮需要 text：一句以后照做的话。{err}"))?
+            }
             "open_page" => {
                 let page = action["page"].as_str().unwrap_or_default().trim();
                 if !PAGES.contains(&page) { bail!("open_page 按钮需要 page，只能是 {}。", PAGES.join("、")) }
@@ -79,9 +87,13 @@ pub fn parse(args: &Value) -> Result<Offer> {
             }
             _ => String::new(),
         };
+        let scope = if kind == "remember" {
+            let named = action["scope"].as_str().unwrap_or("me");
+            crate::memory::Scope::from_key(named).ok_or_else(|| anyhow!("remember 按钮的 scope 只能是 me 或 library。"))?.key().to_string()
+        } else { String::new() };
         // A reply without words of its own is labelled by what it says.
         let label = if label.is_empty() && kind == "reply" { arg.clone() } else { label };
-        actions.push(Action { kind: kind.to_string(), label, arg });
+        actions.push(Action { kind: kind.to_string(), label, arg, scope });
     }
     Ok(Offer { text, actions })
 }
@@ -111,5 +123,16 @@ mod tests {
         assert!(parse(&json!({"text": "x", "actions": [{"kind": "find_pdfs"}, {"kind": "find_pdfs"}, {"kind": "find_pdfs"}, {"kind": "find_pdfs"}]})).is_err());
         assert!(parse(&json!({"actions": [{"kind": "find_pdfs"}]})).unwrap_err().to_string().contains("需要 text"));
         assert_eq!(offered(&json!({"text": "x", "actions": [{"kind": "find_pdfs"}]})).unwrap()["offered"], 1);
+    }
+
+    #[test]
+    fn a_memory_offered_carries_its_sentence_and_its_home() {
+        let offer = parse(&json!({"text": "以后都用英文回答？", "actions": [{"kind": "remember", "text": " 回答用英文 ", "scope": "me"}]})).unwrap();
+        assert_eq!((offer.actions[0].arg.as_str(), offer.actions[0].scope.as_str()), ("回答用英文", "me"));
+        // Said of no one, it is about the person.
+        assert_eq!(parse(&json!({"text": "x", "actions": [{"kind": "remember", "text": "用语：根毛"}]})).unwrap().actions[0].scope, "me");
+        assert_eq!(parse(&json!({"text": "x", "actions": [{"kind": "remember", "text": "用语：根毛", "scope": "library"}]})).unwrap().actions[0].scope, "library");
+        assert!(parse(&json!({"text": "x", "actions": [{"kind": "remember"}]})).unwrap_err().to_string().contains("需要 text"));
+        assert!(parse(&json!({"text": "x", "actions": [{"kind": "remember", "text": "y", "scope": "everyone"}]})).unwrap_err().to_string().contains("scope"));
     }
 }

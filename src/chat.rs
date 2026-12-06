@@ -1596,7 +1596,7 @@ impl Workspace {
                     let open: Vec<usize> = (0..files.len()).filter(|f| chat.pasted_open.contains(&(k, *f))).collect();
                     crate::memo::key((0, text, images.iter().map(|image| &image.id).collect::<Vec<_>>(), files, pasted, open, chat.expanded_messages.contains(&k)))
                 }
-                ChatItem::Answer(text) => crate::memo::key((1, text, chat.sources_open.contains(&k), k + 1 == chat.messages.len(), matches!(chat.messages.get(k + 1), Some(ChatItem::User { .. }))))
+                ChatItem::Answer(text) => crate::memo::key((1, text, chat.sources_open.contains(&k), k + 1 == chat.messages.len(), matches!(chat.messages.get(k + 1), Some(ChatItem::User { .. })), (k + 1 == chat.messages.len()).then(|| (chat.ctx.is_some(), chat.remembered.iter().map(|memory| &memory.text).collect::<Vec<_>>(), chat.remembered_open))))
                 ,
                 ChatItem::Tool { call, result, images } => crate::memo::key((2, call, result, images.iter().map(|image| &image.id).collect::<Vec<_>>(), chat.tools_open.contains(&k), chat.live.get(&k))),
             }).collect();
@@ -1906,6 +1906,8 @@ impl Workspace {
             let sources = self.render_sources(talk, chat, i, content, cx);
             // Under the last piece of a finished answer: a button that copies the whole of it, pieces between tool calls included.
             let last = i + 1 == chat.messages.len();
+            // Under the last answer, how many memories the conversation was given (memory.rs).
+            let remembered = if last && !chat.busy { self.render_remembered(talk, chat, cx) } else { None };
             let whole = ((last && !chat.busy) || matches!(chat.messages.get(i + 1), Some(ChatItem::User { .. }))).then(|| {
                 let from = chat.messages[..i].iter().rposition(|item| matches!(item, ChatItem::User { .. })).map_or(0, |at| at + 1);
                 let question = match from.checked_sub(1).and_then(|at| chat.messages.get(at)) {
@@ -1971,6 +1973,7 @@ impl Workspace {
                         ).with_priority(1))
                     })
                     .children(sources)
+                    .children(remembered)
                     .when_some(whole, |d, (question, whole)| {
                         d.child(
                             div()
@@ -2214,6 +2217,10 @@ impl Workspace {
             else { short.push(ui::secondary_button(id, label).h(text_px(28.)).on_click(cmd).into_any_element()) }
         }
         if short.is_empty() && long.is_empty() { return None }
+        // A card that offers to remember has its other answer beside it: 只这一次 puts the card away and keeps nothing.
+        if offer.actions.iter().any(|action| action.kind == "remember" && self.offer_fits(action)) {
+            short.push(ui::secondary_button(SharedString::from(format!("offer-{side}-once")), t("只这一次")).h(text_px(28.)).on_click(self.on(Cmd::Offer(talk, None), cx)).into_any_element());
+        }
         let away = ui::ghost_button(SharedString::from(format!("offer-{side}-away")), Some("x"), None).h(text_px(28.)).min_w(px(28.)).tooltip(ui::tip(t("收起"))).on_click(self.on(Cmd::Offer(talk, None), cx));
         let text = div().line_height(theme::body_line(21.)).child(offer.text.clone());
         let card = div().flex().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken());
@@ -3103,6 +3110,7 @@ fn offer_label(action: &wisp_core::offer::Action) -> &'static str {
     match (action.kind.as_str(), action.arg.as_str()) {
         ("promote_library", _) => t("建成文献库"),
         ("find_pdfs", _) => t("查找开放全文"),
+        ("remember", _) => t("记住"),
         (_, "screen") => t("筛选"),
         (_, "write") => t("写作"),
         (_, "figures") => t("图片库"),

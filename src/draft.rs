@@ -371,6 +371,8 @@ impl Workspace {
         match action.kind.as_str() {
             "reply" => true,
             "promote_library" => self.in_draft(),
+            // 记住 while memory is on; one about the library only in a library, a conversation of the home page having none yet.
+            "remember" => !self.settings.memory_off && self.lib.is_some() && (action.scope != wisp_core::memory::Scope::Library.key() || !self.in_draft()),
             _ => self.lib.is_some() && !self.in_draft(),
         }
     }

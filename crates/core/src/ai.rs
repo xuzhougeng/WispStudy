@@ -169,6 +169,13 @@ pub enum Scope {
 pub struct Context {
     pub instructions: String,
     pub documents: String,
+    /// What the conversation is given of the person's memories (`memory::snapshot`): taken with the context and kept
+    /// through the conversation, after the documents, so that a memory changed between two conversations leaves the
+    /// instructions and documents of the next as the service's cache holds them. Empty while memory is off.
+    /// Measured (`cache_probe --memory`, a 10-page paper, a memory made between two conversations): the second
+    /// conversation's first request read from the cache 53% after the documents against 6% before them on
+    /// deepseek-flash, 99% against 49% on kimi-for-coding, and 43% either way on claude-haiku-5-5.
+    pub memory: String,
     pub sources: Vec<Source>,
     /// Papers given with their full record.
     pub full: usize,
@@ -1099,6 +1106,12 @@ pub fn assistant_message(text: &str) -> Value {
     json!({"role": "assistant", "content": text})
 }
 
+/// The instructions, the documents and the memories as one text, for the two protocols that take the system prompt
+/// so: the memories last, as for Claude (`Context::memory`).
+fn system_text(ctx: &Context) -> String {
+    if ctx.memory.is_empty() { format!("{}\n\n{}", ctx.instructions, ctx.documents) } else { format!("{}\n\n{}\n\n{}", ctx.instructions, ctx.documents, ctx.memory) }
+}
+
 /// The streaming request for one step of a conversation. `wire` is the
 /// conversation so far in the profile's protocol: questions, the model's
 /// turns exactly as it sent them, and tool results. It only ever grows, so
@@ -1131,6 +1144,8 @@ pub fn chat_request_with(profile: &Profile, ctx: &Context, wire: &[Value], tools
                 ],
                 "messages": wire,
             });
+            // The memories after the documents' breakpoint: changed, they leave what is before it read from the cache.
+            if !ctx.memory.is_empty() && let Some(system) = body["system"].as_array_mut() { system.push(json!({"type": "text", "text": ctx.memory})) }
             if !tools.is_empty() {
                 body["tools"] = tools.iter().map(|(name, description, schema)| json!({"name": name, "description": description, "input_schema": schema})).collect();
             }
@@ -1148,7 +1163,7 @@ pub fn chat_request_with(profile: &Profile, ctx: &Context, wire: &[Value], tools
             Ok(HttpRequest { url: format!("{base}/v1/messages"), headers, body, proxy: profile.proxy.trim().to_string() })
         }
         Protocol::OpenAI => {
-            let mut all = vec![json!({"role": "system", "content": format!("{}\n\n{}", ctx.instructions, ctx.documents)})];
+            let mut all = vec![json!({"role": "system", "content": system_text(ctx)})];
             all.extend(wire.iter().cloned());
             let mut body = json!({"model": profile.model.trim(), "stream": true, "messages": all});
             if !tools.is_empty() {
@@ -1163,7 +1178,7 @@ pub fn chat_request_with(profile: &Profile, ctx: &Context, wire: &[Value], tools
             let mut body = json!({
                 "model": profile.model.trim(),
                 "stream": true,
-                "instructions": format!("{}\n\n{}", ctx.instructions, ctx.documents),
+                "instructions": system_text(ctx),
                 "input": wire,
                 // Nothing is kept on the service: the conversation is sent whole each time, and the
                 // model's reasoning comes back encrypted so that it can be handed in again with it.
@@ -2988,6 +3003,15 @@ mod tests {
         let second = chat_request(&go_claude, &ctx, &wire, &tools).unwrap();
         assert_eq!(second.url, "https://opencode.ai/inference/go/anthropic/v1/messages");
         assert!(session(&first).is_some_and(|s| s.starts_with("wisp-")) && session(&first) == session(&second));
+
+        // The memories come after the documents and their breakpoint, in every protocol; none, no block.
+        let remembered = Context { memory: "M".into(), ..ctx.clone() };
+        let r = chat_request(&claude, &remembered, &wire, &[]).unwrap();
+        assert_eq!(r.body["system"], json!([{"type": "text", "text": "I"}, {"type": "text", "text": "D", "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": "M"}]));
+        assert_eq!(chat_request(&claude, &ctx, &wire, &[]).unwrap().body["system"].as_array().map(Vec::len), Some(2));
+        assert_eq!(chat_request(&other, &remembered, &wire, &[]).unwrap().body["messages"][0]["content"], "I\n\nD\n\nM");
+        let responses = Profile { protocol: Protocol::Responses, ..other.clone() };
+        assert_eq!(chat_request(&responses, &remembered, &wire, &[]).unwrap().body["instructions"], "I\n\nD\n\nM");
     }
 
     #[test]

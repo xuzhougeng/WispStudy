@@ -727,6 +727,9 @@ impl Workspace {
                 }
             }
         };
+        // 关于我, read from its folder only for a conversation about to be begun: the memories are taken once, with the context.
+        let mine = (!self.settings.memory_off && self.lib.as_ref().is_some_and(|lib| lib.chat(talk).ctx.is_none())).then(|| wisp_core::memory::mine(&self.memory_dir()));
+        let memory_dir = self.memory_dir();
         let Some(lib) = self.lib.as_mut() else { return false };
         if waited.is_none() { lib.chat_mut(talk).mentions.waiting = false }
         // The papers the paper's conversation is about: the one on show and those kept beside it.
@@ -867,6 +870,23 @@ impl Workspace {
             // Without a library the model is told so, and where papers are found then.
             // And which libraries are on the shelf, which it can read and not change (`tools::ACROSS`).
             if draft { ctx.instructions = format!("{}{}", ai::draft_instructions(&ctx), ai::shelf_note(&shelf)) }
+            // The memories, after the documents and kept through the conversation (`memory`): 关于我 everywhere, the library's
+            // in a library; a conversation of the home page has no library of its own to remember for.
+            chat.remembered_later.clear();
+            chat.remembered = match &mine {
+                Some(mine) => {
+                    let library = (!lib.info.draft).then(|| lib.store.memories().unwrap_or_default());
+                    let shot = wisp_core::memory::snapshot(mine, library.as_deref(), wisp_core::memory::ROOM);
+                    ctx.memory = shot.text;
+                    let now = time::now_iso();
+                    let ids = |scope| shot.given.iter().filter(|memory| memory.scope == scope).map(|memory| memory.id.as_str()).collect::<Vec<_>>();
+                    // When each was last given decides which are given once there are more than there is room for.
+                    let _ = wisp_core::memory::used_mine(&memory_dir, &ids(wisp_core::memory::Scope::Me), &now);
+                    let _ = lib.store.used_memories(&ids(wisp_core::memory::Scope::Library), &now);
+                    shot.given
+                }
+                None => vec![],
+            };
             chat.ctx = Some(ctx);
             // What the model is given is new from its first word: the tools are those on offer now, and none of before.
             chat.table.clear();
@@ -1001,6 +1021,8 @@ impl Workspace {
         };
         let documents = if asked_again { vec![] } else { std::mem::take(&mut chat.documents) };
         chat.wire.push(ai::user_message_with(profile.protocol, &prompt, &wire_images(&images)));
+        // A memory made since the context was built is told with this question, after its words (`memory::told_later`).
+        if let Some(note) = wisp_core::memory::told_later(&std::mem::take(&mut chat.remembered_later)) { chat.wire = ai::with_note(profile.protocol, std::mem::take(&mut chat.wire), &note) }
         // Kept with the question, so the conversation taken up later asks what was asked now, whatever the command says by then.
         let sent = if prompt == question { String::new() } else { prompt };
         chat.messages.push(ChatItem::User { text: question, images, prompt: sent, files });

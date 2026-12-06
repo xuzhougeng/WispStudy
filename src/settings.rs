@@ -49,13 +49,15 @@ pub enum SettingsPage {
     Customize,
     Network,
     Storage,
+    /// 记忆: the person's memories for the assistant, 关于我 and the open library's (`memory.rs`).
+    Memory,
     /// 新手引导: the tour begun again, its steps to read, the tutorials (`tour.rs`).
     Guide,
     About,
 }
 
 impl SettingsPage {
-    pub(crate) const ALL: [SettingsPage; 10] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
+    pub(crate) const ALL: [SettingsPage; 11] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Memory, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
 
     /// Its name as given to `t`.
     pub(crate) fn key(self) -> &'static str {
@@ -65,6 +67,7 @@ impl SettingsPage {
             SettingsPage::Shortcuts => "快捷键",
             SettingsPage::Ai => "AI",
             SettingsPage::Writing => "写作",
+            SettingsPage::Memory => "记忆",
             SettingsPage::Customize => "自定义",
             SettingsPage::Network => "网络",
             SettingsPage::Storage => "存储空间",
@@ -84,6 +87,7 @@ impl SettingsPage {
             SettingsPage::Shortcuts => "keyboard",
             SettingsPage::Ai => "sparkle",
             SettingsPage::Writing => "pen-line",
+            SettingsPage::Memory => "sticky-note",
             SettingsPage::Customize => "plug",
             SettingsPage::Network => "globe",
             SettingsPage::Storage => "hard-drive",
@@ -151,6 +155,8 @@ pub struct SettingsView {
     pub(crate) styles: crate::cite_styles::StyleBrowser,
     /// 写作模板: the fields of the person's own template on show (templates.rs).
     pub(crate) template: Option<crate::templates::Fields>,
+    /// 记忆: the memories as last read and the fields of the page (memory.rs), made when it is first opened.
+    pub(crate) memory: Option<crate::memory::Fields>,
     translation_prompt: Entity<TextInput>,
     font_search: Entity<TextInput>,
     font_names: Vec<String>,
@@ -672,13 +678,15 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, runtime: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, memory: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, runtime: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
         }
         // 存储空间 is measured anew each time it is opened: files come and go while it is closed.
         if page == SettingsPage::Storage { self.measure_storage(cx) }
+        // 记忆 reads its memories when opened: one of 关于我 may have been changed by hand in its file meanwhile.
+        if page == SettingsPage::Memory { self.tend_memories(cx) }
         self.ask_bridge(cx);
         // 新手引导 found: the note in the corner that says where it is has done its work for this version (tour.rs).
         if page == SettingsPage::Guide { self.guide_hint_seen(cx) }
@@ -1605,6 +1613,7 @@ impl Workspace {
             SettingsPage::Shortcuts => self.shortcuts_page(cx),
             SettingsPage::Ai => self.ai_page(window, cx),
             SettingsPage::Writing => self.writing_page(window, cx),
+            SettingsPage::Memory => self.memory_page(window, cx),
             SettingsPage::Customize => self.customize_page(window, cx),
             SettingsPage::Network => self.network_page(window, cx),
             SettingsPage::Storage => self.storage_page(cx),
