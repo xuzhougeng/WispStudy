@@ -36,6 +36,26 @@ impl Kind {
     pub fn label(self, translating: bool) -> &'static str {
         KINDS.iter().find(|(kind, ..)| *kind == self).map_or("", |(_, translated, _, reworded, _)| if translating { translated } else { reworded })
     }
+
+    /// How a setting names it (`habit::VersionHabit`); empty for `Other`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Close => "close",
+            Kind::Idiomatic => "idiomatic",
+            Kind::Concise => "concise",
+            Kind::Other => "",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Kind> {
+        [Kind::Close, Kind::Idiomatic, Kind::Concise].into_iter().find(|kind| kind.key() == key.trim())
+    }
+}
+
+/// The versions with `first` put before the others, the rest in the order they came; as they came without it.
+pub fn ordered(mut versions: Vec<Version>, first: Option<Kind>) -> Vec<Version> {
+    if let Some(first) = first.filter(|kind| *kind != Kind::Other) { versions.sort_by_key(|version| version.kind != first) }
+    versions
 }
 
 /// One version of the words.
@@ -189,6 +209,19 @@ pub fn parse(reply: &str) -> Vec<Version> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kind_chosen_first_comes_first_and_the_rest_keep_their_order() {
+        let made = |kinds: &[Kind]| kinds.iter().map(|kind| Version { kind: *kind, text: kind.key().into() }).collect::<Vec<_>>();
+        let kinds = |versions: Vec<Version>| versions.into_iter().map(|version| version.kind).collect::<Vec<_>>();
+        let three = made(&[Kind::Close, Kind::Idiomatic, Kind::Concise]);
+        assert_eq!(kinds(ordered(three.clone(), Some(Kind::Concise))), [Kind::Concise, Kind::Close, Kind::Idiomatic]);
+        assert_eq!(kinds(ordered(three.clone(), None)), [Kind::Close, Kind::Idiomatic, Kind::Concise]);
+        // An answer without headings has nothing to put first.
+        assert_eq!(kinds(ordered(made(&[Kind::Other]), Some(Kind::Concise))), [Kind::Other]);
+        assert_eq!(Kind::from_key(Kind::Idiomatic.key()), Some(Kind::Idiomatic));
+        assert_eq!(Kind::from_key(""), None);
+    }
 
     #[test]
     fn three_versions_however_their_headings_are_written() {

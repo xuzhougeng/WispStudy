@@ -87,18 +87,22 @@ pub struct Card {
     pub once: String,
     /// 译成… and 换个说法 asked of several models: their versions, one a model, in place of `result`.
     pub compare: Option<crate::compare::Comparison>,
+    /// The kind of version listed first, by the person's choice when the card was made (habit.rs).
+    pub first: Option<Kind>,
+    /// The question a count brought, put under the versions once they are in (habit.rs).
+    pub asking: Option<crate::habit::Asking>,
 }
 
 impl Card {
     pub fn new(assist: Assist, language: String, section: String, original: String, range: Range<usize>, model: String) -> Card {
-        Card { assist, language, section, original, range, result: String::new(), busy: true, error: String::new(), note: String::new(), model, keys: vec![], cite: None, source: String::new(), target: String::new(), context: String::new(), terms: vec![], once: String::new(), compare: None }
+        Card { assist, language, section, original, range, result: String::new(), busy: true, error: String::new(), note: String::new(), model, keys: vec![], cite: None, source: String::new(), target: String::new(), context: String::new(), terms: vec![], once: String::new(), compare: None, first: None, asking: None }
     }
 
     /// The versions of the answer as far as it has come; one for an action that gives one.
     pub fn versions(&self) -> Vec<Version> {
         // A comparison has a version a model, in the models' order: one that gave none is empty there.
         if let Some(compare) = &self.compare { return (0..compare.rows.len()).map(|n| Version { kind: Kind::Other, text: compare.version(n).unwrap_or_default() }).collect() }
-        if self.assist.versions() { return versions::parse(&self.result) }
+        if self.assist.versions() { return versions::ordered(versions::parse(&self.result), self.first) }
         let text = self.result.trim();
         if text.is_empty() { vec![] } else { vec![Version { kind: Kind::Other, text: text.to_string() }] }
     }
@@ -204,6 +208,7 @@ impl Workspace {
         // A new request has no requirement for this once yet.
         if let Some(lib) = self.lib.as_ref() { lib.writing.assist.once.update(cx, |input, cx| input.set_text("", cx)) }
         self.assist_send(assist, false, None, cx);
+        self.habit_attend(None, cx);
     }
 
     /// `searched`: the sentences 仿写 asked for have come, and it goes on with them.
@@ -216,8 +221,11 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref() else { return };
         let once = lib.writing.assist.once.read(cx).text().trim().to_string();
         let Some(card) = lib.writing.assist.card.as_ref().filter(|card| !card.busy && card.assist.versions()) else { return };
-        let again = Again { original: card.original.clone(), range: card.range.clone(), context: card.context.clone(), target: card.target.clone(), once };
-        self.assist_send(card.assist.clone(), false, Some(again), cx);
+        let (assist, again) = (card.assist.clone(), Again { original: card.original.clone(), range: card.range.clone(), context: card.context.clone(), target: card.target.clone(), once: once.clone() });
+        // A requirement typed again and again for this manuscript is counted (habit.rs).
+        let typed = self.habit_typed(&once);
+        self.assist_send(assist, false, Some(again), cx);
+        self.habit_attend(typed, cx);
     }
 
     /// 译成… into the language chosen over the card.
@@ -226,6 +234,7 @@ impl Workspace {
         let Some(card) = lib.writing.assist.card.as_ref().filter(|card| card.assist == Assist::Translate) else { return };
         let again = Again { original: card.original.clone(), range: card.range.clone(), context: card.context.clone(), target: code, once: card.once.clone() };
         self.assist_send(Assist::Translate, false, Some(again), cx);
+        self.habit_attend(None, cx);
     }
 
     /// The language a text goes into by 译成… unless the person chooses another (`glossary::default_target`).
@@ -459,6 +468,12 @@ impl Workspace {
 
     /// Do what the person chose with the result.
     pub fn assist_use(&mut self, how: Use, window: &mut Window, cx: &mut Context<Self>) {
+        // The kind of a version taken from a card of three is counted, and the card's question was put (habit.rs).
+        let used = self.lib.as_ref().and_then(|lib| lib.writing.assist.card.as_ref()).filter(|card| card.assist.versions() && card.compare.is_none() && !card.busy).map(|card| match how {
+            Use::Take(n) | Use::CopyOne(n) | Use::ReplaceOne(n) => card.versions().get(n).map(|version| version.kind).filter(|kind| *kind != Kind::Other),
+            _ => None,
+        });
+        if let Some(kind) = used { self.habit_used(kind, cx) }
         if how == Use::Keep { return self.assist_keep(cx) }
         let destination = self.lib.as_ref().and_then(|lib| lib.writing.assist.card.as_ref()).map_or(Destination::Replace, |card| self.assist_destination(&card.assist, &card.target));
         let Some(lib) = self.lib.as_mut() else { return };
@@ -873,6 +888,8 @@ impl Workspace {
         };
         // No version in the language yet: the quiet way to keep one, so the versions have somewhere to go.
         let keep = (done && destination == Destination::Copy).then(|| ui::ghost_button("write-assist-keep", Some("languages"), Some(tf!("保留成{name}译稿，放进这一句", "Keep a {name} version and put it into this sentence").into())).flex_none().h(text_px(24.)).px(px(6.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).tooltip(ui::tip(tf!("按{name}逐段翻译整篇稿件，跟着主稿走；之后点一个版本，放进它对应的句子", "Translate the whole manuscript into {name}, paragraph by paragraph, following the primary; then click a version to put it into its sentence"))).on_click(self.on(Cmd::WriteAssistUse(Use::Keep), cx)));
+        // The question a count brought (habit.rs), once the versions are there to see.
+        let asking = card.filter(|_| done).and_then(|card| card.asking.as_ref().map(|asking| self.render_habit_ask(asking, card.assist == Assist::Translate, cx)));
         div()
             .flex()
             .flex_col()
@@ -887,6 +904,7 @@ impl Workspace {
                     .child(small("write-assist-drop", t("放弃")).on_click(self.on(Cmd::WriteAssistUse(Use::Drop), cx))),
             )
             .children(keep.map(|keep| div().flex().ml(px(-6.)).child(keep)))
+            .children(asking)
     }
 
     /// 记入术语表: the term the requirement typed under the card names, in the language of the translation's other side.

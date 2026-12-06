@@ -82,6 +82,7 @@ mod elsewhere;
 mod excerpts;
 mod guide;
 mod home;
+mod habit;
 mod input;
 mod library;
 mod library_find;

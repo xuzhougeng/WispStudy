@@ -598,6 +598,8 @@ impl Workspace {
                 // `template:outline;<line>;<line>`: 写作模板 (`Workspace::template_step`).
                 "template" => self.template_step(arg, cx),
                 "memory" => self.memory_step(arg, cx),
+                // `habit:order;yes|no`, `habit:requirement;yes|no` answer the question a count put on 写作's card of versions; `habit:unorder` is 设置 › 记忆's way back (habit.rs).
+                "habit" => self.habit_step(arg),
                 // `manuscript:open;<n>` writes the n-th of the library's manuscripts, from 0.
                 "manuscript" if arg.starts_with("open;") => self.lib.as_ref().and_then(|lib| lib.writing.manuscripts.get(arg[5..].parse::<usize>().ok()?)).map(|m| Cmd::WriteManuscript(m.id.clone())),
                 "manuscript" => {

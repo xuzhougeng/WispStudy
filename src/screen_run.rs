@@ -326,3 +326,24 @@ impl Workspace {
         .detach();
     }
 }
+
+impl Workspace {
+    /// A line added to the library's screening goal, as the assistant's card (`offer::KINDS`, `screening_criteria`)
+    /// showed it would read: one step of the field's Undo, kept as the field's own typing is. True when it was kept.
+    pub(crate) fn criteria_add(&mut self, line: &str, cx: &mut Context<Self>) -> bool {
+        let Some(lib) = self.lib.as_mut().filter(|lib| !lib.info.draft) else { return false };
+        let now = wisp_core::habit::with_line(&lib.info.criteria, line);
+        if now.chars().count() > 4000 {
+            self.fail(t("筛选目标不能超过 4000 个字符。"), cx);
+            return false;
+        }
+        lib.screen.criteria.update(cx, |input, cx| { let all = 0..input.text().len(); input.replace_range(all, &now, cx) });
+        lib.info.criteria = now;
+        if let Err(err) = wisp_core::libraries::save(&lib.info) {
+            self.fail(tf!("筛选目标没有保存：{err:#}", "Screening criteria not saved: {err:#}"), cx);
+            return false;
+        }
+        self.say(tf!("已加进筛选目标：{line}", "Added to the screening criteria: {line}"), cx);
+        true
+    }
+}

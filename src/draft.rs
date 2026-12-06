@@ -366,14 +366,19 @@ impl Workspace {
     }
 
     /// Whether a button of the assistant's card can be pressed here: 建成文献库 only in a conversation not yet a library,
-    /// the library's pages and its search for full texts only in a library.
-    pub(crate) fn offer_fits(&self, action: &wisp_core::offer::Action) -> bool {
+    /// the library's pages and its search for full texts only in a library. What keeps something for every time only
+    /// where its home is (`offer::KEEPING`): 术语表 and the screening goal in a library, the requirement in the
+    /// conversation that writes a manuscript, a memory while memory is on.
+    pub(crate) fn offer_fits(&self, talk: crate::app::Talk, action: &wisp_core::offer::Action) -> bool {
+        let library = self.lib.is_some() && !self.in_draft();
         match action.kind.as_str() {
             "reply" => true,
             "promote_library" => self.in_draft(),
             // 记住 while memory is on; one about the library only in a library, a conversation of the home page having none yet.
             "remember" => !self.settings.memory_off && self.lib.is_some() && (action.scope != wisp_core::memory::Scope::Library.key() || !self.in_draft()),
-            _ => self.lib.is_some() && !self.in_draft(),
+            "glossary_term" | "screening_criteria" => library,
+            "manuscript_requirement" => talk == crate::app::Talk::Write && self.lib.as_ref().is_some_and(|lib| lib.writing.current().is_some()),
+            _ => library,
         }
     }
 

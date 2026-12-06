@@ -272,7 +272,7 @@ fn memory_probe(options: &Options, place: Memory, root: &Path) -> Result<(), Str
         let mut ctx = ai::build_context(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &fulltext, &[], &Scope::Paper(paper.id.clone()), ask, &[]);
         ctx.add_sources(&papers);
         ctx.instructions = format!("{mark}\n{}", ctx.instructions);
-        let block = wisp_core::memory::snapshot(memories, Some(&[]), wisp_core::memory::ROOM).text;
+        let block = wisp_core::memory::snapshot(memories, Some(&[]), false, wisp_core::memory::ROOM).text;
         match place {
             Memory::Instructions => ctx.instructions = format!("{}\n\n{block}", ctx.instructions),
             Memory::After => ctx.memory = block,
