@@ -1176,7 +1176,8 @@ impl Workspace {
         chat.created_at.clear();
         chat.kept = false;
         chat.stored_images.clear();
-        chat.allow_changes = false;
+        chat.permissions = Default::default();
+        chat.answer_files = Default::default();
         self.save_chat(talk, cx);
         self.say(t("已分支为新对话，原对话仍在「历史」里"), cx);
         cx.notify();
@@ -1442,7 +1443,10 @@ impl Workspace {
             if let Some((mut outside, confirm, line, details)) = outside.pop().flatten() {
                 if let crate::custom::Outside::Connector(_, _, attach) = &mut outside { attach.images = images.clone() }
                 chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![], input: kept_args(&call.args), output: String::new() });
-                prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside) });
+                let mut call = PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside) };
+                // A later refusal on a mixed card applies to the calls still asking on it.
+                if call.is_plugin() { call.confirm = chat.permissions.asks(&call) }
+                prepared.push(call);
                 continue;
             }
             // A group of tools for the table (`tools::table`): answered here, the tools it names come in with the next step.
@@ -1507,8 +1511,9 @@ impl Workspace {
             prepared.push(PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm, line, details, outside: None });
         }
         chat.scroll.scroll_to_bottom();
-        // 这次对话里都允许 was said of changes to the library: a program a plugin runs is asked about every time.
-        if prepared.iter().any(|call| call.confirm && (!chat.allow_changes || call.every_time())) {
+        if prepared.iter().any(|call| chat.permissions.asks(call)) {
+            // A manuscript's inline approval only shows the rewrite. A mixed request needs the chat card.
+            if prepared.iter().filter(|call| call.confirm).count() != 1 { proposal = None }
             chat.pending = Some(PendingTools { calls: prepared, first });
             // The question is put where the text is: the section comes up, and in its place stand what it would hold and what it holds.
             let elsewhere = proposal.as_ref().zip(about).filter(|(proposal, _)| proposal.section != lib.writing.section_id).map(|(proposal, about)| (about, proposal.section.clone()));
@@ -2269,7 +2274,7 @@ mod tests {
         // Refused, it runs nothing.
         assert!(!in_order(&[plugin(true), connector(true)], false));
         // Whatever was allowed earlier in the conversation, it is asked about again; a change to the library is not.
-        assert!(plugin(true).every_time() && plugin(false).every_time() && !connector(false).every_time() && !call(true, true, None).every_time());
+        assert!(plugin(true).is_plugin() && plugin(false).is_plugin() && !connector(false).is_plugin() && !call(true, true, None).is_plugin());
     }
 
     #[test]

@@ -175,6 +175,31 @@ pub fn probe(program: &str) -> Result<String, String> {
     }
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn windows_builtin_plugin_uses_the_requested_language() {
+    use serde_json::json;
+    let root = std::env::temp_dir().join(format!("wisp plugin 测试 {}", wisp_core::model::new_id("T")));
+    plugin::install_builtin(&root).unwrap();
+    let builtin = &plugin::list(&root)[0];
+    let mut tool = Run::of(builtin, &builtin.tools[0], &plugin::Runtime::default());
+    let call = |tool: &Run, language, code| {
+        let cmd = std::env::var_os("ComSpec").map(PathBuf::from).unwrap();
+        run(tool, &json!({"language": language, "code": code}), &tool.env(None, Some(&cmd)), "windows-builtin")
+    };
+    assert_eq!(call(&tool, "python", "print('词频', 1 + 2)"), Ok("词频 3".into()));
+    tool.runtime.python = root.join("missing python.exe").display().to_string();
+    tool.runtime.rscript = root.join("missing Rscript.exe").display().to_string();
+    assert_eq!(call(&tool, "shell", "& $env:WISP_CLI /d /c exit 0\nWrite-Output '词频'"), Ok("词频".into()));
+    assert!(call(&tool, "shell", "& $env:WISP_CLI /d /c exit 7").unwrap_err().contains("退出码 7"));
+    for (language, program) in [("python", "python.exe"), ("r", "Rscript.exe")] {
+        let failure = call(&tool, language, "print(1)").unwrap_err();
+        assert!(plugin::headline(&failure).contains(program), "{failure}");
+    }
+    assert_eq!(std::fs::read_dir(tool.work_dir().join(".runs")).unwrap().count(), 0);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
