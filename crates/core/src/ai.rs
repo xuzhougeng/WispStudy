@@ -1807,14 +1807,18 @@ pub enum Input {
     Compact,
     /// `AUDIT`: 核查's column beside the conversation.
     Audit,
+    /// A connector's tool called by its name, run without the model: `tool` the name the model knows it by, `args`
+    /// made of what follows the name (`connector::direct_args`).
+    Direct { tool: String, args: Value },
 }
 
 /// Read a typed message; `custom` are the person's own commands, which a
-/// built-in one of the same name comes before, and `skills` the skills on,
-/// each called by its name after both (`skill::called`). The error is a
-/// sentence for the person: an unknown command, or one that is missing what
-/// it works on.
-pub fn read_input(input: &str, custom: &[Command], skills: &[Skill]) -> Result<Input, String> {
+/// built-in one of the same name comes before, `skills` the skills on,
+/// each called by its name after both (`skill::called`), and `tools` the
+/// connectors' tools, called by name after all of them (`connector::called`).
+/// The error is a sentence for the person: an unknown command, or one that
+/// is missing what it works on.
+pub fn read_input(input: &str, custom: &[Command], skills: &[Skill], tools: &[crate::connector::Tool]) -> Result<Input, String> {
     let input = input.trim();
     let Some(rest) = input.strip_prefix('/') else { return Ok(Input::Ask(input.to_string())) };
     let (name, argument) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
@@ -1822,7 +1826,8 @@ pub fn read_input(input: &str, custom: &[Command], skills: &[Skill]) -> Result<I
         if let Some(command) = custom.iter().find(|command| command.name == name) { return command.expand(argument.trim()).map(Input::Ask) }
         if let Some(skill) = callable(custom, skills).find(|skill| skill.name.to_lowercase() == name.to_lowercase()) { return skill::request(skill, argument.trim()).map(Input::Ask) }
         if name == AUDIT && argument.trim().is_empty() { return Ok(Input::Audit) }
-        let known = SLASH.iter().map(|command| (command.name, command.about)).chain(custom.iter().map(|command| (command.name.as_str(), command.about.as_str()))).chain(callable(custom, skills).map(|skill| (skill.name.as_str(), "")));
+        if let Some(tool) = crate::connector::called(tools, name) { return crate::connector::direct_args(tool, argument.trim()).map(|args| Input::Direct { tool: tool.name.clone(), args }) }
+        let known = SLASH.iter().map(|command| (command.name, command.about)).chain(custom.iter().map(|command| (command.name.as_str(), command.about.as_str()))).chain(callable(custom, skills).map(|skill| (skill.name.as_str(), ""))).chain(direct(custom, skills, tools).map(|tool| (tool.name.as_str(), "")));
         return Err(format!("没有 /{name} 这个命令。可用：{}", known.map(|(name, about)| if about.is_empty() { format!("/{name}") } else { format!("/{name}（{about}）") }).collect::<Vec<_>>().join("、")));
     };
     if command.template.is_empty() { return Ok(if command.name == COMPACT { Input::Compact } else { Input::NewChat }) }
@@ -1837,12 +1842,19 @@ fn callable<'a>(custom: &'a [Command], skills: &'a [Skill]) -> impl Iterator<Ite
     skills.iter().filter(move |skill| skill::called(skill) && !SLASH.iter().any(|command| command.name == skill.name) && !custom.iter().any(|command| command.name == skill.name))
 }
 
+/// The connectors' tools a slash calls by name: those that take no more than words (`connector::direct_param`),
+/// under a name no command or skill has taken.
+fn direct<'a>(custom: &'a [Command], skills: &'a [Skill], tools: &'a [crate::connector::Tool]) -> impl Iterator<Item = &'a crate::connector::Tool> {
+    let taken = move |name: &str| SLASH.iter().any(|command| command.name == name) || custom.iter().any(|command| command.name == name) || callable(custom, skills).any(|skill| skill.name.to_lowercase() == name.to_lowercase());
+    tools.iter().filter(move |tool| crate::connector::direct_param(tool).is_ok() && !taken(&tool.name))
+}
+
 /// The request behind a question kept before conversations kept what they
 /// sent (`Said::User::prompt`): a built-in command is expanded as it is
 /// now. A command of the person's own is not, since its template then is
 /// not known: the question goes as it was typed.
 pub fn expand_slash(input: &str) -> String {
-    match read_input(input, &[], &[]) {
+    match read_input(input, &[], &[], &[]) {
         Ok(Input::Ask(prompt)) => prompt,
         _ => input.trim().to_string(),
     }
@@ -1859,6 +1871,8 @@ pub struct Offer {
     pub custom: bool,
     /// A skill, called by its name.
     pub skill: bool,
+    /// A connector's tool, run without the model.
+    pub connector: bool,
     /// Taking it carries it out at once (`/new`); the others are written out for the person to go on.
     pub runs: bool,
 }
@@ -1866,13 +1880,13 @@ pub struct Offer {
 /// The commands to offer while a message is still the beginning of one: a
 /// slash and perhaps part of a name, nothing after it. Those whose name
 /// starts with what was typed come first, then those described by it
-/// (`/引` finds 「配引用」); the built-in ones before the person's own, and
-/// the skills on last.
-pub fn slash_matches(input: &str, custom: &[Command], skills: &[Skill]) -> Vec<Offer> {
+/// (`/引` finds 「配引用」); the built-in ones before the person's own, then
+/// the skills on, and last the connectors' tools that can be called by name.
+pub fn slash_matches(input: &str, custom: &[Command], skills: &[Skill], tools: &[crate::connector::Tool]) -> Vec<Offer> {
     let Some(typed) = input.strip_prefix('/') else { return vec![] };
     if typed.chars().any(char::is_whitespace) { return vec![] }
     let typed = typed.to_lowercase();
-    let builtin = SLASH.iter().map(|command| Offer { name: command.name.into(), about: command.about.into(), hint: command.hint.into(), custom: false, skill: false, runs: command.template.is_empty() });
+    let builtin = SLASH.iter().map(|command| Offer { name: command.name.into(), about: command.about.into(), hint: command.hint.into(), custom: false, skill: false, connector: false, runs: command.template.is_empty() });
     // One that a built-in command hides, or that has no name yet, cannot be called.
     let own = custom.iter().filter(|command| command_name_problem(&command.name, std::iter::empty()).is_none()).map(|command| Offer {
         name: command.name.clone(),
@@ -1880,10 +1894,12 @@ pub fn slash_matches(input: &str, custom: &[Command], skills: &[Skill]) -> Vec<O
         hint: if command.template.contains("{}") { "要处理的内容" } else { "可以接着补充" }.into(),
         custom: true,
         skill: false,
+        connector: false,
         runs: false,
     });
-    let skills = callable(custom, skills).map(|skill| Offer { name: skill.name.clone(), about: skill.description.clone(), hint: "可以接着补充".into(), custom: true, skill: true, runs: false });
-    let all: Vec<Offer> = builtin.chain(own).chain(skills).collect();
+    let called = callable(custom, skills).map(|skill| Offer { name: skill.name.clone(), about: skill.description.clone(), hint: "可以接着补充".into(), custom: true, skill: true, connector: false, runs: false });
+    let tools = direct(custom, skills, tools).map(|tool| Offer { name: tool.name.clone(), about: tool.description.clone(), hint: "要交给它的内容".into(), custom: true, skill: false, connector: true, runs: false });
+    let all: Vec<Offer> = builtin.chain(own).chain(called).chain(tools).collect();
     // A skill's name may have capitals; a command's has none.
     let (mut found, rest): (Vec<Offer>, Vec<Offer>) = all.into_iter().partition(|offer| offer.name.to_lowercase().starts_with(&typed));
     // `AUDIT` typed in full is that command: one that only has the letters in its description (a skill about bacteria) does not take its Enter.
@@ -3403,23 +3419,32 @@ mod tests {
 
     #[test]
     fn slash_commands() {
-        assert_eq!(read_input("  WOX5 做什么？ ", &[], &[]).unwrap(), Input::Ask("WOX5 做什么？".into()));
+        assert_eq!(read_input("  WOX5 做什么？ ", &[], &[], &[]).unwrap(), Input::Ask("WOX5 做什么？".into()));
         let search = expand_slash("/search 10x Genomics");
         assert!(search.starts_with("在文献库里检索：10x Genomics\n") && search.contains("search_fulltext"));
         let cite = expand_slash("/cite 根尖有干细胞。\n它们由 WOX5 维持。");
         assert!(cite.contains("根尖有干细胞。\n它们由 WOX5 维持。") && cite.contains("find_citations"));
-        assert!(read_input("/search", &[], &[]).unwrap_err().contains("/search 后面写上内容"));
-        assert!(read_input("/dance now", &[], &[]).unwrap_err().contains("/cite"));
+        assert!(read_input("/search", &[], &[], &[]).unwrap_err().contains("/search 后面写上内容"));
+        assert!(read_input("/dance now", &[], &[], &[]).unwrap_err().contains("/cite"));
         // The command that is not offered: taken when typed in full, and one's own of that name comes first.
-        assert_eq!(read_input("/ria", &[], &[]).unwrap(), Input::Audit);
-        assert!(read_input("/ria x", &[], &[]).unwrap_err().starts_with("没有 /ria 这个命令") && !read_input("/nope", &[], &[]).unwrap_err().contains("ria"));
-        assert_eq!(read_input("/ria", &[Command { name: "ria".into(), about: String::new(), template: "mine".into() }], &[]).unwrap(), Input::Ask("mine".into()));
-        assert!(slash_matches("/r", &[], &[]).iter().all(|offer| offer.name != AUDIT) && SLASH.iter().all(|command| command.name != AUDIT));
+        assert_eq!(read_input("/ria", &[], &[], &[]).unwrap(), Input::Audit);
+        assert!(read_input("/ria x", &[], &[], &[]).unwrap_err().starts_with("没有 /ria 这个命令") && !read_input("/nope", &[], &[], &[]).unwrap_err().contains("ria"));
+        assert_eq!(read_input("/ria", &[Command { name: "ria".into(), about: String::new(), template: "mine".into() }], &[], &[]).unwrap(), Input::Ask("mine".into()));
+        assert!(slash_matches("/r", &[], &[], &[]).iter().all(|offer| offer.name != AUDIT) && SLASH.iter().all(|command| command.name != AUDIT));
         // Letters of it in the description of a command or a skill do not put that one in the way of it.
         let bacteria = [Command { name: "strains".into(), about: "Compare bacteria".into(), template: "{}".into() }];
-        assert!(slash_matches("/ria", &bacteria, &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[]).len() == 1);
-        assert_eq!(read_input("/new", &[], &[]).unwrap(), Input::NewChat);
-        assert_eq!(read_input("/compact", &[], &[]).unwrap(), Input::Compact);
+        assert!(slash_matches("/ria", &bacteria, &[], &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[], &[]).len() == 1);
+        assert_eq!(read_input("/new", &[], &[], &[]).unwrap(), Input::NewChat);
+        assert_eq!(read_input("/compact", &[], &[], &[]).unwrap(), Input::Compact);
+        // A connector's tool, by its name after every command and skill, runs with the words after it; one that wants more is refused.
+        let tool = |name: &str, required: Value| crate::connector::Tool { name: name.into(), tool: name.into(), description: "[Dify] 读图".into(), input_schema: json!({"type": "object", "required": required, "properties": {"query": {"type": "string"}, "n": {"type": "string"}}}), read_only: true, pictures: None };
+        let tools = [tool("dify__look", json!(["query"])), tool("dify__form", json!(["query", "n"])), tool("search", json!(["query"]))];
+        assert_eq!(read_input("/dify__look 图中是什么", &[], &[], &tools).unwrap(), Input::Direct { tool: "dify__look".into(), args: json!({"query": "图中是什么"}) });
+        assert!(matches!(read_input("/search x", &[], &[], &tools), Ok(Input::Ask(prompt)) if prompt.starts_with("在文献库里检索：x")));
+        assert!(read_input("/dify__form x", &[], &[], &tools).unwrap_err().contains("请让助手来调用它"));
+        let offered: Vec<(String, bool)> = slash_matches("/dify", &[], &[], &tools).into_iter().map(|offer| (offer.name, offer.connector)).collect();
+        assert_eq!(offered, [("dify__look".to_string(), true)]);
+        assert!(read_input("/dance", &[], &[], &tools).unwrap_err().contains("/dify__look") && !read_input("/dance", &[], &[], &tools).unwrap_err().contains("/dify__form"));
         // A message that cannot be expanded is replayed as it was typed.
         assert_eq!(expand_slash("/dance now"), "/dance now");
         // Every command that stands for a request says what to write after it.
@@ -3437,24 +3462,24 @@ mod tests {
         let command = |name: &str, about: &str, template: &str| Command { name: name.into(), about: about.into(), template: template.into() };
         let own = [command("style-check", "找出空泛的表达", "指出下面文字里的套话：\n{}\n保留 {} 里的数值。"), command("润色", "", "把上一个回答改得更简洁。"), command("search", "mine", "x"), command("empty", "", "  ")];
         // The text after the name goes where the template says, as it is: braces in it are not read again.
-        assert_eq!(read_input("/style-check a {} b\n第二行", &own, &[]).unwrap(), Input::Ask("指出下面文字里的套话：\na {} b\n第二行\n保留 a {} b\n第二行 里的数值。".into()));
-        assert!(read_input("/style-check  ", &own, &[]).unwrap_err().contains("/style-check 后面写上内容"));
+        assert_eq!(read_input("/style-check a {} b\n第二行", &own, &[], &[]).unwrap(), Input::Ask("指出下面文字里的套话：\na {} b\n第二行\n保留 a {} b\n第二行 里的数值。".into()));
+        assert!(read_input("/style-check  ", &own, &[], &[]).unwrap_err().contains("/style-check 后面写上内容"));
         // A template without a place for it stands alone, and takes what follows at its end.
-        assert_eq!(read_input("/润色", &own, &[]).unwrap(), Input::Ask("把上一个回答改得更简洁。".into()));
-        assert_eq!(read_input("/润色 用英文", &own, &[]).unwrap(), Input::Ask("把上一个回答改得更简洁。\n\n用英文".into()));
-        assert!(read_input("/empty", &own, &[]).unwrap_err().contains("还没有写模板"));
+        assert_eq!(read_input("/润色", &own, &[], &[]).unwrap(), Input::Ask("把上一个回答改得更简洁。".into()));
+        assert_eq!(read_input("/润色 用英文", &own, &[], &[]).unwrap(), Input::Ask("把上一个回答改得更简洁。\n\n用英文".into()));
+        assert!(read_input("/empty", &own, &[], &[]).unwrap_err().contains("还没有写模板"));
         // A built-in command is never replaced by one of the same name.
-        assert!(matches!(read_input("/search x", &own, &[]), Ok(Input::Ask(prompt)) if prompt.starts_with("在文献库里检索：x")));
-        assert!(read_input("/dance", &own, &[]).unwrap_err().contains("/style-check（找出空泛的表达）、/润色"));
+        assert!(matches!(read_input("/search x", &own, &[], &[]), Ok(Input::Ask(prompt)) if prompt.starts_with("在文献库里检索：x")));
+        assert!(read_input("/dance", &own, &[], &[]).unwrap_err().contains("/style-check（找出空泛的表达）、/润色"));
         // A conversation from before the request was kept does not guess at a template.
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
-        let names = |input: &str| slash_matches(input, &own, &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
+        let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
         assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "compact", "new", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
-        let offers = slash_matches("/", &own, &[]);
+        let offers = slash_matches("/", &own, &[], &[]);
         assert!(offers.iter().all(|offer| offer.custom == !SLASH.iter().any(|command| command.name == offer.name) && offer.runs == matches!(offer.name.as_str(), "new" | "compact")));
 
         let problem = |name: &str| command_name_problem(name, own.iter().map(|command| command.name.as_str()));
@@ -3482,7 +3507,7 @@ mod tests {
         // A skill called by name: the task after the name is the person's words, its Chinese wrapping is not.
         let skill = Skill { name: "outline".into(), description: "Outline a review".into(), body: "Write a three-level outline of the topic.".into(), dir: Default::default() };
         let typed = "/outline root hair development in Arabidopsis";
-        let Ok(Input::Ask(prompt)) = read_input(typed, &[], std::slice::from_ref(&skill)) else { panic!() };
+        let Ok(Input::Ask(prompt)) = read_input(typed, &[], std::slice::from_ref(&skill), &[]) else { panic!() };
         assert!(prompt.contains("要做的事：root hair development"));
         assert_eq!(reply_language(typed, &[], false), Some(REPLY_ENGLISH));
         assert_eq!(reply_language("/outline 根毛发育", &[], true), None);
@@ -3501,31 +3526,31 @@ mod tests {
         let own = [Command { name: "tidy".into(), about: "mine".into(), template: "整理一下。".into() }];
         let skills = [skill("Journal-Club", "准备组会上讲一篇文献", "1. 读全文。\n2. 列三个问题。"), skill("tidy", "hidden by a command", "x"), skill("search", "hidden by a built-in", "x"), skill("two words", "cannot be typed", "x"), skill("bare", "", "  ")];
         // The instructions go with the request, so the model need not read them first; what follows the name is what to do.
-        let Ok(Input::Ask(prompt)) = read_input("/journal-club P3 这篇", &own, &skills) else { panic!() };
+        let Ok(Input::Ask(prompt)) = read_input("/journal-club P3 这篇", &own, &skills, &[]) else { panic!() };
         assert!(prompt.contains("技能「Journal-Club」") && prompt.contains("1. 读全文。\n2. 列三个问题。") && prompt.ends_with("要做的事：P3 这篇"));
-        let Ok(Input::Ask(alone)) = read_input("/Journal-Club", &own, &skills) else { panic!() };
+        let Ok(Input::Ask(alone)) = read_input("/Journal-Club", &own, &skills, &[]) else { panic!() };
         assert!(alone.contains("2. 列三个问题。") && !alone.contains("要做的事："));
         // A command of the same name comes first; a skill without instructions says so.
-        assert_eq!(read_input("/tidy", &own, &skills).unwrap(), Input::Ask("整理一下。".into()));
-        assert!(matches!(read_input("/search x", &own, &skills), Ok(Input::Ask(prompt)) if prompt.starts_with("在文献库里检索：x")));
-        assert!(read_input("/bare", &own, &skills).unwrap_err().contains("没有写说明"));
-        let unknown = read_input("/dance", &own, &skills).unwrap_err();
+        assert_eq!(read_input("/tidy", &own, &skills, &[]).unwrap(), Input::Ask("整理一下。".into()));
+        assert!(matches!(read_input("/search x", &own, &skills, &[]), Ok(Input::Ask(prompt)) if prompt.starts_with("在文献库里检索：x")));
+        assert!(read_input("/bare", &own, &skills, &[]).unwrap_err().contains("没有写说明"));
+        let unknown = read_input("/dance", &own, &skills, &[]).unwrap_err();
         assert!(unknown.contains("/tidy（mine）、/Journal-Club、/bare") && !unknown.contains("two words"));
 
-        let offers = |input: &str| slash_matches(input, &own, &skills).into_iter().map(|offer| (offer.name, offer.skill)).collect::<Vec<_>>();
+        let offers = |input: &str| slash_matches(input, &own, &skills, &[]).into_iter().map(|offer| (offer.name, offer.skill)).collect::<Vec<_>>();
         assert_eq!(offers("/")[SLASH.len()..], [("tidy".to_string(), false), ("Journal-Club".to_string(), true), ("bare".to_string(), true)]);
         assert_eq!(offers("/j"), [("Journal-Club".to_string(), true)]);
         assert_eq!(offers("/组会"), [("Journal-Club".to_string(), true)]);
-        assert!(slash_matches("/j", &own, &skills).iter().all(|offer| offer.custom && !offer.runs));
+        assert!(slash_matches("/j", &own, &skills, &[]).iter().all(|offer| offer.custom && !offer.runs));
     }
 
     #[test]
     fn slash_popup() {
-        let names = |input: &str| slash_matches(input, &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
+        let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
         assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "compact", "new"]);
         // A command that can stand alone works on what it says it does.
-        assert!(matches!(read_input("/verify", &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
-        assert!(read_input("/cite", &[], &[]).is_err());
+        assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
+        assert!(read_input("/cite", &[], &[], &[]).is_err());
         assert_eq!(names("/c"), ["cite", "compare", "citecheck", "compact"]);
         assert_eq!(names("/RE"), ["review"]);
         // Found by what it does, after those found by name.

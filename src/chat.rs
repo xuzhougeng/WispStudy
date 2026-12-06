@@ -1017,8 +1017,10 @@ impl Workspace {
         if !cx.has_active_drag() { self.pinning = false }
         let profile = self.chat_profile(Place::Chat(talk));
         let configured = !profile.key().is_empty();
+        // Without a model the box is still there when a connector's tool can be called by name (`ai::Input::Direct`).
+        let direct = !configured && self.has_direct_tools();
         // Something from a PDF went to this conversation (#205): its box, drawn below when there is a model, takes the keyboard.
-        if let Some(lib) = self.lib.as_mut() && configured && lib.focus_box == Some(talk) {
+        if let Some(lib) = self.lib.as_mut() && (configured || direct) && lib.focus_box == Some(talk) {
             lib.focus_box = None;
             lib.chat(talk).input.read(cx).focus(window);
         }
@@ -1129,8 +1131,9 @@ impl Workspace {
             self.render_history(talk, chat, history, window, cx)
         } else if let Some(review) = review.filter(|_| chat.review_open) {
             self.render_review_record(chat, review, cx)
-        } else if !configured && chat.messages.is_empty() {
-            ui::empty_state("sparkle", t("还没有配置模型"), t("提问需要一个模型服务：Claude API，或任何 OpenAI 兼容的服务。API Key 只保存在本机。以前的对话在右上角的「历史」里，不配置也能看。")).child(ui::primary_button(SharedString::from(format!("chat-settings-{side}")), t("打开设置")).on_click(self.on(Cmd::OpenSettings(SettingsPage::Ai), cx))).into_any_element()
+        } else if !configured && chat.messages.is_empty() && (!direct || chat.error.is_empty()) {
+            let said = if direct { t("提问需要一个模型服务：Claude API，或任何 OpenAI 兼容的服务。API Key 只保存在本机。不配置也可以在下面输入 / 加连接器工具的名字，直接调用它。") } else { t("提问需要一个模型服务：Claude API，或任何 OpenAI 兼容的服务。API Key 只保存在本机。以前的对话在右上角的「历史」里，不配置也能看。") };
+            ui::empty_state("sparkle", t("还没有配置模型"), said).child(ui::primary_button(SharedString::from(format!("chat-settings-{side}")), t("打开设置")).on_click(self.on(Cmd::OpenSettings(SettingsPage::Ai), cx))).into_any_element()
         } else if chat.messages.is_empty() && chat.error.is_empty() && chat.retracted.is_none() && talk == Talk::Write {
             self.render_agent_start(chat.drawn_width, cx)
         } else if chat.messages.is_empty() && chat.error.is_empty() && chat.retracted.is_none() && draft {
@@ -1256,9 +1259,9 @@ impl Workspace {
             .child(body)
             // The sentences waiting for what they cite, over the box (引文核查).
             .when(talk == Talk::Library && !listing, |d| d.children(self.render_cite_checks(cx).map(|card| div().flex_none().px(px(side_pad + 16.)).pt(px(6.)).child(card))))
-            .when(configured, |d| d.child(self.render_composer(talk, chat, &model, &effort, window_room, window, cx).px(px(side_pad))))
+            .when(configured || direct, |d| d.child(self.render_composer(talk, chat, &model, &effort, window_room, window, cx).px(px(side_pad))))
             // An old conversation on show without a model: it can be read, and says what asking on needs.
-            .when(!configured && !listing && !chat.messages.is_empty(), |d| {
+            .when(!configured && !direct && !listing && !chat.messages.is_empty(), |d| {
                 d.child(
                     div()
                         .flex()
@@ -2583,7 +2586,7 @@ impl Workspace {
                 .child(div().id(SharedString::from(format!("slash-hint-{side}-{}", command.name))).flex_1().min_w_0().truncate().text_color(Theme::text_placeholder()).when(!hint.is_empty(), |d| d.tooltip(ui::tip(hint.clone()))).child(hint))
                 .child(div().id(SharedString::from(format!("slash-about-{side}-{}", command.name))).min_w_0().max_w(px(320.)).truncate().text_right().text_color(Theme::text_secondary()).when(command.custom, |d| d.tooltip(ui::tip(about.clone()))).child(about))
                 // One the person wrote, or a skill of theirs, says so: what it asks is theirs, not the app's.
-                .when(command.custom, |d| d.child(div().flex_none().px(px(6.)).rounded(px(5.)).bg(Theme::groove()).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(if command.skill { t("技能") } else { t("自定义") })))
+                .when(command.custom, |d| d.child(div().flex_none().px(px(6.)).rounded(px(5.)).bg(Theme::groove()).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(if command.skill { t("技能") } else if command.connector { "MCP" } else { t("自定义") })))
                 .into_any_element()
         }).collect();
         choices(&self.offer, left, gap, room, picked, rows)
@@ -2595,7 +2598,9 @@ impl Workspace {
     fn render_composer(&self, talk: Talk, chat: &Chat, model: &str, effort: &str, window_room: Room, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let side = talk.side();
         let focused = chat.input.focus_handle(cx).is_focused(window);
-        let commands = if focused { chat.slash_list(&self.settings.commands, &self.skills_on(), cx) } else { vec![] };
+        // The connectors' tools are gathered only once a slash is typed: this is drawn in every frame.
+        let tools = if focused && chat.input.read(cx).text().starts_with('/') { self.direct_tools() } else { vec![] };
+        let commands = if focused { chat.slash_list(&self.settings.commands, &self.skills_on(), &tools, cx) } else { vec![] };
         // The lists over the box keep to the conversation's column.
         // A list over the box stands where the box's text begins and stays inside the conversation's column, however narrow (beside a paper, 助手写).
         let pad = reading_pad(chat.drawn_width);

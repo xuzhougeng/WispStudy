@@ -488,6 +488,17 @@ impl Workspace {
         tools
     }
 
+    /// The connectors' tools, which a slash in the box also calls by name without the model (`ai::Input::Direct`).
+    pub(crate) fn direct_tools(&self) -> Vec<Tool> {
+        self.outside_tools().into_iter().filter(|(_, from)| matches!(from, From::Connector(_))).map(|(tool, _)| tool).collect()
+    }
+
+    /// Whether a connector switched on and connected has a tool a slash can call without the model: then a conversation
+    /// has its box without a model too. Asked in every frame, so nothing is gathered.
+    pub(crate) fn has_direct_tools(&self) -> bool {
+        self.settings.connectors.iter().filter(|c| !c.off).any(|connector| matches!(self.connection(connector), Some(Connection::Ready { tools, .. }) if tools.iter().any(|tool| wisp_core::connector::direct_param(tool).is_ok())))
+    }
+
     /// The skills switched on: what the assistant may read, and what a slash calls by name.
     pub(crate) fn skills_on(&self) -> Vec<skill::Skill> {
         self.skills.iter().filter(|skill| !self.settings.skills_off.contains(&skill.name)).cloned().collect()

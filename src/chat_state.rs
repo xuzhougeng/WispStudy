@@ -535,9 +535,9 @@ impl Chat {
     }
 
     /// The slash commands to offer for what is in the box right now.
-    /// `own` are the person's commands from the settings.
-    pub fn slash_list(&self, own: &[ai::Command], skills: &[wisp_core::skill::Skill], cx: &App) -> Vec<ai::Offer> {
-        if self.slash_closed { vec![] } else { ai::slash_matches(self.input.read(cx).text(), own, skills) }
+    /// `own` are the person's commands from the settings, `tools` the connectors' tools.
+    pub fn slash_list(&self, own: &[ai::Command], skills: &[wisp_core::skill::Skill], tools: &[wisp_core::connector::Tool], cx: &App) -> Vec<ai::Offer> {
+        if self.slash_closed { vec![] } else { ai::slash_matches(self.input.read(cx).text(), own, skills, tools) }
     }
 
     /// What goes with the next question beside its words (pictures, passages, files) changes places with what `queued`

@@ -441,7 +441,7 @@ impl Workspace {
         if self.home.slash_closed || self.home.exploring.is_some() || self.home.refereeing.is_some() { return vec![] }
         let text = self.home.input.read(cx).text();
         if !text.starts_with('/') { return vec![] }
-        first_offers(ai::slash_matches(text, &self.settings.commands, &self.skills_on()))
+        first_offers(ai::slash_matches(text, &self.settings.commands, &self.skills_on(), &self.direct_tools()))
     }
 
     /// The first question: the conversation is made, opened and asked in. Its files are taken in first (a Word
@@ -454,7 +454,8 @@ impl Workspace {
         if text.is_empty() && files.is_empty() && !has_pastes && !has_images { return }
         // The one command this box carries out by itself, and one it never offers: 核查's column, in a conversation
         // made for it (`audit.rs`). The box's files go to it.
-        if !has_pastes && !has_images && matches!(ai::read_input(&text, &self.settings.commands, &self.skills_on()), Ok(ai::Input::Audit)) {
+        let read = ai::read_input(&text, &self.settings.commands, &self.skills_on(), &self.direct_tools());
+        if !has_pastes && !has_images && matches!(read, Ok(ai::Input::Audit)) {
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             self.home.files.clear();
             return self.audit_anew(files, window, cx);
@@ -479,13 +480,14 @@ impl Workspace {
             return self.explore_begin(text, setup, window, cx);
         }
         // A command that cannot be asked is said so here, with the words left in the box: no conversation is made for it.
-        match ai::read_input(&text, &self.settings.commands, &self.skills_on()) {
+        let direct = match read {
             Ok(ai::Input::NewChat | ai::Input::Compact) => return self.fail(t("这个命令要在对话里用：先问第一个问题。"), cx),
             Err(why) => return self.fail(why, cx),
-            Ok(_) => {}
-        }
+            Ok(input) => matches!(input, ai::Input::Direct { .. }),
+        };
         if self.home.attaching > 0 { return self.fail(t("图片还在读取，稍等一下再发送。"), cx) }
-        if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
+        // A connector's tool called by name runs without the model.
+        if !direct && let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("提问需要一个模型服务（{}）。在设置 › AI 里配置后再问。", "Asking needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
         }
         // A PowerPoint file is taken in nowhere: it goes with the question, read where it is.
@@ -886,11 +888,11 @@ mod tests {
 
     #[test]
     fn the_home_box_offers_what_a_conversation_can_begin_with() {
-        let names = |typed: &str| first_offers(ai::slash_matches(typed, &[], &[])).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
+        let names = |typed: &str| first_offers(ai::slash_matches(typed, &[], &[], &[])).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
         assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck"]);
         assert!(names("/new").is_empty() && names("/compact").is_empty());
         // Each is written out for its words to follow, and stands for a request once it has them.
-        assert!(names("/").iter().all(|name| matches!(ai::read_input(&format!("/{name} x"), &[], &[]), Ok(ai::Input::Ask(_)))));
+        assert!(names("/").iter().all(|name| matches!(ai::read_input(&format!("/{name} x"), &[], &[], &[]), Ok(ai::Input::Ask(_)))));
     }
 
     #[test]

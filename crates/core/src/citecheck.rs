@@ -203,7 +203,7 @@ mod tests {
         let asked = check.question("[@Wu2025]", &[Some("[@Shaw2021]".into()), None, None], false);
         assert_eq!(asked, "/citecheck 核查 [@Wu2025] 第 2 页这句话的引用：\n\n“Roots 'grow' toward water [6,7,8].”\n\n[6] [@Shaw2021]\n[7] “Li, W. Roots.”（不在文献库里）\n[8] （参考文献表里没有认出这一条）");
         // The command takes it, and the answer is in the person's language, whatever the sentence's is.
-        assert!(matches!(crate::ai::read_input(&asked, &[], &[]), Ok(crate::ai::Input::Ask(prompt)) if prompt.contains("toward water") && !prompt.contains("{}")));
+        assert!(matches!(crate::ai::read_input(&asked, &[], &[], &[]), Ok(crate::ai::Input::Ask(prompt)) if prompt.contains("toward water") && !prompt.contains("{}")));
         assert_eq!(crate::ai::reply_language(&asked, &[], false), None);
         let asked = check.question("[@Wu2025]", &[Some("[@Shaw2021]".into()), None, None], true);
         assert!(crate::ai::reply_language(&asked, &[], true).is_some_and(|said| said.contains("English")));

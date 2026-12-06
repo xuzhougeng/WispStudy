@@ -258,9 +258,12 @@ impl Workspace {
         // While what the `@` being typed can name is on offer, the keys are that list's.
         if self.mention_key(crate::mention::Place::Chat(talk), event, cx) { return }
         let skills = self.skills_on();
+        // The connectors' tools are on offer only after a slash.
+        let typed = self.lib.as_ref().is_some_and(|lib| lib.chat(talk).input.read(cx).text().starts_with('/'));
+        let tools = if typed { self.direct_tools() } else { vec![] };
         let Some(lib) = self.lib.as_mut() else { return };
         let chat = lib.chat_mut(talk);
-        let (offered, picked) = (chat.slash_list(&self.settings.commands, &skills, cx).len(), chat.slash);
+        let (offered, picked) = (chat.slash_list(&self.settings.commands, &skills, &tools, cx).len(), chat.slash);
         match event {
             // Enter on a command in the list takes it; otherwise the message goes.
             InputEvent::Submit if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, cx),
@@ -295,7 +298,7 @@ impl Workspace {
             _ => {}
         }
         // While the list is on show the arrow keys and Tab are its keys.
-        let choosing = !chat.slash_list(&self.settings.commands, &skills, cx).is_empty() || chat.mentions.open(chat.input.read(cx));
+        let choosing = !chat.slash_list(&self.settings.commands, &skills, &tools, cx).is_empty() || chat.mentions.open(chat.input.read(cx));
         chat.input.update(cx, |input, _| input.choosing = choosing);
         cx.notify();
     }
@@ -323,7 +326,11 @@ impl Workspace {
     /// The slash commands on offer at a box, for what it holds right now.
     pub(crate) fn slash_offers(&self, place: crate::mention::Place, cx: &App) -> Vec<ai::Offer> {
         match place {
-            crate::mention::Place::Chat(talk) => self.lib.as_ref().map_or(vec![], |lib| lib.chat(talk).slash_list(&self.settings.commands, &self.skills_on(), cx)),
+            crate::mention::Place::Chat(talk) => self.lib.as_ref().map_or(vec![], |lib| {
+                // The connectors' tools are gathered only once a slash is typed: the list is asked for in every frame.
+                let tools = if lib.chat(talk).input.read(cx).text().starts_with('/') { self.direct_tools() } else { vec![] };
+                lib.chat(talk).slash_list(&self.settings.commands, &self.skills_on(), &tools, cx)
+            }),
             crate::mention::Place::Home => self.home_slash(cx),
         }
     }
@@ -536,15 +543,17 @@ impl Workspace {
     /// window carries out itself (`/new`, `/compact`) does not wait: it is about the conversation as it stands when it is
     /// typed, so it is refused while an answer is on its way, and with none it is not this function's (false: it is run as ever).
     fn queue_question(&mut self, talk: Talk, cx: &mut Context<Self>) -> bool {
-        let skills = self.skills_on();
+        let (skills, tools) = (self.skills_on(), self.direct_tools());
+        let unasked = self.chat_profile(crate::mention::Place::Chat(talk)).missing().is_some();
         let Some(lib) = self.lib.as_mut() else { return true };
         let chat = chat_of!(lib, talk);
         let text = chat.input.read(cx).text().trim().to_string();
         // As `send_question` has it: a passage of the manuscript alone is no question.
         if text.is_empty() && chat.attachments.is_empty() && chat.quotes.is_empty() && chat.documents.is_empty() && chat.pastes.is_empty() { return true }
         chat.error.clear();
-        let refused = match ai::read_input(&text, &self.settings.commands, &skills) {
+        let refused = match ai::read_input(&text, &self.settings.commands, &skills, &tools) {
             _ if chat.attaching > 0 => Some(t("图片还在读取，稍等一下再发送。").to_string()),
+            Ok(ai::Input::Ask(_)) if unasked => Some(t("提问需要一个模型服务，在设置 › AI 里配置。没有模型时，可以输入 / 加连接器工具的名字，直接调用它。").to_string()),
             Ok(ai::Input::Ask(_)) => None,
             Ok(_) if !chat.busy => return false,
             Ok(_) => Some(t("请先等回答结束。").to_string()),
@@ -684,7 +693,7 @@ impl Workspace {
         // manuscript is to the conversation that writes it (the manuscript can come after the first question).
         let draft = talk == Talk::Library && self.in_draft();
         let shelf: Vec<LibraryInfo> = self.libraries.iter().filter(|info| draft && !info.draft).cloned().collect();
-        let skills = self.skills_on();
+        let (skills, tools) = (self.skills_on(), self.direct_tools());
         // What `@` names here besides papers: the same as the box offered.
         let offers = self.offers(crate::mention::Place::Chat(talk));
         let reviewing = self.lib.as_ref().filter(|_| draft).and_then(|lib| {
@@ -756,8 +765,16 @@ impl Workspace {
         let asked = if question.is_empty() && !asked_again && !chat.quotes.is_empty() { t("这段原文说了什么？在这篇文献里起什么作用？") } else { question.as_str() };
         // The language the answer is to be in, by the person's words: everything else the model reads is in Chinese.
         let reply = ai::reply_language(asked, &names.iter().map(String::as_str).collect::<Vec<_>>(), crate::i18n::is_english());
-        let prompt = match ai::read_input(asked, &self.settings.commands, &skills) {
+        let prompt = match ai::read_input(asked, &self.settings.commands, &skills, &tools) {
+            // The box is there without a model when a connector's tool can be called by name: anything else is said to need one.
+            Ok(ai::Input::Ask(_)) if profile.missing().is_some() => {
+                chat.error = t("提问需要一个模型服务，在设置 › AI 里配置。没有模型时，可以输入 / 加连接器工具的名字，直接调用它。").into();
+                cx.notify();
+                return false;
+            }
             Ok(ai::Input::Ask(prompt)) => prompt,
+            // A connector's tool called by name: run without the model.
+            Ok(ai::Input::Direct { tool, args }) => return self.send_direct(talk, tool, args, question, again, waited.is_none(), cx),
             Ok(ai::Input::NewChat) => {
                 chat.reset(cx);
                 if talk == Talk::Library { lib.scope_reset(cx) }
@@ -1670,6 +1687,71 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// A connector's tool called by name in the box (`ai::Input::Direct`): run at once, without the model, and what it
+    /// answers is the conversation's answer. Its progress is shown under its line as a tool's is (`show_progress`); a
+    /// model asked later reads the call and its answer as one more turn. `clear` empties the box after (a question that
+    /// waited or is asked again is not the box's). True when it was sent.
+    fn send_direct(&mut self, talk: Talk, tool: String, args: Value, question: String, again: Option<Vec<ChatImage>>, clear: bool, cx: &mut Context<Self>) -> bool {
+        let Some((tool, crate::custom::From::Connector(connector))) = self.outside_tools().into_iter().find(|(known, _)| known.name == tool) else { return false };
+        let root = self.root.clone();
+        let Some(lib) = self.lib.as_mut() else { return false };
+        let info = lib.info.clone();
+        let chat = chat_of!(lib, talk);
+        let images = again.unwrap_or_else(|| std::mem::take(&mut chat.attachments));
+        let line = format!("{} · {}", connector.name.trim(), tools::describe_call(&tool.tool, &args));
+        // What a model reads of it: the person called the tool themselves, with these words.
+        let prompt = format!("（我没有经过助手，直接调用了连接器「{}」的工具 {}，交给它的是：{args}）", connector.name.trim(), tool.tool);
+        let asked = chat.protocol.map(|protocol| ai::user_message_with(protocol, &prompt, &wire_images(&images)));
+        let attach = crate::custom::Attach { pictures: tool.pictures.clone(), images: if tool.pictures.is_some() { wire_images(&images) } else { vec![] } };
+        let id = format!("direct-{}", chat.messages.len());
+        let call = PreparedCall { id: id.clone(), name: tool.name.clone(), args: Ok(args), writes: false, confirm: false, line: line.clone(), details: vec![], outside: Some(crate::custom::Outside::Connector(connector, tool.tool.clone(), attach)) };
+        chat.error.clear();
+        chat.note.clear();
+        chat.history = None;
+        chat.retracted = None;
+        if talk != Talk::Paper { chat.materials_open = false }
+        chat.messages.push(ChatItem::User { text: question, images, prompt, files: vec![] });
+        let at = chat.messages.len();
+        chat.messages.push(ChatItem::Tool { call: line, result: None, images: vec![] });
+        chat.busy = true;
+        chat.steps = 0;
+        chat.started = Some(Instant::now());
+        chat.scroll.scroll_to_bottom();
+        if clear { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
+        let (generation, key) = (chat.generation, chat.key);
+        let sources = std::sync::Mutex::new(chat.sources().to_vec());
+        let library = info.id.clone();
+        let (live, heard) = async_channel::unbounded::<(String, String)>();
+        // The person called it: nothing is asked first. The channel closes with the call.
+        let work = cx.background_executor().spawn(async move { run_tool(&root, &info, &sources, "", call, true, &live) });
+        self.show_progress(talk, library.clone(), (generation, key), HashMap::from([(id, at)]), heard, cx);
+        cx.spawn(async move |this, cx| {
+            let ran = work.await;
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.in_chat(talk, key, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut() else { return };
+                let chat = chat_of!(lib, talk);
+                if chat.generation != generation { return }
+                if let Some(ChatItem::Tool { result, .. }) = chat.messages.get_mut(at) { *result = Some((ran.shown, ran.failed)) }
+                if ran.failed {
+                    chat.error = ran.output;
+                } else {
+                    if let Some(asked) = asked {
+                        chat.wire.push(asked);
+                        chat.wire.push(ai::assistant_message(&ran.output));
+                    }
+                    chat.messages.push(ChatItem::Answer(ran.output));
+                }
+                chat.end_run();
+                this.save_chat(talk, cx);
+            })))
+            .ok();
+        })
+        .detach();
+        self.save_chat(talk, cx);
+        cx.notify();
+        true
     }
 
     /// Show what the running tools say of how far they have come, under their lines (`Chat::live`): the latest of
