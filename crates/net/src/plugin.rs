@@ -125,6 +125,10 @@ fn started(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Res
     let waited = Instant::now();
     while output.status.is_some() && !(printing.is_finished() && erring.is_finished()) && waited.elapsed() < LINGER { std::thread::sleep(LOOK) }
     end(&mut child);
+    // Ended by us, what it printed before may still be in the pipes, not yet taken by the readers: they finish once
+    // the streams close, which the end of its group does, unless something left the group and holds them.
+    let ended = Instant::now();
+    while !(printing.is_finished() && erring.is_finished()) && ended.elapsed() < LINGER { std::thread::sleep(LOOK) }
     let text = |kept: &Arc<Mutex<Vec<u8>>>| kept.lock().map(|kept| String::from_utf8_lossy(&kept).replace("\r\n", "\n")).unwrap_or_default();
     (output.stdout, output.stderr) = (text(&printed), text(&errors));
     plugin::outcome(&output, run.timeout)
@@ -200,10 +204,11 @@ mod tests {
     #[test]
     fn a_run_that_takes_too_long_or_is_stopped_ends_with_what_it_started() {
         // What it started is in the background of a shell: it goes with the run, and what was printed by then stays.
-        let (run, dir) = tool("echo started; (sleep 30; touch late) & sleep 30", 1);
+        // Given a few seconds: a login shell on a loaded machine may take more than one to reach the first line.
+        let (run, dir) = tool("echo started; (sleep 30; touch late) & sleep 30", 4);
         let began = Instant::now();
-        assert_eq!(super::run(&run, &json!({}), &[], "slow"), Err("运行超过 1 秒，已被终止。\n\nstarted".into()));
-        assert!(began.elapsed() < Duration::from_secs(10));
+        assert_eq!(super::run(&run, &json!({}), &[], "slow"), Err("运行超过 4 秒，已被终止。\n\nstarted".into()));
+        assert!(began.elapsed() < Duration::from_secs(12));
         let (run, stopped) = tool("sleep 30", 60);
         let stopper = std::thread::spawn(|| {
             std::thread::sleep(Duration::from_millis(300));
