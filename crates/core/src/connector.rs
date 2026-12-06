@@ -198,6 +198,41 @@ pub fn with_pictures(args: &Value, pictures: &Pictures, images: &[crate::ai::Ima
     args
 }
 
+/// The tool a slash in the box names (`ai::Input::Direct`): by the name the model knows it by, or by the server's
+/// own name when no other tool has that one.
+pub fn called<'a>(tools: &'a [Tool], name: &str) -> Option<&'a Tool> {
+    if name.is_empty() { return None }
+    tools.iter().find(|tool| tool.name == name).or_else(|| {
+        let mut own = tools.iter().filter(|tool| tool.tool == name);
+        own.next().filter(|_| own.next().is_none())
+    })
+}
+
+/// The parameter a tool called by name takes the words after its name in: its one required parameter, which takes
+/// text, or, with none required, its one parameter that takes text; `None` for a tool that takes no text. `Err`
+/// says why it cannot be called so: it wants more than words filled in.
+pub fn direct_param(tool: &Tool) -> Result<Option<&str>, String> {
+    let properties = tool.input_schema["properties"].as_object();
+    let text = |schema: &Value| schema["type"] == "string" || schema["type"].as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == "string"));
+    let required: Vec<&str> = tool.input_schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let texts: Vec<&str> = properties.into_iter().flatten().filter(|(_, schema)| text(schema)).map(|(name, _)| name.as_str()).collect();
+    match (required.as_slice(), texts.as_slice()) {
+        ([one], _) if texts.contains(one) => Ok(Some(one)),
+        ([], [one]) => Ok(Some(one)),
+        ([], []) => Ok(None),
+        _ => Err(format!("/{} 要填好几项参数，不能直接调用；请让助手来调用它。", tool.name)),
+    }
+}
+
+/// A call's arguments for a tool called by name: the words after its name, in the parameter that takes them (`direct_param`).
+pub fn direct_args(tool: &Tool, words: &str) -> Result<Value, String> {
+    match direct_param(tool)? {
+        Some(_) if words.trim().is_empty() => Err(format!("/{} 后面写上要交给它的内容。", tool.name)),
+        Some(param) => Ok(json!({param: words.trim()})),
+        None => Ok(json!({})),
+    }
+}
+
 /// A `tools/call` result as the text a model reads; `Err` when the tool says it failed.
 pub fn read_result(result: &Value) -> Result<String, String> {
     let parts: Vec<String> = result["content"].as_array().into_iter().flatten().map(|part| match part["type"].as_str() {
@@ -294,6 +329,25 @@ mod tests {
         assert_eq!(tools[1].pictures, None);
         assert_eq!((tools[1].input_schema["properties"]["images"]["type"].as_str(), &tools[1].input_schema["required"]), (Some("array"), &json!(["images"])));
         assert_eq!(tools[1].description, "[Dify] Lists");
+    }
+
+    #[test]
+    fn a_tool_is_called_by_name_with_the_words_after_it() {
+        let tool = |name: &str, own: &str, schema: Value| Tool { name: name.into(), tool: own.into(), description: String::new(), input_schema: schema, read_only: true, pictures: None };
+        let look = tool("dify__look", "look", json!({"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "detail": {"type": "integer"}}}));
+        let note = tool("notes__look", "look", json!({"type": "object", "properties": {"text": {"type": "string"}}}));
+        let now = tool("clock__now", "now", json!({"type": "object"}));
+        let form = tool("crm__add", "add", json!({"type": "object", "required": ["name", "email"], "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}));
+        let tools = [look.clone(), note.clone(), now.clone(), form.clone()];
+        // By the model's name; by the server's own only when one tool has it.
+        assert_eq!(called(&tools, "dify__look").map(|tool| tool.name.as_str()), Some("dify__look"));
+        assert_eq!((called(&tools, "look"), called(&tools, "now").map(|tool| tool.name.as_str()), called(&tools, "")), (None, Some("clock__now"), None));
+        // The one required text, or the one text of a tool that requires none; nothing for a tool that takes no text.
+        assert_eq!(direct_args(&look, " 图中是什么 "), Ok(json!({"query": "图中是什么"})));
+        assert_eq!(direct_args(&note, "a line"), Ok(json!({"text": "a line"})));
+        assert_eq!(direct_args(&now, ""), Ok(json!({})));
+        assert!(direct_args(&look, "  ").unwrap_err().contains("/dify__look 后面写上"));
+        assert!(direct_args(&form, "x").unwrap_err().contains("请让助手来调用它"));
     }
 
     #[test]
