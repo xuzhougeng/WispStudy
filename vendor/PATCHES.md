@@ -1,6 +1,6 @@
 # vendor 补丁
 
-`vendor/gpui` 是 crates.io 的 gpui 0.2.2，`vendor/taffy` 是 taffy 0.9.0，`vendor/xattr` 是 xattr 0.2.3，`vendor/lopdf` 是 lopdf 0.36.0，`vendor/hayro-interpret` 是 hayro-interpret 0.9.0，都打了本地补丁。项目通过 `Cargo.toml` 的 `[patch.crates-io]` 使用这些目录。多数补丁处带 `quiet.md:` 注释，但不是每一处都有；完整列表以下表和 diff 为准。
+`vendor/gpui` 是 crates.io 的 gpui 0.2.2，`vendor/taffy` 是 taffy 0.9.0，`vendor/xattr` 是 xattr 0.2.3，`vendor/lopdf` 是 lopdf 0.36.0，`vendor/hayro-interpret` 是 hayro-interpret 0.9.0，`vendor/hayagriva` 是 hayagriva 0.10.1，都打了本地补丁。项目通过 `Cargo.toml` 的 `[patch.crates-io]` 使用这些目录。多数补丁处带 `quiet.md:` 注释，但不是每一处都有；完整列表以下表和 diff 为准。
 
 和上游对比：
 
@@ -11,9 +11,14 @@ diff -ru $R/taffy-0.9.0/src vendor/taffy/src
 diff -ru $R/xattr-0.2.3/src vendor/xattr/src
 diff -ru $R/lopdf-0.36.0/src vendor/lopdf/src
 diff -ru $R/hayro-interpret-0.9.0/src vendor/hayro-interpret/src
+diff -ru $R/hayagriva-0.10.1/src vendor/hayagriva/src
 ```
 
 升级上游时，按下表逐条重新打补丁，并在补丁处保留注释。
+
+## Hayagriva 0.10.1
+
+`vendor/hayagriva/src/csl/mod.rs` 的 `finish_with_layout` 允许调用方为每条参考文献指定布局和本地化语言。双语 CSL 由此可以在同一份参考文献表里混排，排序、编号和消歧仍由同一个处理器完成。上游 `finish` 使用默认布局。
 
 ## GPUI 0.2.2
 
