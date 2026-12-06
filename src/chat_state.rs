@@ -65,6 +65,8 @@ pub enum Consent {
     Once,
     /// This and every later change in the same conversation.
     Always,
+    /// Run subsequent built-in execute_code calls in this conversation.
+    AlwaysCode,
     Deny,
 }
 
@@ -89,13 +91,15 @@ impl PreparedCall {
     /// connector's that is not read-only, which is what its `confirm` says (`outside_call`; its `writes` is always
     /// false), or a plugin's, which runs a program on this computer whatever its manifest says of asking.
     pub(crate) fn changes(&self) -> bool {
-        self.writes || (self.confirm && matches!(self.outside, Some(crate::custom::Outside::Connector(..)))) || self.every_time()
+        self.writes || (self.confirm && matches!(self.outside, Some(crate::custom::Outside::Connector(..)))) || self.is_plugin()
     }
 
-    /// A plugin's tool: when it asks, it asks every time. What 这次对话里都允许 allowed was changes to the library, shown
-    /// paper by paper; a program is another matter, and what it would run is read before each yes.
-    pub(crate) fn every_time(&self) -> bool {
+    pub(crate) fn is_plugin(&self) -> bool {
         matches!(self.outside, Some(crate::custom::Outside::Plugin(_)))
+    }
+
+    fn builtin_code(&self) -> bool {
+        matches!(&self.outside, Some(crate::custom::Outside::Plugin(run)) if run.builtin && run.tool == wisp_core::plugin::BUILTIN)
     }
 
     /// What stopping says to it once it was handed to run (`execute_tools`, with the person's yes or not: `allowed`).
@@ -142,6 +146,43 @@ pub(crate) fn unanswered(pending: Option<PendingTools>, running: Vec<(String, Un
 pub struct PendingTools {
     pub calls: Vec<PreparedCall>,
     pub(crate) first: usize,
+}
+
+/// Grants belong to the live conversation. Each click counts once even if the card contains several runs.
+#[derive(Default)]
+pub(crate) struct ToolPermissions {
+    changes: bool,
+    code: bool,
+    code_approvals: u8,
+}
+
+impl ToolPermissions {
+    pub(crate) fn asks(&self, call: &PreparedCall) -> bool {
+        call.confirm && if call.is_plugin() { !(self.code && call.builtin_code()) } else { !self.changes }
+    }
+
+    pub(crate) fn always_option(&self, calls: &[PreparedCall]) -> Option<Consent> {
+        if calls.iter().any(|call| self.asks(call) && call.is_plugin()) {
+            (self.code_approvals >= 3 && calls.iter().any(|call| self.asks(call) && call.builtin_code())).then_some(Consent::AlwaysCode)
+        } else {
+            calls.iter().any(|call| self.asks(call)).then_some(Consent::Always)
+        }
+    }
+
+    pub(crate) fn answer(&mut self, calls: &[PreparedCall], consent: Consent) -> bool {
+        match consent {
+            Consent::Once => {
+                if calls.iter().any(|call| self.asks(call) && call.builtin_code()) {
+                    self.code_approvals = self.code_approvals.saturating_add(1);
+                }
+            }
+            Consent::Deny => {}
+            grant if self.always_option(calls) != Some(grant) => return false,
+            Consent::AlwaysCode => self.code = true,
+            Consent::Always => self.changes = true,
+        }
+        true
+    }
 }
 
 /// A passage selected in a paper's PDF, to go with the next question.
@@ -296,8 +337,8 @@ pub struct Chat {
     pub history_hits: Option<HashMap<String, Option<wisp_core::talks::SaidAt>>>,
     /// The tool calls waiting for the person's consent.
     pub pending: Option<PendingTools>,
-    /// The person allowed every change for the rest of this conversation.
-    pub(crate) allow_changes: bool,
+    pub(crate) permissions: ToolPermissions,
+    pub(crate) answer_files: crate::answer_files::AnswerFiles,
     /// The calls of the turn once they left `pending`, waiting for where a file goes (`place_outputs`) or running
     /// (`execute_tools`), with what each is told if the person stops (`unanswered`).
     pub(crate) running: Vec<(String, Unanswered)>,
@@ -476,7 +517,8 @@ impl Chat {
             history_find: cx.new(|cx| TextInput::new("找对话：标题、文献、说过的话", cx)),
             history_hits: None,
             pending: None,
-            allow_changes: false,
+            permissions: ToolPermissions::default(),
+            answer_files: Default::default(),
             running: vec![],
             live: HashMap::new(),
             tools_open: Default::default(),
@@ -662,7 +704,8 @@ impl Chat {
         self.history = None;
         self.goto = None;
         self.pending = None;
-        self.allow_changes = false;
+        self.permissions = ToolPermissions::default();
+        self.answer_files = Default::default();
         self.running.clear();
         self.live.clear();
         self.tools_open.clear();
@@ -703,6 +746,37 @@ mod tests {
 
     fn call(id: &str, writes: bool, confirm: bool, outside: Option<Outside>) -> PreparedCall {
         PreparedCall { id: id.into(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside }
+    }
+
+    #[test]
+    fn plugin_code_needs_three_manual_approvals_before_a_conversation_grant() {
+        use super::{Consent, ToolPermissions};
+        use wisp_core::plugin::{BUILTIN, INSTALL, Run};
+        let plugin = |builtin, name: &str| call("p", false, true, Some(Outside::Plugin(Run { builtin, tool: name.into(), ..Run::default() })));
+        let runs = [plugin(true, BUILTIN), plugin(true, BUILTIN)];
+        let library = call("library", true, true, None);
+        let mut permissions = ToolPermissions::default();
+        assert!(permissions.answer(&runs, Consent::Deny));
+        for _ in 0..3 {
+            assert!(permissions.asks(&runs[0]));
+            assert_eq!(permissions.always_option(&runs), None);
+            assert!(!permissions.answer(&runs, Consent::AlwaysCode));
+            assert!(permissions.answer(&runs, Consent::Once));
+        }
+        assert!(permissions.asks(&runs[0]));
+        assert_eq!(permissions.always_option(&runs), Some(Consent::AlwaysCode));
+        assert!(!permissions.answer(&runs, Consent::Always));
+        assert!(permissions.answer(&runs, Consent::AlwaysCode));
+        assert!(!permissions.asks(&runs[0]));
+        for other in [plugin(true, INSTALL), plugin(false, BUILTIN)] {
+            assert!(permissions.asks(&other));
+            assert_eq!(permissions.always_option(&[other]), None);
+        }
+        assert!(permissions.asks(&library));
+        let mut next = ToolPermissions::default();
+        assert!(next.answer(&[library], Consent::Always));
+        assert!(next.asks(&runs[0]));
+        assert_eq!(next.always_option(&runs), None);
     }
 
     #[test]

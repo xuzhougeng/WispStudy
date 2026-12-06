@@ -15,12 +15,13 @@ use wisp_core::mermaid;
 /// What a click on a citation does.
 pub type OnCite = Rc<dyn Fn(&Citation, &mut Window, &mut App)>;
 
-/// What the citations of an answer do: a click on one goes to its paper, and whoever draws the card under the one
-/// the pointer is on is told where that is.
+/// Links in a conversation answer: a citation leads to its paper, a local path to the output file.
 #[derive(Clone)]
 pub struct Citing {
     pub click: OnCite,
     pub hover: Option<OnHover>,
+    pub(crate) files: crate::answer_files::AnswerFiles,
+    pub(crate) open_file: Rc<dyn Fn(&str, std::path::PathBuf, &mut Window, &mut App)>,
 }
 
 /// The citation the pointer is on in an answer: which answer (the `id` it was drawn with), the paper named under
@@ -529,6 +530,7 @@ fn column_shares(rows: &[Vec<Rich>]) -> Vec<f32> {
 /// What a click in a text leads to.
 enum Target {
     Url(String),
+    File(std::path::PathBuf),
     Cite(Citation),
 }
 
@@ -548,14 +550,29 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
         if (marks.sup || marks.sub) && style.color.is_none() { style.color = Some(Theme::text_secondary()) }
         if let Some(marker) = &marks.background { style.background_color = Some(Theme::written_marker(marker)) }
         if marks.underline { style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }) }
-        if marks.code { style.background_color = Some(Theme::groove()) }
+        let files = draw.cite.as_ref().map(|answer| &answer.files);
+        let words = &rich.text[range.clone()];
+        if marks.code && !files.is_some_and(|files| files.missing(draw.id, words.trim())) { style.background_color = Some(Theme::groove()) }
         if let Some(url) = &marks.link {
             style.color = Some(Theme::accent());
             style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
             ranges.push(range.clone());
             targets.push(Target::Url(url.clone()));
+        } else if let Some(files) = files && !marks.math {
+            for local in files.ranges(draw.id, words, marks.code) {
+                ranges.push(range.start + local.start..range.start + local.end);
+                targets.push(Target::File(words[local].into()));
+            }
         }
         if style != HighlightStyle::default() { highlights.push((range, style)) }
+    }
+    for (range, target) in ranges.iter().zip(&targets) {
+        if matches!(target, Target::File(_)) {
+            highlights = laid_over(highlights, range.clone(), |style| {
+                style.color = Some(Theme::accent());
+                style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+            });
+        }
     }
     // Where the text cites: in the accent, and a click away from the page cited. The accent is laid over the marks
     // the citation stands in, so one the model set in bold (`**[P3]**`) is a bold citation, not bold text.
@@ -581,9 +598,14 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
     if targets.is_empty() { return text.into_any_element() }
     draw.links += 1;
     let cite = draw.cite.as_ref().map(|citing| citing.click.clone());
+    let answer = draw.id.to_owned();
+    let open_file = draw.cite.as_ref().map(|citing| citing.open_file.clone());
     InteractiveText::new(SharedString::from(format!("{}-link-{}", draw.id, draw.links)), text)
         .on_click(ranges, move |at, window, cx| match &targets[at] {
             Target::Url(url) => cx.open_url(url),
+            Target::File(path) => {
+                if let Some(open) = &open_file { open(&answer, path.clone(), window, cx) }
+            }
             Target::Cite(citation) => {
                 if let Some(cite) = &cite { cite(citation, window, cx) }
             }

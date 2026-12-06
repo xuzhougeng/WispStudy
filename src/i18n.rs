@@ -208,6 +208,7 @@ const PHRASES: &[(&str, &str)] = &[
     ("无法移除插件：{}", "The plugin could not be removed: {0}"),
     ("无法恢复插件：{}", "The plugin could not be put back: {0}"),
     ("程序以退出码 {n} 结束。", "The program ended with exit code {0}."),
+    ("程序以退出码 {n} 结束。 {}", "The program ended with exit code {0}. {1}"),
     ("运行超过 {n} 秒，已被终止。", "It ran for more than {0} seconds and was stopped."),
     // Why a paper could not be moved or copied into another library (`transfer`).
     ("「{}」在这个文献库的回收站里：先把它恢复，再移过来。", "“{0}” is in this library’s trash: restore it first, then move it."),
