@@ -11,9 +11,14 @@
 //! figures are kept; one the library holds already (`figure::same_piece` with a figure of the library cut from
 //! this file, `KeptFigure`) shows a tick instead and is not kept again.
 //!
-//! The pictures are cut from the pages drawn off the main thread (`page_cuts`, page by page), kept small
-//! (`PICTURE_EDGE`), and let go of once no view shows the column; only the rows in view are built in a frame
-//! (`uniform_list`).
+//! The pictures are cut from the pages drawn off the main thread (`fitted_cuts`, page by page), each with the pixels
+//! of the screen it covers in the room it is shown in (`Fit`, `shown_size`): a picture stretched over more of the
+//! screen's pixels than it has is soft, its text most of all, and one of more than it covers is memory nobody sees.
+//! A figure is shown at `SHOWN_SCALE` to the point at most, so one of a single column is not blown up to the width
+//! of the column. A larger room (a wider column, the column after 只看图片, a screen of more pixels) has them drawn
+//! anew once it has stood for a moment (`fit_gallery`), those there shown stretched until then, as a page's is; a
+//! smaller one keeps them. They are let go of once no view shows the column (`let_go`); only the rows in view are
+//! built in a frame (`uniform_list`).
 //!
 //! 只看图片 (the expand mark at the end of the column's head) shows the same figures over the whole viewer, several
 //! to a row, as 页面总览 shows the pages: a click on one brings the pages back at that figure, and the shrink mark in
@@ -31,8 +36,17 @@ use super::*;
 use wisp_core::figref::Keep;
 use wisp_core::figreport::{Own, Wrong};
 
-/// The longest edge a figure's picture is kept at, in pixels: enough to tell one figure from the next.
-const PICTURE_EDGE: u32 = 720;
+/// The longest edge a figure is shown at, in logical pixels: past this a wide column leaves room round it rather
+/// than keep more of every figure.
+const PICTURE_EDGE: f32 = 720.;
+/// The most logical pixels to a point of the page a figure is shown at (150 % of the page): a figure of one column
+/// is not blown up to the width of the column. A page is drawn at `DRAWN_MOST` device pixels to the point at most.
+const SHOWN_SCALE: f32 = 2.;
+const DRAWN_MOST: f32 = 5.;
+/// How much larger than the one the pictures were drawn for a room is before they are drawn anew, and how long it
+/// has stood by then: an edge being dragged draws nothing.
+const GROWN: f32 = 1.05;
+const SETTLED: std::time::Duration = std::time::Duration::from_millis(250);
 /// The room around a figure, the head's height, the height of the words under a picture.
 const GAP: f32 = 12.;
 const HEAD_H: f32 = 40.;
@@ -48,9 +62,16 @@ const ANNOTATIONS_W: f32 = 104.;
 pub(super) struct Gallery {
     /// The file's figures, once it is read through for them and the column has been shown.
     found: Option<Arc<Vec<Keep>>>,
-    /// Their pictures as drawn, by place in `found`: `None` for one that could not be drawn.
-    pictures: HashMap<usize, Option<Arc<RenderImage>>>,
-    /// A drawing is under way. `run` tells it apart from one started before the pictures were let go of.
+    /// Their pictures as drawn, by place in `found`, each with the `round` it was drawn in: `None` for one that could
+    /// not be drawn.
+    pictures: HashMap<usize, (Option<Arc<RenderImage>>, u64)>,
+    /// What the pictures are drawn for, once a room is known, and which drawing for a room this is: a picture of an
+    /// earlier round is shown until this one's comes. `waiting` is a larger room that has not stood long enough yet.
+    fit: Option<Fit>,
+    round: u64,
+    waiting: Option<Fit>,
+    /// A drawing is under way. `run` tells it apart from one started before the pictures were let go of, or before
+    /// they were to be drawn for another room.
     drawing: bool,
     run: u64,
     /// Figures handed to the owner to keep, not in the library yet.
@@ -77,21 +98,75 @@ pub(crate) struct ReportFrom {
 
 impl Gallery {
     pub(super) fn new() -> Self {
-        Gallery { found: None, pictures: HashMap::new(), drawing: false, run: 0, keeping: HashSet::new(), scroll: UniformListScrollHandle::new(), only: false, tabbed: false, grid: UniformListScrollHandle::new(), wrong: HashMap::new(), wrong_menu: None }
+        Gallery { found: None, pictures: HashMap::new(), fit: None, round: 0, waiting: None, drawing: false, run: 0, keeping: HashSet::new(), scroll: UniformListScrollHandle::new(), only: false, tabbed: false, grid: UniformListScrollHandle::new(), wrong: HashMap::new(), wrong_menu: None }
     }
 
     /// Every picture, to be let go of.
     pub(super) fn drain(&mut self) -> Vec<Arc<RenderImage>> {
         self.run += 1;
         self.drawing = false;
-        self.pictures.drain().filter_map(|(_, picture)| picture).collect()
+        (self.fit, self.waiting) = (None, None);
+        self.pictures.drain().filter_map(|(_, (picture, _))| picture).collect()
     }
 }
 
-/// A piece cut from a page as GPUI draws it (BGRA), its longest edge `PICTURE_EDGE` at most.
-fn small(cut: image::RgbImage) -> image::RgbaImage {
+/// What the pictures are drawn for: the room a figure has, in logical pixels across and down, on a screen of
+/// `density` device pixels to the logical one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Fit {
+    room: (f32, f32),
+    density: f32,
+}
+
+impl Fit {
+    /// Whether pictures drawn for this have the pixels `other` covers, or so nearly that none is seen stretched. A
+    /// smaller room is served: its pictures are of more pixels than it shows, never fewer.
+    fn serves(&self, other: &Fit) -> bool {
+        other.room.0 * other.density <= self.room.0 * self.density * GROWN && other.room.1 * other.density <= self.room.1 * self.density * GROWN
+    }
+}
+
+/// The logical pixels to a point a figure of `rect` (points of its page) is shown at in a room `inner` across and
+/// `tall` down: as large as the room allows, whichever way the figure runs, and no larger than a figure is shown
+/// (`SHOWN_SCALE`, `PICTURE_EDGE`).
+fn shown_scale([x0, y0, x1, y1]: [f32; 4], (inner, tall): (f32, f32)) -> f32 {
+    let (w, h) = ((x1 - x0).abs().max(1.), (y1 - y0).abs().max(1.));
+    SHOWN_SCALE.min(PICTURE_EDGE / w.max(h)).min(inner / w).min(tall / h)
+}
+
+/// The size that is, in logical pixels.
+fn shown_size(rect: [f32; 4], room: (f32, f32)) -> (f32, f32) {
+    let scale = shown_scale(rect, room);
+    ((rect[2] - rect[0]).abs().max(1.) * scale, (rect[3] - rect[1]).abs().max(1.) * scale)
+}
+
+/// The device pixels to the point a page is drawn at for its figures `rects`: what the one shown largest takes.
+fn page_scale(rects: &[[f32; 4]], fit: Fit) -> f32 {
+    rects.iter().map(|rect| shown_scale(*rect, fit.room) * fit.density).fold(0., f32::max).clamp(0.25, DRAWN_MOST)
+}
+
+/// The figures of a page (`rects`, in its points) as pictures for `fit`: the page drawn once, each figure cut out of
+/// it and brought to the pixels it covers.
+fn fitted_cuts(path: &Path, page: usize, rects: &[[f32; 4]], fit: Fit) -> Vec<Option<image::RgbaImage>> {
+    page_cuts(path, page, rects, page_scale(rects, fit)).into_iter().zip(rects).map(|(cut, rect)| {
+        let (w, h) = shown_size(*rect, fit.room);
+        cut.map(|cut| fitted(cut, (w * fit.density, h * fit.density)))
+    }).collect()
+}
+
+/// Pictures out of the window's atlas, once the update this is called in is over: a window being updated (a click,
+/// a frame) is not among the app's then, `drop_image` passes it by, and its atlas would keep them for good.
+fn let_go(pictures: Vec<Arc<RenderImage>>, cx: &mut App) {
+    if pictures.is_empty() { return }
+    cx.defer(move |cx| for picture in pictures { cx.drop_image(picture, None) });
+}
+
+/// A piece cut from a page as GPUI draws it (BGRA), of `size` pixels across and down when it was cut of more: a
+/// figure beside a larger one on its page.
+fn fitted(cut: image::RgbImage, (w, h): (f32, f32)) -> image::RgbaImage {
+    let (w, h) = ((w.round() as u32).max(1), (h.round() as u32).max(1));
     let picture = image::DynamicImage::ImageRgb8(cut);
-    let picture = if picture.width().max(picture.height()) > PICTURE_EDGE { picture.resize(PICTURE_EDGE, PICTURE_EDGE, image::imageops::FilterType::Triangle) } else { picture };
+    let picture = if picture.width() > w + 1 || picture.height() > h + 1 { picture.resize(w, h, image::imageops::FilterType::Lanczos3) } else { picture };
     let mut pixels = picture.into_rgba8();
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
@@ -126,15 +201,69 @@ impl PdfView {
             let sizes = self.sizes.clone();
             self.gallery.found = Some(Arc::new(figref::to_keep(&self.figure_places, |page| sizes.get(page).copied().unwrap_or((595., 842.)), "", &[])));
         }
+        self.fit_gallery(cx);
+    }
+
+    /// The room a figure has in the column, across and down.
+    fn column_room(&self) -> (f32, f32) {
+        let (width, height) = self.pane_size();
+        let inner = (width - 2. * GAP - crate::scrollbar::STRIP).max(40.);
+        (inner, (inner * 0.75).min(height - HEAD_H - WORDS_H - 3. * GAP).max(80.))
+    }
+
+    /// How many of `count` figures 只看图片 puts in a row, and the room each has.
+    fn grid_room(&self, count: usize) -> (usize, (f32, f32)) {
+        let room = (self.width - 2. * GAP - crate::scrollbar::STRIP).max(40.);
+        let columns = (((room + GAP) / (CARD_MIN + GAP)).floor() as usize).clamp(1, count.max(1));
+        let cell = (room - GAP * (columns - 1) as f32) / columns as f32;
+        (columns, (cell, (cell * 0.8).min(self.height - HEAD_H - WORDS_H - 3. * GAP).max(80.)))
+    }
+
+    /// The room a figure is shown in now: 只看图片's over the column's, which it covers. None before the viewer knows
+    /// its size, or with no figure to show.
+    fn gallery_room(&self) -> Option<(f32, f32)> {
+        let count = self.gallery.found.as_ref().map_or(0, |found| found.len());
+        if count == 0 || self.width <= 0. || self.height <= 0. { return None }
+        if self.gallery.only { Some(self.grid_room(count).1) } else if self.figures_shown() { Some(self.column_room()) } else { None }
+    }
+
+    /// The pictures are for the room the figures are shown in: drawn for it at first, and anew for a larger one (a
+    /// wider column, a screen of more pixels) once that has stood for `SETTLED`. Called with every frame that shows
+    /// them, it also goes on with what is not drawn yet.
+    fn fit_gallery(&mut self, cx: &mut Context<Self>) {
+        let Some(room) = self.gallery_room() else { return };
+        let want = Fit { room, density: self.device_scale.max(1.) };
+        match self.gallery.fit {
+            None => self.gallery.fit = Some(want),
+            Some(have) if have.serves(&want) => self.gallery.waiting = None,
+            Some(_) => if self.gallery.waiting != Some(want) {
+                self.gallery.waiting = Some(want);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SETTLED).await;
+                    let _ = this.update(cx, |this, cx| {
+                        // Another room since, or the one drawn for again, or the pictures let go of.
+                        if this.gallery.waiting != Some(want) { return }
+                        this.gallery.waiting = None;
+                        this.gallery.fit = Some(want);
+                        this.gallery.round += 1;
+                        this.gallery.run += 1;
+                        this.gallery.drawing = false;
+                        this.draw_gallery(cx);
+                    });
+                })
+                .detach();
+            },
+        }
         self.draw_gallery(cx);
     }
 
-    /// Draw the pictures not drawn yet, a page at a time in the file's order, off the main thread.
+    /// Draw the pictures not drawn for this room yet, a page at a time in the file's order, off the main thread.
     fn draw_gallery(&mut self, cx: &mut Context<Self>) {
-        let Some(found) = self.gallery.found.clone() else { return };
+        let (Some(found), Some(fit)) = (self.gallery.found.clone(), self.gallery.fit) else { return };
         if self.gallery.drawing { return }
+        let round = self.gallery.round;
         let mut pages: Vec<(usize, Vec<(usize, [f32; 4])>)> = vec![];
-        for (at, keep) in found.iter().enumerate().filter(|(at, _)| !self.gallery.pictures.contains_key(at)) {
+        for (at, keep) in found.iter().enumerate().filter(|(at, _)| self.gallery.pictures.get(at).is_none_or(|(_, drawn)| *drawn != round)) {
             match pages.iter_mut().find(|(page, _)| *page == keep.page) {
                 Some((_, pieces)) => pieces.push((at, keep.bbox)),
                 None => pages.push((keep.page, vec![(at, keep.bbox)])),
@@ -146,13 +275,16 @@ impl PdfView {
         cx.spawn(async move |this, cx| {
             for (page, pieces) in pages {
                 let (path, rects) = (path.clone(), pieces.iter().map(|(_, rect)| *rect).collect::<Vec<_>>());
-                let drawn = cx.background_executor().spawn(async move { page_cuts(&path, page - 1, &rects).into_iter().map(|cut| cut.map(small)).collect::<Vec<_>>() }).await;
+                let drawn = cx.background_executor().spawn(async move { fitted_cuts(&path, page - 1, &rects, fit) }).await;
                 let going = this.update(cx, |this, cx| {
-                    // Let go of since: what was drawn is for nobody.
+                    // Let go of since, or to be drawn for another room: what was drawn is for nobody.
                     if this.gallery.run != run { return false }
+                    let mut before = vec![];
                     for ((at, _), picture) in pieces.into_iter().zip(drawn) {
-                        this.gallery.pictures.insert(at, picture.map(|picture| Arc::new(RenderImage::new(vec![image::Frame::new(picture)]))));
+                        let picture = picture.map(|picture| Arc::new(RenderImage::new(vec![image::Frame::new(picture)])));
+                        if let Some((Some(was), _)) = this.gallery.pictures.insert(at, (picture, round)) { before.push(was) }
                     }
+                    let_go(before, cx);
                     cx.notify();
                     true
                 });
@@ -165,8 +297,9 @@ impl PdfView {
 
     /// No view shows the column: its pictures go.
     pub(super) fn let_gallery_go(&mut self, cx: &mut Context<Self>) {
-        if self.gallery.pictures.is_empty() && !self.gallery.drawing { return }
-        for picture in self.gallery.drain() { cx.drop_image(picture, None) }
+        if self.gallery.pictures.is_empty() && !self.gallery.drawing && self.gallery.fit.is_none() { return }
+        let pictures = self.gallery.drain();
+        let_go(pictures, cx);
     }
 
     /// The n-th figure is marked wrong for this reason, or (`None`) no longer. Nothing is kept or changed: it is what the report will say.
@@ -307,12 +440,11 @@ impl PdfView {
 
     /// The column: its head, then the figures one under another, the rows in view built.
     pub(super) fn gallery_view(&mut self, label_room: f32, cx: &mut Context<Self>) -> AnyElement {
-        let (width, height) = self.pane_size();
+        self.fit_gallery(cx);
         let head = self.gallery_head(false, label_room, cx);
         let count = self.gallery.found.as_ref().map_or(0, |found| found.len());
         let body = if count == 0 { self.gallery_empty() } else {
-            let inner = (width - 2. * GAP - crate::scrollbar::STRIP).max(40.);
-            let tall = (inner * 0.75).min(height - HEAD_H - WORDS_H - 3. * GAP).max(80.);
+            let (inner, tall) = self.column_room();
             let list = uniform_list("pdf-gallery", count, cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 range.filter_map(|at| Some(div().w_full().h(px(GAP + tall + 6. + WORDS_H)).pt(px(GAP)).px(px(GAP)).child(this.gallery_card(at, (inner, tall), false, cx)?).into_any_element())).collect::<Vec<_>>()
             })).track_scroll(self.gallery.scroll.clone()).size_full();
@@ -325,14 +457,12 @@ impl PdfView {
     /// 只看图片 over the whole viewer: the head, then the figures in rows of as many as the width has room for.
     pub(super) fn gallery_layer(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         if !self.gallery.only { return None }
+        self.fit_gallery(cx);
         let head = self.gallery_head(true, 0., cx);
         let count = self.gallery.found.as_ref().map_or(0, |found| found.len());
         // The first frame of a viewer does not know its height yet: figures sized by it would be small, and jump.
         let body = if count == 0 { self.gallery_empty() } else if self.height <= 0. { None } else {
-            let room = (self.width - 2. * GAP - crate::scrollbar::STRIP).max(40.);
-            let columns = (((room + GAP) / (CARD_MIN + GAP)).floor() as usize).clamp(1, count);
-            let cell = (room - GAP * (columns - 1) as f32) / columns as f32;
-            let tall = (cell * 0.8).min(self.height - HEAD_H - WORDS_H - 3. * GAP).max(80.);
+            let (columns, (cell, tall)) = self.grid_room(count);
             let list = uniform_list("pdf-gallery-only", count.div_ceil(columns), cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 range.map(|row| {
                     let cards: Vec<Stateful<Div>> = (row * columns..((row + 1) * columns).min(count)).filter_map(|at| this.gallery_card(at, (cell, tall), true, cx)).collect();
@@ -353,13 +483,16 @@ impl PdfView {
         let held = self.gallery_held(&keep);
         let id = |name: &'static str| ElementId::from((if only { SharedString::from(format!("{name}-only")) } else { SharedString::from(name) }, at));
         let picture = match self.gallery.pictures.get(&at) {
-            Some(Some(image)) => {
+            Some((Some(image), _)) => {
+                // The size a figure is shown at here, which its picture was drawn for, or is being: one drawn for a
+                // smaller room is stretched over it until then. In the picture's own shape: a box past the page's
+                // edge is cut there.
+                let (room_w, room_h) = shown_size(keep.bbox, (inner, tall));
                 let (w, h) = (image.size(0).width.0 as f32, image.size(0).height.0 as f32);
-                // As large as the room allows, whichever way the figure runs.
-                let scale = (inner / w.max(1.)).min(tall / h.max(1.));
+                let scale = (room_w / w.max(1.)).min(room_h / h.max(1.));
                 div().bg(gpui::white()).shadow(crate::theme::shadow_card()).child(img(image.clone()).w(px(w * scale)).h(px(h * scale))).into_any_element()
             }
-            Some(None) => ui::icon("image-broken", 24., Theme::text_placeholder()).into_any_element(),
+            Some((None, _)) => ui::icon("image-broken", 24., Theme::text_placeholder()).into_any_element(),
             None => ui::spinner(id("pdf-gallery-drawing"), 14., Theme::text_tertiary()).into_any_element(),
         };
         let label = if keep.label.is_empty() { t("没有图号").to_string() } else { keep.label.clone() };
@@ -440,5 +573,53 @@ impl PdfView {
                         .child(mark),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DRAWN_MOST, Fit, PICTURE_EDGE, SHOWN_SCALE, page_scale, shown_scale, shown_size};
+
+    /// A figure the width of a page's text and one of a single column, in points.
+    const WIDE: [f32; 4] = [50., 100., 530., 460.];
+    const NARROW: [f32; 4] = [50., 100., 290., 280.];
+
+    #[test]
+    fn a_figure_fills_its_room_and_is_not_blown_up() {
+        // A narrow room: the figure is as wide as it.
+        assert_eq!(shown_size(WIDE, (260., 208.)), (260., 195.));
+        // A low one: as tall as it.
+        let (w, h) = shown_size(WIDE, (600., 150.));
+        assert!((h - 150.).abs() < 0.01 && (w - 200.).abs() < 0.01);
+        // A room with more than the figure takes: `SHOWN_SCALE` to the point for a small figure, `PICTURE_EDGE` on
+        // the longer edge for a large one.
+        assert_eq!(shown_scale(NARROW, (2000., 2000.)), SHOWN_SCALE);
+        assert_eq!(shown_size(WIDE, (2000., 2000.)).0, PICTURE_EDGE);
+    }
+
+    #[test]
+    fn a_page_is_drawn_for_its_largest_figure() {
+        let grid = Fit { room: (260., 208.), density: 2. };
+        // 260 logical pixels over 480 points, on a screen of two pixels to one.
+        assert!((page_scale(&[WIDE], grid) - 260. / 480. * 2.).abs() < 1e-4);
+        // The narrow figure beside it is shown at more to the point: the page is drawn for that.
+        assert!((page_scale(&[WIDE, NARROW], grid) - 260. / 240. * 2.).abs() < 1e-4);
+        // Never past what a page is drawn at.
+        assert_eq!(page_scale(&[NARROW], Fit { room: (2000., 2000.), density: 3. }), DRAWN_MOST);
+    }
+
+    #[test]
+    fn a_larger_room_or_denser_screen_is_not_served() {
+        let have = Fit { room: (600., 450.), density: 1. };
+        assert!(have.serves(&have));
+        // A smaller room, and one a few pixels larger: the pictures stay.
+        assert!(have.serves(&Fit { room: (260., 208.), density: 1. }));
+        assert!(have.serves(&Fit { room: (620., 465.), density: 1. }));
+        // A wider column, a taller window, the same room on a screen of twice the pixels: drawn anew.
+        assert!(!have.serves(&Fit { room: (700., 450.), density: 1. }));
+        assert!(!have.serves(&Fit { room: (600., 520.), density: 1. }));
+        assert!(!have.serves(&Fit { room: (600., 450.), density: 2. }));
+        // And back on the first screen, those drawn for the second serve.
+        assert!(Fit { room: (600., 450.), density: 2. }.serves(&have));
     }
 }
