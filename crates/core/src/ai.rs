@@ -1198,7 +1198,7 @@ impl Table {
     /// What is on offer when a question is asked: the library's tools, then those from outside it. One the table
     /// does not have goes to its end; one it has is given as it is now, in its place (the skills `use_skill` lists).
     pub fn offer(&mut self, library: &[ToolDef], outside: &[crate::connector::Tool]) {
-        let library = library.iter().map(|tool| crate::connector::Tool { name: tool.name.into(), tool: tool.name.into(), description: tool.description.into(), input_schema: tool.input_schema.clone(), read_only: !tool.writes });
+        let library = library.iter().map(|tool| crate::connector::Tool { name: tool.name.into(), tool: tool.name.into(), description: tool.description.into(), input_schema: tool.input_schema.clone(), read_only: !tool.writes, pictures: None });
         for tool in library.chain(outside.iter().cloned()) {
             match self.tools.iter_mut().find(|known| known.name == tool.name) {
                 Some(known) => *known = tool,
@@ -1212,7 +1212,7 @@ impl Table {
     pub fn add(&mut self, library: &[ToolDef]) {
         for tool in library {
             if self.has(tool.name) { continue }
-            self.tools.push(crate::connector::Tool { name: tool.name.into(), tool: tool.name.into(), description: tool.description.into(), input_schema: tool.input_schema.clone(), read_only: !tool.writes });
+            self.tools.push(crate::connector::Tool { name: tool.name.into(), tool: tool.name.into(), description: tool.description.into(), input_schema: tool.input_schema.clone(), read_only: !tool.writes, pictures: None });
         }
     }
 
@@ -2896,7 +2896,7 @@ mod tests {
     fn a_table_only_grows() {
         let ctx = Context { instructions: "I".into(), documents: "D".into(), ..Default::default() };
         let (wire, profile) = ([user_message("hi")], Profile { api_key: "k".into(), ..Default::default() });
-        let outside = |name: &str, says: &str| crate::connector::Tool { name: name.into(), tool: name.into(), description: says.into(), input_schema: json!({"type": "object"}), read_only: true };
+        let outside = |name: &str, says: &str| crate::connector::Tool { name: name.into(), tool: name.into(), description: says.into(), input_schema: json!({"type": "object"}), read_only: true, pictures: None };
         let names = |table: &Table| table.tools().iter().map(|tool| tool.name.clone()).collect::<Vec<_>>();
         let sent = |table: &Table| chat_request_with(&profile, &ctx, &wire, &[], table.tools()).unwrap().body["tools"].clone();
         let all = crate::tools::library_catalog();

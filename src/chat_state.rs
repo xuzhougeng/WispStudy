@@ -721,7 +721,7 @@ mod tests {
 
     // As `outside_call` makes them: a connector's tool that is not read-only is asked about, a read-only one is not.
     fn connector(id: &str, read_only: bool) -> PreparedCall {
-        call(id, false, !read_only, Some(Outside::Connector(Connector::default(), "pages.create".into())))
+        call(id, false, !read_only, Some(Outside::Connector(Connector::default(), "pages.create".into(), Default::default())))
     }
 
     #[test]

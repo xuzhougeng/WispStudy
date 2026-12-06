@@ -51,6 +51,16 @@ pub struct Tool {
     pub input_schema: Value,
     /// The server says it changes nothing; any other tool is asked about before it runs.
     pub read_only: bool,
+    /// The parameter that takes the pictures of the person's question, kept from the model.
+    pub pictures: Option<Pictures>,
+}
+
+/// A parameter a tool takes the person's pictures in (`"x-user-images": true`):
+/// a list of `data:` addresses, at most `limit` of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pictures {
+    pub arg: String,
+    pub limit: usize,
 }
 
 pub fn request(id: u64, method: &str, params: Value) -> Value {
@@ -154,9 +164,33 @@ pub fn read_tools(connector: &Connector, result: &Value) -> Vec<Tool> {
         let own = tool["name"].as_str()?;
         // The model services take letters, digits, `_` and `-`, at most 64 of them.
         let name: String = format!("{slug}__{own}").chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).take(64).collect();
-        let schema = if tool["inputSchema"].is_object() { tool["inputSchema"].clone() } else { json!({"type": "object", "properties": {}}) };
-        Some(Tool { name, tool: own.to_string(), description: format!("[{}] {}", connector.name.trim(), tool["description"].as_str().unwrap_or("")), input_schema: schema, read_only: tool["annotations"]["readOnlyHint"].as_bool() == Some(true) })
+        let mut schema = if tool["inputSchema"].is_object() { tool["inputSchema"].clone() } else { json!({"type": "object", "properties": {}}) };
+        let mut description = format!("[{}] {}", connector.name.trim(), tool["description"].as_str().unwrap_or(""));
+        let pictures = take_pictures(&mut schema);
+        if let Some(pictures) = &pictures { description.push_str(&format!("（用户这次提问附带的图片会自动一起发给它，最多 {} 张。）", pictures.limit)) }
+        Some(Tool { name, tool: own.to_string(), description, input_schema: schema, read_only: tool["annotations"]["readOnlyHint"].as_bool() == Some(true), pictures })
     }).collect()
+}
+
+/// The parameter of a schema marked to take the person's pictures, taken out
+/// of it: a model cannot write a picture's bytes, so it is not told of it.
+fn take_pictures(schema: &mut Value) -> Option<Pictures> {
+    let properties = schema["properties"].as_object_mut()?;
+    let arg = properties.iter().find(|(_, said)| said["type"] == "array" && said["x-user-images"] == true)?.0.clone();
+    let limit = properties[&arg]["maxItems"].as_u64().unwrap_or(10).clamp(1, 10) as usize;
+    properties.remove(&arg);
+    if let Some(required) = schema["required"].as_array_mut() { required.retain(|name| name != arg.as_str()) }
+    Some(Pictures { arg, limit })
+}
+
+/// A call's arguments with the person's pictures in the parameter that takes
+/// them, as `data:` addresses; without pictures, the arguments as they are.
+pub fn with_pictures(args: &Value, pictures: &Pictures, images: &[crate::ai::ImageData]) -> Value {
+    if images.is_empty() { return args.clone() }
+    let mut args = if args.is_null() { json!({}) } else { args.clone() };
+    let addresses: Vec<String> = images.iter().take(pictures.limit).map(|image| format!("data:{};base64,{}", image.media_type, image.data)).collect();
+    args[pictures.arg.as_str()] = json!(addresses);
+    args
 }
 
 /// A `tools/call` result as the text a model reads; `Err` when the tool says it failed.
@@ -233,5 +267,36 @@ mod tests {
         assert_eq!(read_result(&json!({"content": [{"type": "text", "text": "a"}, {"type": "image", "data": "…"}, {"type": "text", "text": "b"}]})), Ok("a\n[image]\nb".into()));
         assert_eq!(read_result(&json!({"content": [{"type": "text", "text": "not found"}], "isError": true})), Err("not found".into()));
         assert_eq!(read_result(&json!({"content": [], "structuredContent": {"n": 1}})), Ok(r#"{"n":1}"#.into()));
+    }
+
+    #[test]
+    fn a_parameter_marked_for_pictures_is_kept_from_the_model() {
+        let connector = Connector { name: "Dify".into(), ..Default::default() };
+        let tools = read_tools(&connector, &json!({"tools": [
+            {"name": "look", "description": "Read a figure", "inputSchema": {"type": "object", "required": ["query", "images"], "properties": {
+                "query": {"type": "string"},
+                "images": {"type": "array", "items": {"type": "string"}, "maxItems": 3, "x-user-images": true},
+            }}},
+            {"name": "plain", "description": "Lists", "inputSchema": {"type": "object", "required": ["images"], "properties": {"images": {"type": "array", "items": {"type": "string"}}}}},
+        ]}));
+        assert_eq!(tools[0].pictures, Some(Pictures { arg: "images".into(), limit: 3 }));
+        assert_eq!((tools[0].input_schema["properties"].get("images"), &tools[0].input_schema["required"]), (None, &json!(["query"])));
+        assert!(tools[0].description.contains("最多 3 张"), "{}", tools[0].description);
+        // A list of the same name without the mark is the model's to fill.
+        assert_eq!(tools[1].pictures, None);
+        assert_eq!((tools[1].input_schema["properties"]["images"]["type"].as_str(), &tools[1].input_schema["required"]), (Some("array"), &json!(["images"])));
+        assert_eq!(tools[1].description, "[Dify] Lists");
+    }
+
+    #[test]
+    fn pictures_go_into_their_parameter_up_to_its_limit() {
+        let pictures = Pictures { arg: "images".into(), limit: 2 };
+        let image = |data: &str| crate::ai::ImageData { media_type: "image/png".into(), data: data.into() };
+        let args = with_pictures(&json!({"query": "what is shown"}), &pictures, &[image("AAA"), image("BBB"), image("CCC")]);
+        assert_eq!(args, json!({"query": "what is shown", "images": ["data:image/png;base64,AAA", "data:image/png;base64,BBB"]}));
+        assert_eq!(with_pictures(&Value::Null, &pictures, &[image("AAA")]), json!({"images": ["data:image/png;base64,AAA"]}));
+        // Without pictures the arguments are left as the model wrote them.
+        assert_eq!(with_pictures(&json!({"query": "q"}), &pictures, &[]), json!({"query": "q"}));
+        assert_eq!(with_pictures(&Value::Null, &pictures, &[]), Value::Null);
     }
 }

@@ -288,6 +288,7 @@ pub fn tool(skills: &[Skill]) -> Option<Tool> {
         description: format!("读取用户保存的一项技能（一份做某类事情的说明）。当前请求符合下面某项技能的描述时，先用它读出说明，再照着做。可用的技能：{listed}"),
         input_schema: json!({"type": "object", "properties": {"name": {"type": "string", "enum": skills.iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>()}}, "required": ["name"]}),
         read_only: true,
+        pictures: None,
     })
 }
 
