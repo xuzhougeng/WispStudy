@@ -93,6 +93,7 @@ mod mascot;
 mod mcp_server;
 mod memo;
 mod memory;
+mod tidy;
 mod mention;
 mod mindmap;
 mod nap;

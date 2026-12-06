@@ -1400,7 +1400,7 @@ impl Workspace {
             // kept as the version writes them.
             Refine::Reword => {
                 let kept = terms.iter().map(|(_, theirs)| (theirs.clone(), theirs.clone())).collect();
-                let ask = versions::Ask { source: language.clone(), context: target_block.clone(), terms: kept, requirement, once: String::new(), single };
+                let ask = versions::Ask { source: language.clone(), context: target_block.clone(), terms: kept, requirement, memories: vec![], once: String::new(), single };
                 match ai::assist_prompt(&ai::Assist::Reword, &ai::language_name(&language), &target_sent, &[], &[], &ask) {
                     Ok(asked) => asked,
                     Err(error) => return self.fail(error, cx),
@@ -1432,7 +1432,7 @@ impl Workspace {
         let primary = manuscript.language.clone();
         let (single, profiles) = self.settings.versions_by(Task::Translate);
         let (pairs, requirement) = self.translate_rules(&id, &language);
-        let ask = versions::Ask { source: ai::language_name(&primary), context, terms: glossary::occurring(&unit.sent, &pairs), requirement, once: String::new(), single };
+        let ask = versions::Ask { source: ai::language_name(&primary), context, terms: glossary::occurring(&unit.sent, &pairs), requirement, memories: vec![], once: String::new(), single };
         let (system, message) = match ai::assist_prompt(&ai::Assist::Translate, &ai::language_name(&language), &follow::as_written(&unit.sent, &unit.cites), &[], &[], &ask) {
             Ok(asked) => asked,
             Err(error) => return self.fail(error, cx),

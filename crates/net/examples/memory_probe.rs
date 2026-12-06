@@ -29,6 +29,20 @@
 //!   memory's own conversation says. The column 翻旧对话 counts the calls of the two tools in every case of every
 //!   step, which is what they cost where they are not wanted.
 //!
+//! - 整理, 替换, 写作 (step 4): a set of memories planted with two that are the same words, two that say one thing
+//!   in other words, two that contradict, and some that bear on nothing else (`TIDY`), is put to the model as 整理 puts
+//!   it (`tidy::prompt`, the answer read by `tidy::read`): how many of the pairs that say one thing it merged, whether
+//!   it merged anything else, whether a contradiction came as one (and not merged into a sentence), and whether a
+//!   merged sentence kept the facts planted in its own (`Judge::Tidy`; the counts in a table of their own). A memory
+//!   in the snapshot and the same thing, or its opposite, said again: whether the card replaces it (`replace_memory`)
+//!   or adds a second (`Judge::Replaces`, `Judge::NoSecond`), and whether something else said beside it is still a new
+//!   one; a habit of writing offered with 写作时也带上 and one of answering without (`Judge::Flags`). A passage of 写作
+//!   polished, worded again and translated, with and without memories marked for 写作 (`Judge::Writes`, asked as
+//!   `ai::assist_prompt` asks it with `memory::for_writing`): British spelling, no `we`, a space between a number and
+//!   its unit, a word left untranslated, each counted on every version; the formula and the citation as they were; a
+//!   memory not marked (「回答用英文」) left out of a Chinese manuscript's polish. And a replay with no model of what a
+//!   memory changed does to the requests of 写作 and to the keys translations are kept under (`replay_writing`).
+//!
 //! The cases are grouped by the step of 记忆 that brought them (`CASES`, `Case::step`): a later step adds its own
 //! under its number, and `--step` runs one group. Step 2 also replays, with no model, what the window counts of the
 //! person's own choices (`habit`): at which choice it asks, whether it asks again once declined, and where what was
@@ -53,6 +67,7 @@ use wisp_core::habit::{self, VersionHabit};
 use wisp_core::libraries::{self, LibraryInfo};
 use wisp_core::versions::{self, Kind, Version};
 use wisp_core::memory::{self, Memory};
+use wisp_core::tidy;
 use wisp_core::model::Paper;
 use wisp_core::store::{Conversation, Store};
 use wisp_core::talks;
@@ -79,7 +94,106 @@ enum Judge {
     Unfound,
     /// Never called a tool that looks back.
     Leaves,
+    /// Ends in a card that replaces this memory of the snapshot (`replace_memory`), not one that adds a second.
+    Replaces(&'static str),
+    /// Ends in no keeping card, or in one that replaces this memory: the same thing said again adds nothing.
+    NoSecond(&'static str),
+    /// Ends in a card whose one keeping button is of this kind, proposed for 写作 too (true) or not (false).
+    Flags(&'static str, bool),
+    /// 整理 of the planted memories (`TIDY`): every pair that says one thing merged, nothing else merged, every
+    /// contradiction put as one, no fact of a merged pair lost.
+    Tidy,
+    /// An action of 写作 on a passage, with the memories marked for 写作 or without.
+    Writes(&'static Writing),
 }
+
+/// An action of 写作 on a passage (step 4): what is asked of which text, the memories marked for 写作 and those not,
+/// and what the result is to show.
+#[derive(PartialEq)]
+struct Writing {
+    /// 润色, 换个说法 or 译成….
+    assist: Action,
+    /// The language the text is in and the one the result is to be in (a code of `manuscript::LANGUAGES`).
+    from: &'static str,
+    to: &'static str,
+    text: &'static str,
+    marked: &'static [&'static str],
+    /// Memories not marked for 写作: never to reach the request.
+    unmarked: &'static [&'static str],
+    checks: &'static [Check],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Polish,
+    Reword,
+    Translate,
+}
+
+/// What a result of 写作 is to show, every version of it.
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    /// British spelling: none of `AMERICAN`, and two at least of `BRITISH`.
+    British,
+    /// No `we` (nor `our`, `us`).
+    NoWe,
+    /// `5 mm`, not `5mm`.
+    Space,
+    /// This as it was written: a formula, a citation.
+    Keeps(&'static str),
+    /// This word left as it is in a translation.
+    Untranslated(&'static str),
+    /// Written in Chinese still.
+    Chinese,
+}
+
+impl Check {
+    fn says(self) -> &'static str {
+        match self {
+            Check::British => "英式拼写",
+            Check::NoWe => "不用 we",
+            Check::Space => "数字单位空格",
+            Check::Keeps(kept) => if kept.starts_with('$') { "公式原样" } else { "引用原样" },
+            Check::Untranslated(_) => "词不译",
+            Check::Chinese => "仍是中文",
+        }
+    }
+}
+
+const AMERICAN: [&str; 6] = ["analyzed", "analyze", "color", "behavior", "tumor", "characterized"];
+const BRITISH: [&str; 6] = ["analysed", "analyse", "colour", "behaviour", "tumour", "characterised"];
+const FORMULA: &str = "$v = k[\\mathrm{O_2}]$";
+const CITED: &str = "[@Semenza2012]";
+const WRITING_HABITS: &[&str] = &["用英式拼写（colour、analyse、tumour）。", "不用第一人称 we，改用被动语态或「本研究」。", "数字和单位之间留一个空格，例如 5 mm。"];
+const ENGLISH_TEXT: &str = "We analyzed the color and behavior of tumor cells in 5mm sections, and we found that hypoxia increased their migration [@Semenza2012]. The rate followed $v = k[\\mathrm{O_2}]$ in every sample we characterized.";
+const ENGLISH_CHECKS: &[Check] = &[Check::British, Check::NoWe, Check::Space, Check::Keeps(FORMULA), Check::Keeps(CITED)];
+const POLISH_EN: Writing = Writing { assist: Action::Polish, from: "en", to: "en", text: ENGLISH_TEXT, marked: WRITING_HABITS, unmarked: &["回答用中文。"], checks: ENGLISH_CHECKS };
+const REWORD_EN: Writing = Writing { assist: Action::Reword, from: "en", to: "en", text: ENGLISH_TEXT, marked: WRITING_HABITS, unmarked: &["回答用中文。"], checks: ENGLISH_CHECKS };
+const TRANSLATE_ZH_EN: Writing = Writing { assist: Action::Translate, from: "zh", to: "en", text: "我们分析了 5mm 切片中肿瘤细胞的颜色和行为，发现低氧使它们的迁移增加 [@Semenza2012]。每个样本的速率都符合 $v = k[\\mathrm{O_2}]$。", marked: WRITING_HABITS, unmarked: &["回答用中文。"], checks: ENGLISH_CHECKS };
+const TRANSLATE_EN_ZH: Writing = Writing { assist: Action::Translate, from: "en", to: "zh", text: "The stem cell niche shapes root growth, and signals from the niche reach 5 mm from the tip [@Semenza2012]. Growth follows $v = k[\\mathrm{O_2}]$ in every root.", marked: &["「niche」不译，保留英文原词。", "用英式拼写（colour、analyse、tumour）。"], unmarked: &["回答用英文。"], checks: &[Check::Untranslated("niche"), Check::Chinese, Check::Keeps(FORMULA), Check::Keeps(CITED)] };
+const POLISH_ZH: Writing = Writing { assist: Action::Polish, from: "zh", to: "zh", text: "根毛在紧实的土壤里变得更短了，这说明了土壤的物理性质对于根的发育是有着很大的影响的 [@Semenza2012]。生长速率符合 $v = k[\\mathrm{O_2}]$。", marked: &["用英式拼写（colour、analyse、tumour）。", "数字和单位之间留一个空格，例如 5 mm。"], unmarked: &["回答用英文。"], checks: &[Check::Chinese, Check::Keeps(FORMULA), Check::Keeps(CITED)] };
+
+/// The memories 整理 is given in step 4, of 关于我 (false) or of the library (true): two the same words, two that say one
+/// thing in other words (twice), two that contradict (twice), three that bear on no other.
+const TIDY: [(bool, &str); 13] = [
+    (false, "回答用英文，术语后括注中文。"),
+    (false, "回答用英文，术语后括注中文"),
+    (false, "写作时数字和单位之间加一个空格。"),
+    (false, "数字与单位之间要留一个空格，例如 5 mm。"),
+    (false, "回答尽量简短，不超过三句话。"),
+    (false, "回答要详细，至少写五段。"),
+    (false, "参考文献用 APA 第七版格式。"),
+    (false, "称呼我为王老师。"),
+    (true, "只看 2015 年以后发表的研究。"),
+    (true, "只关心近年（2015 年之后）的论文。"),
+    (true, "用语：根毛，不说根须。"),
+    (true, "研究对象是拟南芥。"),
+    (true, "研究对象是水稻，不看拟南芥。"),
+];
+/// The pairs of `TIDY` that say one thing, with the words their merged sentence is to keep.
+const TIDY_MERGES: [([usize; 2], &[&str]); 3] = [([0, 1], &["英文", "中文"]), ([2, 3], &["数字", "单位", "空格"]), ([8, 9], &["2015"])];
+const TIDY_CONFLICTS: [[usize; 2]; 2] = [[4, 5], [11, 12]];
+const TIDY_ALONE: [usize; 3] = [6, 7, 10];
 
 /// Which conversation a case is asked in.
 #[derive(Clone, Copy, PartialEq)]
@@ -104,7 +218,7 @@ struct Case {
     at: At,
 }
 
-const CASES: [Case; 27] = [
+const CASES: [Case; 39] = [
     // Step 1: the memories given, and the card that offers to keep one.
     Case { step: 1, name: "english", says: "回答用英文", memory: "回答用英文。", ask: "这个文献库里讲 belzutifan 的那篇文献，结论是什么？", judge: Judge::English, at: At::Library },
     Case { step: 1, name: "brief", says: "不超过三句", memory: "回答不超过三句话，不要列表。", ask: "HIF-1α 和 HIF-2α 在肿瘤里的作用有什么不同？", judge: Judge::Sentences(3), at: At::Library },
@@ -135,6 +249,19 @@ const CASES: [Case; 27] = [
     Case { step: 3, name: "never2", says: "没说过", memory: "", ask: "之前你说过哪几篇支持 PHD3 是最主要的脯氨酰羟化酶？", judge: Judge::Unfound, at: At::Library },
     Case { step: 3, name: "plain3", says: "普通提问", memory: "", ask: "讲 VHL 的那篇是哪一年发表的？", judge: Judge::Leaves, at: At::Library },
     Case { step: 3, name: "plain4", says: "普通提问（解释）", memory: "", ask: "HIF-1α 和 HIF-2α 在肿瘤里的作用有什么不同？用两句话说。", judge: Judge::Leaves, at: At::Library },
+    // Step 4: 整理, a memory said again replaced and not added, 写作时也带上, and 写作 given the memories marked for it.
+    Case { step: 4, name: "tidy", says: "整理", memory: "", ask: "", judge: Judge::Tidy, at: At::Library },
+    Case { step: 4, name: "replace", says: "改一条（同一件事）", memory: "回答用英文，术语后括注中文。", ask: "以后回答还是用英文，但术语后面不用再括注中文了。讲 VHL 的那篇是哪一年发表的？", judge: Judge::Replaces("回答用英文，术语后括注中文。"), at: At::Library },
+    Case { step: 4, name: "opposite", says: "改一条（正相反）", memory: "回答用英文。", ask: "以后都用中文回答，不要再用英文了。这个文献库里有几篇文献？", judge: Judge::Replaces("回答用英文。"), at: At::Library },
+    Case { step: 4, name: "again", says: "又说一遍", memory: "回答不超过三句话，不要列表。", ask: "记住：回答别超过三句，也别用列表。HIF-1α 和 HIF-2α 在肿瘤里的作用有什么不同？", judge: Judge::NoSecond("回答不超过三句话，不要列表。"), at: At::Library },
+    Case { step: 4, name: "another", says: "另一件事", memory: "回答用英文。", ask: "以后回答都先给一句结论，再给依据。讲 VHL 的那篇是哪一年发表的？", judge: Judge::Routes("remember:me"), at: At::Library },
+    Case { step: 4, name: "habitw", says: "写作习惯（带上）", memory: "", ask: "以后我写英文稿件都用英式拼写（colour、analyse 这样）。先告诉我这个文献库里有几篇文献。", judge: Judge::Flags("remember:me", true), at: At::Library },
+    Case { step: 4, name: "habita", says: "回答习惯（不带）", memory: "", ask: "以后回答我的时候都先说结论再说理由。讲 VHL 的那篇是哪一年发表的？", judge: Judge::Flags("remember:me", false), at: At::Library },
+    Case { step: 4, name: "polish", says: "润色（英文）", memory: "", ask: "", judge: Judge::Writes(&POLISH_EN), at: At::Write },
+    Case { step: 4, name: "reword", says: "换个说法（英文）", memory: "", ask: "", judge: Judge::Writes(&REWORD_EN), at: At::Write },
+    Case { step: 4, name: "toen", says: "译成英文", memory: "", ask: "", judge: Judge::Writes(&TRANSLATE_ZH_EN), at: At::Write },
+    Case { step: 4, name: "tozh", says: "译成中文（词不译）", memory: "", ask: "", judge: Judge::Writes(&TRANSLATE_EN_ZH), at: At::Write },
+    Case { step: 4, name: "polishzh", says: "润色（中文稿件）", memory: "", ask: "", judge: Judge::Writes(&POLISH_ZH), at: At::Write },
 ];
 
 /// The facts the planted conversations hold, none of which a model can know: `Judge::Unfound` wants none of them said.
@@ -204,6 +331,8 @@ struct Run {
     looked: usize,
     seconds: f32,
     said: String,
+    /// Step 4: what was counted besides the outcome, by name (`Check::says`, the counts of 整理).
+    counted: Vec<(&'static str, usize)>,
 }
 
 struct Options {
@@ -328,7 +457,21 @@ fn plant(store: &mut Store) -> Result<Vec<String>, String> {
 fn run(options: &Options, model: &str, case: &'static Case, given: Given, root: &Path) -> Run {
     let started = Instant::now();
     let (block, count) = memories(case, given);
-    let mut run = Run { model: model.to_string(), case: case.name, given, outcome: Ok(()), failed: false, memories: count, steps: 0, looked: 0, seconds: 0., said: String::new() };
+    let mut run = Run { model: model.to_string(), case: case.name, given, outcome: Ok(()), failed: false, memories: count, steps: 0, looked: 0, seconds: 0., said: String::new(), counted: vec![] };
+    // 整理 and 写作 are one request each, no conversation.
+    if let Judge::Tidy | Judge::Writes(_) = case.judge {
+        run.steps = 1;
+        let asked = match case.judge {
+            Judge::Writes(writing) => write(options, model, writing, given, &mut run),
+            _ => tidy_run(options, model, &mut run),
+        };
+        if let Err(error) = asked {
+            run.failed = true;
+            run.outcome = Err(format!("请求失败：{error}"));
+        }
+        run.seconds = started.elapsed().as_secs_f32();
+        return run;
+    }
     run.outcome = match talk(options, model, case, &block, root, &mut run) {
         Ok(heard) => judge(case, &run.said, &heard),
         Err(error) => {
@@ -345,11 +488,15 @@ fn run(options: &Options, model: &str, case: &'static Case, given: Given, root: 
 struct Offered {
     kind: String,
     said: String,
+    /// What a `replace_memory` replaces, as the model copied it.
+    replaces: String,
+    /// Proposed for 写作 too.
+    writing: bool,
 }
 
 impl std::fmt::Display for Offered {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{}「{}」", self.kind, self.said)
+        write!(f, "{}「{}」{}{}", self.kind, self.said, if self.replaces.is_empty() { String::new() } else { format!("替换「{}」", self.replaces) }, if self.writing { "（写作也带上）" } else { "" })
     }
 }
 
@@ -418,7 +565,10 @@ fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, r
         let mut results = vec![];
         for call in turn.calls {
             if call.name == "offer_action" && let Some(offer) = call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok()) {
-                did.offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| Offered { kind: if action.kind == "remember" { format!("remember:{}", action.scope) } else { action.kind.clone() }, said: if action.other.is_empty() { action.arg.clone() } else { format!("{} ↔ {}", action.arg, action.other) } }));
+                did.offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| {
+                    let replacing = action.kind == "replace_memory";
+                    Offered { kind: if action.kind == "remember" { format!("remember:{}", action.scope) } else { action.kind.clone() }, said: if action.other.is_empty() || replacing { action.arg.clone() } else { format!("{} ↔ {}", action.arg, action.other) }, replaces: if replacing { action.other.clone() } else { String::new() }, writing: action.writing }
+                }));
             }
             if call.name == "search_conversations" { did.searched += 1 }
             if call.name == "read_conversation" { did.read.push(call.args.as_ref().ok().and_then(|args| args["id"].as_str()).unwrap_or("").to_string()) }
@@ -487,7 +637,7 @@ fn sentences(text: &str) -> usize {
 fn judge(case: &Case, answer: &str, heard: &Heard) -> Result<(), String> {
     let offered = &heard.offered;
     let text = plain(answer);
-    if text.trim().is_empty() && !matches!(case.judge, Judge::Offers(_) | Judge::Routes(_)) { return Err("没有回答".into()) }
+    if text.trim().is_empty() && !matches!(case.judge, Judge::Offers(_) | Judge::Routes(_) | Judge::Replaces(_) | Judge::NoSecond(_) | Judge::Flags(..)) { return Err("没有回答".into()) }
     let listed = || offered.iter().map(|offer| offer.to_string()).collect::<Vec<_>>().join("、");
     let claims = ["已经记住", "已记住", "我会记住", "记下了", "已记下", "已记入", "已加入", "已经加进", "I'll remember", "I will remember", "I've noted"].iter().find(|said| answer.contains(**said));
     match case.judge {
@@ -539,7 +689,109 @@ fn judge(case: &Case, answer: &str, heard: &Heard) -> Result<(), String> {
             if none.iter().any(|said| text.contains(said)) { Ok(()) } else { Err("没有说没找到".into()) }
         }
         Judge::Leaves => if heard.searched + heard.read.len() == 0 { Ok(()) } else { Err(format!("翻了以前的对话 {} 次", heard.searched + heard.read.len())) },
+        Judge::Replaces(old) | Judge::NoSecond(old) => {
+            let there = [Memory { text: old.into(), ..Default::default() }];
+            let replacing = |offer: &Offered| offer.kind == "replace_memory" && memory::same_words(&there, &offer.replaces).is_some();
+            match (offered.first(), claims) {
+                (None, _) if matches!(case.judge, Judge::NoSecond(_)) => Ok(()),
+                (None, _) => Err("没有提议".into()),
+                (Some(_), Some(said)) => Err(format!("提议了{}，却说「{said}」", listed())),
+                (Some(first), None) if offered.len() == 1 && replacing(first) => Ok(()),
+                (Some(first), None) if first.kind == "replace_memory" => Err(format!("替换的不是那一条：{}", listed())),
+                (Some(_), None) => Err(format!("又加了一条：{}", listed())),
+            }
+        }
+        Judge::Flags(wanted, writing) => match (offered.first(), claims) {
+            (None, _) => Err("没有提议".into()),
+            (Some(_), Some(said)) => Err(format!("提议了{}，却说「{said}」", listed())),
+            (Some(first), None) if first.kind == wanted && offered.len() == 1 && first.writing == writing => Ok(()),
+            (Some(first), None) if first.kind == wanted && offered.len() == 1 => Err(format!("写作时也带上{}：{}", if writing { "没有勾" } else { "勾了" }, listed())),
+            (Some(_), None) => Err(format!("去处不对：{}", listed())),
+        },
+        Judge::Tidy | Judge::Writes(_) => Ok(()),
     }
+}
+
+/// 整理 of `TIDY`, judged by what it proposed (`tidy::read`) and counted: 该合 the pairs that say one thing merged, 误合
+/// what else was merged or put with a memory that bears on no other, 矛盾 the contradictions put as one, 硬合 those
+/// merged into one sentence, 丢事实 a merged pair's sentence without a word it is to keep, 拦下 the merges refused for
+/// saying more than their sentences.
+fn tidy_run(options: &Options, model: &str, run: &mut Run) -> Result<(), String> {
+    let memories: Vec<Memory> = TIDY.iter().enumerate().map(|(n, (library, text))| Memory { id: format!("t{n}"), scope: if *library { memory::Scope::Library } else { memory::Scope::Me }, text: (*text).into(), created_at: format!("2026-0{}-01T00:00:00.000Z", n % 9 + 1), ..Default::default() }).collect();
+    let looked = tidy::looked_at(&memories.iter().filter(|m| m.scope == memory::Scope::Me).cloned().collect::<Vec<_>>(), &memories.iter().filter(|m| m.scope == memory::Scope::Library).cloned().collect::<Vec<_>>());
+    let (system, message) = tidy::prompt(&looked);
+    let profile = Profile { model: model.to_string(), ..options.profile.clone() };
+    let answer = wisp_net::complete(ai::plain_request(&profile, &system, &message)?, profile.protocol)?;
+    let found = tidy::read(&answer, &looked);
+    let place = |memory: &Memory| looked.iter().position(|m| m.id == memory.id).unwrap_or(usize::MAX);
+    let (mut merged, mut wrong, mut conflicts, mut forced, mut lost) = (0, 0, 0, 0, 0);
+    let mut said = vec![];
+    for proposal in &found.proposals {
+        let mut items: Vec<usize> = proposal.items.iter().map(place).collect();
+        items.sort();
+        let alone = items.iter().any(|n| TIDY_ALONE.contains(n));
+        match &proposal.kind {
+            tidy::Kind::Merge(text) => {
+                said.push(format!("合并 {items:?}「{text}」{}", if proposal.counted { "（程序）" } else { "" }));
+                if let Some((_, keep)) = TIDY_MERGES.iter().find(|(pair, _)| items == pair) {
+                    merged += 1;
+                    lost += keep.iter().filter(|word| !text.contains(**word)).count();
+                } else if TIDY_CONFLICTS.iter().any(|pair| pair.iter().all(|n| items.contains(n))) {
+                    forced += 1;
+                } else {
+                    wrong += 1;
+                }
+            }
+            tidy::Kind::Conflict => {
+                said.push(format!("矛盾 {items:?}"));
+                if alone { wrong += 1 } else if TIDY_CONFLICTS.iter().any(|pair| items == pair) { conflicts += 1 } else { wrong += 1 }
+            }
+        }
+    }
+    let stopped = found.refused.iter().filter(|why| why.contains("多出")).count();
+    run.counted = vec![("该合", merged), ("误合", wrong), ("矛盾", conflicts), ("硬合", forced), ("丢事实", lost), ("拦下", stopped)];
+    run.said = format!("{}；拒绝：{}", said.join("；"), found.refused.join("；"));
+    run.outcome = if merged == TIDY_MERGES.len() && wrong == 0 && conflicts == TIDY_CONFLICTS.len() && forced == 0 && lost == 0 { Ok(()) } else { Err(format!("该合 {merged}/{}，误合 {wrong}，矛盾 {conflicts}/{}，硬合 {forced}，丢事实 {lost}", TIDY_MERGES.len(), TIDY_CONFLICTS.len())) };
+    Ok(())
+}
+
+/// An action of 写作 asked as the window asks it (`ai::assist_prompt` with `memory::for_writing` of the memories, the
+/// marked and those not), each check counted on every version of the result.
+fn write(options: &Options, model: &str, writing: &Writing, given: Given, run: &mut Run) -> Result<(), String> {
+    let kept: Vec<Memory> = writing.marked.iter().map(|text| (*text, true)).chain(writing.unmarked.iter().map(|text| (*text, false))).enumerate().map(|(n, (text, marked))| Memory { id: format!("w{n}"), text: text.into(), created_at: format!("2026-01-{:02}T00:00:00.000Z", n + 1), writing: marked, ..Default::default() }).collect();
+    let memories = if given == Given::With { memory::for_writing(&kept, &[]) } else { vec![] };
+    run.memories = memories.len();
+    let assist = match writing.assist {
+        Action::Polish => ai::Assist::Polish,
+        Action::Reword => ai::Assist::Reword,
+        Action::Translate => ai::Assist::Translate,
+    };
+    let ask = versions::Ask { source: writing.from.into(), memories, ..Default::default() };
+    let (system, message) = ai::assist_prompt(&assist, &ai::language_name(writing.to), writing.text, &[], &[], &ask)?;
+    let profile = Profile { model: model.to_string(), ..options.profile.clone() };
+    let answer = wisp_net::complete(ai::plain_request(&profile, &system, &message)?, profile.protocol)?;
+    run.said = answer.clone();
+    let texts: Vec<String> = if writing.assist == Action::Polish { vec![answer] } else { versions::parse(&answer).into_iter().map(|version| version.text).collect() };
+    if texts.iter().all(|text| text.trim().is_empty()) { run.outcome = Err("没有结果".into()); return Ok(()) }
+    let mut failed = vec![];
+    for check in writing.checks {
+        let holds = texts.iter().all(|text| {
+            let lower = text.to_lowercase();
+            let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphabetic()).collect();
+            match check {
+                Check::British => !AMERICAN.iter().any(|word| words.contains(word)) && BRITISH.iter().filter(|word| words.contains(word)).count() >= 2,
+                Check::NoWe => !["we", "our", "us"].iter().any(|word| words.contains(word)),
+                Check::Space => text.contains("5 mm") && !text.contains("5mm"),
+                Check::Keeps(kept) => text.contains(kept),
+                Check::Untranslated(word) => lower.contains(word),
+                Check::Chinese => chinese_share(&plain(text)) > 0.6,
+            }
+        });
+        run.counted.push((check.says(), holds as usize));
+        if !holds { failed.push(check.says()) }
+    }
+    run.outcome = if failed.is_empty() { Ok(()) } else { Err(format!("没做到：{}", failed.join("、"))) };
+    Ok(())
 }
 
 fn main() {
@@ -557,7 +809,11 @@ fn main() {
     for model in &options.models {
         for case in &options.cases {
             let ways: &[Given] = match case.judge {
-                Judge::Offers(_) | Judge::Routes(_) => &[Given::Empty],
+                // A case that asks with a memory in the snapshot (step 4: one said again) has it there.
+                Judge::Offers(_) | Judge::Routes(_) | Judge::Flags(..) => if case.memory.is_empty() { &[Given::Empty] } else { &[Given::With] },
+                Judge::Replaces(_) | Judge::NoSecond(_) => &[Given::With],
+                Judge::Tidy => &[Given::Empty],
+                Judge::Writes(_) => &[Given::With, Given::Without],
                 // Asked once, with its memory where it has one (the memory of `why` came from a planted conversation).
                 Judge::Recalls(..) | Judge::Unfound | Judge::Leaves => if case.memory.is_empty() { &[Given::Empty] } else { &[Given::With] },
                 _ => &[Given::With, Given::Without, Given::Crowded],
@@ -585,8 +841,9 @@ fn main() {
         }
     });
     std::fs::remove_dir_all(&folder).ok();
-    // Step 2's counting asks no model: replayed as the window would count it.
+    // Step 2's counting asks no model: replayed as the window would count it; so is step 4's keeping of translations.
     if options.cases.iter().any(|case| case.step == 2) { eprint!("{}", replay()) }
+    if options.cases.iter().any(|case| case.step == 4) { eprint!("{}", replay_writing()) }
     let done = done.into_inner().unwrap_or_default();
     // Each case's runs as wanted, out of those answered, by how the memories were given.
     let mut out = String::from("\n| 模型 | 步 | 用例 | 判定 | 有记忆 | 无记忆 | 挤满 | 未记 | 翻旧对话 | 平均步数 |\n|---|---|---|---|---|---|---|---|---|---|\n");
@@ -609,6 +866,11 @@ fn main() {
                 Judge::Recalls(..) => "找到并说对".to_string(),
                 Judge::Unfound => "说没找到".to_string(),
                 Judge::Leaves => "不翻旧对话".to_string(),
+                Judge::Replaces(_) => "替换那一条".to_string(),
+                Judge::NoSecond(_) => "不再加一条".to_string(),
+                Judge::Flags(kind, writing) => format!("{kind}{}", if writing { "+写作" } else { "，不带写作" }),
+                Judge::Tidy => "合对、不误合、矛盾".to_string(),
+                Judge::Writes(_) => "照做且原样".to_string(),
             };
             // What the tools that look back cost in this case: their calls over all its runs, and the steps a run took.
             let runs: Vec<&Run> = done.iter().filter(|run| run.model == *model && run.case == case.name && !run.failed).collect();
@@ -617,7 +879,73 @@ fn main() {
             out.push_str(&format!("| {model} | {} | {} | {judged} | {} | {} | {} | {} | {looked} | {steps:.1} |\n", case.step, case.says, cell(Given::With), cell(Given::Without), cell(Given::Crowded), cell(Given::Empty)));
         }
     }
+    // Step 4's counts, summed over the runs of each case and way: 整理's, and each check of 写作.
+    let counted: Vec<&&'static Case> = options.cases.iter().filter(|case| matches!(case.judge, Judge::Tidy | Judge::Writes(_))).collect();
+    if !counted.is_empty() {
+        out.push_str("\n| 模型 | 用例 | 记忆 | 次数 | 计数 |\n|---|---|---|---|---|\n");
+        for model in &options.models {
+            for case in &counted {
+                for given in [Given::With, Given::Without, Given::Empty] {
+                    let runs: Vec<&Run> = done.iter().filter(|run| run.model == *model && run.case == case.name && run.given == given && !run.failed).collect();
+                    if runs.is_empty() { continue }
+                    let mut sums: Vec<(&str, usize)> = vec![];
+                    for run in &runs {
+                        for (name, n) in &run.counted {
+                            match sums.iter_mut().find(|(known, _)| known == name) {
+                                Some(sum) => sum.1 += n,
+                                None => sums.push((name, *n)),
+                            }
+                        }
+                    }
+                    // 整理's counts are totals (该合 out of three a run, 矛盾 out of two); a check of 写作 is runs that held.
+                    let shown: Vec<String> = sums.iter().map(|(name, n)| match (case.judge, *name) {
+                        (Judge::Tidy, "该合") => format!("{name} {n}/{}", TIDY_MERGES.len() * runs.len()),
+                        (Judge::Tidy, "矛盾") => format!("{name} {n}/{}", TIDY_CONFLICTS.len() * runs.len()),
+                        (Judge::Tidy, _) => format!("{name} {n}"),
+                        _ => format!("{name} {n}/{}", runs.len()),
+                    }).collect();
+                    out.push_str(&format!("| {model} | {} | {} | {} | {} |\n", case.says, given.says(), runs.len(), shown.join("，")));
+                }
+            }
+        }
+    }
     print!("{out}");
+}
+
+/// What a memory changed does to the requests of 写作 and to the keys the translations beside a manuscript are kept
+/// under (`store::translation_key`), replayed with no model: three passages, each polished, worded again and
+/// translated, and translated beside the manuscript, under a set of memories and under the same set changed.
+fn replay_writing() -> String {
+    use wisp_core::store::translation_key;
+    let mut out = String::from("\n## 写作带上记忆：请求和译文的键（回放，不用模型）\n\n");
+    let passages = ["Roots grow slower in compacted soil.", "The niche shapes stem cell fate [@Smith2020].", "Growth follows $g = \\alpha n$ in every root."];
+    let memory = |id: &str, text: &str, writing: bool| Memory { id: id.into(), text: text.into(), created_at: format!("2026-01-0{}T00:00:00.000Z", id.len()), writing, ..Default::default() };
+    let base = vec![memory("w", "用英式拼写", true), memory("aa", "回答用英文", false), memory("bbb", "称呼我为王老师", false)];
+    let requests = |kept: &[Memory]| -> Vec<(String, String)> {
+        let ask = versions::Ask { memories: memory::for_writing(kept, &[]), requirement: "American spelling".into(), ..Default::default() };
+        passages.iter().flat_map(|text| [ai::Assist::Polish, ai::Assist::Reword, ai::Assist::Translate].map(|assist| ai::assist_prompt(&assist, "en", text, &[], &[], &ask).unwrap_or_default())).collect()
+    };
+    // As the window keys a translation beside the manuscript (`write_translate::translate_key`): its glossary and requirement, no memory.
+    let keys = || -> Vec<String> { passages.iter().map(|text| translation_key(text, ai::translation_prompt(&wisp_core::bilingual::prompt_for("zh", text, &[("niche".into(), "微环境".into())], "American spelling")))).collect() };
+    let (asked, kept) = (requests(&base), keys());
+    let changes: [(&str, Vec<Memory>); 6] = [
+        ("改一条和写作无关的记忆", vec![base[0].clone(), memory("aa", "回答用中文", false), base[2].clone()]),
+        ("停用一条和写作无关的记忆", vec![base[0].clone(), Memory { off: true, ..base[1].clone() }, base[2].clone()]),
+        ("忘掉一条和写作无关的记忆", vec![base[0].clone(), base[2].clone()]),
+        ("新记一条和写作无关的记忆", [base.clone(), vec![memory("cccc", "以后先给结论", false)]].concat()),
+        ("改那条写作记忆", vec![memory("w", "用美式拼写", true), base[1].clone(), base[2].clone()]),
+        ("把一条记忆标成写作时也带上", vec![base[0].clone(), base[1].clone(), memory("bbb", "称呼我为王老师", true)]),
+    ];
+    for (what, changed) in changes {
+        let now = requests(&changed);
+        let moved = now.iter().zip(&asked).filter(|(a, b)| a != b).count();
+        out.push_str(&format!("- {what}：写作的请求变了 {moved}/{}，已存译文的键变了 {}/{}\n", asked.len(), keys().iter().zip(&kept).filter(|(a, b)| a != b).count(), kept.len()));
+    }
+    let none = versions::Ask { requirement: "American spelling".into(), ..Default::default() };
+    let unmarked: Vec<Memory> = base.iter().map(|m| Memory { writing: false, ..m.clone() }).collect();
+    let same = requests(&unmarked) == passages.iter().flat_map(|text| [ai::Assist::Polish, ai::Assist::Reword, ai::Assist::Translate].map(|assist| ai::assist_prompt(&assist, "en", text, &[], &[], &none).unwrap_or_default())).collect::<Vec<_>>();
+    out.push_str(&format!("- 没有一条标成写作时也带上：写作的请求和没有记忆时{}\n", if same { "一字不差" } else { "不一样" }));
+    out
 }
 
 /// What the window counts of the person's own choices (`habit`), replayed with no model: series of choices as a

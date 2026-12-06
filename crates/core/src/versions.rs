@@ -67,7 +67,7 @@ pub struct Version {
 
 /// What one request for versions carries besides the text: the paragraph it stands in (for sense, not to be
 /// changed), the terms of the glossary that occur in it (`glossary::occurring`), the manuscript's standing
-/// requirement, and what the person asked for this once.
+/// requirement, the memories the person marked for 写作 (`memory::for_writing`), and what the person asked for this once.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ask {
     /// The language the text is in, as a sentence names it (中文, 英文): what a translation is from.
@@ -75,6 +75,9 @@ pub struct Ask {
     pub context: String,
     pub terms: Vec<(String, String)>,
     pub requirement: String,
+    /// The memories marked 写作时也带上 (`memory::for_writing`); none for the translations beside a manuscript, which
+    /// carry no memories yet.
+    pub memories: Vec<String>,
     pub once: String,
     /// One version, not three: what each model of a comparison is asked (`compare`), the same words for each.
     pub single: bool,
@@ -123,13 +126,15 @@ pub fn system(translating: bool) -> String {
 }
 
 /// The message of a request: what is asked (`task`, a sentence), how each version differs (`translating` picks the
-/// kinds' descriptions), then the terms, the requirements, the context and the text.
+/// kinds' descriptions), then the terms, the requirements, the memories, the context and the text.
 fn message(task: &str, translating: bool, text: &str, ask: &Ask) -> String {
     let kinds: Vec<String> = KINDS.iter().map(|(kind, _, translated, _, reworded)| format!("【{}】{}", kind.label(translating), if translating { translated } else { reworded })).collect();
     let mut out = if ask.single { task.to_string() } else { format!("{task}给出三个版本，每个都是完整的一份，彼此要有明显的差别：\n{}", kinds.join("\n")) };
     let terms = crate::glossary::terms_said(&ask.terms);
     if !terms.is_empty() { out.push_str(&format!("\n\n{terms}")) }
     if !ask.requirement.trim().is_empty() { out.push_str(&format!("\n\n这份稿件的要求：{}", ask.requirement.trim())) }
+    let remembered = crate::memory::writing_said(&ask.memories);
+    if !remembered.is_empty() { out.push_str(&format!("\n\n{remembered}")) }
     if !ask.once.trim().is_empty() { out.push_str(&format!("\n\n这一次的要求{}：{}", if ask.single { "" } else { "（三个版本都照这个来）" }, ask.once.trim())) }
     if !ask.context.trim().is_empty() && ask.context.trim() != text.trim() { out.push_str(&format!("\n\n上下文（只用来理解意思，不要处理它）：\n{}", ask.context.trim())) }
     out.push_str(&format!("\n\n要处理的文字：\n{}", text.trim()));
@@ -258,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_request_carries_what_it_is_to_follow() {
-        let ask = Ask { source: "中文".into(), context: "根毛在紧实土壤中变短。这说明微环境很重要。".into(), terms: vec![("微环境".into(), "niche".into())], requirement: "American spelling".into(), once: "用被动语态".into(), single: false };
+        let ask = Ask { source: "中文".into(), context: "根毛在紧实土壤中变短。这说明微环境很重要。".into(), terms: vec![("微环境".into(), "niche".into())], requirement: "American spelling".into(), memories: vec![], once: "用被动语态".into(), single: false };
         let message = translate_message("中文", "英文", "这说明微环境很重要。", &ask);
         for part in ["译成英文", "【贴近原文】紧跟", "【更简洁】", "- 微环境 → niche", "这份稿件的要求：American spelling", "这一次的要求（三个版本都照这个来）：用被动语态", "上下文（只用来理解意思，不要处理它）：\n根毛在紧实土壤中变短。", "要处理的文字：\n这说明微环境很重要。"] {
             assert!(message.contains(part), "{part}\n{message}");

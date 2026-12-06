@@ -402,11 +402,19 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             // The paragraph is the message's last block; the rewrite marks itself as one.
             let value: serde_json::Value = serde_json::from_str(&request).unwrap_or_default();
             let message = value["messages"][0]["content"].as_str().unwrap_or("").to_string();
+            // The memories for 写作 come after the paragraph (`memory::writing_said`); a few of them are kept to.
+            let (message, remembered) = match message.find("\n\n用户让你在写作时一直照做的约定") { Some(at) => (message[..at].to_string(), message[at..].to_string()), None => (message, String::new()) };
             let paragraph = message.rsplit("\n\n").next().unwrap_or("").trim().trim_start_matches("要改写的段落：\n").to_string();
+            let kept = |text: String| {
+                let mut text = text;
+                if remembered.contains("英式拼写") { for (us, uk) in [("color", "colour"), ("analyze", "analyse"), ("behavior", "behaviour"), ("organiz", "organis")] { text = text.replace(us, uk) } }
+                if remembered.contains("不用 we") { text = text.replace("We ", "This study ").replace(" we ", " this study ") }
+                text
+            };
             // 换个说法 or 译成… (`versions::system`): the three kinds under their headings, as asked.
             let first = if request.contains("【改动最少】") { "改动最少" } else { "贴近原文" };
             let reply = if request.contains("每个版本前一行是用【】括起来的标题") { format!("【{first}】\n（假模型）{first}的一版。\n【学术惯用】\n（假模型）学术惯用的一版。\n【更简洁】\n（假模型）更简洁的一版。") }
-                else if message.contains("译成") { format!("(mock translation) {paragraph}") } else { paragraph.replacen(" is ", " remains ", 1).replacen(" very ", " ", 1) + " (mock edit)" };
+                else if message.contains("译成") { format!("(mock translation) {paragraph}") } else { kept(paragraph.replacen(" is ", " remains ", 1).replacen(" very ", " ", 1)) + " (mock edit)" };
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             let mut sent = 0;
             let chars: Vec<char> = reply.chars().collect();
@@ -475,6 +483,17 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             let source: String = request.rsplit("\"content\":\"").next().map(|rest| rest.chars().take_while(|c| *c != '\\' && *c != '"').take(60).collect()).unwrap_or_default();
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(&format!("（假模型的译文）{}", source.trim())))));
+            events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
+        } else if request.contains("整理给助手的「记忆」") {
+            // 整理 (`tidy::prompt`): the first two memories said as one in the second's words, the next two at odds.
+            let value: serde_json::Value = serde_json::from_str(&request).unwrap_or_default();
+            let message = value["messages"][0]["content"].as_str().unwrap_or("").to_string();
+            let texts: Vec<String> = message.lines().filter_map(|line| line.split_once("）").map(|(_, text)| text.to_string())).collect();
+            let mut proposals = vec![];
+            if texts.len() >= 2 { proposals.push(serde_json::json!({"kind": "merge", "items": [1, 2], "text": texts[1]})) }
+            if texts.len() >= 4 { proposals.push(serde_json::json!({"kind": "conflict", "items": [3, 4]})) }
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(&serde_json::Value::Array(proposals).to_string()))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
         } else if !request.contains("\"tools\"") {
             // A request without tools is the guide asking for search queries: two for PubMed, as JSON in the text.

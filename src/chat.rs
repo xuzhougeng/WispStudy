@@ -2238,14 +2238,14 @@ impl Workspace {
         }
         if short.is_empty() && long.is_empty() { return None }
         // A card that offers to keep something has its other answer beside it: 只这一次 puts the card away and keeps nothing.
-        let keeping: Vec<&wisp_core::offer::Action> = offer.actions.iter().filter(|action| action.keeps() && self.offer_fits(talk, action)).collect();
+        let keeping: Vec<(usize, &wisp_core::offer::Action)> = offer.actions.iter().enumerate().filter(|(_, action)| action.keeps() && self.offer_fits(talk, action)).collect();
         if !keeping.is_empty() {
             short.push(ui::secondary_button(SharedString::from(format!("offer-{side}-once")), t("只这一次")).h(text_px(28.)).on_click(self.on(Cmd::Offer(talk, None), cx)).into_any_element());
         }
         let away = ui::ghost_button(SharedString::from(format!("offer-{side}-away")), Some("x"), None).h(text_px(28.)).min_w(px(28.)).tooltip(ui::tip(t("收起"))).on_click(self.on(Cmd::Offer(talk, None), cx));
         let text = div().line_height(theme::body_line(21.)).child(offer.text.clone());
         // What a button adds to a text of its own home, shown as that text will read once it is pressed.
-        let previews: Vec<AnyElement> = keeping.iter().filter_map(|action| self.offer_preview(talk, action)).collect();
+        let previews: Vec<AnyElement> = keeping.iter().filter_map(|(n, action)| self.offer_preview(talk, *n, action, cx)).collect();
         let card = div().flex().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken());
         if long.is_empty() && previews.is_empty() {
             // The sentence and the buttons share a line while they fit.
@@ -3159,6 +3159,7 @@ fn offer_label(action: &wisp_core::offer::Action) -> &'static str {
         ("promote_library", _) => t("建成文献库"),
         ("find_pdfs", _) => t("查找开放全文"),
         ("remember", _) => t("记住"),
+        ("replace_memory", _) => t("替换这条记忆"),
         ("glossary_term", _) => t("记进术语表"),
         ("manuscript_requirement", _) => t("记成这份稿件的要求"),
         ("screening_criteria", _) => t("加进筛选目标"),

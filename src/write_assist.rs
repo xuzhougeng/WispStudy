@@ -91,11 +91,13 @@ pub struct Card {
     pub first: Option<Kind>,
     /// The question a count brought, put under the versions once they are in (habit.rs).
     pub asking: Option<crate::habit::Asking>,
+    /// The memories marked 写作时也带上 the request carried (`memory::for_writing`): the line under the card says so.
+    pub remembered: Vec<String>,
 }
 
 impl Card {
     pub fn new(assist: Assist, language: String, section: String, original: String, range: Range<usize>, model: String) -> Card {
-        Card { assist, language, section, original, range, result: String::new(), busy: true, error: String::new(), note: String::new(), model, keys: vec![], cite: None, source: String::new(), target: String::new(), context: String::new(), terms: vec![], once: String::new(), compare: None, first: None, asking: None }
+        Card { assist, language, section, original, range, result: String::new(), busy: true, error: String::new(), note: String::new(), model, keys: vec![], cite: None, source: String::new(), target: String::new(), context: String::new(), terms: vec![], once: String::new(), compare: None, first: None, asking: None, remembered: vec![] }
     }
 
     /// The versions of the answer as far as it has come; one for an action that gives one.
@@ -307,6 +309,12 @@ impl Workspace {
             let (_, original) = target(&lib.writing, cx);
             (lib.writing.language().to_string(), self.translate_target(again.as_ref().map_or(original.as_str(), |again| again.original.as_str())))
         };
+        // The memories the person marked for 写作, read now (a file each beside the settings, the library's rows); none
+        // while memory is off, and none for the person's own command, which is said as they wrote it.
+        let remembered = if self.settings.memory_off || matches!(assist, Assist::Own(_)) { vec![] } else {
+            let library = self.lib.as_ref().filter(|lib| !lib.info.draft).map(|lib| lib.store.memories().unwrap_or_default()).unwrap_or_default();
+            wisp_core::memory::for_writing(&wisp_core::memory::mine(&self.memory_dir()), &library)
+        };
         let Some(lib) = self.lib.as_mut() else { return };
         let requirement = lib.requirement();
         let terms_kept = lib.glossary.terms.clone();
@@ -333,7 +341,7 @@ impl Workspace {
         let generation = writing.assist.generation;
         let mut card = Card::new(assist.clone(), language.clone(), writing.section_id.clone(), original, range, model_name(&profile));
         card.terms = glossary::occurring(&card.original, &glossary::pairs(&terms_kept, &source, &target));
-        (card.source, card.target, card.context, card.once) = (source.clone(), target, context, once);
+        (card.source, card.target, card.context, card.once, card.remembered) = (source.clone(), target, context, once, remembered);
         // 仿写 goes by the library's sentences closest to this paragraph. Those beside the manuscript may be how the papers open the part, or what was found for another paragraph: then they are looked for first.
         if assist == Assist::Rewrite && !searched && !card.original.trim().is_empty() && profile.missing().is_none() {
             let search = &writing.search;
@@ -358,7 +366,7 @@ impl Workspace {
             .collect();
         if assist == Assist::Rewrite { card.keys = sentences.iter().filter_map(|sentence| sentence["paperId"].as_str()).filter_map(|paper| Some((paper.to_string(), index.key(paper)?.to_string()))).collect() }
         // What the request carries besides the text: the terms it holds, the manuscript's requirement, and for versions the paragraph around it and the requirement for this once.
-        let mut ask = versions::Ask { source: source.clone(), context: card.context.clone(), terms: card.terms.clone(), requirement, once: card.once.clone(), single: false };
+        let mut ask = versions::Ask { source: source.clone(), context: card.context.clone(), terms: card.terms.clone(), requirement, memories: card.remembered.clone(), once: card.once.clone(), single: false };
         // Two or more models chosen for a comparison: each is asked for one version, in the same words (compare.rs).
         if assist.versions() && single {
             ask.single = true;
@@ -738,8 +746,33 @@ impl Workspace {
             .children(body)
             .when(!card.note.is_empty(), |d| d.child(div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_tertiary()).child(card.note.clone())))
             .when(!card.error.is_empty(), |d| d.child(ui::error_line(t(&card.error))))
-            .children(actions);
+            .children(actions)
+            .children(self.render_assist_remembered(card, cx));
         Some(card_el.into_any_element())
+    }
+
+    /// The line under a card whose request carried memories marked 写作时也带上: how many, which (its tip), and the way
+    /// to 设置 › 记忆, where each is marked or not.
+    fn render_assist_remembered(&self, card: &Card, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if card.remembered.is_empty() || card.cite.is_some() { return None }
+        let listed: Vec<String> = card.remembered.iter().map(|memory| format!("· {memory}")).collect();
+        Some(
+            div()
+                .id("write-assist-remembered")
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(text_px(18.))
+                .cursor_pointer()
+                .text_size(text_px(11.))
+                .text_color(Theme::text_tertiary())
+                .hover(|s| s.text_color(Theme::text_secondary()))
+                .tooltip(ui::tip(format!("{}\n{}", t("写作时也带上的记忆："), listed.join("\n"))))
+                .on_click(self.on(Cmd::OpenSettings(crate::settings::SettingsPage::Memory), cx))
+                .child(tn!("用了 {n} 条记忆", "Used {n}", card.remembered.len(), "memory"))
+                .child(ui::icon("chevron-right", 10., Theme::text_tertiary()))
+                .into_any_element(),
+        )
     }
 
     /// The original and the result of an action that gives a new version of the words.
