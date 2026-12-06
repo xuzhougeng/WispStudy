@@ -1,7 +1,9 @@
 //! 记忆 in the window (`wisp_core::memory`): 设置 › 记忆, where the memories of 关于我 and of the open library are read,
-//! changed, switched off, forgotten and typed in, with the one switch for all of it; the card's 记住, the only other way
-//! a memory is made (a model proposes, the person decides); and the line under the last answer of a conversation that
-//! says how many memories it was given, which opens to them.
+//! changed, switched off, forgotten and typed in, with the one switch for all of it, and what was counted of the
+//! person and taken (`habit.rs`); the card's 记住, the only other way a memory is made (a model proposes, the person
+//! decides), and its buttons for what has a home of its own (术语表, the manuscript's requirement, the screening
+//! goal), each kept there; and the line under the last answer of a conversation that says how many memories it was
+//! given, which opens to them.
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::i18n::t;
@@ -34,6 +36,12 @@ pub enum Do {
     Go(Origin),
     /// The card's 记住: the sentence, kept in that scope, said in that conversation.
     Keep(Talk, String, Scope),
+    /// The card's 记进术语表: a row of the library's glossary, its Chinese side and the other (`offer::KINDS`).
+    Term(String, String),
+    /// The card's 记成这份稿件的要求: a line added to the requirement of the manuscript on show.
+    Requirement(String),
+    /// The card's 加进筛选标准: a line added to the library's screening goal.
+    Criteria(String),
     /// The line under an answer, opened or closed.
     Shown(Talk),
 }
@@ -151,6 +159,17 @@ impl Workspace {
                 }).filter(|origin| !origin.conversation.is_empty());
                 if self.keep_memory(&text, scope, origin, cx) { self.say(tf!("已记住：{text}", "Remembered: {text}"), cx) }
             }
+            // What has a home of its own is kept there, not as a memory: the window writes it on the person's press.
+            Do::Term(zh, other) => {
+                let Some(language) = self.lib.as_ref().filter(|lib| !lib.info.draft).map(|lib| lib.glossary_language().to_string()) else { return };
+                self.glossary_record(zh, other, language, cx);
+            }
+            Do::Requirement(line) => {
+                self.requirement_add(&line, cx);
+            }
+            Do::Criteria(line) => {
+                self.criteria_add(&line, cx);
+            }
             Do::Shown(talk) => {
                 if let Some(lib) = self.lib.as_mut() {
                     let chat = lib.chat_mut(talk);
@@ -230,7 +249,7 @@ impl Workspace {
         let in_library = self.memory_library();
         let width = self.column_width(window).max(320.);
         // What would not fit in what a conversation is given, said here: the snapshot is a pure reckoning.
-        let left_out = memory::snapshot(&fields.mine, in_library.then_some(fields.library.as_slice()), memory::ROOM).left_out;
+        let left_out = memory::snapshot(&fields.mine, in_library.then_some(fields.library.as_slice()), false, memory::ROOM).left_out;
         let switch_row = crate::settings::row(
             t("使用记忆"),
             Some(t("开启后，每次开始对话时把下面开着的记忆交给助手；你说「以后都……」「记住……」时，助手会在回答下面提议记下一条，按「记住」才会记下。记忆会随问题一起发给所配置的模型服务。").into()),
@@ -260,6 +279,7 @@ impl Workspace {
                         .child(note(t("只在这个文献库里带上，随文献库一起保存；共享的文献库里，每位成员记下的都会给所有成员。"))),
                 )
             })
+            .children(self.habit_rows(cx))
             .when(on && left_out > 0, |d| d.child(div().px(px(4.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::warning()).child(tn!("开着的记忆超过了一次对话能带的量（约 1,500 token），最近没有用到的 {n} 条这次没有带上。", "The memories on are more than one conversation is given (about 1,500 tokens): {n} not used lately are left out.", left_out, "memory"))))
             .into_any_element()
     }
@@ -410,7 +430,7 @@ impl Workspace {
     /// What the debug step `memory` stands for (`dev.rs`), on 设置 › 记忆 (`settings:memory`) or under an answer:
     /// `add;me;<words>` or `add;library;<words>` typed into a field and added, `edit;<scope>;<n>` (the n-th row from
     /// the top, from 0), `type;<words>` into the field being edited, `save`, `off;<scope>;<n>`, `forget;<scope>;<n>`,
-    /// `keep` (the 记住 of the card under the library's conversation, or of a paper's) and `shown` (the line under the
+    /// `keep` (the first keeping button of the card under a conversation: 记住, 记进术语表, 记成这份稿件的要求 or 加进筛选标准) and `shown` (the line under the
     /// library conversation's last answer opened).
     #[cfg(debug_assertions)]
     pub(crate) fn memory_step(&mut self, arg: &str, cx: &mut Context<Self>) -> Option<Cmd> {
@@ -438,11 +458,74 @@ impl Workspace {
                 let lib = self.lib.as_ref()?;
                 let talk = [Talk::Library, Talk::Paper, Talk::Write].into_iter().find(|&talk| lib.chat(talk).offer.is_some())?;
                 let (_, offer) = lib.chat(talk).offer.as_ref()?;
-                let n = offer.actions.iter().position(|action| action.kind == "remember")?;
+                let n = offer.actions.iter().position(|action| action.keeps())?;
                 Some(Cmd::Offer(talk, Some(n)))
             }
             "shown" => Some(Cmd::Memory(Do::Shown(Talk::Library))),
             _ => None,
         }
     }
+}
+
+impl Workspace {
+    /// What a button of the assistant's card adds to a home of its own, as it will read once pressed: the glossary's
+    /// row, the requirement or the screening goal with the line at its end. None for a memory, which is its sentence.
+    pub(crate) fn offer_preview(&self, talk: Talk, action: &wisp_core::offer::Action) -> Option<AnyElement> {
+        let lib = self.lib.as_ref()?;
+        let side = talk.side();
+        match action.kind.as_str() {
+            "glossary_term" => {
+                let language = lib.glossary_language();
+                let known = lib.glossary.terms.iter().find(|term| term.zh == action.arg && term.language == language);
+                let said = match known {
+                    Some(term) if term.other == action.other => tf!("术语表里已经有这一行：{} ↔ {}", "The glossary has this row already: {} ↔ {}", action.arg, action.other),
+                    Some(term) => tf!("术语表里「{}」现在是 {}，会改成 {}", "The glossary has “{}” as {}; it becomes {}", action.arg, term.other, action.other),
+                    None => tf!("术语表里会多一行：{} ↔ {}", "The glossary gains a row: {} ↔ {}", action.arg, action.other),
+                };
+                Some(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(said).into_any_element())
+            }
+            "manuscript_requirement" => {
+                let before = lib.writing.current().map(|manuscript| manuscript.requirement.clone())?;
+                Some(added(SharedString::from(format!("offer-{side}-requirement")), t("加完之后，这份稿件的要求是："), &before, &action.arg))
+            }
+            "screening_criteria" => Some(added(SharedString::from(format!("offer-{side}-criteria")), t("加完之后，筛选目标是："), &lib.info.criteria, &action.arg)),
+            _ => None,
+        }
+    }
+}
+
+/// The most of a text kept before the line added to it is shown, in characters: its end, where the line goes.
+const ADDED_BEFORE: usize = 240;
+
+/// A text with a line added at its end, as it will read (`habit::with_line`): what it says now, quiet and cut to its
+/// end when long, and the line in the text's colour.
+pub(crate) fn added(id: SharedString, caption: &'static str, before: &str, line: &str) -> AnyElement {
+    let before = before.trim();
+    let count = before.chars().count();
+    let shown = if count > ADDED_BEFORE { format!("…{}", before.chars().skip(count - ADDED_BEFORE).collect::<String>()) } else { before.to_string() };
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(4.))
+        .child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(caption))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(2.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(Theme::line())
+                .bg(Theme::bg_body())
+                .text_size(text_px(12.))
+                .line_height(text_px(18.))
+                .when(!shown.is_empty(), |d| d.child(div().text_color(Theme::text_tertiary()).child(shown)))
+                .child(div().text_color(Theme::text()).font_weight(FontWeight::MEDIUM).child(line.trim().to_string())),
+        )
+        .into_any_element()
 }

@@ -318,7 +318,7 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len(), &wisp_core::compact::budget(&profile));
     ctx.add_sources(&papers);
     // The memories, as the window gives them with memory on and none kept yet: when to offer to remember one.
-    ctx.memory = wisp_core::memory::snapshot(&[], Some(&[]), wisp_core::memory::ROOM).text;
+    ctx.memory = wisp_core::memory::snapshot(&[], Some(&[]), !case.library(), wisp_core::memory::ROOM).text;
     // The library's conversation is asked the question alone; the one that writes, with where the manuscript stands.
     // A manuscript with a version is asked about with the two on show side by side, as the window says it.
     let languages = ["en".to_string()];
@@ -357,7 +357,7 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
             let screening = call.args.as_ref().ok().and_then(|args| args["screening"].as_str()).filter(|screening| !screening.is_empty() && call.name == "list_papers");
             run.called.push(screening.map_or(call.name.clone(), |screening| format!("{}·{screening}", call.name)));
             if call.name == "offer_action" && let Some(offer) = call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok()) {
-                run.offered.extend(offer.actions.iter().filter(|action| action.kind == "remember").map(|action| format!("{}（{}）", action.arg, action.scope)));
+                run.offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| format!("{}（{}）", action.arg, if action.kind == "remember" { action.scope.as_str() } else { action.kind.as_str() })));
             }
             let ended = call.args.clone().and_then(|mut args| {
                 // As the window does: a paper may be named by its label, and a call that names no manuscript is about the one on show.

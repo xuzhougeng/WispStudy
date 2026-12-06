@@ -28,7 +28,9 @@
 //! 「建成一个文献库」 (the home page's start 从 Word 建文献库) calls `import_docx_references`
 //! on the Word file it came with, without the network, and then `offer_action` with a card of 建成文献库; a question containing
 //! 「试试卡片」 ends in a card of 去筛选, 查找开放全文 and a reply labelled by its whole sentence, which wraps; one
-//! containing 「试试记住」 a card that offers to remember a sentence about the person (`remember`). Every answer says how
+//! containing 「试试记住」 a card that offers to remember a sentence about the person (`remember`), 「试试术语」 one that
+//! offers a row of the glossary (`glossary_term`), 「试试标准」 a line of the screening goal (`screening_criteria`).
+//! Asked by 写作 for three versions (换个说法, 译成…), it gives the three kinds under their headings. Every answer says how
 //! many memories the request gave it (`memory::snapshot`), for what a conversation after one is given. In the
 //! conversation that writes a manuscript (助手写) it calls `edit_section`
 //! and puts a paragraph citing the first paper at the end of the section on
@@ -399,7 +401,10 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             let value: serde_json::Value = serde_json::from_str(&request).unwrap_or_default();
             let message = value["messages"][0]["content"].as_str().unwrap_or("").to_string();
             let paragraph = message.rsplit("\n\n").next().unwrap_or("").trim().trim_start_matches("要改写的段落：\n").to_string();
-            let reply = if message.contains("译成") { format!("(mock translation) {paragraph}") } else { paragraph.replacen(" is ", " remains ", 1).replacen(" very ", " ", 1) + " (mock edit)" };
+            // 换个说法 or 译成… (`versions::system`): the three kinds under their headings, as asked.
+            let first = if request.contains("【改动最少】") { "改动最少" } else { "贴近原文" };
+            let reply = if request.contains("每个版本前一行是用【】括起来的标题") { format!("【{first}】\n（假模型）{first}的一版。\n【学术惯用】\n（假模型）学术惯用的一版。\n【更简洁】\n（假模型）更简洁的一版。") }
+                else if message.contains("译成") { format!("(mock translation) {paragraph}") } else { paragraph.replacen(" is ", " remains ", 1).replacen(" very ", " ", 1) + " (mock edit)" };
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             let mut sent = 0;
             let chars: Vec<char> = reply.chars().collect();
@@ -408,7 +413,7 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             while sent < chars.len() {
                 let piece: String = chars[sent..(sent + 12).min(chars.len())].iter().collect();
                 sent += 12;
-                let _ = stream.write_all(event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(&piece))).as_bytes());
+                let _ = stream.write_all(event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(&piece).replace('\n', "\\n"))).as_bytes());
                 let _ = stream.flush();
                 std::thread::sleep(std::time::Duration::from_millis(60));
             }
@@ -477,6 +482,13 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
         } else if answered && request.rfind("试试记住").is_some_and(|asked| request.rfind("toolu_offer").is_none_or(|offered| offered < asked)) {
             let card = r#"{"text": "（假模型）以后都用英文回答吗？记住后，每次对话都照做。", "actions": [{"kind": "remember", "text": "回答用英文，术语后括注中文", "scope": "me"}]}"#;
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            events.push_str(&event(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_offer","name":"offer_action","input":{}}}"#));
+            events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":{}}}}}"#, quoted(card))));
+            events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
+        } else if answered && let Some((asked, card)) = [("试试术语", r#"{"text": "（假模型）以后 niche 都译成「微环境」？记进这个文献库的术语表，翻译时都照它。", "actions": [{"kind": "glossary_term", "zh": "微环境", "other": "niche"}]}"#), ("试试标准", r#"{"text": "（假模型）以后只收人体研究？加进这个文献库的筛选标准，筛选时照它判断。", "actions": [{"kind": "screening_criteria", "text": "只收人体或患者的研究，不收细胞和动物实验。"}]}"#)].into_iter().filter_map(|(asked, card)| request.rfind(asked).map(|at| (at, card))).max_by_key(|(at, _)| *at)
+            && request.rfind("toolu_offer").is_none_or(|offered| offered < asked)
+        {
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_offer","name":"offer_action","input":{}}}"#));
             events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":{}}}}}"#, quoted(card))));

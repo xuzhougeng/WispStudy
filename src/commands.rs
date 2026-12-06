@@ -150,6 +150,8 @@ pub enum Cmd {
     Template(crate::templates::Do),
     /// 记忆: 设置's page, the card's 记住 and the line under an answer (memory.rs).
     Memory(crate::memory::Do),
+    /// The questions a count of the person's own choices brings (habit.rs).
+    Habit(crate::habit::Do),
     /// The line that offers a contact email where a search starts (`Workspace::contact_hint`), closed for good.
     DismissContactHint,
     NoteOpen(Option<Talk>, bool),
@@ -1075,6 +1077,7 @@ impl Workspace {
             Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
             Cmd::Memory(what) => self.memory_do(what, window, cx),
+            Cmd::Habit(what) => self.habit_do(what, cx),
             Cmd::DismissContactHint => {
                 self.settings.contact_hint_dismissed = true;
                 self.save_settings(cx);
@@ -2076,13 +2079,16 @@ impl Workspace {
                 let Some((_, offer)) = self.lib.as_mut().and_then(|lib| lib.chat_mut(talk).offer.take()) else { return };
                 // Put away in a conversation not yet a library, it does not give way to the window's own card of 建成文献库: that is 稍后 as well.
                 if pressed.is_none() && self.in_draft() { return self.run(Cmd::Draft(crate::draft::Do::Later), window, cx) }
-                let Some(action) = pressed.and_then(|n| offer.actions.get(n)).filter(|action| self.offer_fits(action)) else { return cx.notify() };
+                let Some(action) = pressed.and_then(|n| offer.actions.get(n)).filter(|action| self.offer_fits(talk, action)) else { return cx.notify() };
                 let draft = self.lib.as_ref().map(|lib| lib.info.id.clone()).filter(|_| self.in_draft());
                 let cmd = match action.kind.as_str() {
                     "reply" => Cmd::Suggest(talk, action.arg.clone()),
                     "promote_library" => match draft { Some(id) => Cmd::Draft(crate::draft::Do::Promote(id)), None => return },
                     "find_pdfs" => Cmd::FindPdfs(None),
                     "remember" => Cmd::Memory(crate::memory::Do::Keep(talk, action.arg.clone(), wisp_core::memory::Scope::from_key(&action.scope).unwrap_or_default())),
+                    "glossary_term" => Cmd::Memory(crate::memory::Do::Term(action.arg.clone(), action.other.clone())),
+                    "manuscript_requirement" => Cmd::Memory(crate::memory::Do::Requirement(action.arg.clone())),
+                    "screening_criteria" => Cmd::Memory(crate::memory::Do::Criteria(action.arg.clone())),
                     _ => Cmd::SetPage(Page::from_key(&action.arg)),
                 };
                 self.run(cmd, window, cx);

@@ -112,6 +112,7 @@ pub mod floating;
 pub mod fulltext;
 pub mod glance;
 pub mod glossary;
+pub mod habit;
 pub mod handles;
 pub mod headings;
 pub mod imagegen;

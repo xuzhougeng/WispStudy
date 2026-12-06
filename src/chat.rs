@@ -2226,7 +2226,7 @@ impl Workspace {
         // so a card with one is a column: the sentence, the short buttons on a line, each long one under them.
         let mut short: Vec<AnyElement> = vec![];
         let mut long: Vec<AnyElement> = vec![];
-        for (shown, (n, action)) in offer.actions.iter().enumerate().filter(|(_, action)| self.offer_fits(action)).enumerate() {
+        for (shown, (n, action)) in offer.actions.iter().enumerate().filter(|(_, action)| self.offer_fits(talk, action)).enumerate() {
             let label: SharedString = if action.label.is_empty() { offer_label(action).into() } else { action.label.clone().into() };
             let id = SharedString::from(format!("offer-{side}-{n}"));
             let cmd = self.on(Cmd::Offer(talk, Some(n)), cx);
@@ -2237,20 +2237,24 @@ impl Workspace {
             else { short.push(ui::secondary_button(id, label).h(text_px(28.)).on_click(cmd).into_any_element()) }
         }
         if short.is_empty() && long.is_empty() { return None }
-        // A card that offers to remember has its other answer beside it: 只这一次 puts the card away and keeps nothing.
-        if offer.actions.iter().any(|action| action.kind == "remember" && self.offer_fits(action)) {
+        // A card that offers to keep something has its other answer beside it: 只这一次 puts the card away and keeps nothing.
+        let keeping: Vec<&wisp_core::offer::Action> = offer.actions.iter().filter(|action| action.keeps() && self.offer_fits(talk, action)).collect();
+        if !keeping.is_empty() {
             short.push(ui::secondary_button(SharedString::from(format!("offer-{side}-once")), t("只这一次")).h(text_px(28.)).on_click(self.on(Cmd::Offer(talk, None), cx)).into_any_element());
         }
         let away = ui::ghost_button(SharedString::from(format!("offer-{side}-away")), Some("x"), None).h(text_px(28.)).min_w(px(28.)).tooltip(ui::tip(t("收起"))).on_click(self.on(Cmd::Offer(talk, None), cx));
         let text = div().line_height(theme::body_line(21.)).child(offer.text.clone());
+        // What a button adds to a text of its own home, shown as that text will read once it is pressed.
+        let previews: Vec<AnyElement> = keeping.iter().filter_map(|action| self.offer_preview(talk, action)).collect();
         let card = div().flex().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken());
-        if long.is_empty() {
+        if long.is_empty() && previews.is_empty() {
             // The sentence and the buttons share a line while they fit.
             return Some(card.flex_wrap().items_center().child(text.flex_1().min_w(px(240.))).child(div().flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(short).child(away)).into_any_element())
         }
         Some(card.items_start()
             .child(div().flex_1().min_w_0().flex().flex_col().items_start().gap(px(8.))
                 .child(text.pt(px(4.)))
+                .children(previews)
                 .when(!short.is_empty(), |d| d.child(div().flex().flex_wrap().items_center().gap(px(8.)).children(short)))
                 .children(long))
             .child(away)
@@ -3155,6 +3159,9 @@ fn offer_label(action: &wisp_core::offer::Action) -> &'static str {
         ("promote_library", _) => t("建成文献库"),
         ("find_pdfs", _) => t("查找开放全文"),
         ("remember", _) => t("记住"),
+        ("glossary_term", _) => t("记进术语表"),
+        ("manuscript_requirement", _) => t("记成这份稿件的要求"),
+        ("screening_criteria", _) => t("加进筛选目标"),
         (_, "screen") => t("筛选"),
         (_, "write") => t("写作"),
         (_, "figures") => t("图片库"),

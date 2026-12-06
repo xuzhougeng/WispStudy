@@ -5,14 +5,22 @@
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
-/// The kinds of button, with what each does, as the tool's schema tells the model.
-pub const KINDS: [(&str, &str); 5] = [
+/// The kinds of button, with what each does, as the tool's schema tells the model. Four keep something the person
+/// said for every time from now on (`Action::keeps`), each in the one home it has: 术语表, the manuscript's
+/// requirement, the library's screening goal, and the memories for what has no other.
+pub const KINDS: [(&str, &str); 8] = [
     ("reply", "替用户说一句话：按下后把 text 作为用户的下一句发出，用来给出几个可选的下一步"),
-    ("remember", "记住：用户要你以后一直照做某件事时，提议把它记下。text 是一句以后照做的话，scope 是 me（关于用户本人）或 library（只关于这个文献库）；按下后由窗口记下，旁边自带「只这一次」"),
+    ("glossary_term", "记进术语表：用户要一个术语以后都这样译。zh 是中文的一边，other 是另一种语言的一边（只在文献库里）"),
+    ("manuscript_requirement", "记成这份稿件的要求：用户对正在写的这份稿件提出以后一直照做的要求。text 是一句要求（只在写稿件的对话里）"),
+    ("screening_criteria", "加进筛选标准：用户说这个文献库收什么、不收什么。text 是一句标准（只在文献库里）"),
+    ("remember", "记住：用户要你以后一直照做、又不属于上面三处的事。text 是一句以后照做的话，scope 是 me（关于用户本人）或 library（只关于这个文献库）"),
     ("promote_library", "建成文献库：打开把这次对话建成文献库的对话框（只在还没有建文献库的对话里）"),
     ("find_pdfs", "找全文：为还没有全文的文献找开放获取的 PDF（只在文献库里）"),
     ("open_page", "打开文献库的一个页面：page 是 screen（筛选）、write（写作）、figures（图片库）、extract（提取）、sources（检索）或 papers（文献列表）（只在文献库里）"),
 ];
+
+/// The kinds that keep something for every time from now on: the card has 「只这一次」 beside them.
+pub const KEEPING: [&str; 4] = ["glossary_term", "manuscript_requirement", "screening_criteria", "remember"];
 
 /// The pages `open_page` may name.
 pub const PAGES: [&str; 6] = ["screen", "write", "figures", "extract", "sources", "papers"];
@@ -33,10 +41,20 @@ pub struct Action {
     pub kind: String,
     /// The button's words; empty for the kind's own (the window's label).
     pub label: String,
-    /// For `reply`, what is said; for `open_page`, the page; for `remember`, the sentence to keep to.
+    /// For `reply`, what is said; for `open_page`, the page; for `remember`, `manuscript_requirement` and
+    /// `screening_criteria`, the sentence to keep to; for `glossary_term`, the Chinese side of the row.
     pub arg: String,
     /// For `remember`, which home the memory is to have (`memory::Scope::key`); empty for the others.
     pub scope: String,
+    /// For `glossary_term`, the other side of the row; empty for the others.
+    pub other: String,
+}
+
+impl Action {
+    /// Whether it keeps something for every time from now on (`KEEPING`).
+    pub fn keeps(&self) -> bool {
+        KEEPING.contains(&self.kind.as_str())
+    }
 }
 
 /// The arguments' schema, for the tool's entry in the catalog.
@@ -51,8 +69,10 @@ pub fn properties() -> Value {
             "items": {"type": "object", "properties": {
                 "kind": {"type": "string", "enum": kinds},
                 "label": {"type": "string", "description": "按钮上的字，四五个字；省略时用这种按钮的默认名称。"},
-                "text": {"type": "string", "description": "reply 时按下后发出的那句话，用用户的口吻；remember 时要记住的那句以后照做的话。"},
+                "text": {"type": "string", "description": "reply 时按下后发出的那句话，用用户的口吻；remember、manuscript_requirement、screening_criteria 时要记下的那一句。"},
                 "scope": {"type": "string", "enum": ["me", "library"], "description": "remember 时这条记忆关于谁：me 是用户本人（在所有文献库里照做），library 是这个文献库。"},
+                "zh": {"type": "string", "description": "glossary_term 时术语的中文。"},
+                "other": {"type": "string", "description": "glossary_term 时它在另一种语言里的说法。"},
                 "page": {"type": "string", "enum": PAGES, "description": "open_page 时要打开的页面。"}
             }, "required": ["kind"]}
         }
@@ -67,6 +87,8 @@ pub fn parse(args: &Value) -> Result<Offer> {
     if given.is_empty() || given.len() > MOST { bail!("actions 需要 1 到 {MOST} 个按钮，现在是 {} 个。", given.len()) }
     let mut actions = vec![];
     for action in given {
+        // The other side of a glossary row; empty for every other kind.
+        let mut pair = String::new();
         let kind = action["kind"].as_str().unwrap_or_default().trim();
         if !KINDS.iter().any(|(known, _)| *known == kind) { bail!("没有这种按钮：「{kind}」。kind 只能是 {}。", KINDS.iter().map(|(kind, _)| *kind).collect::<Vec<_>>().join("、")) }
         let label = action["label"].as_str().unwrap_or_default().trim().to_string();
@@ -79,6 +101,15 @@ pub fn parse(args: &Value) -> Result<Offer> {
             "remember" => {
                 let said = action["text"].as_str().unwrap_or_default();
                 crate::memory::cleaned(said).map_err(|err| anyhow!("remember 按钮需要 text：一句以后照做的话。{err}"))?
+            }
+            "manuscript_requirement" | "screening_criteria" => {
+                let said = action["text"].as_str().unwrap_or_default();
+                crate::memory::cleaned(said).map_err(|err| anyhow!("{kind} 按钮需要 text：要加进去的一句。{err}"))?
+            }
+            "glossary_term" => {
+                let (zh, other) = term(action)?;
+                pair = other;
+                zh
             }
             "open_page" => {
                 let page = action["page"].as_str().unwrap_or_default().trim();
@@ -93,9 +124,24 @@ pub fn parse(args: &Value) -> Result<Offer> {
         } else { String::new() };
         // A reply without words of its own is labelled by what it says.
         let label = if label.is_empty() && kind == "reply" { arg.clone() } else { label };
-        actions.push(Action { kind: kind.to_string(), label, arg, scope });
+        actions.push(Action { kind: kind.to_string(), label, arg, scope, other: pair });
     }
     Ok(Offer { text, actions })
+}
+
+/// A glossary row a `glossary_term` button carries: its Chinese side and the other. Either may come in either field,
+/// as the glossary's own fields take them; one side must be Chinese and the other not.
+fn term(action: &Value) -> Result<(String, String)> {
+    let side = |key: &str| action[key].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    let (a, b) = (side("zh"), side("other"));
+    if a.is_empty() || b.is_empty() { bail!("glossary_term 按钮需要 zh 和 other：术语的中文和它在另一种语言里的说法。") }
+    if a.chars().count() > 60 || b.chars().count() > 60 { bail!("glossary_term 的两边各是一个术语，不是句子。") }
+    let chinese = |text: &str| text.chars().any(crate::structure::is_cjk);
+    match (chinese(&a), chinese(&b)) {
+        (true, false) => Ok((a, b)),
+        (false, true) => Ok((b, a)),
+        _ => bail!("术语表的一行是一个中文术语和它在另一种语言里的说法：zh 写中文，other 写另一种语言。"),
+    }
 }
 
 /// What the tool answers: the offer is checked, and nothing was done.
@@ -123,6 +169,23 @@ mod tests {
         assert!(parse(&json!({"text": "x", "actions": [{"kind": "find_pdfs"}, {"kind": "find_pdfs"}, {"kind": "find_pdfs"}, {"kind": "find_pdfs"}]})).is_err());
         assert!(parse(&json!({"actions": [{"kind": "find_pdfs"}]})).unwrap_err().to_string().contains("需要 text"));
         assert_eq!(offered(&json!({"text": "x", "actions": [{"kind": "find_pdfs"}]})).unwrap()["offered"], 1);
+    }
+
+    #[test]
+    fn what_has_a_home_of_its_own_is_offered_for_that_home() {
+        let offer = parse(&json!({"text": "x", "actions": [{"kind": "glossary_term", "zh": " 根毛 ", "other": "root hair"}]})).unwrap();
+        assert_eq!((offer.actions[0].arg.as_str(), offer.actions[0].other.as_str(), offer.actions[0].keeps()), ("根毛", "root hair", true));
+        // The two sides given the other way round are a row all the same.
+        let turned = parse(&json!({"text": "x", "actions": [{"kind": "glossary_term", "zh": "niche", "other": "微环境"}]})).unwrap();
+        assert_eq!((turned.actions[0].arg.as_str(), turned.actions[0].other.as_str()), ("微环境", "niche"));
+        assert!(parse(&json!({"text": "x", "actions": [{"kind": "glossary_term", "zh": "根毛"}]})).unwrap_err().to_string().contains("zh 和 other"));
+        assert!(parse(&json!({"text": "x", "actions": [{"kind": "glossary_term", "zh": "root", "other": "hair"}]})).unwrap_err().to_string().contains("中文"));
+        let asked = parse(&json!({"text": "x", "actions": [{"kind": "manuscript_requirement", "text": " 用美式拼写 "}, {"kind": "screening_criteria", "text": "只收人体研究"}]})).unwrap();
+        assert_eq!(asked.actions.iter().map(|a| (a.kind.as_str(), a.arg.as_str(), a.keeps())).collect::<Vec<_>>(), [("manuscript_requirement", "用美式拼写", true), ("screening_criteria", "只收人体研究", true)]);
+        assert!(parse(&json!({"text": "x", "actions": [{"kind": "screening_criteria"}]})).unwrap_err().to_string().contains("需要 text"));
+        assert!(!parse(&json!({"text": "x", "actions": [{"kind": "find_pdfs"}]})).unwrap().actions[0].keeps());
+        // Every kind the tool names is described, and every keeping kind is a kind.
+        assert!(KEEPING.iter().all(|keeping| KINDS.iter().any(|(kind, _)| kind == keeping)));
     }
 
     #[test]

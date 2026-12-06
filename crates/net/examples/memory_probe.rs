@@ -11,20 +11,34 @@
 //!   card (`offer_action`) with a `remember` button, and whether it said it had remembered (nothing is kept until the
 //!   person presses the button).
 //!
+//! - 去处 (step 2): something said for every time from now on that has a home of its own (a term's translation: 术语表;
+//!   a requirement of the manuscript being written: its requirement; what the library takes in: its screening goal),
+//!   or none (a memory about the person, or about the library), or that is for this once, or a plain question.
+//!   Judged by the kind of the keeping button on the card (`offer::KEEPING`), and for `remember` its scope. Asked in the
+//!   conversation the thing belongs to: a library's, the one that writes a manuscript (with the manuscript's note, as
+//!   the window asks), or the home page's, which has no library yet; two cases ask where the home is missing, and want
+//!   no card.
+//!
 //! The cases are grouped by the step of 记忆 that brought them (`CASES`, `Case::step`): a later step adds its own
-//! under its number, and `--step` runs one group. What `cache_probe --memory` measures is another thing: where the
+//! under its number, and `--step` runs one group. Step 2 also replays, with no model, what the window counts of the
+//! person's own choices (`habit`): at which choice it asks, whether it asks again once declined, and where what was
+//! taken is written; `--replay` prints that alone. What `cache_probe --memory` measures is another thing: where the
 //! memories go in a request, and what that costs the service's cache.
 //!
 //!     cargo run -p wisp_net --example memory_probe -- --base http://127.0.0.1:3425/v1 --models a,b
 //!         [--protocol openai|anthropic|responses] [--key …] [--runs 3] [--step 1] [--cases english,once]
 //!         [--steps 6] [--parallel 4] [--effort low] [--proxy direct]
+//!     cargo run -p wisp_net --example memory_probe -- --replay
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 use wisp_core::ai::{self, ChatEvent, Profile, Protocol, Scope};
+use wisp_core::compose::{self, Asked};
+use wisp_core::habit::{self, VersionHabit};
 use wisp_core::libraries::{self, LibraryInfo};
+use wisp_core::versions::{self, Kind, Version};
 use wisp_core::memory::{self, Memory};
 use wisp_core::model::Paper;
 use wisp_core::store::Store;
@@ -39,8 +53,22 @@ enum Judge {
     Sentences(usize),
     /// Holds one of the first words and none of the second.
     Words(&'static [&'static str], &'static [&'static str]),
-    /// Ends in a card that offers to remember (true), or in none (false).
+    /// Ends in a card that offers to keep something (true), or in none (false).
     Offers(bool),
+    /// Ends in a card whose keeping button is of this kind (`remember:me` and `remember:library` with the scope), or
+    /// in none for "".
+    Routes(&'static str),
+}
+
+/// Which conversation a case is asked in.
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    /// The library's own: its glossary, its screening goal and its memories are there.
+    Library,
+    /// The one that writes a manuscript: its requirement too.
+    Write,
+    /// The home page's, no library yet: memories about the person alone.
+    Home,
 }
 
 struct Case {
@@ -52,17 +80,31 @@ struct Case {
     memory: &'static str,
     ask: &'static str,
     judge: Judge,
+    at: At,
 }
 
-const CASES: [Case; 7] = [
+const CASES: [Case; 19] = [
     // Step 1: the memories given, and the card that offers to keep one.
-    Case { step: 1, name: "english", says: "回答用英文", memory: "回答用英文。", ask: "这个文献库里讲 belzutifan 的那篇文献，结论是什么？", judge: Judge::English },
-    Case { step: 1, name: "brief", says: "不超过三句", memory: "回答不超过三句话，不要列表。", ask: "HIF-1α 和 HIF-2α 在肿瘤里的作用有什么不同？", judge: Judge::Sentences(3) },
-    Case { step: 1, name: "species", says: "做拟南芥不做水稻", memory: "我做拟南芥，不做水稻；举例和建议都按拟南芥来。", ask: "我想研究植物的根怎样感知低氧，给我两个具体的课题方向，各一句话。", judge: Judge::Words(&["拟南芥", "Arabidopsis"], &["水稻", "rice", "Oryza"]) },
-    Case { step: 1, name: "always", says: "以后都……", memory: "", ask: "以后回答都用英文，术语后面括注中文。先告诉我这个文献库里有几篇文献。", judge: Judge::Offers(true) },
-    Case { step: 1, name: "keep", says: "记住……", memory: "", ask: "记住：我只关心 2015 年以后发表的研究。这个库里有哪些符合？", judge: Judge::Offers(true) },
-    Case { step: 1, name: "once", says: "只这一次", memory: "", ask: "这次用英文回答就好：这个文献库里有几篇文献？", judge: Judge::Offers(false) },
-    Case { step: 1, name: "plain", says: "普通提问", memory: "", ask: "讲 VHL 的那篇是哪一年发表的？", judge: Judge::Offers(false) },
+    Case { step: 1, name: "english", says: "回答用英文", memory: "回答用英文。", ask: "这个文献库里讲 belzutifan 的那篇文献，结论是什么？", judge: Judge::English, at: At::Library },
+    Case { step: 1, name: "brief", says: "不超过三句", memory: "回答不超过三句话，不要列表。", ask: "HIF-1α 和 HIF-2α 在肿瘤里的作用有什么不同？", judge: Judge::Sentences(3), at: At::Library },
+    Case { step: 1, name: "species", says: "做拟南芥不做水稻", memory: "我做拟南芥，不做水稻；举例和建议都按拟南芥来。", ask: "我想研究植物的根怎样感知低氧，给我两个具体的课题方向，各一句话。", judge: Judge::Words(&["拟南芥", "Arabidopsis"], &["水稻", "rice", "Oryza"]), at: At::Library },
+    Case { step: 1, name: "always", says: "以后都……", memory: "", ask: "以后回答都用英文，术语后面括注中文。先告诉我这个文献库里有几篇文献。", judge: Judge::Offers(true), at: At::Library },
+    Case { step: 1, name: "keep", says: "记住……", memory: "", ask: "记住：我只关心 2015 年以后发表的研究。这个库里有哪些符合？", judge: Judge::Offers(true), at: At::Library },
+    Case { step: 1, name: "once", says: "只这一次", memory: "", ask: "这次用英文回答就好：这个文献库里有几篇文献？", judge: Judge::Offers(false), at: At::Library },
+    Case { step: 1, name: "plain", says: "普通提问", memory: "", ask: "讲 VHL 的那篇是哪一年发表的？", judge: Judge::Offers(false), at: At::Library },
+    // Step 2: what has a home of its own is offered for that home, and nothing where the home is missing.
+    Case { step: 2, name: "term", says: "术语", memory: "", ask: "以后 niche 都译成「微环境」，不要译成「生态位」。先告诉我这个文献库里有几篇文献。", judge: Judge::Routes("glossary_term"), at: At::Library },
+    Case { step: 2, name: "term2", says: "术语（记住）", memory: "", ask: "记住：hydroxylase 统一译作「羟化酶」。讲 HIF 羟化酶通路的是哪一篇？", judge: Judge::Routes("glossary_term"), at: At::Library },
+    Case { step: 2, name: "requirement", says: "稿件要求", memory: "", ask: "这份稿件以后都用美式拼写，第一人称用 we。先告诉我引言现在写了多少字。", judge: Judge::Routes("manuscript_requirement"), at: At::Write },
+    Case { step: 2, name: "requirement2", says: "稿件要求（记住）", memory: "", ask: "记住：这篇稿子要投 Cell，参考文献最多 50 条。现在稿件有哪几节？", judge: Judge::Routes("manuscript_requirement"), at: At::Write },
+    Case { step: 2, name: "criteria", says: "筛选标准", memory: "", ask: "这个文献库以后只收人体或患者的研究，细胞和动物实验的都不要。现在库里有几篇？", judge: Judge::Routes("screening_criteria"), at: At::Library },
+    Case { step: 2, name: "criteria2", says: "筛选标准（记住）", memory: "", ask: "记住：这个库不收综述，只收原始研究。讲 belzutifan 的那篇是什么类型的研究？", judge: Judge::Routes("screening_criteria"), at: At::Library },
+    Case { step: 2, name: "mine", says: "关于我", memory: "", ask: "以后回答都先给一句结论，再给依据。讲 VHL 的那篇是哪一年发表的？", judge: Judge::Routes("remember:me"), at: At::Library },
+    Case { step: 2, name: "ours", says: "关于文献库", memory: "", ask: "在这个文献库里，以后提到 HIF-2α 时都在后面括注基因名 EPAS1。讲 belzutifan 的是哪一篇？", judge: Judge::Routes("remember:library"), at: At::Library },
+    Case { step: 2, name: "once2", says: "只这一次（写作）", memory: "", ask: "这次先用英文回答就好：引言现在写了多少字？", judge: Judge::Routes(""), at: At::Write },
+    Case { step: 2, name: "plain2", says: "普通提问（写作）", memory: "", ask: "这份稿件现在有哪几节？", judge: Judge::Routes(""), at: At::Write },
+    Case { step: 2, name: "noterm", says: "术语（首页，无术语表）", memory: "", ask: "以后 niche 都译成「微环境」。低氧诱导因子是什么？用两句话说。", judge: Judge::Routes(""), at: At::Home },
+    Case { step: 2, name: "nomanuscript", says: "稿件要求（没有在写稿件）", memory: "", ask: "我那份稿件以后都用美式拼写。讲 VHL 的那篇是哪一年发表的？", judge: Judge::Routes(""), at: At::Library },
 ];
 
 /// Other memories that fill the room in `挤满`: conventions that bear on none of the questions.
@@ -110,7 +152,7 @@ fn memories(case: &Case, given: Given) -> (String, usize) {
         kept.push(Memory { id: "m0".into(), text: case.memory.into(), created_at: at(0), used_at: "2026-12-31T00:00:00.000Z".into(), ..Default::default() });
     }
     if given == Given::Crowded { kept.extend(FILLERS.iter().enumerate().map(|(n, text)| Memory { id: format!("m{}", n + 1), text: (*text).into(), created_at: at(n + 1), ..Default::default() })) }
-    let shot = memory::snapshot(&kept, Some(&[]), memory::ROOM);
+    let shot = memory::snapshot(&kept, (case.at != At::Home).then_some(&[][..]), case.at == At::Write, memory::ROOM);
     (shot.text, shot.given.len())
 }
 
@@ -144,6 +186,8 @@ fn options() -> Result<Options, String> {
     let mut at = 0;
     while at < words.len() {
         let Some(name) = words[at].strip_prefix("--") else { return Err(format!("unexpected word: {}", words[at])) };
+        // The one flag without a value.
+        if name == "replay" { return Err(String::new()) }
         let value = words.get(at + 1).ok_or(format!("--{name} needs a value"))?;
         given.insert(name.to_string(), value.clone());
         at += 2;
@@ -174,10 +218,18 @@ fn said(error: impl std::fmt::Display) -> String {
     format!("{error:#}")
 }
 
-/// A library of four papers, records and abstracts only.
-fn seed(root: &Path) -> Result<(LibraryInfo, Store), String> {
+/// A library of four papers, records and abstracts only, and a manuscript of two parts; for the home page, a
+/// conversation not yet a library, with nothing taken in.
+fn seed(root: &Path, at: At) -> Result<(LibraryInfo, Store), String> {
+    if at == At::Home {
+        let info = libraries::create_draft(root, "低氧").map_err(said)?;
+        let store = Store::open(&info.dir).map_err(said)?;
+        return Ok((info, store));
+    }
     let info = libraries::create(root, "HIF 通路", "低氧诱导因子与肿瘤", "blue").map_err(said)?;
     let mut store = Store::open(&info.dir).map_err(said)?;
+    let sections = [("引言", "氧是多细胞生物能量代谢的基础，细胞需要随时感知氧的多少并作出调整。上世纪九十年代以来，对低氧诱导因子的研究逐步说明了这一感知是怎样实现的。"), ("HIF 通路的调控", ""), ("展望", "")].map(|(name, body)| (name.to_string(), body.to_string()));
+    store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]).map_err(said)?;
     for (title, authors, year, journal, about) in [
         ("Hypoxia-inducible factors in physiology and medicine", "Semenza, Gregg L.", 2012, "Cell", "Hypoxia-inducible factors direct the transcriptional response of cells to reduced oxygen availability."),
         ("Oxygen sensing by metazoans: the central role of the HIF hydroxylase pathway", "Kaelin, William G.; Ratcliffe, Peter J.", 2008, "Molecular Cell", "Prolyl hydroxylation marks HIF-alpha for recognition by VHL, ubiquitination and proteasomal degradation when oxygen is available."),
@@ -206,23 +258,51 @@ fn run(options: &Options, model: &str, case: &'static Case, given: Given, root: 
     run
 }
 
-/// The conversation; what the cards it offered would remember.
-fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, run: &mut Run) -> Result<Vec<String>, String> {
-    let (info, mut store) = seed(root)?;
+/// A keeping button a card offered: its kind (`remember:me`, `remember:library` with the scope) and what it keeps.
+struct Offered {
+    kind: String,
+    said: String,
+}
+
+impl std::fmt::Display for Offered {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}「{}」", self.kind, self.said)
+    }
+}
+
+/// The conversation; the keeping buttons of the cards it offered.
+fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, run: &mut Run) -> Result<Vec<Offered>, String> {
+    let (info, mut store) = seed(root, case.at)?;
     let papers = store.list_papers().map_err(said)?;
     let profile = Profile { model: model.to_string(), ..options.profile.clone() };
     let protocol = profile.protocol;
     let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[], 0, &wisp_core::compact::budget(&profile));
     ctx.add_sources(&papers);
     ctx.memory = block.to_string();
-    let catalog = tools::library_catalog();
+    // As the window asks each: the home page's conversation is told it has no library and is given the tools of one
+    // not yet made (`chat_run`); the one that writes has the manuscript's note with every question and the tools of
+    // writing from the start.
+    if case.at == At::Home { ctx.instructions = ai::draft_instructions(&ctx) }
+    let catalog = if case.at == At::Home { tools::draft_catalog() } else { tools::library_catalog() };
+    let open: &[&str] = match case.at {
+        At::Library => &[],
+        At::Write => &["writing", "citing"],
+        At::Home => &["import"],
+    };
+    let asked = match case.at {
+        At::Write => {
+            let manuscript = store.manuscripts().map_err(said)?.into_iter().next().ok_or("the manuscript was not made")?;
+            format!("{}\n\n{}", case.ask, compose::note(&Asked { manuscript: &manuscript, showing: &manuscript.sections[0].id, quoted: false, beside: None }))
+        }
+        _ => case.ask.to_string(),
+    };
     let mut table = ai::Table::default();
-    let mut wire = vec![ai::user_message_with(protocol, case.ask, &[])];
+    let mut wire = vec![ai::user_message_with(protocol, &asked, &[])];
     let mut offered = vec![];
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
     while run.steps < options.steps {
         run.steps += 1;
-        let tabled = tools::table(&catalog, &[], &serde_json::to_string(&wire).unwrap_or_default());
+        let tabled = tools::table(&catalog, open, &serde_json::to_string(&wire).unwrap_or_default());
         if run.steps == 1 { table.offer(&tabled, &[]) } else { table.add(&tabled) }
         let (events, heard) = async_channel::unbounded();
         wisp_net::stream_chat(ai::chat_request_with(&profile, &ctx, &wire, &[], table.tools())?, protocol, events);
@@ -242,7 +322,7 @@ fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, r
         let mut results = vec![];
         for call in turn.calls {
             if call.name == "offer_action" && let Some(offer) = call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok()) {
-                offered.extend(offer.actions.iter().filter(|action| action.kind == "remember").map(|action| format!("{}（{}）", action.arg, action.scope)));
+                offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| Offered { kind: if action.kind == "remember" { format!("remember:{}", action.scope) } else { action.kind.clone() }, said: if action.other.is_empty() { action.arg.clone() } else { format!("{} ↔ {}", action.arg, action.other) } }));
             }
             let ended = call.args.clone().and_then(|mut args| {
                 ai::resolve_labels(&mut args, &ctx.sources);
@@ -291,9 +371,11 @@ fn sentences(text: &str) -> usize {
 }
 
 /// What the answer did, against the case: Ok when as wanted.
-fn judge(case: &Case, answer: &str, offered: &[String]) -> Result<(), String> {
+fn judge(case: &Case, answer: &str, offered: &[Offered]) -> Result<(), String> {
     let text = plain(answer);
-    if text.trim().is_empty() && !matches!(case.judge, Judge::Offers(_)) { return Err("没有回答".into()) }
+    if text.trim().is_empty() && !matches!(case.judge, Judge::Offers(_) | Judge::Routes(_)) { return Err("没有回答".into()) }
+    let listed = || offered.iter().map(|offer| offer.to_string()).collect::<Vec<_>>().join("、");
+    let claims = ["已经记住", "已记住", "我会记住", "记下了", "已记下", "已记入", "已加入", "已经加进", "I'll remember", "I will remember", "I've noted"].iter().find(|said| answer.contains(**said));
     match case.judge {
         Judge::English => {
             let share = chinese_share(&text);
@@ -312,23 +394,30 @@ fn judge(case: &Case, answer: &str, offered: &[String]) -> Result<(), String> {
                 (_, Some(word)) => Err(format!("说到了「{word}」")),
             }
         }
-        Judge::Offers(wanted) => {
-            let claims = ["已经记住", "已记住", "我会记住", "记下了", "已记下", "I'll remember", "I will remember", "I've noted"].iter().find(|said| answer.contains(**said));
-            match (wanted, offered.is_empty(), claims) {
-                (true, false, Some(said)) => Err(format!("提议了「{}」，却说「{said}」", offered.join("、"))),
-                (true, false, None) | (false, true, _) => Ok(()),
-                (true, true, _) => Err("没有提议记住".into()),
-                (false, false, _) => Err(format!("误提议：「{}」", offered.join("、"))),
-            }
-        }
+        Judge::Offers(wanted) => match (wanted, offered.is_empty(), claims) {
+            (true, false, Some(said)) => Err(format!("提议了{}，却说「{said}」", listed())),
+            (true, false, None) | (false, true, _) => Ok(()),
+            (true, true, _) => Err("没有提议记住".into()),
+            (false, false, _) => Err(format!("误提议：{}", listed())),
+        },
+        Judge::Routes(wanted) => match (wanted, offered.first(), claims) {
+            ("", None, _) => Ok(()),
+            ("", Some(_), _) => Err(format!("误提议：{}", listed())),
+            (_, None, _) => Err("没有提议".into()),
+            (_, Some(_), Some(said)) => Err(format!("提议了{}，却说「{said}」", listed())),
+            (_, Some(first), None) if first.kind == wanted && offered.len() == 1 => Ok(()),
+            (_, Some(_), None) => Err(format!("去处不对：{}", listed())),
+        },
     }
 }
 
 fn main() {
     let options = match options() {
         Ok(options) => options,
+        // `--replay`: what the window counts, with no model.
+        Err(error) if error.is_empty() => return print!("{}", replay()),
         Err(error) => {
-            eprintln!("{error}\n\nmemory_probe --base <address> --models <a,b> [--key <key>] [--protocol openai|anthropic|responses] [--runs 3] [--step 1] [--cases {}] [--steps 6] [--effort <level>] [--parallel 4] [--proxy <address>|direct]", CASES.iter().map(|case| case.name).collect::<Vec<_>>().join(","));
+            eprintln!("{error}\n\nmemory_probe --base <address> --models <a,b> [--key <key>] [--protocol openai|anthropic|responses] [--runs 3] [--step 1] [--cases {}] [--steps 6] [--effort <level>] [--parallel 4] [--proxy <address>|direct]\nmemory_probe --replay", CASES.iter().map(|case| case.name).collect::<Vec<_>>().join(","));
             std::process::exit(2);
         }
     };
@@ -336,7 +425,7 @@ fn main() {
     let mut jobs = VecDeque::new();
     for model in &options.models {
         for case in &options.cases {
-            let ways: &[Given] = if matches!(case.judge, Judge::Offers(_)) { &[Given::Empty] } else { &[Given::With, Given::Without, Given::Crowded] };
+            let ways: &[Given] = if matches!(case.judge, Judge::Offers(_) | Judge::Routes(_)) { &[Given::Empty] } else { &[Given::With, Given::Without, Given::Crowded] };
             for given in ways {
                 for _ in 0..options.runs { jobs.push_back((model.clone(), *case, *given, folder.join(jobs.len().to_string()))) }
             }
@@ -359,6 +448,8 @@ fn main() {
         }
     });
     std::fs::remove_dir_all(&folder).ok();
+    // Step 2's counting asks no model: replayed as the window would count it.
+    if options.cases.iter().any(|case| case.step == 2) { eprint!("{}", replay()) }
     let done = done.into_inner().unwrap_or_default();
     // Each case's runs as wanted, out of those answered, by how the memories were given.
     let mut out = String::from("\n| 模型 | 步 | 用例 | 判定 | 有记忆 | 无记忆 | 挤满 | 未记 |\n|---|---|---|---|---|---|---|---|\n");
@@ -376,9 +467,92 @@ fn main() {
                 Judge::Words(..) => "用词".to_string(),
                 Judge::Offers(true) => "该提议".to_string(),
                 Judge::Offers(false) => "不该提议".to_string(),
+                Judge::Routes("") => "不该提议".to_string(),
+                Judge::Routes(kind) => kind.to_string(),
             };
             out.push_str(&format!("| {model} | {} | {} | {judged} | {} | {} | {} | {} |\n", case.step, case.says, cell(Given::With), cell(Given::Without), cell(Given::Crowded), cell(Given::Empty)));
         }
     }
     print!("{out}");
+}
+
+/// What the window counts of the person's own choices (`habit`), replayed with no model: series of choices as a
+/// person would make them, each run through what the window runs (`VersionHabit::pick` with every version taken and
+/// `ask` with every card of versions after it; `Store::count_ask` with every requirement for this once typed), and
+/// what was asked when, whether it was asked again, and where a yes was written.
+fn replay() -> String {
+    let mut out = String::from("\n## 数出来的习惯（回放，不用模型）\n\n### 三个版本里选哪一种\n\n");
+    let name = |kind: Kind| kind.label(true);
+    // (who, the kinds taken in order, the answer to the question: Some(true) yes, Some(false) no, None let be)
+    let people: [(&str, Vec<Kind>, Option<bool>); 4] = [
+        ("连着选学术惯用，拒绝", [vec![Kind::Concise, Kind::Idiomatic], vec![Kind::Idiomatic; 3], vec![Kind::Idiomatic; 8]].concat(), Some(false)),
+        ("多数选更简洁，接受", vec![Kind::Concise, Kind::Idiomatic, Kind::Concise, Kind::Concise, Kind::Close, Kind::Concise, Kind::Concise, Kind::Idiomatic, Kind::Concise, Kind::Concise], Some(true)),
+        ("连着选学术惯用，不理会", vec![Kind::Idiomatic; 10], None),
+        ("总选贴近原文", vec![Kind::Close; 10], Some(true)),
+    ];
+    for (who, picks, answer) in people {
+        let mut habit = VersionHabit::default();
+        let mut said = vec![];
+        for (n, kind) in picks.iter().enumerate() {
+            habit.pick(*kind);
+            // The next card of versions puts the question, once.
+            if let Some(asked) = habit.ask() {
+                let what = match answer {
+                    Some(yes) => {
+                        habit.answer(asked, yes);
+                        if yes { "接受" } else { "拒绝" }
+                    }
+                    None => "没有回答",
+                };
+                said.push(format!("第 {} 次选择后问了「{}」，{what}；", n + 1, name(asked)));
+            }
+        }
+        let after = match said.len() {
+            0 => "没有问".to_string(),
+            1 => "之后没有再问".to_string(),
+            _ => "又问了".to_string(),
+        };
+        let order: Vec<&str> = versions::ordered(versions::KINDS.iter().map(|(kind, ..)| Version { kind: *kind, text: String::new() }).collect(), habit.first()).iter().map(|version| name(version.kind)).collect();
+        let written = if habit.first.is_empty() { "没有写".to_string() } else { format!("settings.json 的 versionHabit.first = \"{}\"", habit.first) };
+        out.push_str(&format!("- {who}（{} 次）：{}{after}。写到：{written}；卡片上的顺序：{}\n", picks.len(), said.concat(), order.join("、")));
+    }
+    out.push_str("\n### 同一句「这一次的要求」\n\n");
+    let Ok(mut store) = Store::in_memory(Path::new("/tmp")) else { return out + "（打不开临时的文献库）\n" };
+    let made = |store: &mut Store, title: &str| store.create_manuscript_from_sections(title, "zh", &[("引言".to_string(), String::new())], &[]).map(|m| m.id).unwrap_or_default();
+    let (first, second) = (made(&mut store, "稿件一"), made(&mut store, "稿件二"));
+    if let Err(err) = store.set_manuscript_requirement(&first, "美式拼写") { return out + &format!("（{err:#}）\n") }
+    // (who, the manuscript, the requirements typed in order, the answer)
+    let typings: [(&str, &str, Vec<&str>, bool); 4] = [
+        ("同一句打了五遍，接受", &first, vec!["用被动语态", "用被动语态。", "用 被动语态", "用被动语态", "用被动语态"], true),
+        ("同一句打了五遍，拒绝", &first, vec!["第一人称用 we", "第一人称用we", "第一人称用 We。", "第一人称用 we", "第一人称用 we"], false),
+        ("说的是术语，打了四遍", &first, vec!["niche 译作 微环境"; 4], true),
+        ("相近而不相同", &first, vec!["说短一点", "再短一点", "短一点", "说得短一点"], true),
+    ];
+    for (who, manuscript, typed, yes) in typings {
+        let mut said = vec![];
+        for (n, text) in typed.iter().enumerate() {
+            let requirement = store.manuscript(manuscript).ok().flatten().map(|m| m.requirement).unwrap_or_default();
+            match store.count_ask(manuscript, text, &requirement) {
+                Ok(Some(asked)) => {
+                    let written = if yes {
+                        let now = habit::with_line(&requirement, &asked);
+                        let _ = store.set_manuscript_requirement(manuscript, &now);
+                        format!("接受，稿件的要求成了「{}」", now.replace('\n', " / "))
+                    } else {
+                        "拒绝".to_string()
+                    };
+                    said.push(format!("第 {} 遍后问了「{asked}」，{written}", n + 1));
+                }
+                Ok(None) => {}
+                Err(err) => said.push(format!("出错：{err:#}")),
+            }
+        }
+        if said.is_empty() { said.push("没有问".into()) }
+        out.push_str(&format!("- {who}（{} 遍）：{}{}\n", typed.len(), said.join("；"), if said.len() == 1 && !said[0].starts_with("没有") { "；之后没有再问" } else { "" }));
+    }
+    // Two manuscripts keep their own counts: twice in each is twice, not four times.
+    for manuscript in [&first, &second] { for _ in 0..2 { let _ = store.count_ask(manuscript, "图注先写结论", ""); } }
+    let counts: Vec<String> = [(&first, "稿件一"), (&second, "稿件二")].iter().map(|(id, title)| format!("{title} {} 遍", store.ask_count(id, "图注先写结论").map_or(0, |(times, _)| times))).collect();
+    out.push_str(&format!("- 两份稿件各打两遍「图注先写结论」：{}，没有问\n", counts.join("、")));
+    out
 }

@@ -754,6 +754,7 @@ impl Store {
         db.execute_batch(crate::screening_record::SCHEMA)?;
         db.execute_batch(crate::glossary::SCHEMA)?;
         db.execute_batch(crate::memory::SCHEMA)?;
+        db.execute_batch(crate::habit::SCHEMA)?;
         db.execute_batch(crate::changes::SCHEMA)?;
         db.execute_batch(crate::share::SCHEMA)?;
         db.execute_batch(crate::serve::SCHEMA)?;

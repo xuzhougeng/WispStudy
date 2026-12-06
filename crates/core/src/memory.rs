@@ -351,10 +351,11 @@ pub struct Snapshot {
 }
 
 /// The memories a conversation is given and the block they are given in. `library` is the library's memories, `None`
-/// for a conversation of the home page, which is given 关于我 alone. On while not `room`: those on are taken the latest
-/// first (`Memory::lately`: made or last given) while they fit in `room` tokens, and written down by scope, each the
-/// oldest first, so that one made since comes at the end of the block.
-pub fn snapshot(mine: &[Memory], library: Option<&[Memory]>, room: usize) -> Snapshot {
+/// for a conversation of the home page, which is given 关于我 alone. `manuscript` is true for the conversation that
+/// writes a manuscript, which has the manuscript's requirement to keep a requirement in. On while not `room`: those
+/// on are taken the latest first (`Memory::lately`: made or last given) while they fit in `room` tokens, and written
+/// down by scope, each the oldest first, so that one made since comes at the end of the block.
+pub fn snapshot(mine: &[Memory], library: Option<&[Memory]>, manuscript: bool, room: usize) -> Snapshot {
     let mut on: Vec<&Memory> = mine.iter().chain(library.unwrap_or_default()).filter(|memory| !memory.off && !memory.text.trim().is_empty()).collect();
     on.sort_by(|a, b| b.lately().cmp(a.lately()).then_with(|| b.created_at.cmp(&a.created_at)).then_with(|| a.id.cmp(&b.id)));
     let (mut given, mut left_out, mut taken) = (vec![], 0, 0);
@@ -368,12 +369,21 @@ pub fn snapshot(mine: &[Memory], library: Option<&[Memory]>, room: usize) -> Sna
         given.push(memory.clone());
     }
     given.sort_by(|a, b| (a.scope == Scope::Library).cmp(&(b.scope == Scope::Library)).then_with(|| a.created_at.cmp(&b.created_at)).then_with(|| a.id.cmp(&b.id)));
-    Snapshot { text: block(&given, library.is_some()), given, left_out }
+    Snapshot { text: block(&given, Homes { library: library.is_some(), manuscript }), given, left_out }
 }
 
-/// The block a conversation is given: the memories, then when to propose one. `in_library` is false on the home page,
-/// where only 关于我 is kept.
-fn block(given: &[Memory], in_library: bool) -> String {
+/// Where a conversation can keep what the person said for every time from now on, besides the memories (`offer::KEEPING`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Homes {
+    /// In a library: its 术语表 and its screening goal, and its memories.
+    pub library: bool,
+    /// The conversation that writes a manuscript: the manuscript's requirement.
+    pub manuscript: bool,
+}
+
+/// The block a conversation is given: the memories, then when to propose keeping something, and where each kind of
+/// thing goes. A home the conversation has not (`Homes`) is not offered: what would go there is done and not kept.
+fn block(given: &[Memory], homes: Homes) -> String {
     let mut out = String::from("## 记忆\n\n");
     if given.is_empty() {
         out.push_str("用户还没有让你记住什么。\n");
@@ -386,8 +396,27 @@ fn block(given: &[Memory], in_library: bool) -> String {
             for memory in lines { out.push_str(&format!("- {}\n", memory.text)) }
         }
     }
-    let scopes = if in_library { "scope 为 me（关于用户本人，在所有文献库里都照做：回答的语言、称呼、写作和回答的习惯）或 library（只关于这个文献库：研究的范围、用语、关心的问题）" } else { "scope 为 me（关于用户本人，在所有文献库里都照做：回答的语言、称呼、写作和回答的习惯）" };
-    out.push_str(&format!("\n用户要你以后一直照做某件事（「以后都……」「记住……」「每次都……」「我习惯……」），而上面还没有这一条时，先照做并回答，再用 offer_action 在回答下面放一张卡片：只放一个按钮，kind 为 remember，text 写成一句以后照做的话（不超过一句，例如「回答用英文，术语后括注中文」），{scopes}。卡片上的话说明会记住什么。只对这一次的要求、术语的译法、某篇稿件的要求不要提议。记不记由用户决定：卡片放出后不要说已经记住了。\n"));
+    out.push_str("\n用户要你以后一直照做某件事（「以后都……」「记住……」「每次都……」「我习惯……」），而上面还没有这一条时，先照做并回答，再用 offer_action 在回答下面放一张卡片，只放一个按钮。这件事有自己的去处时记到那里，不要记成记忆：\n");
+    let mut kept_nowhere = vec![];
+    if homes.library {
+        out.push_str("- 一个术语以后怎么译（「X 都译成 Y」）：kind 为 glossary_term，zh 写中文术语，other 写另一种语言的说法。\n");
+    } else {
+        kept_nowhere.push("术语的译法");
+    }
+    if homes.manuscript {
+        out.push_str("- 对正在写的这份稿件的要求（拼写、人称、时态、格式、投稿期刊的习惯）：kind 为 manuscript_requirement，text 写成一句要求。\n");
+    } else {
+        kept_nowhere.push("某篇稿件的要求");
+    }
+    if homes.library {
+        out.push_str("- 这个文献库收什么、不收什么（纳入或排除哪些研究）：kind 为 screening_criteria，text 写成一句标准。\n");
+    } else {
+        kept_nowhere.push("文献库收什么不收什么");
+    }
+    let scopes = if homes.library { "scope 为 me（关于用户本人，在所有文献库里都照做：回答的语言、称呼、写作和回答的习惯）或 library（只关于这个文献库：研究的范围、用语、关心的问题）" } else { "scope 为 me（关于用户本人，在所有文献库里都照做：回答的语言、称呼、写作和回答的习惯）" };
+    out.push_str(&format!("- 都不是：kind 为 remember，text 写成一句以后照做的话（不超过一句，例如「回答用英文，术语后括注中文」），{scopes}。\n"));
+    if !kept_nowhere.is_empty() { out.push_str(&format!("这次对话里没有地方记{}：这类要求只照做，不提议，也不要记成 remember。\n", kept_nowhere.join("、"))) }
+    out.push_str("卡片上的话说明会记到哪里。只对这一次的要求不要提议。记不记由用户决定：按钮按下之前什么都没有记，回答里不要说已经记住、记下、记进或加进了，也不要说「我会记住」；要说就说「要记下的话，按下面的按钮」。\n");
     out
 }
 
@@ -503,17 +532,32 @@ mod tests {
     fn a_snapshot_holds_what_is_on_within_its_room() {
         let mine = [memory("a", Scope::Me, "回答用英文", "2026-12-01", ""), Memory { off: true, ..memory("b", Scope::Me, "停用的一条", "2026-12-02", "") }];
         let library = [memory("c", Scope::Library, "用语：根毛", "2026-11-01", "2026-12-05")];
-        let shot = snapshot(&mine, Some(&library), ROOM);
+        let shot = snapshot(&mine, Some(&library), false, ROOM);
         assert_eq!(shot.given.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a", "c"]);
         assert_eq!(shot.left_out, 0);
         assert!(shot.text.contains("关于用户本人：\n- 回答用英文\n") && shot.text.contains("关于这个文献库：\n- 用语：根毛\n") && !shot.text.contains("停用"));
         assert!(shot.text.contains("kind 为 remember") && shot.text.contains("library（"));
         // The home page is given 关于我 alone, and told only of it.
-        let home = snapshot(&mine, None, ROOM);
+        let home = snapshot(&mine, None, false, ROOM);
         assert!(home.given.iter().all(|m| m.scope == Scope::Me) && !home.text.contains("library（"));
         // Nothing kept yet: still told how to propose one.
-        let none = snapshot(&[], Some(&[]), ROOM);
+        let none = snapshot(&[], Some(&[]), false, ROOM);
         assert!(none.given.is_empty() && none.text.contains("还没有让你记住") && none.text.contains("remember"));
+    }
+
+    #[test]
+    fn a_conversation_is_told_only_of_the_homes_it_has() {
+        // A library's conversation: its glossary and its screening goal, no manuscript.
+        let library = snapshot(&[], Some(&[]), false, ROOM).text;
+        assert!(library.contains("kind 为 glossary_term") && library.contains("kind 为 screening_criteria") && !library.contains("kind 为 manuscript_requirement"));
+        assert!(library.contains("没有地方记某篇稿件的要求"));
+        // The conversation that writes: the manuscript's requirement too.
+        let writing = snapshot(&[], Some(&[]), true, ROOM).text;
+        assert!(writing.contains("kind 为 manuscript_requirement") && writing.contains("kind 为 glossary_term") && !writing.contains("没有地方记"));
+        // The home page: memories about the person alone.
+        let home = snapshot(&[], None, false, ROOM).text;
+        assert!(!home.contains("glossary_term") && !home.contains("screening_criteria") && !home.contains("manuscript_requirement"));
+        assert!(home.contains("没有地方记术语的译法、某篇稿件的要求、文献库收什么不收什么"));
     }
 
     #[test]
@@ -521,12 +565,12 @@ mod tests {
         // Each about 102 tokens (a hundred letters and the two of its line).
         let long = |c: char| c.to_string().repeat(100);
         let all = [memory("old", Scope::Me, &long('甲'), "2026-01-01", ""), memory("used", Scope::Me, &long('乙'), "2026-01-02", "2026-12-05"), memory("new", Scope::Me, &long('丙'), "2026-12-01", "")];
-        let shot = snapshot(&all, Some(&[]), 210);
+        let shot = snapshot(&all, Some(&[]), false, 210);
         // Taken by when last made or given; written down by when made.
         assert_eq!(shot.given.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["used", "new"]);
         assert_eq!(shot.left_out, 1);
         // The same memories make the same block: a conversation after another is read from the cache.
-        assert_eq!(snapshot(&all, Some(&[]), 210).text, shot.text);
+        assert_eq!(snapshot(&all, Some(&[]), false, 210).text, shot.text);
     }
 
     #[test]

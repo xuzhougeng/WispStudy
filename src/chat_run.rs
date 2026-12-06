@@ -876,7 +876,9 @@ impl Workspace {
             chat.remembered = match &mine {
                 Some(mine) => {
                     let library = (!lib.info.draft).then(|| lib.store.memories().unwrap_or_default());
-                    let shot = wisp_core::memory::snapshot(mine, library.as_deref(), wisp_core::memory::ROOM);
+                    // The conversation that writes has the manuscript's requirement to keep a requirement in (`memory::Homes`).
+                    let writing = talk == Talk::Write && lib.writing.current().is_some();
+                    let shot = wisp_core::memory::snapshot(mine, library.as_deref(), writing, wisp_core::memory::ROOM);
                     ctx.memory = shot.text;
                     let now = time::now_iso();
                     let ids = |scope| shot.given.iter().filter(|memory| memory.scope == scope).map(|memory| memory.id.as_str()).collect::<Vec<_>>();

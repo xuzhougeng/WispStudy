@@ -148,6 +148,27 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A line added to the requirement of the manuscript on show, as the card of the assistant (`offer::KINDS`,
+    /// `manuscript_requirement`) or the count of a requirement typed again and again (`habit`) showed it would read.
+    /// One step of the field's Undo while the page shows that manuscript; true when it was kept.
+    pub(crate) fn requirement_add(&mut self, line: &str, cx: &mut Context<Self>) -> bool {
+        let Some(lib) = self.lib.as_mut() else { return false };
+        let Some(manuscript) = lib.writing.current() else {
+            self.fail(t("先在写作里打开一份稿件。"), cx);
+            return false;
+        };
+        let (id, now) = (manuscript.id.clone(), wisp_core::habit::with_line(&manuscript.requirement, line));
+        if let Err(err) = lib.store.set_manuscript_requirement(&id, &now) {
+            self.fail(tf!("稿件的要求没有保存：{err:#}", "The manuscript's requirement was not saved: {err:#}"), cx);
+            return false;
+        }
+        if let Some(manuscript) = lib.writing.manuscripts.iter_mut().find(|manuscript| manuscript.id == id) { manuscript.requirement = now.clone() }
+        // The field shows it: what was kept is set there too (its own save then finds nothing changed).
+        if lib.glossary.of == id { lib.glossary.requirement.update(cx, |input, cx| { let all = 0..input.text().len(); input.replace_range(all, &now, cx) }) }
+        self.say(tf!("已记成这份稿件的要求：{line}", "Added to this manuscript's requirement: {line}"), cx);
+        true
+    }
+
     /// Write the glossary and read it again; a failure is said.
     fn glossary_write(&mut self, cx: &mut Context<Self>, write: impl FnOnce(&mut wisp_core::store::Store) -> anyhow::Result<()>) -> bool {
         let Some(lib) = self.lib.as_mut() else { return false };
