@@ -46,25 +46,6 @@ def rscript():
     return setting("WISP_RSCRIPT") or "Rscript"
 
 
-def r_string(text):
-    """一段文字写成 R 的字符串。"""
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def r_prelude():
-    """每段 R 代码前面加的设置：用户选的镜像，和 R 包的安装位置。"""
-    lines = []
-    cran, bioc, library = setting("WISP_CRAN_MIRROR"), setting("WISP_BIOC_MIRROR"), setting("WISP_R_LIBRARY")
-    if cran:
-        lines.append("options(repos = c(CRAN = %s))" % r_string(cran))
-    if bioc:
-        lines.append("options(BioC_mirror = %s)" % r_string(bioc))
-    if library:
-        os.makedirs(library, exist_ok=True)
-        lines.append(".libPaths(c(%s, .libPaths()))" % r_string(library.replace("\\", "/")))
-    return "".join(line + "\n" for line in lines)
-
-
 def runner(language, path):
     """运行 path 这个脚本的命令。"""
     if language == "python":
@@ -88,6 +69,7 @@ def work_dir():
 def child_env():
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     # 图形界面的窗口不会弹出：matplotlib 只画进文件。
+    env.setdefault("WISP_PLUGIN_DIR", os.path.dirname(os.path.abspath(__file__)))
     env.setdefault("MPLBACKEND", "Agg")
     return env
 
@@ -125,7 +107,7 @@ def execute(call):
     path = os.path.join(runs, "run-%d%s" % (os.getpid(), suffix))
     command = runner(language, path)
     if language == "r":
-        code = r_prelude() + code
+        code = 'source(file.path(Sys.getenv("WISP_PLUGIN_DIR"), "runtime.R"), encoding="UTF-8")\n' + code
     # PowerShell 5 按系统编码读没有 BOM 的脚本。
     with open(path, "w", encoding="utf-8-sig" if suffix == ".ps1" else "utf-8", newline="\n") as file:
         file.write(code)
@@ -160,44 +142,7 @@ def install(call):
         # pip 从 PIP_INDEX_URL 读镜像。--no-input：要输入什么时就失败，不会等着。
         return start([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", *packages], work)
 
-    # R：CRAN 上有的从 CRAN 装，其余交给 BiocManager（没有它时先从 CRAN 装上）。
-    script = r_prelude() + """
-wanted <- c(%s)
-repos <- getOption("repos")
-if (is.na(repos["CRAN"]) || repos["CRAN"] %%in%% c("@CRAN@", "")) { repos["CRAN"] <- "https://cloud.r-project.org"; options(repos = repos) }
-lib <- .libPaths()[1]
-if (file.access(lib, 2) != 0) {
-  lib <- Sys.getenv("R_LIBS_USER")
-  dir.create(lib, recursive = TRUE, showWarnings = FALSE)
-  .libPaths(c(lib, .libPaths()))
-}
-cat("安装到", lib, "\\n")
-on_cran <- intersect(wanted, rownames(available.packages()))
-if (length(on_cran)) install.packages(on_cran, lib = lib)
-rest <- setdiff(wanted, on_cran)
-if (length(rest)) {
-  if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager", lib = lib)
-  BiocManager::install(rest, lib = lib, update = FALSE, ask = FALSE)
-}
-missing <- wanted[!vapply(wanted, requireNamespace, logical(1), quietly = TRUE)]
-if (length(missing)) {
-  cat("没有装上：", paste(missing, collapse = ", "), "\\n", file = stderr())
-  quit(status = 1)
-}
-cat("已经装好：", paste(wanted, collapse = ", "), "\\n")
-""" % ", ".join(r_string(name) for name in packages)
-    runs = os.path.join(work, ".runs")
-    os.makedirs(runs, exist_ok=True)
-    path = os.path.join(runs, "install-%d.R" % os.getpid())
-    with open(path, "w", encoding="utf-8", newline="\n") as file:
-        file.write(script)
-    try:
-        return start([rscript(), path], work)
-    finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+    return start([rscript(), os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtime.R"), *packages], work)
 
 
 def main():

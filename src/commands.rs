@@ -587,6 +587,8 @@ pub enum Cmd {
     AnswerTools(Talk, Consent),
     /// Unfold or fold the tool calls that start at this place in the conversation.
     ToggleTools(Talk, usize),
+    /// A call of a run opened to what it was given and what it said, or closed.
+    ToggleCall(Talk, usize),
     /// Show or put away the summary a compacted conversation goes on from.
     ToggleCompacted(Talk),
     CopyText(String),
@@ -2310,11 +2312,12 @@ impl Workspace {
             }
             Cmd::AnswerTools(paper, consent) => {
                 let Some(pending) = self.lib.as_mut().and_then(|lib| {
-                    // Answered: what the conversation that writes had put in a section's place for the answer goes.
-                    if paper == Talk::Write { lib.writing.agent.proposal = None }
                     let chat = lib.chat_mut(paper);
-                    if consent == Consent::Always { chat.allow_changes = true }
-                    chat.pending.take()
+                    let pending = chat.pending.as_ref()?;
+                    if !chat.permissions.answer(&pending.calls, consent) { return None }
+                    let pending = chat.pending.take();
+                    if paper == Talk::Write { lib.writing.agent.proposal = None }
+                    pending
                 }) else {
                     return;
                 };
@@ -2324,6 +2327,12 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() {
                     let chat = lib.chat_mut(paper);
                     if !chat.tools_open.remove(&at) { chat.tools_open.insert(at); }
+                }
+            }
+            Cmd::ToggleCall(talk, at) => {
+                if let Some(lib) = self.lib.as_mut() {
+                    let chat = lib.chat_mut(talk);
+                    if !chat.calls_open.remove(&at) { chat.calls_open.insert(at); }
                 }
             }
             Cmd::ToggleCompacted(talk) => {

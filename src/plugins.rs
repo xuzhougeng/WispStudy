@@ -77,7 +77,7 @@ fn tool_icon() -> Div {
 /// What switching a plugin on means, for the question asked before it and for its page.
 fn caution(plugin: &Plugin) -> &'static str {
     if plugin.builtin {
-        t("启用后，助手可以写代码并在这台电脑上运行。代码以你的身份运行，没有沙箱：能读写你的文件、访问网络。每次运行前，对话里会显示完整的代码，等你点「允许」才运行。")
+        t("启用后，助手可以写代码并在这台电脑上运行。代码以你的身份运行，没有沙箱：能读写你的文件、访问网络。对话里会显示完整的代码。手动允许三次后，可以选择在本次对话中一直允许运行代码。")
     } else {
         t("这个插件在这台电脑上以你的身份运行它文件夹里的程序，没有沙箱：能读写你的文件、访问网络。只启用你自己写的，或来源可信的插件。")
     }
@@ -397,7 +397,7 @@ impl Workspace {
     fn tool_row(&self, plugin: &Plugin, tool: &PluginTool, i: usize, trial: Option<&Trial>, column: f32, cx: &mut Context<Self>) -> AnyElement {
         let trial = trial.filter(|trial| trial.tool == tool.name);
         let running = trial.is_some_and(|trial| trial.said.is_none());
-        let asks = if tool.confirm { t("每次运行前询问") } else { t("不询问，直接运行") };
+        let asks = if plugin.builtin && tool.name == plugin::BUILTIN { t("默认询问") } else if tool.confirm { t("每次运行前询问") } else { t("不询问，直接运行") };
         let try_it = tool.example.as_ref().map(|_| {
             button(("tool-plugin-try", i), if running { t("正在运行…") } else { t("试运行") })
                 .when(running, |d| d.opacity(0.45).cursor_default())

@@ -2036,8 +2036,12 @@ impl Workspace {
                 // `consent` / `consent:always` / `consent:deny` answers the card that asks about the assistant's tools.
                 // It is the conversation that waits for a yes which is answered: the one that writes a manuscript before a paper's and the library's.
                 "consent" => {
-                    let waits = self.lib.as_ref().and_then(|lib| [Talk::Write, Talk::Paper, Talk::Library].into_iter().find(|talk| lib.chat(*talk).pending.is_some())).unwrap_or(Talk::Library);
-                    Some(Cmd::AnswerTools(waits, match arg { "always" => Consent::Always, "deny" => Consent::Deny, _ => Consent::Once }))
+                    self.lib.as_ref().and_then(|lib| [Talk::Write, Talk::Paper, Talk::Library].into_iter().find_map(|talk| {
+                        let chat = lib.chat(talk);
+                        let pending = chat.pending.as_ref()?;
+                        let consent = match arg { "always" => chat.permissions.always_option(&pending.calls)?, "deny" => Consent::Deny, _ => Consent::Once };
+                        Some(Cmd::AnswerTools(talk, consent))
+                    }))
                 }
                 // `stopchat` presses 停止 in the library's conversation, `stopchat:paper` / `stopchat:write` in a paper's / the one that writes.
                 // `pet` is a click on the researcher on the box of the library's conversation, `pet:paper` / `pet:write` on a paper's /
