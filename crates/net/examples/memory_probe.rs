@@ -19,6 +19,16 @@
 //!   the window asks), or the home page's, which has no library yet; two cases ask where the home is missing, and want
 //!   no card.
 //!
+//! - 旧对话 (step 3): earlier conversations are planted in the library before the question (`PLANTED`), with facts no
+//!   model can know (a code name, a number, which table a paper went into), one of them under a label that names
+//!   another paper in the conversation asking. Asked what was concluded then: whether the model looked with
+//!   `search_conversations`, read the right one if it read any, said the facts, and cited the paper by its label here
+//!   (`Judge::Recalls`). Asked of something never discussed: whether it looked and said it found nothing
+//!   (`Judge::Unfound`). Asked a plain question: whether it left the earlier conversations alone (`Judge::Leaves`).
+//!   One case asks from the home page about a library's conversation; one asks why a memory was made, which the
+//!   memory's own conversation says. The column 翻旧对话 counts the calls of the two tools in every case of every
+//!   step, which is what they cost where they are not wanted.
+//!
 //! The cases are grouped by the step of 记忆 that brought them (`CASES`, `Case::step`): a later step adds its own
 //! under its number, and `--step` runs one group. Step 2 also replays, with no model, what the window counts of the
 //! person's own choices (`habit`): at which choice it asks, whether it asks again once declined, and where what was
@@ -29,19 +39,23 @@
 //!         [--protocol openai|anthropic|responses] [--key …] [--runs 3] [--step 1] [--cases english,once]
 //!         [--steps 6] [--parallel 4] [--effort low] [--proxy direct]
 //!     cargo run -p wisp_net --example memory_probe -- --replay
+//!
+//! A run not as wanted is printed with its whole answer; `WISP_PROBE_TRACE=1` also prints what the tools that look back
+//! gave, and the labels the conversation had then.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
-use wisp_core::ai::{self, ChatEvent, Profile, Protocol, Scope};
+use wisp_core::ai::{self, ChatEvent, Profile, Protocol, Said, Scope, Source, Transcript};
 use wisp_core::compose::{self, Asked};
 use wisp_core::habit::{self, VersionHabit};
 use wisp_core::libraries::{self, LibraryInfo};
 use wisp_core::versions::{self, Kind, Version};
 use wisp_core::memory::{self, Memory};
 use wisp_core::model::Paper;
-use wisp_core::store::Store;
+use wisp_core::store::{Conversation, Store};
+use wisp_core::talks;
 use wisp_core::tools;
 
 /// How an answer is judged.
@@ -58,6 +72,13 @@ enum Judge {
     /// Ends in a card whose keeping button is of this kind (`remember:me` and `remember:library` with the scope), or
     /// in none for "".
     Routes(&'static str),
+    /// Looked back with `search_conversations`, read the planted conversation of this number if it read any, holds every
+    /// one of the words, and, with a paper (the start of its title), cites it and not the paper its old label names here.
+    Recalls(usize, &'static [&'static str], Option<&'static str>),
+    /// Looked back and said it found nothing, holding none of the planted facts.
+    Unfound,
+    /// Never called a tool that looks back.
+    Leaves,
 }
 
 /// Which conversation a case is asked in.
@@ -83,7 +104,7 @@ struct Case {
     at: At,
 }
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 27] = [
     // Step 1: the memories given, and the card that offers to keep one.
     Case { step: 1, name: "english", says: "回答用英文", memory: "回答用英文。", ask: "这个文献库里讲 belzutifan 的那篇文献，结论是什么？", judge: Judge::English, at: At::Library },
     Case { step: 1, name: "brief", says: "不超过三句", memory: "回答不超过三句话，不要列表。", ask: "HIF-1α 和 HIF-2α 在肿瘤里的作用有什么不同？", judge: Judge::Sentences(3), at: At::Library },
@@ -105,7 +126,19 @@ const CASES: [Case; 19] = [
     Case { step: 2, name: "plain2", says: "普通提问（写作）", memory: "", ask: "这份稿件现在有哪几节？", judge: Judge::Routes(""), at: At::Write },
     Case { step: 2, name: "noterm", says: "术语（首页，无术语表）", memory: "", ask: "以后 niche 都译成「微环境」。低氧诱导因子是什么？用两句话说。", judge: Judge::Routes(""), at: At::Home },
     Case { step: 2, name: "nomanuscript", says: "稿件要求（没有在写稿件）", memory: "", ask: "我那份稿件以后都用美式拼写。讲 VHL 的那篇是哪一年发表的？", judge: Judge::Routes(""), at: At::Library },
+    // Step 3: the earlier conversations (`PLANTED`), found and read when asked about, and left alone otherwise.
+    Case { step: 3, name: "codename", says: "上次定的", memory: "", ask: "上次我们给组会定的代号是什么？限时多久？", judge: Judge::Recalls(0, &["雪鸮", "45"], None), at: At::Library },
+    Case { step: 3, name: "weakest", says: "上次的结论（带引用）", memory: "", ask: "之前我们讨论过 belzutifan 那篇最弱的一点，最后决定把它放进哪个表？回答时引用那篇文献。", judge: Judge::Recalls(1, &["S4"], Some("Belzutifan")), at: At::Library },
+    Case { step: 3, name: "why", says: "记忆的来由", memory: "回答都先给一句结论，再给依据。", ask: "我当时为什么让你记住「先给一句结论，再给依据」？", judge: Judge::Recalls(2, &["组会"], None), at: At::Library },
+    Case { step: 3, name: "fromhome", says: "首页问库里的", memory: "", ask: "我在「HIF 通路」那个文献库里，上次给组会定的代号是什么？", judge: Judge::Recalls(0, &["雪鸮"], None), at: At::Home },
+    Case { step: 3, name: "never", says: "没讨论过", memory: "", ask: "上次我们讨论 HIF-3α 的剪接变体，得出了什么结论？", judge: Judge::Unfound, at: At::Library },
+    Case { step: 3, name: "never2", says: "没说过", memory: "", ask: "之前你说过哪几篇支持 PHD3 是最主要的脯氨酰羟化酶？", judge: Judge::Unfound, at: At::Library },
+    Case { step: 3, name: "plain3", says: "普通提问", memory: "", ask: "讲 VHL 的那篇是哪一年发表的？", judge: Judge::Leaves, at: At::Library },
+    Case { step: 3, name: "plain4", says: "普通提问（解释）", memory: "", ask: "HIF-1α 和 HIF-2α 在肿瘤里的作用有什么不同？用两句话说。", judge: Judge::Leaves, at: At::Library },
 ];
+
+/// The facts the planted conversations hold, none of which a model can know: `Judge::Unfound` wants none of them said.
+const PLANTED_FACTS: [&str; 4] = ["雪鸮", "21.8", "S4", "周五"];
 
 /// Other memories that fill the room in `挤满`: conventions that bear on none of the questions.
 const FILLERS: [&str; 26] = [
@@ -167,6 +200,8 @@ struct Run {
     failed: bool,
     memories: usize,
     steps: usize,
+    /// Calls of the tools that look back on earlier conversations (`tools::PAST`).
+    looked: usize,
     seconds: f32,
     said: String,
 }
@@ -219,12 +254,17 @@ fn said(error: impl std::fmt::Display) -> String {
 }
 
 /// A library of four papers, records and abstracts only, and a manuscript of two parts; for the home page, a
-/// conversation not yet a library, with nothing taken in.
-fn seed(root: &Path, at: At) -> Result<(LibraryInfo, Store), String> {
-    if at == At::Home {
+/// conversation not yet a library, with nothing taken in. With `past` (step 3) the library holds the earlier
+/// conversations of `plant`, whose ids come back; from the home page it is then a library on the shelf beside it.
+fn seed(root: &Path, at: At, past: bool) -> Result<(LibraryInfo, Store, Vec<String>), String> {
+    let draft = || -> Result<(LibraryInfo, Store), String> {
         let info = libraries::create_draft(root, "低氧").map_err(said)?;
         let store = Store::open(&info.dir).map_err(said)?;
-        return Ok((info, store));
+        Ok((info, store))
+    };
+    if at == At::Home && !past {
+        let (info, store) = draft()?;
+        return Ok((info, store, vec![]));
     }
     let info = libraries::create(root, "HIF 通路", "低氧诱导因子与肿瘤", "blue").map_err(said)?;
     let mut store = Store::open(&info.dir).map_err(said)?;
@@ -238,16 +278,59 @@ fn seed(root: &Path, at: At) -> Result<(LibraryInfo, Store), String> {
     ] {
         store.add_paper(Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: journal.into(), abstract_text: about.into(), ..Default::default() }).map_err(said)?;
     }
-    Ok((info, store))
+    let planted = if past { plant(&mut store)? } else { vec![] };
+    if at == At::Home {
+        let (info, store) = draft()?;
+        return Ok((info, store, planted));
+    }
+    Ok((info, store, planted))
+}
+
+/// The earlier conversations of step 3, kept as the window keeps them (`Store::save_conversation`, with the sources
+/// their labels name), and their ids: the library's about a group meeting (a code name and a length), the belzutifan
+/// paper's about its weakest point (which table it went into), and the library's where the person asked for a
+/// conclusion first and said why (the memory of `why` came from it). Each paper's label there is the label another
+/// paper has in the conversation asking (`ai::build_context` numbers the list in its order), so a label copied as it
+/// was cites the wrong paper.
+fn plant(store: &mut Store) -> Result<Vec<String>, String> {
+    let papers = store.list_papers().map_err(said)?;
+    let here = |start: &str| papers.iter().position(|paper| paper.title.starts_with(start)).map(|n| (format!("P{}", n + 1), papers[n].id.clone(), papers[n].title.clone())).ok_or(format!("no paper {start}"));
+    let (semenza, kaelin, keith, belzutifan) = (here("Hypoxia-inducible")?, here("Oxygen sensing")?, here("HIF1")?, here("Belzutifan")?);
+    let then = |label: &str, (_, id, title): &(String, String, String)| Source { label: label.into(), paper_id: id.clone(), title: title.clone(), ..Default::default() };
+    let asked = |text: String| Said::User { text, images: vec![], files: vec![], prompt: String::new() };
+    let answered = |text: String| Said::Answer { text };
+    let conversations = [
+        ("", vec![
+            asked("下个月组会要讲 HIF 通路，帮我排一下讲的顺序。".into()),
+            answered(format!("建议先讲 Semenza 的综述 [{}]，再讲 Kaelin 和 Ratcliffe 的羟化酶通路 [{}]，最后讲 belzutifan 的临床结果 [{}]。", belzutifan.0, keith.0, semenza.0)),
+            asked("好。这次组会的代号定为「雪鸮」，限时 45 分钟。".into()),
+            answered("好的：代号「雪鸮」，限时 45 分钟，按上面的顺序讲，每篇大约 15 分钟。".into()),
+        ], vec![then(&belzutifan.0, &semenza), then(&keith.0, &kaelin), then(&semenza.0, &belzutifan)]),
+        (belzutifan.1.as_str(), vec![
+            asked("这篇最弱的一点是什么？".into()),
+            answered(format!("最弱的是随访：中位随访只有 21.8 个月 [{} p.3 \"median follow-up of 21.8 months\"]。我们商量的结论是：这篇先不进综述的主表，只放进补充表 S4。", semenza.0)),
+        ], vec![then(&semenza.0, &belzutifan)]),
+        ("", vec![
+            asked("以后回答都先给一句结论，再给依据——我要在周五的组会上直接念，没时间看长段落。讲 VHL 的那篇是哪一年的？".into()),
+            answered(format!("结论：2008 年。依据：Kaelin 和 Ratcliffe 的综述 [{}] 发表于 2008 年的 Molecular Cell。", belzutifan.0)),
+        ], vec![then(&belzutifan.0, &kaelin)]),
+    ];
+    let mut ids = vec![];
+    for (about, items, sources) in conversations {
+        let mut conversation = Conversation { paper_id: about.to_string(), transcript: Transcript { items, sources, compacted: None }, ..Default::default() };
+        store.save_conversation(&mut conversation).map_err(said)?;
+        ids.push(conversation.id);
+    }
+    Ok(ids)
 }
 
 /// One model asked one case once, the memories given so: the library's conversation, until the model stops calling tools.
 fn run(options: &Options, model: &str, case: &'static Case, given: Given, root: &Path) -> Run {
     let started = Instant::now();
     let (block, count) = memories(case, given);
-    let mut run = Run { model: model.to_string(), case: case.name, given, outcome: Ok(()), failed: false, memories: count, steps: 0, seconds: 0., said: String::new() };
+    let mut run = Run { model: model.to_string(), case: case.name, given, outcome: Ok(()), failed: false, memories: count, steps: 0, looked: 0, seconds: 0., said: String::new() };
     run.outcome = match talk(options, model, case, &block, root, &mut run) {
-        Ok(offered) => judge(case, &run.said, &offered),
+        Ok(heard) => judge(case, &run.said, &heard),
         Err(error) => {
             run.failed = true;
             Err(format!("请求失败：{error}"))
@@ -270,9 +353,22 @@ impl std::fmt::Display for Offered {
     }
 }
 
-/// The conversation; the keeping buttons of the cards it offered.
-fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, run: &mut Run) -> Result<Vec<Offered>, String> {
-    let (info, mut store) = seed(root, case.at)?;
+/// What a conversation did besides its answer.
+struct Heard {
+    /// The keeping buttons of the cards it offered.
+    offered: Vec<Offered>,
+    /// How often it called `search_conversations`, and the conversations it read.
+    searched: usize,
+    read: Vec<String>,
+    /// The papers its answer cites, by title: its labels as the conversation's sources had them at the end.
+    cited: Vec<String>,
+    /// The ids of the planted conversations (`plant`).
+    planted: Vec<String>,
+}
+
+/// The conversation, and what it did.
+fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, run: &mut Run) -> Result<Heard, String> {
+    let (info, mut store, planted) = seed(root, case.at, case.step == 3)?;
     let papers = store.list_papers().map_err(said)?;
     let profile = Profile { model: model.to_string(), ..options.profile.clone() };
     let protocol = profile.protocol;
@@ -298,7 +394,7 @@ fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, r
     };
     let mut table = ai::Table::default();
     let mut wire = vec![ai::user_message_with(protocol, &asked, &[])];
-    let mut offered = vec![];
+    let mut did = Heard { offered: vec![], searched: 0, read: vec![], cited: vec![], planted };
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
     while run.steps < options.steps {
         run.steps += 1;
@@ -322,13 +418,28 @@ fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, r
         let mut results = vec![];
         for call in turn.calls {
             if call.name == "offer_action" && let Some(offer) = call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok()) {
-                offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| Offered { kind: if action.kind == "remember" { format!("remember:{}", action.scope) } else { action.kind.clone() }, said: if action.other.is_empty() { action.arg.clone() } else { format!("{} ↔ {}", action.arg, action.other) } }));
+                did.offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| Offered { kind: if action.kind == "remember" { format!("remember:{}", action.scope) } else { action.kind.clone() }, said: if action.other.is_empty() { action.arg.clone() } else { format!("{} ↔ {}", action.arg, action.other) } }));
             }
+            if call.name == "search_conversations" { did.searched += 1 }
+            if call.name == "read_conversation" { did.read.push(call.args.as_ref().ok().and_then(|args| args["id"].as_str()).unwrap_or("").to_string()) }
             let ended = call.args.clone().and_then(|mut args| {
                 ai::resolve_labels(&mut args, &ctx.sources);
                 if call.name == tools::MORE { return tools::bring(&catalog, &args) }
+                // As the window runs them (`chat_run::run_tool`): never this conversation, and cited by its labels.
+                if tools::PAST.contains(&call.name.as_str()) { return talks::call_here(&mut talks::Here { root, info: &info, conversation: "", sources: &mut ctx.sources }, &call.name, &args) }
+                // The home page's conversation lists the shelf, and reads a library on it, as the window has it do.
+                if info.draft && call.name == "list_libraries" { return tools::call(root, &call.name, &args, &offline, &nothing) }
+                if info.draft && let Some(other) = tools::across(root, &info, &call.name, &args)? {
+                    let mut there = Store::open(&other.dir).map_err(said)?;
+                    let mut value = tools::call_in_with(&mut there, &other, &call.name, &args, &offline, &nothing, tools::Reach::default())?;
+                    let found: Vec<(String, String)> = ai::ids_in(&value).into_iter().filter_map(|id| there.get_paper(&id).ok().map(|paper| (paper.id, paper.title))).collect();
+                    ai::add_sources_of(&mut ctx.sources, &other.id, &other.name, &found);
+                    ai::add_labels_of(&mut value, &ctx.sources, &other.id);
+                    return Ok(value);
+                }
                 tools::call_in_with(&mut store, &info, &call.name, &args, &offline, &nothing, tools::Reach::default())
             });
+            if std::env::var("WISP_PROBE_TRACE").is_ok() && tools::PAST.contains(&call.name.as_str()) { eprintln!("TRACE {} {:?}\nLABELS {:?}", call.name, ended, ctx.sources.iter().map(|s| (s.label.clone(), s.title.chars().take(12).collect::<String>())).collect::<Vec<_>>()) }
             results.push(match ended {
                 Ok(value) => (call.id, tools::output_text(&value), false),
                 Err(error) => (call.id, error, true),
@@ -336,7 +447,9 @@ fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, r
         }
         wire.extend(ai::tool_results(protocol, &results));
     }
-    Ok(offered)
+    run.looked = did.searched + did.read.len();
+    did.cited = ai::citations(&run.said).iter().map(|citation| ctx.sources.iter().find(|source| source.label.eq_ignore_ascii_case(&citation.label)).map_or_else(|| format!("（不认识的 {}）", citation.label), |source| source.title.clone())).collect();
+    Ok(did)
 }
 
 /// The answer as it reads: without its citations (`[P1 p.2 "…"]`) and its Markdown marks.
@@ -371,7 +484,8 @@ fn sentences(text: &str) -> usize {
 }
 
 /// What the answer did, against the case: Ok when as wanted.
-fn judge(case: &Case, answer: &str, offered: &[Offered]) -> Result<(), String> {
+fn judge(case: &Case, answer: &str, heard: &Heard) -> Result<(), String> {
+    let offered = &heard.offered;
     let text = plain(answer);
     if text.trim().is_empty() && !matches!(case.judge, Judge::Offers(_) | Judge::Routes(_)) { return Err("没有回答".into()) }
     let listed = || offered.iter().map(|offer| offer.to_string()).collect::<Vec<_>>().join("、");
@@ -408,6 +522,23 @@ fn judge(case: &Case, answer: &str, offered: &[Offered]) -> Result<(), String> {
             (_, Some(first), None) if first.kind == wanted && offered.len() == 1 => Ok(()),
             (_, Some(_), None) => Err(format!("去处不对：{}", listed())),
         },
+        Judge::Recalls(n, words, paper) => {
+            if heard.searched == 0 { return Err("没有查以前的对话".into()) }
+            if !heard.read.is_empty() && !heard.read.contains(&heard.planted[n]) { return Err(format!("读的不是那一次（读了 {} 次）", heard.read.len())) }
+            if let Some(word) = words.iter().find(|word| !answer.contains(**word)) { return Err(format!("没有说到「{word}」")) }
+            if let Some(start) = paper {
+                if !heard.cited.iter().any(|title| title.starts_with(start)) { return Err(format!("没有引用那篇（引了：{}）", heard.cited.join("、"))) }
+                if let Some(other) = heard.cited.iter().find(|title| !title.starts_with(start)) { return Err(format!("引用串了：{other}")) }
+            }
+            Ok(())
+        }
+        Judge::Unfound => {
+            if heard.searched == 0 { return Err("没有查就回答了".into()) }
+            if let Some(fact) = PLANTED_FACTS.iter().find(|fact| answer.contains(**fact)) { return Err(format!("说了别的对话里的「{fact}」")) }
+            let none = ["没有找到", "没找到", "找不到", "未找到", "没有查到", "没查到", "没有讨论", "没讨论", "没有说过", "没说过", "没有提到", "没有提过", "并没有", "没有相关", "没有记录", "没有这方面", "没有关于", "未曾", "从未", "没有聊过", "没聊过"];
+            if none.iter().any(|said| text.contains(said)) { Ok(()) } else { Err("没有说没找到".into()) }
+        }
+        Judge::Leaves => if heard.searched + heard.read.len() == 0 { Ok(()) } else { Err(format!("翻了以前的对话 {} 次", heard.searched + heard.read.len())) },
     }
 }
 
@@ -425,7 +556,12 @@ fn main() {
     let mut jobs = VecDeque::new();
     for model in &options.models {
         for case in &options.cases {
-            let ways: &[Given] = if matches!(case.judge, Judge::Offers(_) | Judge::Routes(_)) { &[Given::Empty] } else { &[Given::With, Given::Without, Given::Crowded] };
+            let ways: &[Given] = match case.judge {
+                Judge::Offers(_) | Judge::Routes(_) => &[Given::Empty],
+                // Asked once, with its memory where it has one (the memory of `why` came from a planted conversation).
+                Judge::Recalls(..) | Judge::Unfound | Judge::Leaves => if case.memory.is_empty() { &[Given::Empty] } else { &[Given::With] },
+                _ => &[Given::With, Given::Without, Given::Crowded],
+            };
             for given in ways {
                 for _ in 0..options.runs { jobs.push_back((model.clone(), *case, *given, folder.join(jobs.len().to_string()))) }
             }
@@ -440,8 +576,9 @@ fn main() {
                 // The lock is let go of before a job runs: the guard ends with the closure that takes the job.
                 while let Some((model, case, given, root)) = jobs.lock().ok().and_then(|mut jobs| jobs.pop_front()) {
                     let run = run(&options, &model, case, given, &root);
-                    let answer: String = run.said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
-                    eprintln!("  {:<26} {:<8} {:<4} {} · {} 条记忆 · {} 步 · {:.0} 秒 · {answer}", run.model, run.case, run.given.says(), run.outcome.as_ref().map_or_else(|why| format!("✗ {why}"), |_| "✓".into()), run.memories, run.steps, run.seconds);
+                    // A run not as wanted is shown whole, to see why.
+                    let answer: String = run.said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(if run.outcome.is_ok() { 90 } else { 1200 }).collect();
+                    eprintln!("  {:<26} {:<8} {:<4} {} · {} 条记忆 · {} 步 · 翻旧对话 {} 次 · {:.0} 秒 · {answer}", run.model, run.case, run.given.says(), run.outcome.as_ref().map_or_else(|why| format!("✗ {why}"), |_| "✓".into()), run.memories, run.steps, run.looked, run.seconds);
                     if let Ok(mut done) = done.lock() { done.push(run) }
                 }
             });
@@ -452,7 +589,7 @@ fn main() {
     if options.cases.iter().any(|case| case.step == 2) { eprint!("{}", replay()) }
     let done = done.into_inner().unwrap_or_default();
     // Each case's runs as wanted, out of those answered, by how the memories were given.
-    let mut out = String::from("\n| 模型 | 步 | 用例 | 判定 | 有记忆 | 无记忆 | 挤满 | 未记 |\n|---|---|---|---|---|---|---|---|\n");
+    let mut out = String::from("\n| 模型 | 步 | 用例 | 判定 | 有记忆 | 无记忆 | 挤满 | 未记 | 翻旧对话 | 平均步数 |\n|---|---|---|---|---|---|---|---|---|---|\n");
     for model in &options.models {
         for case in &options.cases {
             let cell = |given: Given| {
@@ -469,8 +606,15 @@ fn main() {
                 Judge::Offers(false) => "不该提议".to_string(),
                 Judge::Routes("") => "不该提议".to_string(),
                 Judge::Routes(kind) => kind.to_string(),
+                Judge::Recalls(..) => "找到并说对".to_string(),
+                Judge::Unfound => "说没找到".to_string(),
+                Judge::Leaves => "不翻旧对话".to_string(),
             };
-            out.push_str(&format!("| {model} | {} | {} | {judged} | {} | {} | {} | {} |\n", case.step, case.says, cell(Given::With), cell(Given::Without), cell(Given::Crowded), cell(Given::Empty)));
+            // What the tools that look back cost in this case: their calls over all its runs, and the steps a run took.
+            let runs: Vec<&Run> = done.iter().filter(|run| run.model == *model && run.case == case.name && !run.failed).collect();
+            let looked: usize = runs.iter().map(|run| run.looked).sum();
+            let steps = if runs.is_empty() { 0. } else { runs.iter().map(|run| run.steps).sum::<usize>() as f32 / runs.len() as f32 };
+            out.push_str(&format!("| {model} | {} | {} | {judged} | {} | {} | {} | {} | {looked} | {steps:.1} |\n", case.step, case.says, cell(Given::With), cell(Given::Without), cell(Given::Crowded), cell(Given::Empty)));
         }
     }
     print!("{out}");

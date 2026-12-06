@@ -2199,6 +2199,7 @@
   "在「设置 › AI › 任务 › 文字识别」选好引擎后，可以读出没有文字的页面": "Choose an engine under Settings › AI › Tasks › Text recognition to read pages without text",
   "选择笔记来源": "Choose note sources",
   "读取对话": "Read conversation",
+  "查找以前的对话": "Search earlier conversations",
   "预览笔记": "Preview note",
   "导出笔记到本地": "Export note to a local file",
   "保存笔记到 Notion": "Save note to Notion",

@@ -367,6 +367,9 @@ const HOLDING: &str = "(sha256 = ?1 OR id IN (SELECT resource_id FROM former_fil
 /// the list (one judged irrelevant is hidden there as any is); a decision taken back to waiting puts it back.
 pub(crate) const INBOX: &str = "(screening_status IN ('pending', 'uncertain') AND id IN (SELECT paper_id FROM inbox_papers))";
 
+/// The conversations some 历史 of the window lists (`Store::list_shown_conversations`), as a condition on `c`.
+const SHOWN: &str = "c.paper_id = '' OR c.paper_id LIKE '%+%' OR c.paper_id IN (SELECT id FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers)) OR c.paper_id IN (SELECT id FROM manuscripts WHERE removed_at = '')";
+
 const PAPER_COLUMNS: &str = "id, title, abstract, authors_json, journal, year, publication_state, url, source, \
     screening_status, screening_reason, reviewed_at, reading_status, starred, tags_json, notes, first_seen_at, updated_at, volume, issue, pages";
 
@@ -1873,6 +1876,18 @@ impl Store {
     /// yet made a library is looked through by, being one thing to the person (`talks::saying`).
     pub fn list_every_conversation(&self) -> Result<Vec<ConversationInfo>> {
         self.read_conversations("", [])
+    }
+
+    /// Every conversation some 历史 of the window lists, the latest first: the library's, a paper's still out of the
+    /// trash, several papers' read side by side, and those that write a manuscript not taken out (写作's own 历史).
+    /// What the window's assistant may look back on (`talks::recalled`); a conversation of a paper in the trash is not.
+    pub fn list_shown_conversations(&self) -> Result<Vec<ConversationInfo>> {
+        self.read_conversations(&format!("WHERE {SHOWN}"), [])
+    }
+
+    /// The conversation `id` when some 历史 lists it (`list_shown_conversations`); None when not, or not here.
+    pub fn shown_conversation(&self, id: &str) -> Result<Option<ConversationInfo>> {
+        Ok(self.read_conversations(&format!("WHERE c.id = ?1 AND ({SHOWN})"), [id])?.pop())
     }
 
     /// A conversation as the history lists it, whatever it is about; None when it is not in this library.
