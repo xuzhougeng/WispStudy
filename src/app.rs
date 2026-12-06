@@ -262,6 +262,9 @@ pub struct Writing {
     pub revise: crate::revise::Revising,
     /// 修订模式: which manuscripts are in it, and what changed in the section on show since (`tracking.rs`).
     pub tracking: crate::tracking::Tracking,
+    /// What became of the citations of the files manuscripts were made of since the library was opened, by
+    /// manuscript: said over each until it is put away (`cite_note.rs`).
+    pub cite_notes: HashMap<String, crate::cite_note::CiteNote>,
     /// Whose each block of the section on show is (`signing.rs`).
     pub signing: crate::signing::Signing,
     /// The comments on the manuscript, and the assistant's review (`comments.rs`).
@@ -1393,7 +1396,7 @@ impl Workspace {
         subscriptions.extend(heard);
         let seek = crate::write_seek::Seek::new(&mut subscriptions, cx);
         let translate = crate::write_translate::Translating::new(&mut subscriptions, cx);
-        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false, others_seen: store.others_mark().unwrap_or_default() };
+        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), cite_notes: HashMap::new(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false, others_seen: store.others_mark().unwrap_or_default() };
         let citing = crate::cite::Citing::new(&store, &writing.manuscript, &mut subscriptions, cx);
         let glossary = crate::glossary::Glossary::new(&mut subscriptions, window, cx);
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);

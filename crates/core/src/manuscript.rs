@@ -975,6 +975,9 @@ pub struct Draft {
     /// (`word_cites`): each stands in the text as a mark (`cite_mark`) until `import_manuscript` knows the
     /// papers by their keys.
     pub cites: Option<WordCites>,
+    /// What the words of a Word file without such fields look to cite by (`word_typed`): counted, for the person
+    /// to be told and asked, and left as the file wrote it.
+    pub typed: Option<TypedCites>,
 }
 
 /// What a Word file's own citations give the manuscript made of it. The fields of EndNote, Zotero and
@@ -1034,7 +1037,43 @@ fn cite_mark(n: usize) -> String {
 
 /// The citations of a Word file that a manuscript made of it takes over, when it has such; `Draft::cites`.
 pub fn word_cites(bytes: &[u8]) -> Option<WordCites> {
-    let inspected = restyle::inspect(bytes, &[], &[], None).ok()?;
+    word_cites_of(bytes, &restyle::inspect(bytes, &[], &[], None).ok()?)
+}
+
+/// What a Word file's words look to cite by, where no field of a reference manager carries the works: citations
+/// typed by hand, or left as words when their fields were taken out. They are counted and nothing more: the
+/// manuscript keeps them as the file wrote them, and the person is told that they are words an export leaves
+/// alone and asked whether the assistant is to make them the manuscript's own (`/linkcites`). Which paper a
+/// typed number means is read there, by a model with the person looking on, not here by rule.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TypedCites {
+    /// Numbers in square brackets that name entries of the file's list: `[3]`, `[2, 4–6]`.
+    pub bracketed: usize,
+    /// Raised numbers that do.
+    pub raised: usize,
+    /// An author and a year the list has an entry of: `(Zhang et al., 2024)`, `张三等（2020）`.
+    pub named: usize,
+    /// The entries of the file's reference list.
+    pub entries: usize,
+}
+
+impl TypedCites {
+    /// How many citations were found in the text.
+    pub fn citations(&self) -> usize {
+        self.bracketed + self.raised + self.named
+    }
+}
+
+/// `TypedCites` of a file read by its text (`restyle::inspect`): none for one whose fields carry their works, which
+/// `word_cites` takes over, and none for one without a reference list, since nothing says what its numbers name.
+/// A citation counts when it names an entry the list has; a number in brackets that names none is no citation.
+pub fn word_typed(inspected: &restyle::Inspected) -> Option<TypedCites> {
+    if inspected.entries.is_empty() || inspected.citations.iter().any(|found| found.kind == "field") { return None }
+    let count = |kind: &str| inspected.citations.iter().filter(|found| found.kind == kind && !found.cites.is_empty()).count();
+    Some(TypedCites { bracketed: count("numbered"), raised: count("raised"), named: count("author-year"), entries: inspected.entries.len() })
+}
+
+fn word_cites_of(bytes: &[u8], inspected: &restyle::Inspected) -> Option<WordCites> {
     let manager = match inspected.source {
         "endnote" => "EndNote",
         "zotero" => "Zotero",
@@ -1228,9 +1267,14 @@ pub fn from_word_with(read: &docx::Read, file_name: &str, chosen: Option<&[usize
 }
 
 /// `from_word_with` for the file itself: the citations it keeps as fields of EndNote, Zotero or Mendeley
-/// are the manuscript's own (`word_cites`), and its reference list is left out.
+/// are the manuscript's own (`word_cites`), and its reference list is left out. A file without them that looks
+/// to cite all the same keeps its words, and the draft says what was seen (`Draft::typed`).
 pub fn from_word_file(bytes: &[u8], read: &docx::Read, file_name: &str, chosen: Option<&[usize]>) -> Draft {
-    from_word_cited(read, file_name, chosen, word_cites(bytes))
+    let inspected = restyle::inspect(bytes, &[], &[], None).ok();
+    let cites = inspected.as_ref().and_then(|inspected| word_cites_of(bytes, inspected));
+    // What was not taken over and looks like citations all the same is said (`TypedCites`).
+    let typed = inspected.as_ref().filter(|_| cites.is_none()).and_then(word_typed);
+    Draft { typed, ..from_word_cited(read, file_name, chosen, cites) }
 }
 
 /// A stretch of a Word file's paragraph as a section keeps it (`escape_markdown`), with what the file sets apart:
@@ -1809,7 +1853,12 @@ impl Store {
         let (folder, file) = (self.root().join(FOLDER), self.root().join(path.replace('/', std::path::MAIN_SEPARATOR_STR)));
         let tx = self.db.transaction()?;
         // It cites as the file did, by number or by author and year, whatever the settings' style: the person changes it from there.
-        let style = draft.cites.as_ref().map_or("", |cites| if cites.numeric { "numeric" } else { "author-year" });
+        // So does one whose citations were typed, for when they are made citations (`TypedCites`).
+        let style = match (&draft.cites, &draft.typed) {
+            (Some(cites), _) => if cites.numeric { "numeric" } else { "author-year" },
+            (None, Some(typed)) if typed.citations() > 0 => if typed.named > typed.bracketed + typed.raised { "author-year" } else { "numeric" },
+            _ => "",
+        };
         tx.execute("INSERT INTO manuscripts(id, title, language, cite_style, created_at, updated_at) VALUES (?1, ?2, ?3, ?5, ?4, ?4)", params![id, draft.title.trim(), draft.language, now, style])?;
         let mut sections = vec![];
         for (position, section) in draft.sections.iter().enumerate() {
@@ -3904,6 +3953,32 @@ mod tests {
             run("Zhang, W. (2024). Root hairs and water. OUP Oxford."),
         );
         docx::tests::file(&body, "")
+    }
+
+    #[test]
+    fn citations_typed_by_hand_are_counted_and_stay_words() {
+        let list = ["1. Zhang W, Li Q. Root hairs and water. Plant Journal. 2024;12:1-9.", "2. Li Q, Wang F. Soil and roots. Nature Plants. 2019;5:10-20.", "3. Wang F. Water in soil. Science. 2020;1:2-3."];
+        let file = |body: &[&'static str]| plain_docx("Roots", "en", [(1, "Introduction")].into_iter().chain(body.iter().map(|text| (0, *text))).chain([(1, "References")]).chain(list.iter().map(|entry| (0, *entry))));
+        let typed = |bytes: &[u8]| from_word_file(bytes, &docx::read(bytes).unwrap(), "roots.docx", None);
+        // Numbers in brackets that the list has entries of; `[0, 9]` names none and is no citation.
+        let bytes = file(&["Roots take up water [1, 2] in an interval [0, 9].", "Soil matters [3]."]);
+        let draft = typed(&bytes);
+        assert_eq!((draft.typed, draft.cites.is_some()), (Some(TypedCites { bracketed: 2, raised: 0, named: 0, entries: 3 }), false));
+        // Nothing was taken over: the words and the list are the file's.
+        assert_eq!(draft.sections.iter().map(|section| (section.name.as_str(), section.paragraphs.len())).collect::<Vec<_>>(), [("Introduction", 2), ("References", 3)]);
+        assert!(draft.sections[0].paragraphs[0].contains("[1, 2]"));
+        // The manuscript cites by number, as the file does, once its citations are made citations of the library.
+        let mut store = Store::in_memory(&std::env::temp_dir().join(new_id("wisp-typed"))).unwrap();
+        let made = store.import_manuscript(&draft, "docx", "roots.docx", Some(&bytes)).unwrap();
+        assert_eq!((made.cite_style.as_str(), store.list_papers().unwrap().len()), ("numeric", 0));
+        // An author and a year the list knows.
+        assert_eq!(typed(&file(&["Roots take up water (Zhang and Li, 2024) as Wang (2020) said."])).typed, Some(TypedCites { bracketed: 0, raised: 0, named: 2, entries: 3 }));
+        // A list alone is said too; a file without one says nothing, whatever stands in brackets.
+        assert_eq!(typed(&file(&["Roots take up water."])).typed, Some(TypedCites { entries: 3, ..Default::default() }));
+        assert_eq!(typed(&plain_docx("Roots", "en", [(1, "Introduction"), (0, "Roots take up water [1].")].into_iter())).typed, None);
+        // Fields that carry their works are taken over, and nothing is counted beside them.
+        let draft = typed(&endnote_file());
+        assert_eq!((draft.cites.is_some(), draft.typed), (true, None));
     }
 
     #[test]
