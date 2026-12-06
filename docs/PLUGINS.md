@@ -9,7 +9,7 @@
 插件没有沙箱。它的程序以你的身份运行，能读写你的文件、访问网络。所以：
 
 - **插件默认关闭。** 放进插件文件夹的插件要在「插件」页里打开开关才生效，打开时会先问一次。
-- **每次运行前询问。** 助手要调用插件的工具时，对话里会出现一张卡片，列出这次调用的全部参数（代码是逐行原样显示的），点「允许」才运行。这类卡片没有「这次对话里都允许」：之前对改动文献库说过的「都允许」也不算数，每一次都要看过再点。唯一的例外是你自己打开的「安装依赖不需同意」（见下面的 [Python 与 R](#python-与-r)），它只放过只写了包名的装包。
+- **运行前询问。** 对话里的确认卡会显示完整代码。手动允许三次内置 `execute_code` 请求后，下一张运行代码的卡片会提供「本次对话一直允许运行代码」。点选后，本对话后续运行代码会自动执行。安装包的授权在「Python 与 R」里单独设置。
 - 只启用你自己写的，或来源可信的插件。助手读到的网页、PDF 里可能藏着想让它运行某段代码的文字，卡片上的代码看不懂时就点「不允许」。
 
 `wisp` 命令和 `wisp mcp` 不提供插件的工具：它们只在窗口里的助手那里。
@@ -32,8 +32,8 @@
 | `language` | `python`（用 pip 装）或 `r`（CRAN 上有的从 CRAN 装，其余用 BiocManager 从 Bioconductor 装） |
 | `packages` | 包名的列表，如 `["seaborn"]`、`["DESeq2", "ggplot2"]`。Python 的包可以带版本和 extras（`numpy>=1.26`、`pandas[excel]`）；网址、路径、命令行选项都不行 |
 
-- 运行它需要 Python 3：默认是终端里找得到的 `python3`（Windows 上是 `python`），也可以在「Python 与 R」里指定。在它的页面上点「试运行」可以确认这台电脑上跑得起来。
-- 代码在插件的工作文件夹里运行（页面上「工作文件夹 › 打开」），上一次写下的文件下一次还在；让助手导出的表格都在那里。
+- Windows 上，Shell 直接用 PowerShell，R 直接用 Rscript，只有 Python 任务需要 Python 3。macOS 和 Linux 的插件入口需要 Python 3。在「Python 与 R」里可以指定解释器。在它的页面上点「试运行」可以确认这台电脑上跑得起来。
+- 代码在插件的工作文件夹里运行（页面上「工作文件夹 › 打开」），上一次写下的文件下一次还在；让助手导出的表格都在那里。回复里的本地绝对路径可以点击，CSV 和图片用系统应用打开，Windows 上的 Python 脚本用文本编辑器打开。点击时找不到的路径会在这条回复里变为普通文本。
 - **画的图直接显示在对话里。** 一次运行写进工作文件夹（和它下面三层以内的文件夹）的 PNG、JPEG、GIF、WebP 图片，会显示在对话里这次调用的下面，点开看大图，和对话一起保存。助手也会被告知图已经显示。一次最多显示最近写下的 8 张，单张超过 30 MB 的不显示。
 - 一次运行最长 5 分钟（装包 30 分钟），超时会被终止；在对话里点「停止」也会终止正在运行的代码，连同它启动的进程。
 - `execute_code` 这个文件夹由 Wisp Study 维护，启用时会写回原样。要改它，用「从模板新建插件」得到一份自己的副本。
@@ -50,7 +50,7 @@
 | pip 镜像 | pip 下载包的地址（`PIP_INDEX_URL`），可选官方、清华、中科大、阿里云，或填别的地址。 |
 | CRAN 镜像 | `install.packages` 下载包的地址（`options(repos)`）。 |
 | Bioconductor 镜像 | `BiocManager::install` 下载包的地址（`options(BioC_mirror)`）。 |
-| 安装依赖不需同意 | 打开后，助手调用 `install_packages` 时不再先问你，直接安装。只有 `packages` 里全是包名时才这样：带网址、路径、选项的调用照样要你同意。运行代码（`execute_code`）不受影响，每次仍要同意。 |
+| 安装依赖不需同意 | 打开后，助手调用 `install_packages` 时不再先问你，直接安装。只有 `packages` 里全是包名时才这样：带网址、路径、选项的调用照样要你同意。运行代码的授权由对话中的确认卡控制。 |
 
 设了镜像，助手读到的每个插件工具的说明后面都会多一段话，告诉它用户的网络从官方地址下载很慢、要从这些镜像下载（`pip install -i …`、`options(repos = …)`、`options(BioC_mirror = …)`），所以它写的代码里要下载什么，也会用这些地址；`install_packages` 不靠这段话，自己就用这些镜像。镜像留空时，什么也不加，用 pip、R 自己的设置（`pip.conf`、`.Rprofile`）。页面打开时会检测两个解释器，在名字下面显示版本或找不到的原因。
 
@@ -65,7 +65,9 @@ plugins/
   execute_code/      自带的，由 Wisp Study 维护
   my-plugin/
     plugin.json      插件叫什么、给助手哪些工具
-    run.py           工具的命令运行的程序
+    run.py           Python 入口
+    run.ps1          Windows 入口
+    runtime.R        R 镜像、包位置和装包
     README.md
     work/            工作文件夹，第一次运行时建立
 ```
@@ -79,7 +81,7 @@ plugins/
 | Linux | `~/.config/WispStudy/plugins` |
 | 设了 `WISP_STUDY_HOME` | `$WISP_STUDY_HOME/plugins` |
 
-改 `plugin.json` 和 `run.py`，回到 Wisp Study 的窗口，「插件」页会重新读取。也可以不从模板开始：任何带 `plugin.json` 的文件夹放进去都是一个插件。
+改 `plugin.json` 和对应的脚本，回到 Wisp Study 的窗口，「插件」页会重新读取。也可以不从模板开始：任何带 `plugin.json` 的文件夹放进去都是一个插件。
 
 ## plugin.json
 
@@ -154,7 +156,7 @@ plugins/
 | `WISP_LIBRARY` | 对话所在文献库的 ID；首页上还没建成文献库的对话里为空。 |
 | `WISP_CLI` | `wisp` 命令的绝对路径；应用旁边没有 `wisp` 时为空。 |
 | `WISP_PYTHON`、`WISP_RSCRIPT` | 「Python 与 R」里指定的解释器；没指定时是 `python3`（Windows 上是 `python`）和 `Rscript`。 |
-| `WISP_PIP_INDEX`、`WISP_CRAN_MIRROR`、`WISP_BIOC_MIRROR` | 三个镜像，没设时为空。设了 pip 的镜像时 `PIP_INDEX_URL` 也已设好，pip 自己会用；R 的两个要由插件交给 R（`options(repos = …)`、`options(BioC_mirror = …)`，`execute_code` 的 `run.py` 是这样做的）。 |
+| `WISP_PIP_INDEX`、`WISP_CRAN_MIRROR`、`WISP_BIOC_MIRROR` | 三个镜像，没设时为空。设了 pip 的镜像时 `PIP_INDEX_URL` 也已设好，pip 自己会用；R 的两个要由插件交给 R（`options(repos = …)`、`options(BioC_mirror = …)`，自带插件使用 `runtime.R` 设置）。 |
 | `WISP_R_LIBRARY` | R 包的位置，没设时为空；设了时 `R_LIBS_USER` 也是它。 |
 | `PYTHONIOENCODING`、`PYTHONUTF8` | 设为 UTF-8，Python 写的插件在 Windows 上不用自己处理编码。 |
 

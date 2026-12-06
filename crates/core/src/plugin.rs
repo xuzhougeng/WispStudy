@@ -74,7 +74,10 @@ pub fn mirror_problem(text: &str) -> Option<String> {
 impl Runtime {
     /// The Python a run uses on a system (`windows` or not): the one set, or the name a shell finds.
     pub fn python_for(&self, windows: bool) -> String {
-        home(&self.python).unwrap_or_else(|| if windows { "python" } else { "python3" }.into())
+        if let Some(path) = home(&self.python) { return path }
+        #[cfg(windows)]
+        if windows && let Some(path) = windows_python() { return path.display().to_string() }
+        if windows { "python" } else { "python3" }.into()
     }
 
     pub fn python(&self) -> String {
@@ -115,6 +118,23 @@ impl Runtime {
     }
 }
 
+/// A Windows desktop can see only the Store's zero-byte alias even though Python is installed.
+/// Prefer a real interpreter on PATH (including an active venv), then the launcher or a per-user install.
+#[cfg(windows)]
+fn windows_python() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for name in ["python.exe", "python3.exe", "py.exe"] {
+        if let Some(exe) = std::env::split_paths(&path).filter(|dir| dir.is_absolute()).map(|dir| dir.join(name))
+            .find(|exe| exe.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)) { return Some(exe) }
+    }
+    // In a packaged desktop environment LocalAppData can point to the package's own folder.
+    for local in [dirs::data_local_dir(), dirs::home_dir().map(|home| home.join("AppData/Local"))].into_iter().flatten() {
+        let Ok(installs) = std::fs::read_dir(local.join("Programs/Python")) else { continue };
+        if let Some(exe) = installs.flatten().map(|entry| entry.path().join("python.exe")).filter(|exe| exe.is_file()).max() { return Some(exe) }
+    }
+    None
+}
+
 /// A path as set, with a leading `~` read as the home folder (it is quoted on the command line, where a shell would
 /// not); none when nothing is set.
 fn home(path: &str) -> Option<String> {
@@ -149,8 +169,10 @@ pub fn plain_install(args: &Value) -> Option<(String, Vec<String>)> {
 }
 
 /// The built-in plugin's files, as the app writes them into its folder.
-const BUILTIN_FILES: [(&str, &str); 3] = [
+const BUILTIN_FILES: [(&str, &str); 5] = [
     (FILE, include_str!("../plugins/execute_code/plugin.json")),
+    ("run.ps1", include_str!("../plugins/execute_code/run.ps1")),
+    ("runtime.R", include_str!("../plugins/execute_code/runtime.R")),
     ("run.py", include_str!("../plugins/execute_code/run.py")),
     ("README.md", include_str!("../plugins/execute_code/README.md")),
 ];
@@ -256,7 +278,18 @@ pub fn parse(text: &str, os: &str) -> Result<(String, String, Vec<PluginTool>, V
 
 fn read(dir: &Path, folder: String, text: &str, builtin: bool) -> Plugin {
     match parse(text, std::env::consts::OS) {
-        Ok((name, description, tools, problems)) => Plugin { name: if name.is_empty() { folder.clone() } else { name }, folder, description, tools, dir: dir.to_path_buf(), builtin, problems },
+        Ok((name, description, mut tools, problems)) => {
+            if builtin && let Some(code) = tools.iter_mut().find(|tool| tool.name == BUILTIN) {
+                let (shell, example) = if cfg!(windows) {
+                    ("Windows PowerShell", "& $env:WISP_CLI help")
+                } else {
+                    ("sh", "\"$WISP_CLI\" help")
+                };
+                code.description.push_str(&format!(" 本机的 shell 是 {shell}，调用 CLI 的写法是 `{example}`。"));
+                code.input_schema["properties"]["language"]["description"] = Value::String(format!("python：Python 3；r：Rscript；shell：{shell}。"));
+            }
+            Plugin { name: if name.is_empty() { folder.clone() } else { name }, folder, description, tools, dir: dir.to_path_buf(), builtin, problems }
+        }
         Err(problem) => Plugin { name: folder.clone(), folder, description: String::new(), tools: vec![], dir: dir.to_path_buf(), builtin, problems: vec![problem] },
     }
 }
@@ -346,6 +379,7 @@ pub fn restore(folder: &Path, removed: &Path, name: &str) -> Result<(), String> 
 /// One tool of a plugin as a call runs it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Run {
+    pub builtin: bool,
     /// The plugin's name, for the line the window shows.
     pub plugin: String,
     pub dir: PathBuf,
@@ -360,7 +394,7 @@ pub struct Run {
 
 impl Run {
     pub fn of(plugin: &Plugin, tool: &PluginTool, runtime: &Runtime) -> Run {
-        Run { plugin: plugin.name.clone(), dir: plugin.dir.clone(), tool: tool.name.clone(), command: tool.command.clone(), timeout: tool.timeout, confirm: tool.confirm, installs: tool.installs, runtime: runtime.clone() }
+        Run { builtin: plugin.builtin, plugin: plugin.name.clone(), dir: plugin.dir.clone(), tool: tool.name.clone(), command: tool.command.clone(), timeout: tool.timeout, confirm: tool.confirm, installs: tool.installs, runtime: runtime.clone() }
     }
 
     /// The command as it is started on a system: `{python}` and `{rscript}` the person's interpreters, quoted.
@@ -585,9 +619,17 @@ pub fn outcome(output: &Output, timeout: u64) -> Result<String, String> {
     }
 }
 
-/// The first line of a failure, for the window's line of the call: the rest is the program's own output.
+/// Include the interpreter's diagnostic in the chat row. Python puts the exception after its traceback.
 pub fn headline(failure: &str) -> String {
-    failure.lines().next().unwrap_or("").to_string()
+    let heading = failure.lines().next().unwrap_or("");
+    if heading.starts_with("程序以退出码") && let Some((_, errors)) = failure.split_once("\n\n[stderr]\n") {
+        let mut lines = errors.lines().map(str::trim).filter(|line| !line.is_empty());
+        if let Some(first) = lines.next() {
+            let reason = if first.starts_with("Traceback (") { lines.next_back().unwrap_or(first) } else { first };
+            return format!("{heading} {}", reason.chars().take(240).collect::<String>());
+        }
+    }
+    heading.to_string()
 }
 
 #[cfg(test)]
@@ -706,7 +748,7 @@ mod tests {
     fn the_command_names_the_persons_interpreters() {
         let run = Run { command: "{python} run.py && {rscript} x.R".into(), ..Run::default() };
         assert_eq!(run.command_line_for(false), "python3 run.py && Rscript x.R");
-        assert_eq!(run.command_line_for(true), "python run.py && Rscript x.R");
+        assert_eq!(run.command_line_for(true), format!("{} run.py && Rscript x.R", quoted(&Runtime::default().python_for(true), true)));
         let spaced = Run { runtime: Runtime { python: " /Users/a b/env/bin/python ".into(), rscript: r"C:\Program Files\R\bin\Rscript.exe".into(), ..Runtime::default() }, ..run.clone() };
         assert_eq!(spaced.command_line_for(false), "'/Users/a b/env/bin/python' run.py && 'C:\\Program Files\\R\\bin\\Rscript.exe' x.R");
         assert_eq!(spaced.command_line_for(true), r#""/Users/a b/env/bin/python" run.py && "C:\Program Files\R\bin\Rscript.exe" x.R"#);

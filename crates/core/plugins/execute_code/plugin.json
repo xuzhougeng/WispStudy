@@ -4,7 +4,7 @@
   "tools": [
     {
       "name": "execute_code",
-      "description": "在用户的电脑上运行一段代码，返回它的标准输出和标准错误。用于计算、统计、处理数据文件、画图这类光靠推理做不准、要真算一遍的事。代码在一个工作文件夹里运行（环境变量 WISP_WORK_DIR），上一次写下的文件下一次还在；要给用户看的文件写在那里，并在回答里说出完整路径。画图时把图存成 PNG 文件放在工作文件夹里（Python 用 savefig，R 用 png() 或 ggsave，不要调用 plt.show()）：这次运行写下的图会自动显示在对话里。python 和 r 用的是用户在设置里指定的 Python 和 R，以及其中已经装好的包：缺包时用 install_packages 安装，不要在代码里自己装（不要调用 pip、install.packages 或 BiocManager）。需要读文献库时可以调用 wisp 命令（环境变量 WISP_CLI 是它的路径，WISP_LIBRARY 是当前文献库的 ID，`wisp help` 列出用法）。每次运行前用户都会看到代码并决定是否允许：代码要短，只做这一件事，不删除、不改动工作文件夹之外的文件。",
+      "description": "在用户的电脑上运行一段代码，返回它的标准输出和标准错误。用于计算、统计、处理数据文件、画图这类光靠推理做不准、要真算一遍的事。代码在一个工作文件夹里运行（环境变量 WISP_WORK_DIR），上一次写下的文件下一次还在；要给用户看的文件写在那里，并在回答里说出完整路径。画图时把图存成 PNG 文件放在工作文件夹里（Python 用 savefig，R 用 png() 或 ggsave，不要调用 plt.show()）：这次运行写下的图会自动显示在对话里。python 和 r 用的是用户在设置里指定的 Python 和 R，以及其中已经装好的包：缺包时用 install_packages 安装，不要在代码里自己装（不要调用 pip、install.packages 或 BiocManager）。需要读文献库时可以调用 wisp 命令（环境变量 WISP_CLI 是它的路径，WISP_LIBRARY 是当前文献库的 ID，`wisp help` 列出用法）。用户指定 Python 或 R 时，直接用对应 language 调用 CLI 和处理数据，Python 用 subprocess.run([os.environ['WISP_CLI'], 'help'], check=True)，R 用 system2(Sys.getenv('WISP_CLI'), 'help')。代码要短，只做这一件事，不删除、不改动工作文件夹之外的文件。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20,7 +20,10 @@
         },
         "required": ["language", "code"]
       },
-      "command": "{python} run.py",
+      "command": {
+        "windows": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File run.ps1",
+        "default": "{python} run.py"
+      },
       "timeout": 300,
       "confirm": true,
       "example": {
@@ -47,7 +50,10 @@
         },
         "required": ["language", "packages"]
       },
-      "command": "{python} run.py",
+      "command": {
+        "windows": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File run.ps1",
+        "default": "{python} run.py"
+      },
       "timeout": 1800,
       "confirm": true,
       "installs": true
