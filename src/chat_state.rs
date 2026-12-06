@@ -55,8 +55,9 @@ pub enum ChatItem {
     /// Text of the model; one answer may come in several pieces with tool calls between them.
     Answer(String),
     /// A tool the model called, and what came back (summary, failed) once it has run, with the pictures shown under
-    /// it: the figures a plugin's run drew in its work folder.
-    Tool { call: String, result: Option<(String, bool)>, images: Vec<ChatImage> },
+    /// it: the figures a plugin's run drew in its work folder. With what it was given and what it said, for its line opened
+    /// (`tools::kept_input`, `kept_output`; empty where nothing was kept).
+    Tool { call: String, result: Option<(String, bool)>, images: Vec<ChatImage>, input: String, output: String },
 }
 
 /// What the person says to the assistant wanting to change the library.
@@ -306,6 +307,8 @@ pub struct Chat {
     pub live: HashMap<usize, String>,
     /// The groups of tool lines (by the place of their first) that are unfolded.
     pub tools_open: HashSet<usize>,
+    /// The calls (by their place) opened to show what they were given and what they said.
+    pub calls_open: HashSet<usize>,
     /// The items of the conversation as last drawn: those out of view stand as empty blocks (rows.rs).
     pub rows: crate::rows::Rows,
     /// The list of what the model was (or will be) given is unfolded.
@@ -390,9 +393,9 @@ pub(crate) fn said(item: &ChatItem) -> Option<ai::Said> {
         ChatItem::User { text, images, prompt, files } => Some(ai::Said::User { text: text.clone(), images: images.iter().map(|picture| picture.id.clone()).collect(), files: files.clone(), prompt: prompt.clone() }),
         ChatItem::Answer(text) if !text.is_empty() => Some(ai::Said::Answer { text: text.clone() }),
         ChatItem::Answer(_) => None,
-        ChatItem::Tool { call, result, images } => {
+        ChatItem::Tool { call, result, images, input, output } => {
             let (result, failed) = result.clone().unwrap_or_default();
-            Some(ai::Said::Tool { call: call.clone(), result, failed, images: images.iter().map(|picture| picture.id.clone()).collect() })
+            Some(ai::Said::Tool { call: call.clone(), result, failed, images: images.iter().map(|picture| picture.id.clone()).collect(), input: input.clone(), output: output.clone() })
         }
     }
 }
@@ -480,6 +483,7 @@ impl Chat {
             running: vec![],
             live: HashMap::new(),
             tools_open: Default::default(),
+            calls_open: Default::default(),
             rows: Default::default(),
             materials_open: false,
             review: None,
@@ -577,6 +581,7 @@ impl Chat {
         let tail = self.messages.split_off(at.min(self.messages.len()));
         self.sources_open.retain(|&i| i < at);
         self.tools_open.retain(|&i| i < at);
+        self.calls_open.retain(|&i| i < at);
         self.expanded_messages.retain(|&i| i < at);
         self.pasted_open.retain(|&(i, _)| i < at);
         self.review_mark = self.review_mark.min(at);
@@ -666,6 +671,7 @@ impl Chat {
         self.running.clear();
         self.live.clear();
         self.tools_open.clear();
+        self.calls_open.clear();
         self.review = None;
         self.review_checks.clear();
         self.review_open = false;

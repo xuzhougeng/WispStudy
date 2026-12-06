@@ -585,6 +585,8 @@ pub enum Cmd {
     AnswerTools(Talk, Consent),
     /// Unfold or fold the tool calls that start at this place in the conversation.
     ToggleTools(Talk, usize),
+    /// A call of a run opened to what it was given and what it said, or closed.
+    ToggleCall(Talk, usize),
     /// Show or put away the summary a compacted conversation goes on from.
     ToggleCompacted(Talk),
     CopyText(String),
@@ -2320,6 +2322,12 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() {
                     let chat = lib.chat_mut(paper);
                     if !chat.tools_open.remove(&at) { chat.tools_open.insert(at); }
+                }
+            }
+            Cmd::ToggleCall(talk, at) => {
+                if let Some(lib) = self.lib.as_mut() {
+                    let chat = lib.chat_mut(talk);
+                    if !chat.calls_open.remove(&at) { chat.calls_open.insert(at); }
                 }
             }
             Cmd::ToggleCompacted(talk) => {

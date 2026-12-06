@@ -1122,6 +1122,31 @@ pub fn output_text(value: &Value) -> String {
     format!("{}\n…[结果过长，只显示了 {} 字节中的前 {cut} 字节；请缩小范围后重试]", &text[..cut], text.len())
 }
 
+/// The most characters of a call's arguments, and of what came back, a conversation keeps for the person to open.
+pub const KEPT_CHARS: usize = 12_000;
+
+/// A call's arguments as the person reads them when its line is opened: one line an argument, code as written
+/// (`plugin::details`), cut to `KEPT_CHARS`.
+pub fn kept_input(args: &Value) -> String {
+    if args.is_null() || args.as_object().is_some_and(|given| given.is_empty()) { return String::new() }
+    kept_cut(crate::plugin::details(args).join("\n"))
+}
+
+/// What came back of a call as the person reads it when its line is opened: JSON laid out on lines, a program's
+/// words as it printed them, cut to `KEPT_CHARS`.
+pub fn kept_output(output: &str) -> String {
+    let laid = serde_json::from_str::<Value>(output).ok().filter(|value| value.is_object() || value.is_array()).and_then(|value| serde_json::to_string_pretty(&value).ok());
+    kept_cut(laid.unwrap_or_else(|| output.replace("\r\n", "\n")))
+}
+
+fn kept_cut(text: String) -> String {
+    let total = text.chars().count();
+    if total <= KEPT_CHARS { return text }
+    let mut cut: String = text.chars().take(KEPT_CHARS).collect();
+    cut.push_str(&format!("\n…（共 {total} 字，只留了前 {KEPT_CHARS} 字）"));
+    cut
+}
+
 /// One line for the window about a call: 「检索全文：chromium」.
 pub fn describe_call(name: &str, args: &Value) -> String {
     let title = catalog().into_iter().find(|t| t.name == name).map_or(name.to_string(), |t| t.title.to_string());
@@ -4659,6 +4684,19 @@ pub(crate) mod tests {
             assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name));
         }
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_call_is_kept_readable() {
+        // Code as written under its name, the short arguments first; nothing for a call given nothing.
+        assert_eq!(kept_input(&json!({"code": "import os\nprint(1)", "language": "python"})), "language: python\ncode:\nimport os\nprint(1)");
+        assert_eq!(kept_input(&json!({})), "");
+        // JSON on lines, a program's words as printed.
+        assert_eq!(kept_output(r#"{"found":2}"#), "{\n  \"found\": 2\n}");
+        assert_eq!(kept_output("done\r\n3 files"), "done\n3 files");
+        // A long result is cut, and says so.
+        let long = kept_output(&"字".repeat(KEPT_CHARS + 5));
+        assert!(long.starts_with(&"字".repeat(KEPT_CHARS)) && long.ends_with(&format!("（共 {} 字，只留了前 {KEPT_CHARS} 字）", KEPT_CHARS + 5)));
     }
 
     #[test]
