@@ -668,11 +668,9 @@ impl Workspace {
         if !draft.comments.is_empty() { said.push_str(&tf!("，{} 条批注", ", {} comments", draft.comments.len())) }
         if brought.shown() > 0 { said.push_str(&tf!("，{} 张图（也收进了资料库）", ", {} pictures (kept in Materials too)", brought.shown())) }
         if let Some((address, why)) = brought.left.first() { said.push_str(&tf!("。{} 张图没有带进来：{address}（{}）", ". {} pictures were not brought in: {address} ({})", brought.left.len(), t(why.said()))) }
-        if let Some(cites) = &draft.cites {
-            said.push_str(&tf!("。{} 处 {} 引用已是稿件的引用，关联到文献库的 {} 篇文献", ". {} {} citations are the manuscript's own now, tied to {} papers of the library", cites.cites.len(), cites.manager, cites.works.len()));
-            if new_papers > 0 { said.push_str(&tf!("（其中 {new_papers} 篇是随文件新收进来的）", " ({new_papers} of them came in with the file)")) }
-            if cites.left > 0 { said.push_str(&tf!("；另有 {} 处留着原样（表格、脚注里的，或带页码、前缀的）", "; {} more stay as the file had them (in tables or footnotes, or with a page or a prefix)", cites.left)) }
-        }
+        // What became of the file's citations is more than a line that goes in seconds can say: it stands over the
+        // manuscript until it is put away (cite_note.rs).
+        if let Some(note) = crate::cite_note::CiteNote::of(draft, new_papers) { lib.writing.cite_notes.insert(made.id.clone(), note); }
         if draft.tables + draft.pictures > 0 { said.push_str(&tf!("。{} 个表格、{} 张图留在 Word 文件里，导出时还在原处", ". {} tables and {} pictures stay in the Word file and return on export", draft.tables, draft.pictures)) }
         // Revisions not accepted yet stay open: the manuscript opens in 修订模式, each to accept or reject (tracking.rs).
         if draft.tracked {

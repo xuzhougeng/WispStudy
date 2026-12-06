@@ -82,9 +82,10 @@ fn greeting_after(last: Option<usize>, seed: u64) -> usize {
     }
 }
 
-/// Of the slash commands, those a conversation can begin with: not the ones the window carries out on one that is there.
+/// Of the slash commands, those a conversation can begin with: not the ones the window carries out on one that is
+/// there, nor the one that works on the manuscript being written (`ai::LINK_CITES`), of which the home page has none.
 fn first_offers(mut offers: Vec<Offer>) -> Vec<Offer> {
-    offers.retain(|offer| !offer.runs);
+    offers.retain(|offer| !offer.runs && (offer.custom || offer.name != ai::LINK_CITES));
     offers
 }
 
@@ -899,7 +900,7 @@ mod tests {
     fn the_home_box_offers_what_a_conversation_can_begin_with() {
         let names = |typed: &str| first_offers(ai::slash_matches(typed, &[], &[], &[])).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
         assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck"]);
-        assert!(names("/new").is_empty() && names("/compact").is_empty());
+        assert!(names("/new").is_empty() && names("/compact").is_empty() && names("/linkcites").is_empty());
         // Each is written out for its words to follow, and stands for a request once it has them.
         assert!(names("/").iter().all(|name| matches!(ai::read_input(&format!("/{name} x"), &[], &[], &[]), Ok(ai::Input::Ask(_)))));
     }

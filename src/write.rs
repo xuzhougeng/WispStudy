@@ -203,6 +203,7 @@ impl Workspace {
         let foot = self.render_write_foot(!agent && editing, status);
         let review = if editing { self.render_track_bar(cx) } else { None };
         let seek = self.render_seek(window, cx);
+        let note = self.render_cite_note(inner - 32., cx);
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
 
@@ -214,6 +215,8 @@ impl Workspace {
             .w_full()
             .max_w(px(sheet))
             .mx_auto()
+            // What the file it was made of did with its citations, until the person has read it (cite_note.rs).
+            .children(note)
             .children(seek)
             .child(
                 div().flex().flex_col().flex_1().min_h_0().px(px(16.)).pb(px(8.)).when(version.is_some() || proposal.is_some(), |d| d.pt(px(12.))).child(if translating { self.render_translating(inner - 32., window, cx) } else if facing { self.render_manuscript_facing(inner - 32., window, cx) } else if writing.reading { self.render_manuscript_reading(window, cx) } else if let Some(proposal) = proposal { self.render_proposal(proposal, inner - 32., cx) } else if let Some(version) = version { self.render_version(version, inner - 32., cx) } else {

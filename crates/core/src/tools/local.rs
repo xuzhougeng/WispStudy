@@ -309,6 +309,12 @@ impl ManuscriptFile {
         let kept: Vec<String> = [(draft.tables, "个表格"), (draft.pictures, "张图")].iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}")).collect();
         if !kept.is_empty() { lines.push(format!("{}留在 Word 文件里，导出时还在原处。", kept.join("、"))) }
         if draft.tracked { lines.push("文件里未接受的修订按接受后的文字读入。".to_string()) }
+        // What becomes of the file's citations: taken over with their works, or seen and left as words.
+        if let Some(cites) = &draft.cites {
+            let coming = store.word_cites_new(cites);
+            lines.push(format!("文件里的 {} 处 {} 引用会成为稿件的引用，关联到文献库的 {} 篇文献{}。", cites.cites.len(), cites.manager, cites.works.len(), if coming > 0 { format!("，其中 {coming} 篇随文件新收进文献库") } else { String::new() }));
+        }
+        if let Some(typed) = &draft.typed { lines.push(typed_said(typed)) }
         if !draft.headings.is_empty() { lines.push("这个 Word 文件没有用标题样式：按看起来像标题的段落分节，导入后可以在写作页大纲里一节的菜单中调整：把一段设为标题，或并入上一节。".to_string()) }
         lines
     }
@@ -353,6 +359,12 @@ pub(super) fn preview_manuscript(store: &Store, args: &Value) -> Result<Vec<Stri
     Ok(lines)
 }
 
+/// What a file's words look to cite by (`manuscript::TypedCites`), as a sentence for whoever is about to import it.
+fn typed_said(typed: &crate::manuscript::TypedCites) -> String {
+    if typed.citations() == 0 { return format!("文件里有 {} 条参考文献的列表，正文里没有认出引用；它们保持文件里的写法。", typed.entries) }
+    format!("文件里有 {} 处像是手打的引用和 {} 条参考文献：它们保持文件里的写法，是普通文字，不是文献库的引用。", typed.citations(), typed.entries)
+}
+
 /// A manuscript of the writing page made of a file written elsewhere (`Store::import_manuscript`), as 写作's own
 /// 导入 makes one: sections at the file's headings, its comments, a Word file's copy to export from. The file is
 /// not changed, and one that already is a manuscript is not taken in again.
@@ -366,6 +378,8 @@ pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value
     let brought = store.bring_pictures(&mut file.draft, std::mem::take(&mut file.pictures))?;
     // The citations a Word file keeps as EndNote's or Zotero's fields become the manuscript's own, their works papers of the library.
     let cited = file.draft.cites.as_ref().map(|cites| json!({"manager": cites.manager, "linked": cites.cites.len(), "papers": cites.works.len(), "papersAdded": store.word_cites_new(cites), "leftAsWritten": cites.left}));
+    // Citations typed by hand stay words: how many were seen, for the caller to tell the person.
+    let typed = file.draft.typed.map(|typed| json!({"bracketed": typed.bracketed, "raised": typed.raised, "authorYear": typed.named, "listEntries": typed.entries}));
     let made = store.import_manuscript(&file.draft, file.kind, &file.name, file.bytes.as_deref())?;
     // The empty manuscript 写作 opened the library with gives way to the real one.
     let retired = store.retire_blank_manuscripts(&made.id)?;
@@ -379,7 +393,8 @@ pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value
         "retiredBlank": retired.len(),
         "notes": notes,
         "citations": cited,
-        "next": format!("稿件已在写作页，原文件没有改动。告诉用户题目、分了几节和 notes 里的情况；figures.added 和 figures.known 是收进图片库（或原来就在）并显示在稿件里的图，figures.left 里的图没有带进来，照 reason 告诉用户（可以转成 PNG 后在写作页的资料库里上传）。{}之后它是写作页的稿件：读它用 read_manuscript，留审阅意见用 comment_manuscript，改它用 edit_section（整节重写用 write_section）。", if cited.is_some() { "citations 说的是文件里 EndNote / Zotero 的引用域：linked 处已经是稿件的引用（[@Key]），关联到文献库的 papers 篇文献，其中 papersAdded 篇是随文件新收进文献库的；leftAsWritten 处留着文件里的文字（表格、脚注里的，或带页码、前缀的）。" } else { "正文里的引用还是文件里写的文字，没有变成文献库的引用。" }),
+        "typedCitations": typed,
+        "next": format!("稿件已在写作页，原文件没有改动。告诉用户题目、分了几节和 notes 里的情况；figures.added 和 figures.known 是收进图片库（或原来就在）并显示在稿件里的图，figures.left 里的图没有带进来，照 reason 告诉用户（可以转成 PNG 后在写作页的资料库里上传）。{}之后它是写作页的稿件：读它用 read_manuscript，留审阅意见用 comment_manuscript，改它用 edit_section（整节重写用 write_section）。", if cited.is_some() { "citations 说的是文件里 EndNote / Zotero 的引用域：linked 处已经是稿件的引用（[@Key]），关联到文献库的 papers 篇文献，其中 papersAdded 篇是随文件新收进文献库的；leftAsWritten 处留着文件里的文字（表格、脚注里的，或带页码、前缀的）。" } else if typed.is_some() { "typedCitations 数的是正文里像是手打的引用（方括号编号 bracketed、上标编号 raised、作者-年份 authorYear）和参考文献表的条目数 listEntries：它们还是文件里写的文字，不是文献库的引用，导出时不会按引用格式重排。把这一点告诉用户，问他要不要换成文献库的引用；他同意后，按 /linkcites 的做法做：用 import_docx_references 把参考文献表收进文献库，用 read_docx_citations 读出每一条对应的文献，再用 edit_section 逐处把手打的引用换成 [@文献ID]。" } else { "正文里的引用还是文件里写的文字，没有变成文献库的引用。" }),
     }))
 }
 
