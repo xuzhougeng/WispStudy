@@ -382,6 +382,12 @@ pub struct Chat {
     /// The card the assistant put under its answer (`offer_action`), with how many messages there were then: it is drawn while no question came
     /// after it, and goes once a button of it is pressed or it is put away (`Cmd::Offer`). Not kept with the conversation.
     pub offer: Option<(usize, wisp_core::offer::Offer)>,
+    /// The memories the context was built with (`memory::snapshot`), for the line under the last answer, and whether
+    /// that line is open. Taken with the context and so of it: a context built anew takes them anew.
+    pub remembered: Vec<wisp_core::memory::Memory>,
+    pub remembered_open: bool,
+    /// Memories made from this conversation since its context was built: told with its next question (`memory::told_later`).
+    pub remembered_later: Vec<wisp_core::memory::Memory>,
     /// The summary the model is given in place of the first of `messages`, once the conversation outgrew its window or the person asked
     /// (`/compact`, `compact_chat`). The person still sees every message; a line marks where the summary stands.
     pub compacted: Option<compact::Compaction>,
@@ -542,6 +548,9 @@ impl Chat {
             drawn_width: 0.,
             key: CHAT_KEYS.fetch_add(1, Ordering::Relaxed),
             offer: None,
+            remembered: vec![],
+            remembered_open: false,
+            remembered_later: vec![],
             compacted: None,
             compacted_open: false,
             compacting: false,

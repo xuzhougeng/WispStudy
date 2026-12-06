@@ -6,7 +6,7 @@
 //!
 //!     cargo run -p wisp_net --example cache_probe -- --base http://127.0.0.1:3425/v1 --model deepseek/deepseek-flash
 //!         [--protocol openai|anthropic|responses] [--key …] [--tools window|full|reading|none|shift|drop] [--pause 0]
-//!         [--drop web_search] [--effort off] [--steps 4] [--warm] [--group]
+//!         [--drop web_search] [--effort off] [--steps 4] [--warm] [--group] [--memory instructions|after]
 //!
 //! `--tools`: `window` (the default) is the table a conversation inside a library is given: the tools of no group,
 //! `more_tools`, and those of a group once the conversation names them (`tools::table`), added at the end as the window
@@ -23,6 +23,14 @@
 //!
 //! The columns: `input`, `cached`, `missed` and `output` are the service's counts; `est.all` is this project's
 //! own estimate of the whole request (`compact::tokens`) and `est.tools` of its `tools`.
+//!
+//! `--memory instructions|after` asks something else: where the person's memories (`memory::snapshot`) go in a
+//! request. Three conversations of one question each are begun about one paper read in full (its ten pages are the
+//! documents), each with its context built anew as the window builds it, with the window's tool table: the first with
+//! one memory, the second with a second memory made since, the third with the same two (what a conversation after
+//! another reads when nothing changed). `instructions` puts the memories at the end of the instructions, before the
+//! documents; `after` where the window puts them, after the documents (`ai::Context::memory`). What matters is how much
+//! of the second conversation's request the service read from its cache.
 
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -63,8 +71,16 @@ enum Table {
     Drop,
 }
 
+/// Where `--memory` puts the memories.
+#[derive(Clone, Copy, PartialEq)]
+enum Memory {
+    Instructions,
+    After,
+}
+
 struct Options {
     profile: Profile,
+    memory: Option<Memory>,
     table: Table,
     pause: u64,
     /// The tool `drop` takes out.
@@ -93,13 +109,19 @@ fn options() -> Result<Options, String> {
         Some("drop") => Table::Drop,
         Some(other) => return Err(format!("--tools is window, full, reading, none, shift or drop: {other}")),
     };
+    let memory = match take("memory").as_deref() {
+        None => None,
+        Some("instructions") => Some(Memory::Instructions),
+        Some("after") => Some(Memory::After),
+        Some(other) => return Err(format!("--memory is instructions or after: {other}")),
+    };
     let base_url = take("base").ok_or("--base is the service's address, e.g. http://127.0.0.1:3425/v1")?;
     let model = take("model").ok_or("--model is the model's name")?;
     // A service on this machine is not reached through the proxy the environment names for the others, and asks for no key.
     let local = ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| base_url.contains(&format!("//{host}")));
     let api_key = take("key").or_else(|| std::env::var("WISP_PROBE_KEY").ok()).unwrap_or_else(|| if local { "local".into() } else { String::new() });
     let profile = Profile { protocol, base_url, model, api_key, effort: take("effort").unwrap_or_default(), proxy: take("proxy").unwrap_or_else(|| if local { "direct".into() } else { String::new() }), ..Default::default() };
-    Ok(Options { profile, table, dropped: take("drop").unwrap_or_else(|| "web_search".into()), pause: number("pause", 0)?, steps: number("steps", 4)? as usize, warm: words.iter().any(|word| word == "--warm"), group: words.iter().any(|word| word == "--group") })
+    Ok(Options { profile, memory, table, dropped: take("drop").unwrap_or_else(|| "web_search".into()), pause: number("pause", 0)?, steps: number("steps", 4)? as usize, warm: words.iter().any(|word| word == "--warm"), group: words.iter().any(|word| word == "--group") })
 }
 
 /// An error of the engine as a sentence, its causes with it.
@@ -213,16 +235,75 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// One request sent, and what the service said it read.
+fn send(request: wisp_core::ai::HttpRequest, protocol: Protocol) -> Result<Usage, String> {
+    let (events, heard) = async_channel::unbounded();
+    wisp_net::stream_chat(request, protocol, events);
+    let mut used = None;
+    while let Ok(event) = heard.try_recv() {
+        match event {
+            ChatEvent::Used(counted) => used = Some(counted),
+            ChatEvent::Error(error) => return Err(error),
+            ChatEvent::Done(_) | ChatEvent::Text(_) | ChatEvent::Retrying(..) => {}
+        }
+    }
+    used.ok_or_else(|| "the service did not say what the request used".to_string())
+}
+
+/// `--memory`: three conversations about one paper, the memories changed before the second (see the head of the file).
+fn memory_probe(options: &Options, place: Memory, root: &Path) -> Result<(), String> {
+    let (info, mut store) = seed(root)?;
+    let papers = store.list_papers().map_err(said)?;
+    let paper = papers.iter().find(|paper| paper.title.contains("Belzutifan")).ok_or("no paper")?.clone();
+    // Ten pages of a made-up full text, each its own words, so that what is read is about as long as a paper is.
+    let pages: Vec<String> = (1..=10).map(|n| (1..=14).map(|k| format!("Page {n}, paragraph {k}: in the cohort of patients with von Hippel-Lindau disease, belzutifan at 120 mg daily was associated with responses in renal cell carcinoma ({n}.{k}), with anaemia and fatigue as the most frequent adverse events and a median follow-up of {} months.", 20 + n + k)).collect::<Vec<_>>().join("\n")).collect();
+    let fulltext = BTreeMap::from([(paper.id.clone(), (wisp_core::model::PaperFile { id: "file-1".into(), paper_id: paper.id.clone(), format: "pdf".into(), ..Default::default() }, pages))]);
+    let mark = format!("（探测 {}-{}）", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos()));
+    let profile = &options.profile;
+    let catalog = tools::library_catalog();
+    let one = wisp_core::memory::Memory { id: "m1".into(), text: "回答用中文，术语后括注英文原文".into(), created_at: "2026-12-01T00:00:00.000Z".into(), ..Default::default() };
+    let two = wisp_core::memory::Memory { id: "m2".into(), text: "称呼我为王老师".into(), created_at: "2026-12-02T00:00:00.000Z".into(), ..Default::default() };
+    let rounds = [vec![one.clone()], vec![one.clone(), two.clone()], vec![one, two]];
+    let ask = "用一句话说这篇文献的结论，不要调用工具。";
+    println!("memories {} the documents", if place == Memory::After { "after" } else { "in the instructions, before" });
+    println!("{:>3} {:>8} {:>8} {:>8} {:>6}  {:>9} {:>9}  what changed", "#", "input", "cached", "missed", "hit", "est.all", "est.docs");
+    for (n, memories) in rounds.iter().enumerate() {
+        if n > 0 && options.pause > 0 { std::thread::sleep(std::time::Duration::from_secs(options.pause)) }
+        let mut ctx = ai::build_context(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &fulltext, &[], &Scope::Paper(paper.id.clone()), ask, &[]);
+        ctx.add_sources(&papers);
+        ctx.instructions = format!("{mark}\n{}", ctx.instructions);
+        let block = wisp_core::memory::snapshot(memories, Some(&[]), wisp_core::memory::ROOM).text;
+        match place {
+            Memory::Instructions => ctx.instructions = format!("{}\n\n{block}", ctx.instructions),
+            Memory::After => ctx.memory = block,
+        }
+        let offered = tools::table(&catalog, &[], ask);
+        let mut window = ai::Table::default();
+        window.offer(&offered, &[]);
+        let request = ai::chat_request_with(profile, &ctx, &[ai::user_message_with(profile.protocol, ask, &[])], &[], window.tools())?;
+        let (whole, docs) = (compact::tokens(&request.body), compact::text_tokens(&ctx.documents));
+        let used = send(request, profile.protocol)?;
+        let hit = match used.cached { Some(cached) if used.input > 0 => format!("{:.0}%", cached as f64 * 100. / used.input as f64), _ => "?".into() };
+        let changed = ["first, one memory", "a second memory made since", "nothing"][n];
+        println!("{:>3} {:>8} {:>8} {:>8} {hit:>6}  {whole:>9} {docs:>9}  {changed}", n + 1, used.input, used.cached.map_or("?".into(), |cached| cached.to_string()), used.missed());
+    }
+    let _ = &mut store;
+    Ok(())
+}
+
 fn main() {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("{error}\n\ncache_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--tools window|full|reading|none|shift|drop] [--pause <seconds>] [--drop <tool>] [--effort <level>] [--steps 4] [--warm] [--group]");
+            eprintln!("{error}\n\ncache_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--tools window|full|reading|none|shift|drop] [--pause <seconds>] [--drop <tool>] [--effort <level>] [--steps 4] [--warm] [--group] [--memory instructions|after]");
             std::process::exit(2);
         }
     };
     let root = std::env::temp_dir().join(format!("wisp-cache-probe-{}", std::process::id()));
-    let ended = probe(&options, &root);
+    let ended = match options.memory {
+        Some(place) => memory_probe(&options, place, &root),
+        None => probe(&options, &root),
+    };
     std::fs::remove_dir_all(&root).ok();
     if let Err(error) = ended {
         eprintln!("{error}");

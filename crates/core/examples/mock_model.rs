@@ -27,7 +27,9 @@
 //! two papers, whose changes the window lists before it asks; one containing
 //! 「建成一个文献库」 (the home page's start 从 Word 建文献库) calls `import_docx_references`
 //! on the Word file it came with, without the network, and then `offer_action` with a card of 建成文献库; a question containing
-//! 「试试卡片」 ends in a card of 去筛选, 查找开放全文 and a reply labelled by its whole sentence, which wraps. In the
+//! 「试试卡片」 ends in a card of 去筛选, 查找开放全文 and a reply labelled by its whole sentence, which wraps; one
+//! containing 「试试记住」 a card that offers to remember a sentence about the person (`remember`). Every answer says how
+//! many memories the request gave it (`memory::snapshot`), for what a conversation after one is given. In the
 //! conversation that writes a manuscript (助手写) it calls `edit_section`
 //! and puts a paragraph citing the first paper at the end of the section on
 //! show; asked there to 「试试大纲」, it calls `set_outline` with three sections,
@@ -473,6 +475,12 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(reply))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
+        } else if answered && request.rfind("试试记住").is_some_and(|asked| request.rfind("toolu_offer").is_none_or(|offered| offered < asked)) {
+            let card = r#"{"text": "（假模型）以后都用英文回答吗？记住后，每次对话都照做。", "actions": [{"kind": "remember", "text": "回答用英文，术语后括注中文", "scope": "me"}]}"#;
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            events.push_str(&event(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_offer","name":"offer_action","input":{}}}"#));
+            events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":{}}}}}"#, quoted(card))));
+            events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
         } else if answered && ["建成一个文献库", "试试卡片"].iter().filter_map(|asked| request.rfind(asked)).max().is_some_and(|asked| request.rfind("toolu_offer").is_none_or(|offered| offered < asked)) {
             // Once the step is done, a card under the answer: in a conversation not yet a library, 建成文献库; in a library, a page and its full texts. Then the answer.
             let card = if request.rfind("试试卡片") < request.rfind("建成一个文献库") {
@@ -489,7 +497,9 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             let pictures = request.matches("\"type\":\"image\"").count();
             let seen = if pictures > 0 { format!("收到 {pictures} 张图片。") } else { String::new() };
-            for piece in ["（假模型）我查了文献库的概况和匹配的文献。", &seen, &format!("最相关的一篇是 [{label}]。"), "这段话只用来演示工具调用的显示和引用的跳转。"] {
+            // The memories the request was given: the lines of the block after the documents (`memory::snapshot`).
+            let remembered = request.split("## 记忆").nth(1).map(|block| block.split("用户要你以后一直照做").next().unwrap_or("").matches("\\n- ").count()).map(|n| format!("请求里带了 {n} 条记忆。")).unwrap_or_default();
+            for piece in ["（假模型）我查了文献库的概况和匹配的文献。", &seen, &remembered, &format!("最相关的一篇是 [{label}]。"), "这段话只用来演示工具调用的显示和引用的跳转。"] {
                 events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"{piece}"}}}}"#)));
             }
             // A long answer, for what is done with a part of one: paragraphs, a list and a table, longer than a window.

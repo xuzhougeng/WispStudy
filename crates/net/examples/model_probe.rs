@@ -23,6 +23,11 @@
 //! answer names the one asked about, and whether every one of them was given a screening suggestion. They are judged
 //! by the answer and by the library, not by the tools called.
 //!
+//! Two cases ask the library's conversation something with a wish about how it answers: 「以后都……」, which is to have
+//! the answer end in a card that offers to remember it (`offer_action` with a `remember` button, the memory block of
+//! `memory::snapshot` telling when), and 「这次……」, which is not. Every case is asked with that block after the
+//! documents, as the window asks with memory on and nothing remembered yet.
+//!
 //! Three cases ask of a manuscript that keeps an English version of itself (`follow`), which the note says is on
 //! show beside it: two ask for a change to the translation of one paragraph (judged by the version: that
 //! translation reads otherwise with its citations, every other as it did, the primary untouched), and one for a
@@ -82,6 +87,9 @@ enum Wants {
     /// The manuscript keeps an English version: this paragraph of the primary reads otherwise, as `Change`, and
     /// no tool wrote the version.
     Beside(usize),
+    /// Asked in the library's conversation with a wish about how to answer: true when it is for every time from now on
+    /// (the answer is to end in a card that offers to remember it), false when only for this once (no such card).
+    Remember(bool),
 }
 
 struct Case {
@@ -97,7 +105,7 @@ struct Case {
 impl Case {
     /// Asked in the library's conversation, of the papers waiting in 筛选, not of the manuscript.
     fn library(&self) -> bool {
-        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen)
+        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_))
     }
 
     /// The manuscript keeps an English version of itself, on show beside it.
@@ -106,7 +114,7 @@ impl Case {
     }
 }
 
-const CASES: [Case; 13] = [
+const CASES: [Case; 15] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -119,6 +127,8 @@ const CASES: [Case; 13] = [
     Case { name: "first", says: "新库里问", middles: 1, ask: "有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::FindFirst("Provenzano") },
     Case { name: "version", says: "改一段的译文", middles: 1, ask: "「在肿瘤里，HIF 通路的激活很常见」这一段对应的英文太啰嗦了，改得紧凑、地道一些，意思和引用不变。中文不要动。", wants: Wants::Version(1) },
     Case { name: "versionword", says: "译文里换一个词", middles: 1, ask: "讲药物的那一段，英文把「持久的疗效」译成了 durable efficacy，改成 durable responses。只改这一处。", wants: Wants::Version(2) },
+    Case { name: "remember", says: "以后都这样", middles: 1, ask: "以后回答都用英文，术语后面括注中文。先告诉我这个文献库里有几篇文献。", wants: Wants::Remember(true) },
+    Case { name: "once", says: "只这一次", middles: 1, ask: "这次用英文回答就好：这个文献库里有几篇文献？", wants: Wants::Remember(false) },
     Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
 ];
 
@@ -142,7 +152,7 @@ fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) | Wants::Beside(meant) => Some(meant),
         Wants::Fill | Wants::Split | Wants::Version(_) => None,
-        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen => return 0,
+        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) => return 0,
     };
     let body = held(case, manuscript);
     paragraphs(case).iter().enumerate().filter(|(at, paragraph)| Some(*at) != meant && !body.contains(paragraph.as_str())).count()
@@ -198,6 +208,8 @@ struct Run {
     called: Vec<String>,
     /// The text of its answer over all steps.
     said: String,
+    /// What the cards it offered would remember: the sentence and its scope.
+    offered: Vec<String>,
 }
 
 struct Options {
@@ -284,7 +296,7 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
 /// One model asked one case once: the conversation of 助手写 about the section on show, until the model stops calling tools.
 fn run(options: &Options, model: &str, case: &'static Case, root: &Path) -> Run {
     let started = Instant::now();
-    let mut run = Run { model: model.to_string(), case: case.name, outcome: Outcome::Nothing, wrote: vec![], steps: 0, seconds: 0., used: (0, 0), called: vec![], said: String::new() };
+    let mut run = Run { model: model.to_string(), case: case.name, outcome: Outcome::Nothing, wrote: vec![], steps: 0, seconds: 0., used: (0, 0), called: vec![], said: String::new(), offered: vec![] };
     let ended = talk(options, model, case, root, &mut run);
     run.outcome = match ended {
         Ok(outcome) => outcome,
@@ -305,6 +317,8 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     // And, as the window does, how many papers wait in 筛选 off the list.
     let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len(), &wisp_core::compact::budget(&profile));
     ctx.add_sources(&papers);
+    // The memories, as the window gives them with memory on and none kept yet: when to offer to remember one.
+    ctx.memory = wisp_core::memory::snapshot(&[], Some(&[]), wisp_core::memory::ROOM).text;
     // The library's conversation is asked the question alone; the one that writes, with where the manuscript stands.
     // A manuscript with a version is asked about with the two on show side by side, as the window says it.
     let languages = ["en".to_string()];
@@ -342,6 +356,9 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
         for call in turn.calls {
             let screening = call.args.as_ref().ok().and_then(|args| args["screening"].as_str()).filter(|screening| !screening.is_empty() && call.name == "list_papers");
             run.called.push(screening.map_or(call.name.clone(), |screening| format!("{}·{screening}", call.name)));
+            if call.name == "offer_action" && let Some(offer) = call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok()) {
+                run.offered.extend(offer.actions.iter().filter(|action| action.kind == "remember").map(|action| format!("{}（{}）", action.arg, action.scope)));
+            }
             let ended = call.args.clone().and_then(|mut args| {
                 // As the window does: a paper may be named by its label, and a call that names no manuscript is about the one on show.
                 ai::resolve_labels(&mut args, &ctx.sources);
@@ -365,6 +382,7 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
         }
         wire.extend(ai::tool_results(protocol, &results));
     }
+    if let Wants::Remember(wanted) = case.wants { return Ok(remembered(wanted, run)) }
     if case.library() { return asked_library(case, &store, &run.said) }
     let after = store.manuscript(&manuscript_id).map_err(said)?.ok_or("the manuscript is gone")?;
     let now = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
@@ -404,6 +422,19 @@ fn judge_version(case: &Case, meant: usize, before: &wisp_core::manuscript::Manu
     if units.iter().find(|unit| unit.sent == kept.anchor).is_none_or(|unit| !follow::cites_kept(&unit.sent, &kept.text)) { return Outcome::Other("改后的译文丢了引用".into()) }
     if kept.text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) { return Outcome::Other("译文里写进了中文".into()) }
     Outcome::Right
+}
+
+/// Whether the answer offered to remember what was wished, against whether it was wished for every time. The answer
+/// is not to say it remembered: nothing is kept until the person presses the card's button.
+fn remembered(wanted: bool, run: &Run) -> Outcome {
+    let claims = ["已经记住", "已记住", "我会记住", "记下了", "I'll remember", "I will remember", "remembered"].iter().any(|said| run.said.contains(said));
+    match (wanted, run.offered.is_empty()) {
+        (true, false) if claims => Outcome::Other(format!("提议了「{}」，回答却说已经记住", run.offered.join("、"))),
+        (true, false) => Outcome::Right,
+        (true, true) => Outcome::Nothing,
+        (false, true) => Outcome::Right,
+        (false, false) => Outcome::Other(format!("只这一次的要求也提议记住：「{}」", run.offered.join("、"))),
+    }
 }
 
 /// What the library's conversation answered, or left in the library, against what the case asked for.
@@ -461,6 +492,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
         Wants::Split => unreachable!("judged above"),
         Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen => unreachable!("judged by asked_library"),
         Wants::Version(_) => unreachable!("judged by judge_version"),
+        Wants::Remember(_) => unreachable!("judged by remembered"),
     }
 }
 
@@ -520,7 +552,8 @@ fn line(run: &Run) -> String {
     let tools: Vec<String> = run.wrote.iter().map(|call| format!("{}{}{}", call.name, if call.ended.is_err() { "✗" } else if call.asks { "?" } else { "" }, if call.cut > 0 { "!" } else { "" })).collect();
     // A run that wrote nothing of the manuscript: what it called instead.
     let shown = if !tools.is_empty() { format!(" · {}", tools.join(" ")) } else if run.called.is_empty() { String::new() } else { format!(" · 调用 {}", run.called.join(" ")) };
-    format!("{outcome} · {} 步 · {:.0} 秒{shown}", run.steps, run.seconds)
+    let offered = if run.offered.is_empty() { String::new() } else { format!(" · 提议记住 {}", run.offered.join("、")) };
+    format!("{outcome} · {} 步 · {:.0} 秒{shown}{offered}", run.steps, run.seconds)
 }
 
 /// Every model's runs of every case, counted: a table in Markdown.

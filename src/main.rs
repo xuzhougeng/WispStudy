@@ -91,6 +91,7 @@ mod markdown;
 mod mascot;
 mod mcp_server;
 mod memo;
+mod memory;
 mod mention;
 mod mindmap;
 mod nap;

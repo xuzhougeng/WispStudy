@@ -148,6 +148,8 @@ pub enum Cmd {
     Talks(crate::talks::Do),
     /// 写作模板: 设置 › 写作's list and 新建稿件's dialog (`templates.rs`).
     Template(crate::templates::Do),
+    /// 记忆: 设置's page, the card's 记住 and the line under an answer (memory.rs).
+    Memory(crate::memory::Do),
     /// The line that offers a contact email where a search starts (`Workspace::contact_hint`), closed for good.
     DismissContactHint,
     NoteOpen(Option<Talk>, bool),
@@ -1072,6 +1074,7 @@ impl Workspace {
             Cmd::BecomeDefaultReader => self.become_default_reader(cx),
             Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
+            Cmd::Memory(what) => self.memory_do(what, window, cx),
             Cmd::DismissContactHint => {
                 self.settings.contact_hint_dismissed = true;
                 self.save_settings(cx);
@@ -2079,6 +2082,7 @@ impl Workspace {
                     "reply" => Cmd::Suggest(talk, action.arg.clone()),
                     "promote_library" => match draft { Some(id) => Cmd::Draft(crate::draft::Do::Promote(id)), None => return },
                     "find_pdfs" => Cmd::FindPdfs(None),
+                    "remember" => Cmd::Memory(crate::memory::Do::Keep(talk, action.arg.clone(), wisp_core::memory::Scope::from_key(&action.scope).unwrap_or_default())),
                     _ => Cmd::SetPage(Page::from_key(&action.arg)),
                 };
                 self.run(cmd, window, cx);
