@@ -18,7 +18,8 @@ diff -ru $R/hayagriva-0.10.1/src vendor/hayagriva/src
 
 ## Hayagriva 0.10.1
 
-`vendor/hayagriva/src/csl/mod.rs` 的 `finish_with_layout` 允许调用方为每条参考文献指定布局和本地化语言。双语 CSL 由此可以在同一份参考文献表里混排，排序、编号和消歧仍由同一个处理器完成。上游 `finish` 使用默认布局。
+- `src/csl/mod.rs`：`finish_with_layouts` 让调用方为每个条目选定引文布局和参考文献布局（`EntryLayouts`，各带其术语所用的 locale），对应 Zotero 双语样式（CSL-M）`<citation>`、`<bibliography>` 里的 `<layout locale="…">`。`StyleContext` 多了 `citation_layout`、`bibliography_layout` 两个覆盖项（`StyleContext::localized`），`do_citation`（含作者形式和叙述形式的前后缀）、`do_bibliography`、`renders_year_suffix_implicitly` 都读覆盖后的布局；首次渲染、消歧后的重渲染、最终渲染和参考文献表都按条目换用它，`do_rerender`、`last_purpose_render` 的术语 locale 取自所用的 `StyleContext`。排序、编号和消歧仍属整份文献表，一条引文整体的前后缀和分隔符用样式默认布局的。上游的 `finish` 即不选任何布局。
+- `src/lib.rs`：导出 `EntryLayouts`。
 
 ## GPUI 0.2.2
 

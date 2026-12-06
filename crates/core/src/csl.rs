@@ -24,14 +24,14 @@ use hayagriva::archive::ArchivedStyle;
 use hayagriva::citationberg::json as csl_json;
 use hayagriva::citationberg::{self, DatePartName, FontStyle, FontVariant, FontWeight, IndependentStyle, LayoutRenderingElement, Locale, LocaleCode, NamesChild, StyleClass, TextDecoration, VerticalAlign};
 use hayagriva::types::{Date, EntryType, FormatString, MaybeTyped, Numeric, PageRanges, Person};
-use hayagriva::{BibliographyDriver, BibliographyRequest, CitationItem, CitationRequest, ElemChild, ElemChildren, ElemMeta, Entry, Formatting, LocatorPayload, SpecificLocator};
+use hayagriva::{BibliographyDriver, BibliographyRequest, CitationItem, CitationRequest, ElemChild, ElemChildren, ElemMeta, Entry, EntryLayouts, Formatting, LocatorPayload, SpecificLocator};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
 use std::sync::OnceLock;
 
 mod localized;
-use localized::LocalizedLayout;
+use localized::Localized;
 
 /// The folder of the data root that holds the styles the person added.
 pub const FOLDER: &str = "styles";
@@ -124,14 +124,15 @@ pub struct Loaded {
     pub key: String,
     pub name: String,
     style: IndependentStyle,
-    layouts: Vec<LocalizedLayout>,
+    localized: Localized,
 }
 
 impl Loaded {
-    fn bibliography(&self, locale: Option<LocaleCode>) -> BibliographyRequest<'_> {
-        // Unmatched items in a multilingual style use its default language.
-        let locale = if self.layouts.is_empty() { locale } else { self.style.default_locale.clone().or(locale) };
-        BibliographyRequest::new(&self.style, locale, locales())
+    /// The locale of the terms (`et al.`, `and`) in a manuscript's language. A multilingual style keeps its own
+    /// language for the works no layout of its own is for, in the text and in the list, as Zotero does.
+    fn terms_locale(&self, language: &str) -> Option<LocaleCode> {
+        let locale = locale(language);
+        if self.localized.is_empty() { locale } else { self.style.default_locale.clone().or(locale) }
     }
 
     /// The `<id>` the style's file gives itself: what another program knows the style by.
@@ -315,7 +316,7 @@ fn file_of(key: &str, root: &Path, zotero: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// A style's file as the style to cite with: itself, or the parent a dependent one names.
-fn independent(xml: &str, root: &Path, zotero: Option<&Path>) -> Result<(IndependentStyle, Vec<LocalizedLayout>)> {
+fn independent(xml: &str, root: &Path, zotero: Option<&Path>) -> Result<(IndependentStyle, Localized)> {
     let (style, layouts) = localized::read(xml)?;
     let (style, layouts) = match style {
         citationberg::Style::Independent(style) => (style, layouts),
@@ -324,7 +325,7 @@ fn independent(xml: &str, root: &Path, zotero: Option<&Path>) -> Result<(Indepen
             let file = format!("{}.csl", parent.trim_end_matches('/').rsplit('/').next().unwrap_or_default());
             let beside = [Some(root.join(FOLDER)), zotero.map(Path::to_path_buf)].into_iter().flatten().find_map(|folder| std::fs::read_to_string(folder.join(&file)).ok());
             let found = match (Builtin::by_id(&parent), beside) {
-                (Some(builtin), _) => builtin.style().map(|style| (style, vec![])),
+                (Some(builtin), _) => builtin.style().map(|style| (style, Localized::default())),
                 (None, Some(xml)) => Some(localized::read(&xml)?),
                 (None, None) => None,
             };
@@ -409,13 +410,13 @@ fn load_from(key: &str, root: &Path, zotero: Option<&Path>) -> Result<Loaded> {
         let builtin = Builtin::by_name(name).ok_or_else(|| anyhow!("没有这个内置引用样式：{name}"))?;
         let Some(citationberg::Style::Independent(style)) = builtin.style() else { bail!("内置样式 {name} 读不了") };
         if style.settings.class == StyleClass::Note { bail!("这是脚注式的引用样式，稿件里没有脚注，暂不支持。") }
-        return Ok(Loaded { key: key.to_string(), name: builtin.title(), style: mended(style), layouts: vec![] });
+        return Ok(Loaded { key: key.to_string(), name: builtin.title(), style: mended(style), localized: Localized::default() });
     }
     let path = file_of(key, root, zotero).ok_or_else(|| anyhow!("不认识这个引用样式：{key}"))?;
     let xml = std::fs::read_to_string(&path).with_context(|| format!("引用样式文件不在了：{}", path.display()))?;
     let name = tagged(&xml, "title").unwrap_or_else(|| key.to_string());
-    let (style, layouts) = independent(&xml, root, zotero)?;
-    Ok(Loaded { key: key.to_string(), name, style, layouts })
+    let (style, localized) = independent(&xml, root, zotero)?;
+    Ok(Loaded { key: key.to_string(), name, style, localized })
 }
 
 /// Take a `.csl` file into the data folder's styles, once it is found to be one that can be cited with.
@@ -473,8 +474,8 @@ pub fn xml_of(key: &str, root: &Path) -> Result<String> {
 
 /// A style from its XML alone, kept nowhere: for trying one out.
 pub fn parse(xml: &str, root: &Path) -> Result<Loaded> {
-    let (style, layouts) = independent(xml, root, zotero_folder().as_deref())?;
-    Ok(Loaded { key: String::new(), name: tagged(xml, "title").unwrap_or_default(), style, layouts })
+    let (style, localized) = independent(xml, root, zotero_folder().as_deref())?;
+    Ok(Loaded { key: String::new(), name: tagged(xml, "title").unwrap_or_default(), style, localized })
 }
 
 /// The style the settings name: the two simple ones of `cite::Style`, or a CSL style.
@@ -606,16 +607,17 @@ fn squeezed(rich: Rich) -> Rich {
 pub fn render(style: &Loaded, groups: &[Vec<&Paper>], language: &str) -> (Vec<Rich>, Vec<(String, Rich)>) {
     let mut entries: HashMap<&str, Entry> = HashMap::new();
     for paper in groups.iter().flatten() { entries.entry(paper.id.as_str()).or_insert_with(|| entry(paper)); }
-    let locale = locale(language);
+    let locale = style.terms_locale(language);
     let mut driver = BibliographyDriver::new();
     for group in groups {
         let items = group.iter().map(|paper| CitationItem::with_entry(&entries[paper.id.as_str()])).collect();
         driver.citation(CitationRequest::new(items, &style.style, locale.clone(), locales(), None));
     }
-    let rendered = driver.finish_with_layout(style.bibliography(locale), |entry| {
-        if style.layouts.is_empty() { return None }
-        let title = entry.title()?.value.to_string();
-        localized::select(&style.layouts, localized::title_language(&title))
+    // A paper says no language: its title does.
+    let rendered = driver.finish_with_layouts(BibliographyRequest::new(&style.style, locale, locales()), |entry| {
+        if style.localized.is_empty() { return EntryLayouts::default() }
+        let title = entry.title().map(|title| title.value.to_string()).unwrap_or_default();
+        style.localized.of(localized::title_language(&title))
     });
     let ids: Vec<Vec<&str>> = groups.iter().map(|group| group.iter().map(|paper| paper.id.as_str()).collect()).collect();
     written(rendered, &ids)
@@ -810,7 +812,7 @@ fn says_year(style: &Loaded) -> bool {
 /// of its citation.
 pub fn render_records(style: &Loaded, groups: &[Vec<Cite>], uncited: &[String], records: &[Record], language: &str) -> (Vec<Rich>, Vec<(String, Rich)>) {
     let items: HashMap<String, csl_json::Item> = records.iter().map(|record| (id_of(record), item(record))).filter(|(id, _)| !id.is_empty()).collect();
-    let locale = locale(language);
+    let locale = style.terms_locale(language);
     let year_alone = groups.iter().flatten().any(|cite| cite.narrative) && says_year(style);
     let mut driver = BibliographyDriver::new();
     for group in groups {
@@ -830,11 +832,12 @@ pub fn render_records(style: &Loaded, groups: &[Vec<Cite>], uncited: &[String], 
         item.hidden = true;
         driver.citation(CitationRequest::new(vec![item], &style.style, locale.clone(), locales(), None));
     }
-    let rendered = driver.finish_with_layout(style.bibliography(locale), |item| {
-        if style.layouts.is_empty() { return None }
-        let field = |key| match item.0.get(key) { Some(csl_json::Value::String(text)) => text.trim(), _ => "" };
-        let lang = match field("language") { "" => localized::title_language(field("title")), lang => lang };
-        localized::select(&style.layouts, lang)
+    // A record's language where it names one known here (`English` as well as `en`), else its title's.
+    let rendered = driver.finish_with_layouts(BibliographyRequest::new(&style.style, locale, locales()), |item| {
+        if style.localized.is_empty() { return EntryLayouts::default() }
+        let field = |key| match item.0.get(key) { Some(csl_json::Value::String(text)) => text.as_str(), _ => "" };
+        let language = localized::language_tag(field("language")).unwrap_or_else(|| localized::title_language(field("title")).to_string());
+        style.localized.of(&language)
     });
     let ids: Vec<Vec<&str>> = groups.iter().map(|group| group.iter().filter(|cite| items.contains_key(&cite.id)).map(|cite| cite.id.as_str()).collect()).collect();
     let (mut cited, list) = written(rendered, &ids);
@@ -1081,6 +1084,55 @@ mod tests {
         assert!(parse(&xml.replace("locale='en'", ""), &root).is_err());
         assert!(parse(&xml.replace("locale='en'", "locale=''"), &root).is_err());
         assert!(parse(&xml.replace("prefix=\"E\"", "font-weight=\"invalid\""), &root).is_err());
+
+        // A language written out in words, as Zotero's Language field often has it, is still the work's.
+        let mut english = record_of(&en);
+        english.insert("language".into(), "English".into());
+        let (_, list) = render_records(&style, &[vec![Cite { id: "en".into(), ..Default::default() }]], &[], &[english], "zh");
+        assert!(list[0].1.text.starts_with("E1 ") && list[0].1.text.contains("et al."), "{list:?}");
+        // A Chinese term in an English title leaves it English.
+        let quoting = paper("q", "Smith; Jones; Brown; Hall", 2024, "Effects of Huangqi (黄芪) on renal fibrosis in rats", "Plants");
+        let (_, list) = render(&style, &[vec![&quoting]], "zh");
+        assert!(list[0].1.text.starts_with("E1 ") && list[0].1.text.contains("et al."), "{list:?}");
+    }
+
+    #[test]
+    fn a_bilingual_author_date_style_cites_each_work_in_its_language() {
+        // As GB/T 7714-2015 (著者-出版年) bilingual has it: a layout for English works in the citation and in the list.
+        let root = temp("bilingual-author-date");
+        let source = root.join("bilingual-author-date.csl");
+        let xml = r#"<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text" default-locale="zh-CN">
+          <info><title>Bilingual author-date</title><id>http://www.zotero.org/styles/bilingual-author-date</id><updated>2024-01-01T00:00:00Z</updated></info>
+          <macro name="authors"><names variable="author"><name/></names></macro>
+          <macro name="year"><date variable="issued"><date-part name="year"/></date></macro>
+          <citation et-al-min="3" et-al-use-first="1" disambiguate-add-year-suffix="true">
+            <layout prefix="(" suffix=")" delimiter="; " locale="en"><text value="E:"/><names variable="author"><name form="short"/></names><text macro="year" prefix=", "/></layout>
+            <layout prefix="(" suffix=")" delimiter="; "><text value="中:"/><names variable="author"><name form="short"/></names><text macro="year" prefix=", "/></layout>
+          </citation>
+          <bibliography et-al-min="4" et-al-use-first="3">
+            <sort><key macro="authors"/><key macro="year"/></sort>
+            <layout suffix="." locale="en"><text value="E "/><text macro="authors"/><text macro="year" prefix=", "/></layout>
+            <layout suffix="."><text value="中 "/><text macro="authors"/><text macro="year" prefix=", "/></layout>
+          </bibliography></style>"#;
+        std::fs::write(&source, xml).unwrap();
+        let saved = add(&root, &source).unwrap();
+        assert_eq!(xml_of(&saved.key, &root).unwrap(), xml);
+        let style = load(&saved.key, &root).unwrap();
+        let en = paper("en", "Smith; Jones; Brown; Hall", 2024, "A plant atlas", "Plants");
+        let en2 = paper("en2", "Smith; Jones; Brown", 2024, "A root atlas", "Plants");
+        let zh = paper("zh", "张三; 李四; 王五", 2020, "植物图谱", "植物学报");
+        // The manuscript is in German: the Chinese work keeps the style's own language, not German's terms.
+        let (cites, list) = render(&style, &[vec![&en], vec![&en2, &zh]], "de");
+        assert!(cites[0].text.starts_with("(E:Smith et al., 2024") && cites[0].text.ends_with(')'), "{cites:?}");
+        assert!(cites[1].text.contains("; 中:") && cites[1].text.contains('等') && !cites[1].text.contains("u. a."), "{cites:?}");
+        // Two works of Smith's in 2024 are told apart by a letter, the same in the text and in the list.
+        let letters: Vec<&str> = ["2024a", "2024b"].into_iter().filter(|year| cites.iter().any(|cite| cite.text.contains(year))).collect();
+        assert_eq!(letters, ["2024a", "2024b"], "{cites:?}");
+        assert!(list.iter().any(|(id, entry)| id == "en" && entry.text.starts_with("E Smith") && entry.text.contains("et al.")), "{list:?}");
+        assert!(list.iter().any(|(id, entry)| id == "zh" && entry.text.starts_with("中 ")), "{list:?}");
+        assert!(list.iter().filter(|(_, entry)| entry.text.contains("2024a") || entry.text.contains("2024b")).count() == 2, "{list:?}");
+
+        assert!(parse(&xml.replace(r#" delimiter="; " locale="en""#, r#" delimiter="; ""#), &root).is_err());
     }
 
     #[test]
