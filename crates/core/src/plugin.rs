@@ -281,9 +281,9 @@ fn read(dir: &Path, folder: String, text: &str, builtin: bool) -> Plugin {
         Ok((name, description, mut tools, problems)) => {
             if builtin && let Some(code) = tools.iter_mut().find(|tool| tool.name == BUILTIN) {
                 let (shell, example) = if cfg!(windows) {
-                    ("Windows PowerShell", "& $env:WISP_CLI help")
+                    ("Windows PowerShell", "& $env:WISP_CLI list_papers --library $env:WISP_LIBRARY")
                 } else {
-                    ("sh", "\"$WISP_CLI\" help")
+                    ("sh", "\"$WISP_CLI\" list_papers --library \"$WISP_LIBRARY\"")
                 };
                 code.description.push_str(&format!(" 本机的 shell 是 {shell}，调用 CLI 的写法是 `{example}`。"));
                 code.input_schema["properties"]["language"]["description"] = Value::String(format!("python：Python 3；r：Rscript；shell：{shell}。"));

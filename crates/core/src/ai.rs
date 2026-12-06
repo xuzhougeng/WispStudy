@@ -1702,7 +1702,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 10] = [
+pub const SLASH: [Slash; 11] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1759,9 +1759,20 @@ pub const SLASH: [Slash; 10] = [
         template: "核查下面这处引用是否合理：它引用的文献有没有说过这件事，能不能支持这句话。\n\n{}\n\n做法：\n1. 先看每条引用在这句话里各自要支持哪一点：编号紧跟着的是哪半句，它就该支持哪半句；几篇一起引时，各自支持其中一份就够，不要求每一篇都支持整句。只看这一句分不清时，用 read_fulltext 读它所在的那一页。上面列出了编号和文献的，只核查列出的这几条；没有写明对应哪篇文献时，才用 list_references 查。\n2. 逐篇核对。上面给出全文的直接读，只给出一部分或没有给出的用 search_fulltext 和 read_fulltext 读。找它自己的结果、图注和结论里与那一点最相关的原文，不是有相同的词就算。\n3. 不在文献库里的和参考文献表里没有认出的，直接说明没有核对，不要凭印象判断。\n\n按这个顺序写：\n- 开头用一两句话给出总的判断：这处引用合理、部分合理还是不合理，关键在哪里。\n- 然后每篇一段，标题写编号、文献和结论。结论只用这几种：支持、部分支持、转引（原文是在转述别人的结果，不是它自己的发现）、没有找到依据、与原文相反、无法判断。下面写：这句话要它支持什么；原文摘录，一到三处，每处写成 [P3 p.5 \"逐字的一句原文\"]；原文和这句话差在哪里，例如研究对象、实验条件、数字、相关还是因果、说得有多肯定，没有出入就说没有。\n- 最后，引用有问题时给出怎么改：句子怎么说才和原文相称，或应该改引哪一篇（转引的，写出原文引的是哪一篇）。没有问题就不写这一段。\n\n要求：摘录必须逐字出自那一页，不翻译、不改写、不把几处拼成一句；界面会拿它和原文逐字比对。「没有找到依据」要在读过全文之后才能说，并说明读了哪些部分。只有摘要的，摘录写成 [P3 \"摘要里的一句原文\"]，说明依据只是摘要；摘要里没有提到时写「无法判断」，不能写「没有找到依据」。",
         alone: "",
     },
+    Slash {
+        name: LINK_CITES,
+        about: "把稿件里手打的引用换成文献库的引用",
+        hint: "稿件的题目；不写就是正在写的这份",
+        template: "把这份稿件里手打的引用换成文献库的引用：{}\n\n稿件里的引用有两种。[@Key] 是文献库的引用：导出时按用户选的引用格式重新编号、排出参考文献表。手打的引用只是文字：[1]、[2, 4–6]、^61–63^ 这样的上标编号、(Zhang et al., 2024)、张三等（2020），导出时原样不动，换引用格式也不会变。这次只做一件事：把后一种换成前一种，别的文字一字不改。\n\n1. 用 read_manuscript 读全稿，找出手打的引用和它们对应的参考文献表（通常是稿件末尾的一节）。没有手打的引用，或者没有参考文献表可以对照时，告诉用户并到此为止。\n2. 弄清参考文献表的每一条是文献库里的哪一篇，库里没有的先收进来。read_manuscript 的结果带 file（稿件是从 Word 文件导入的，file 是那个文件）时：用 import_docx_references（path 填 file）把参考文献表收进文献库，unresolved 里你读得懂的条目用 entries 补上；然后用 read_docx_citations（path 同上）读出每一条的 paperId。没有 file 时：逐条用 list_papers 按题目在文献库里找，找不到的条目列给用户，请他先把这些文献加进文献库，这些条目的引用先不动。\n3. 一节一节用 edit_section 改。old 是手打的引用连同它前面的几个词（同一个编号在一节里常常出现多次，要带上足够的词才能唯一定位），new 是同样的词接上 [@文献ID]；几篇一起引时写成 [@ID1; @ID2]，范围（61–63）展开成每一篇。上标的 ^…^ 整个换掉，不留 ^，它紧贴着前面的词时，换成的引用前面加一个空格（axis^1^ 写成 axis [@文献ID]）；方括号、圆括号连同里面的编号或作者年份整个换掉。除此之外，引用所在的位置、前后的标点和空格都不动。\n4. 对不上的引用保持原样：编号在参考文献表里没有、那一条没能识别、作者和年份对得上不止一条，或者你拿不准指的是哪一篇。不要为了换完而猜。\n5. 参考文献表那一节不要删改。\n\n完成后告诉用户：换了多少处、涉及多少篇文献、其中多少篇是新收进文献库的；哪些引用保持原样，各是什么原因；import_docx_references 的 checkAgainst 里那些只按文字读出、没有联网核对过的条目，请他核对。最后提醒一句：手打的参考文献表那一节还留在稿件里，导出时文末会另有一份按引用格式排出的参考文献表，确认无误后可以在大纲里把那一节删掉。",
+        alone: "写作页上正在写的这份稿件",
+    },
     Slash { name: COMPACT, about: "把较早的对话压缩成摘要，腾出模型的上下文", hint: "", template: "", alone: "" },
     Slash { name: "new", about: "开始一次新对话", hint: "", template: "", alone: "" },
 ];
+
+/// The command that makes a manuscript's typed citations the library's (`manuscript::TypedCites`): what the
+/// window asks with after an import that found some.
+pub const LINK_CITES: &str = "linkcites";
 
 /// The command that compacts the conversation (`compact`); like `/new`, the window carries it out.
 pub const COMPACT: &str = "compact";
@@ -3519,7 +3530,7 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "compact", "new", "style-check", "润色", "empty"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "compact", "new", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
@@ -3591,7 +3602,7 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "compact", "new"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "compact", "new"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[], &[]).is_err());
@@ -3599,7 +3610,7 @@ mod tests {
         assert_eq!(names("/RE"), ["review"]);
         // Found by what it does, after those found by name.
         assert_eq!(names("/配"), ["cite"]);
-        assert_eq!(names("/引"), ["cite", "review", "citecheck"]);
+        assert_eq!(names("/引"), ["cite", "review", "citecheck", "linkcites"]);
         assert_eq!(names("/综述"), ["review"]);
         // Not a command being typed: no slash, something after the name, or no such command.
         assert!(names("search").is_empty() && names("/search ").is_empty() && names("/search x").is_empty() && names("/zz").is_empty() && names(" /s").is_empty());

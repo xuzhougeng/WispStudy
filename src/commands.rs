@@ -879,6 +879,8 @@ pub enum Cmd {
     Track(crate::tracking::Do),
     /// 写作's other mode, where the assistant writes (`write_agent.rs`).
     Agent(crate::write_agent::Do),
+    /// The note over a manuscript on what its file's citations became (`cite_note.rs`).
+    CiteNote(crate::cite_note::Do),
     /// 写作's 资料库: the pictures a manuscript can show, brought in and put into it (`write_figures.rs`).
     WriteFigures(crate::write_figures::Do),
     /// Looking for words in the manuscript (`write_seek.rs`).
@@ -1547,6 +1549,7 @@ impl Workspace {
             Cmd::CiteGraph(what) => self.run_cite_graph(what, window, cx),
             Cmd::References(what) => self.run_references(what, window, cx),
             Cmd::Agent(what) => self.run_agent(what, window, cx),
+            Cmd::CiteNote(what) => self.run_cite_note(what, window, cx),
             Cmd::WriteFigures(what) => self.run_write_figures(what, window, cx),
             Cmd::WriteStop => {
                 if let Some(lib) = self.lib.as_mut() {
