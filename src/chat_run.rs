@@ -9,6 +9,7 @@ use crate::i18n::t;
 use crate::input::InputEvent;
 use crate::ui;
 use gpui::*;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -1593,18 +1594,25 @@ impl Workspace {
         // The last card offered in this step; arguments that are no card are the tool's to refuse.
         let offer = calls.iter().filter(|call| call.name == OFFER).filter_map(|call| call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok())).next_back();
         let library = info.id.clone();
+        // What a connector's tool says of how far it has come while it runs, by the call: shown under its line.
+        // The channel closes once every task is done and its sender with it.
+        let (live, heard) = async_channel::unbounded::<(String, String)>();
+        let places: HashMap<String, usize> = calls.iter().enumerate().map(|(n, call)| (call.id.clone(), first + n)).collect();
         let executor = cx.background_executor().clone();
         let tasks: Vec<gpui::Task<Vec<Ran>>> = if in_order(&calls, allowed) {
-            vec![executor.spawn(async move { calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, call, allowed)).collect() })]
+            let live = live.clone();
+            vec![executor.spawn(async move { calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, call, allowed, &live)).collect() })]
         } else {
             calls
                 .into_iter()
                 .map(|call| {
-                    let (root, info, sources, agent) = (root.clone(), info.clone(), sources.clone(), agent.clone());
-                    executor.spawn(async move { vec![run_tool(&root, &info, &sources, &agent, call, allowed)] })
+                    let (root, info, sources, agent, live) = (root.clone(), info.clone(), sources.clone(), agent.clone(), live.clone());
+                    executor.spawn(async move { vec![run_tool(&root, &info, &sources, &agent, call, allowed, &live)] })
                 })
                 .collect()
         };
+        drop(live);
+        self.show_progress(talk, library.clone(), (generation, key), places, heard, cx);
         cx.spawn(async move |this, cx| {
             let mut done = vec![];
             for task in tasks {
@@ -1652,6 +1660,7 @@ impl Workspace {
                         if chat.steps + 1 >= MAX_CHAT_STEPS && chat.queued.is_empty() { results = ai::with_note(protocol, results, ai::LAST_STEP_NOTE) }
                         chat.wire.extend(results);
                         chat.running.clear();
+                        chat.live.clear();
                         if !this.next_step(talk, cx) { this.save_chat(talk, cx) }
                     }
                 });
@@ -1659,6 +1668,38 @@ impl Workspace {
                 cx.notify();
             }))
             .ok();
+        })
+        .detach();
+    }
+
+    /// Show what the running tools say of how far they have come, under their lines (`Chat::live`): the latest of
+    /// each call, drawn at most once a `STREAM_FRAME`, until the tools are done.
+    fn show_progress(&mut self, talk: Talk, library: String, (generation, key): (u64, u64), places: HashMap<String, usize>, heard: async_channel::Receiver<(String, String)>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut drawn = Instant::now() - STREAM_FRAME;
+            while let Ok(first) = heard.recv().await {
+                let wait = (drawn + STREAM_FRAME).saturating_duration_since(Instant::now());
+                if !wait.is_zero() { cx.background_executor().timer(wait).await }
+                // What came meanwhile: each call's latest says all of it so far.
+                let mut latest: HashMap<usize, String> = HashMap::new();
+                for (call, said) in std::iter::once(first).chain(std::iter::from_fn(|| heard.try_recv().ok())) {
+                    if let Some(&at) = places.get(&call) { latest.insert(at, said); }
+                }
+                drawn = Instant::now();
+                let shown: Vec<(usize, String)> = latest.into_iter().map(|(at, said)| (at, crate::chat_state::live_tail(&said))).collect();
+                let alive = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.in_chat(talk, key, cx, |this, cx| {
+                    let Some(lib) = this.lib.as_mut() else { return false };
+                    let chat = chat_of!(lib, talk);
+                    if chat.generation != generation { return false }
+                    // A call whose result came meanwhile shows that instead.
+                    for (at, said) in shown {
+                        if matches!(chat.messages.get(at), Some(ChatItem::Tool { result: None, .. })) { chat.live.insert(at, said); }
+                    }
+                    cx.notify();
+                    true
+                })));
+                if !matches!(alive, Ok(Some(Some(true)))) { break }
+            }
         })
         .detach();
     }
@@ -2036,7 +2077,8 @@ fn drawn_pictures(paths: Vec<std::path::PathBuf>) -> (Vec<ChatImage>, Vec<std::p
 
 /// Run one tool call for the assistant on a connection of its own (the
 /// window's stays free while a PDF's text is extracted).
-fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, call: PreparedCall, allowed: bool) -> Ran {
+/// What a connector's tool says of how far it has come goes to `live`, with the call's id.
+fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>) -> Ran {
     let ran = |id: String, output: String, failed: bool, shown: String| Ran { id, output, failed, shown, pictures: vec![] };
     if call.confirm && !allowed {
         return ran(call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
@@ -2047,7 +2089,10 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         let mut pictures = vec![];
         let result = match outside {
             crate::custom::Outside::Said(said) => said,
-            crate::custom::Outside::Connector(connector, tool, attach) => call.args.and_then(|args| wisp_net::mcp::call(&connector, &tool, &attach.apply(args))),
+            crate::custom::Outside::Connector(connector, tool, attach) => {
+                let id = call.id.clone();
+                call.args.and_then(|args| wisp_net::mcp::call_with_progress(&connector, &tool, &attach.apply(args), &mut |said| { let _ = live.try_send((id.clone(), said.to_string())); }))
+            }
             crate::custom::Outside::Plugin(run) => call.args.and_then(|args| {
                 // What the program may read the library with: the `wisp` beside this one, and the library the conversation is in.
                 let wisp = std::env::current_exe().ok().and_then(|exe| wisp_core::extension::wisp_beside(&exe));

@@ -27,6 +27,14 @@ pub struct ChatImage {
     pub image: Arc<Image>,
 }
 
+/// What is shown of a tool's progress under its line: the end of what it said, at most eight lines and 600 characters.
+pub(crate) fn live_tail(said: &str) -> String {
+    let said = said.trim_end();
+    let mut from = said.char_indices().rev().nth(599).map_or(0, |(at, _)| at);
+    if let Some((at, _)) = said[from..].rmatch_indices('\n').nth(7) { from = at + 1 }
+    if from == 0 { said.to_string() } else { format!("…{}", said[from..].trim_start()) }
+}
+
 /// The pictures as a request carries them.
 pub(crate) fn wire_images(images: &[ChatImage]) -> Vec<ai::ImageData> {
     images.iter().map(|picture| ai::ImageData { media_type: picture.image.format.mime_type().to_string(), data: ai::base64(&picture.image.bytes) }).collect()
@@ -293,6 +301,9 @@ pub struct Chat {
     /// The calls of the turn once they left `pending`, waiting for where a file goes (`place_outputs`) or running
     /// (`execute_tools`), with what each is told if the person stops (`unanswered`).
     pub(crate) running: Vec<(String, Unanswered)>,
+    /// What the tools still running said last of how far they have come (`live_tail`), by their place among
+    /// `messages`: shown under their lines, never kept.
+    pub live: HashMap<usize, String>,
     /// The groups of tool lines (by the place of their first) that are unfolded.
     pub tools_open: HashSet<usize>,
     /// The items of the conversation as last drawn: those out of view stand as empty blocks (rows.rs).
@@ -467,6 +478,7 @@ impl Chat {
             pending: None,
             allow_changes: false,
             running: vec![],
+            live: HashMap::new(),
             tools_open: Default::default(),
             rows: Default::default(),
             materials_open: false,
@@ -597,6 +609,7 @@ impl Chat {
         self.started = None;
         self.pending = None;
         self.running.clear();
+        self.live.clear();
         self.drop_empty_answer();
         if self.note.is_empty() && self.error.is_empty() && !matches!(self.messages.last(), Some(ChatItem::Answer(_))) { self.note = t("模型没有返回内容。").into() }
         // An answer that came whole is what the researcher on the box looks back at first.
@@ -651,6 +664,7 @@ impl Chat {
         self.pending = None;
         self.allow_changes = false;
         self.running.clear();
+        self.live.clear();
         self.tools_open.clear();
         self.review = None;
         self.review_checks.clear();
@@ -682,13 +696,22 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ChatQuote, PendingPaste, PendingTools, PreparedCall, Queued, Unanswered, put_first, unanswered};
+    use super::{ChatQuote, PendingPaste, PendingTools, PreparedCall, Queued, Unanswered, live_tail, put_first, unanswered};
     use crate::custom::Outside;
     use serde_json::Value;
     use wisp_core::connector::Connector;
 
     fn call(id: &str, writes: bool, confirm: bool, outside: Option<Outside>) -> PreparedCall {
         PreparedCall { id: id.into(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside }
+    }
+
+    #[test]
+    fn the_end_of_a_tools_progress_is_shown() {
+        assert_eq!(live_tail("正在执行：读图\n"), "正在执行：读图");
+        let lines: String = (1..=12).map(|n| format!("第 {n} 行\n")).collect();
+        assert_eq!(live_tail(&lines), format!("…{}", (5..=12).map(|n| format!("第 {n} 行")).collect::<Vec<_>>().join("\n")));
+        let long = "图".repeat(1000);
+        assert_eq!(live_tail(&long), format!("…{}", "图".repeat(600)));
     }
 
     fn queued(id: u64, text: &str) -> Queued {

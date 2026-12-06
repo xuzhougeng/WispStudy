@@ -127,8 +127,8 @@ impl Http {
         })
     }
 
-    /// The reply to `id` in the response to a post.
-    fn read(&mut self, mut response: Response<Body>, id: Option<u64>) -> Result<Value, Failure> {
+    /// The reply to `id` in the response to a post; `progress` hears what the stream says of how far it has come.
+    fn read(&mut self, mut response: Response<Body>, id: Option<u64>, progress: &mut dyn FnMut(&str)) -> Result<Value, Failure> {
         succeeded(&mut response)?;
         if let Some(given) = response.headers().get("mcp-session-id").and_then(|value| value.to_str().ok()) { self.session = Some(given.to_string()) }
         let Some(id) = id else { return Ok(Value::Null) };
@@ -137,16 +137,20 @@ impl Http {
         let mut said = String::new();
         for line in BufReader::new(response.body_mut().as_reader()).lines() {
             let line = line.map_err(|err| format!("连接中断：{err}"))?;
-            if let Heard::Reply(reply) = connector::hear(line.strip_prefix("data:").unwrap_or(&line), id) { return Ok(reply?) }
+            match connector::hear(line.strip_prefix("data:").unwrap_or(&line), id) {
+                Heard::Reply(reply) => return Ok(reply?),
+                Heard::Progress(said) => progress(&said),
+                Heard::Answer(_) | Heard::Nothing => {}
+            }
             if !stream && said.is_empty() { said = line.trim().chars().take(200).collect() }
         }
         // A body that is no reply is usually the service's own complaint (a key it does not know).
         Err(Failure::Failed(if said.is_empty() { "连接器没有应答。".into() } else { format!("连接器没有应答，它说：{said}") }))
     }
 
-    fn exchange(&mut self, message: &Value, id: Option<u64>) -> Result<Value, Failure> {
+    fn exchange(&mut self, message: &Value, id: Option<u64>, progress: &mut dyn FnMut(&str)) -> Result<Value, Failure> {
         let response = self.post(message)?;
-        self.read(response, id)
+        self.read(response, id, progress)
     }
 }
 
@@ -216,7 +220,7 @@ impl Sse {
 
     /// Post a message and, when it has an id, wait for its reply on the
     /// stream, answering by post what the server asks meanwhile (a ping).
-    fn exchange(&mut self, message: &Value, id: Option<u64>) -> Result<Value, Failure> {
+    fn exchange(&mut self, message: &Value, id: Option<u64>, progress: &mut dyn FnMut(&str)) -> Result<Value, Failure> {
         self.post(message)?;
         let Some(id) = id else { return Ok(Value::Null) };
         let deadline = Instant::now() + patience(message);
@@ -226,6 +230,7 @@ impl Sse {
             match connector::hear(&event.data, id) {
                 Heard::Reply(reply) => return Ok(reply?),
                 Heard::Answer(answer) => self.post(&answer)?,
+                Heard::Progress(said) => progress(&said),
                 Heard::Nothing => {}
             }
         }
@@ -266,23 +271,30 @@ impl Client {
         if target.is_empty() { return Err(Failure::Failed("还没有填写地址或命令。".into())) }
         let mut client = if connector.remote() { Client { link: remote(target, &connector.token)?, next: 1 } } else {
             let mut client = Client { link: spawn(target)?, next: 1 };
-            client.exchange(&connector::initialize(0), Some(0))?;
+            client.exchange(&connector::initialize(0), Some(0), &mut |_| {})?;
             client
         };
-        client.exchange(&connector::initialized(), None)?;
+        client.exchange(&connector::initialized(), None, &mut |_| {})?;
         Ok(client)
     }
 
     fn ask(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
         self.next += 1;
-        self.exchange(&connector::request(self.next, method, params), Some(self.next))
+        self.exchange(&connector::request(self.next, method, params), Some(self.next), &mut |_| {})
+    }
+
+    /// Call a tool, asking the server for word of how far it has come, which `progress` hears.
+    fn call(&mut self, mut params: Value, progress: &mut dyn FnMut(&str)) -> Result<Value, Failure> {
+        self.next += 1;
+        params["_meta"] = json!({"progressToken": self.next});
+        self.exchange(&connector::request(self.next, "tools/call", params), Some(self.next), progress)
     }
 
     /// Send a message and, when it has an id, wait for its reply.
-    fn exchange(&mut self, message: &Value, id: Option<u64>) -> Result<Value, Failure> {
+    fn exchange(&mut self, message: &Value, id: Option<u64>, progress: &mut dyn FnMut(&str)) -> Result<Value, Failure> {
         match &mut self.link {
-            Link::Http(http) => http.exchange(message, id),
-            Link::Sse(sse) => sse.exchange(message, id),
+            Link::Http(http) => http.exchange(message, id, progress),
+            Link::Sse(sse) => sse.exchange(message, id, progress),
             Link::Stdio { stdin, lines, errors, .. } => {
                 let gone = |errors: &Arc<Mutex<String>>| {
                     let said = errors.lock().map(|said| said.trim().to_string()).unwrap_or_default();
@@ -300,6 +312,7 @@ impl Client {
                     match connector::hear(&line, id) {
                         Heard::Reply(reply) => return Ok(reply?),
                         Heard::Answer(answer) => if send(&answer).is_err() { return Err(Failure::Failed(gone(errors))) },
+                        Heard::Progress(said) => progress(&said),
                         Heard::Nothing => {}
                     }
                 }
@@ -330,10 +343,10 @@ fn remote(target: &str, token: &str) -> Result<Link, Failure> {
     if matches!(response.status().as_u16(), 400 | 404 | 405) {
         let refused = refusal(&mut response);
         let mut sse = Sse::open(http.auth, refused)?;
-        sse.exchange(&hello, Some(0))?;
+        sse.exchange(&hello, Some(0), &mut |_| {})?;
         return Ok(Link::Sse(sse));
     }
-    let answered = http.read(response, Some(0))?;
+    let answered = http.read(response, Some(0), &mut |_| {})?;
     // Every later request says the revision agreed on.
     http.version = answered["protocolVersion"].as_str().unwrap_or(connector::VERSION).to_string();
     Ok(Link::Http(http))
@@ -432,17 +445,27 @@ pub fn tools(connector: &Connector) -> Result<Vec<Tool>, Failure> {
 /// Call once. A broken connection does not tell us whether a write happened.
 /// Reconnect on the next explicit call, never replay a potentially committed write.
 pub fn call(connector: &Connector, tool: &str, args: &Value) -> Result<String, String> {
-    connector::read_result(&call_raw(connector, tool, args)?)
+    call_with_progress(connector, tool, args, &mut |_| {})
+}
+
+/// `call`, with `progress` hearing what the server says of how far the call has come while it runs:
+/// the whole of it so far each time.
+pub fn call_with_progress(connector: &Connector, tool: &str, args: &Value, progress: &mut dyn FnMut(&str)) -> Result<String, String> {
+    connector::read_result(&called(connector, tool, args, progress)?)
 }
 
 /// Preserve structured results for deterministic consumers, without text truncation.
 pub fn call_raw(connector: &Connector, tool: &str, args: &Value) -> Result<Value, String> {
+    called(connector, tool, args, &mut |_| {})
+}
+
+fn called(connector: &Connector, tool: &str, args: &Value, progress: &mut dyn FnMut(&str)) -> Result<Value, String> {
     let params = json!({"name": tool, "arguments": args});
     let shared = match kept(connector) {
         Some(shared) => shared,
         None => keep(connector, Client::connect(connector).map_err(|e| e.said(connector))?),
     };
-    let result = shared.lock().map_err(|_| "MCP 连接上一次调用出了错。".to_string())?.ask("tools/call", params);
+    let result = shared.lock().map_err(|_| "MCP 连接上一次调用出了错。".to_string())?.call(params, progress);
     match result {
         Ok(result) => Ok(result),
         Err(error) => {
@@ -474,6 +497,25 @@ mod tests {
     fn windows_command_preserves_arguments_and_quoted_paths() {
         let Link::Stdio { ref lines, .. } = spawn(r#"echo connected "two words""#).unwrap() else { unreachable!() };
         assert_eq!(lines.recv_timeout(Duration::from_secs(5)).unwrap(), r#"connected "two words""#);
+    }
+
+    #[test]
+    fn a_call_hears_its_progress_before_its_result() {
+        // The progress comes on the call's own stream, among comments that keep it open, before the result.
+        let (base, served) = crate::tests::serve(concat!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            ": keep-alive\n\n",
+            "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":2,\"progress\":1,\"message\":\"正在执行：读图\"}}\n\n",
+            ": keep-alive\n\n",
+            "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":2,\"progress\":2,\"message\":\"图中是\"}}\n\n",
+            "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"图中是一株拟南芥\"}]}}\n\n"));
+        let connector = Connector { target: base.clone(), token: "test".into(), ..Default::default() };
+        keep(&connector, Client { next: 1, link: Link::Http(Http { auth: Auth::of(&base, "test").unwrap(), session: None, version: connector::VERSION.into() }) });
+        let mut heard = vec![];
+        let result = call_with_progress(&connector, "look", &json!({"query": "what"}), &mut |said| heard.push(said.to_string()));
+        assert_eq!(result, Ok("图中是一株拟南芥".into()));
+        assert_eq!(heard, ["正在执行：读图", "图中是"]);
+        assert!(served.join().unwrap().contains(r#""_meta":{"progressToken":2}"#));
+        disconnect(&connector);
     }
 
     #[test]

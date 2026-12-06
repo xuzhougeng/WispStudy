@@ -1595,7 +1595,7 @@ impl Workspace {
                 }
                 ChatItem::Answer(text) => crate::memo::key((1, text, chat.sources_open.contains(&k), k + 1 == chat.messages.len(), matches!(chat.messages.get(k + 1), Some(ChatItem::User { .. }))))
                 ,
-                ChatItem::Tool { call, result, images } => crate::memo::key((2, call, result, images.iter().map(|image| &image.id).collect::<Vec<_>>(), chat.tools_open.contains(&k))),
+                ChatItem::Tool { call, result, images } => crate::memo::key((2, call, result, images.iter().map(|image| &image.id).collect::<Vec<_>>(), chat.tools_open.contains(&k), chat.live.get(&k))),
             }).collect();
             crate::memo::key((common, said))
         };
@@ -2428,8 +2428,9 @@ impl Workspace {
             })
             // The calls still running; those waiting for consent are named on the card that asks for it. A turning mark each
             // and no face: the conversation has one, on its box (`face_on_box`), which also says for how long.
+            // Under one, the end of what it says of how far it has come (`Chat::live`), in its own words.
             .children(run.iter().enumerate().filter(|(_, (_, result))| result.is_none() && !waiting).map(|(n, (call, _))| {
-                div()
+                let line = div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -2437,7 +2438,9 @@ impl Workspace {
                     .text_color(Theme::text_secondary())
                     .child(ui::spinner(SharedString::from(format!("tool-{side}-{}", first + n)), 13., Theme::accent()))
                     .child(div().min_w_0().truncate().child(crate::i18n::tool_call(call)))
-                    .when(!theme::work_animation(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(elapsed(chat))))
+                    .when(!theme::work_animation(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(elapsed(chat))));
+                let Some(said) = chat.live.get(&(first + n)).filter(|said| !said.is_empty()) else { return line.into_any_element() };
+                div().flex().flex_col().child(line).child(div().pl(px(21.)).text_size(text_px(11.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(said.clone())).into_any_element()
             }))
             .into_any_element()
     }
