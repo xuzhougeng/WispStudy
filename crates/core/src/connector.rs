@@ -81,6 +81,8 @@ pub enum Heard {
     Reply(Result<Value, String>),
     /// The server asks something of its own; this is the answer to send back.
     Answer(Value),
+    /// How far the request has come, in the server's words: the whole of it so far, not what was added.
+    Progress(String),
     /// A notification, another reply, or nothing that can be read.
     Nothing,
 }
@@ -89,6 +91,9 @@ pub enum Heard {
 pub fn hear(text: &str, id: u64) -> Heard {
     let Ok(message) = serde_json::from_str::<Value>(text.trim()) else { return Heard::Nothing };
     if let Some(method) = message["method"].as_str() {
+        // A notification of the request's progress, by the token it was sent with (`_meta.progressToken`).
+        let params = &message["params"];
+        if method == "notifications/progress" && params["progressToken"].as_u64() == Some(id) && let Some(said) = params["message"].as_str() { return Heard::Progress(said.to_string()) }
         // A request has an id and wants an answer; this client offers nothing but a ping.
         if message.get("id").is_none_or(Value::is_null) { return Heard::Nothing }
         let answer = if method == "ping" { json!({"jsonrpc": "2.0", "id": message["id"], "result": {}}) } else { json!({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": format!("method not found: {method}")}}) };
@@ -228,6 +233,9 @@ mod tests {
         // Another call's reply, a notification and noise are passed over; a request is answered.
         assert!(matches!(hear(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#, 3), Heard::Nothing));
         assert!(matches!(hear(r#"{"jsonrpc":"2.0","method":"notifications/progress"}"#, 3), Heard::Nothing));
+        // Progress is heard by the token of the request waited for.
+        assert!(matches!(hear(r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":3,"progress":1,"message":"正在执行：读图"}}"#, 3), Heard::Progress(said) if said == "正在执行：读图"));
+        assert!(matches!(hear(r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":2,"progress":1,"message":"another call"}}"#, 3), Heard::Nothing));
         assert!(matches!(hear("starting…", 3), Heard::Nothing));
         assert!(matches!(hear(r#"{"jsonrpc":"2.0","id":"a","method":"ping"}"#, 3), Heard::Answer(answer) if answer["id"] == "a" && answer["result"].is_object()));
         assert!(matches!(hear(r#"{"jsonrpc":"2.0","id":9,"method":"roots/list"}"#, 3), Heard::Answer(answer) if answer["error"]["code"] == -32601));
