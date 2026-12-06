@@ -1138,10 +1138,10 @@ impl Workspace {
                 }
                 // `readmode` gives the selected paper the whole window, or brings the library back; `chatwidth:400` is the conversation's width beside the PDF.
                 "readmode" => Some(Cmd::ToggleReading),
-                // `immersed:nav|talk|tools` calls a panel over the pages of reading mode or puts it away, `immersed:pages|headings` is what the left one shows, `immersed:<n>` goes to the n-th heading.
+                // `immersed:nav|talk|tools` calls a panel over the pages of reading mode or puts it away, `immersed:pages|headings|figures` is what the left one shows, `immersed:<n>` goes to the n-th heading.
                 "immersed" => {
-                    use crate::immersed::{Do, Panel};
-                    let what = match arg { "nav" => Do::Toggle(Panel::Nav), "talk" => Do::Toggle(Panel::Talk), "tools" => Do::Toggle(Panel::Tools), "pages" => Do::Pages(true), "headings" => Do::Pages(false), n => Do::Heading(n.parse().unwrap_or(0)) };
+                    use crate::immersed::{Do, Panel, Way};
+                    let what = match arg { "nav" => Do::Toggle(Panel::Nav), "talk" => Do::Toggle(Panel::Talk), "tools" => Do::Toggle(Panel::Tools), "pages" => Do::Way(Way::Pages), "headings" => Do::Way(Way::Headings), "figures" => Do::Way(Way::Figures), n => Do::Heading(n.parse().unwrap_or(0)) };
                     Some(Cmd::Immersed(what))
                 }
                 "chatwidth" => {

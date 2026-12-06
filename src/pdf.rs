@@ -2625,7 +2625,7 @@ impl PdfView {
         self.settle();
         // A file not open yet has every view come to its place once it is (`Reply::Opened`).
         self.resume_all(place);
-        if self.figures_shown() { self.want_gallery(cx) } else if !self.figures_only_open() { self.let_gallery_go(cx) }
+        if self.gallery_wanted() { self.want_gallery(cx) } else { self.let_gallery_go(cx) }
         cx.notify();
     }
 
@@ -2756,7 +2756,7 @@ impl PdfView {
     /// The map or the figures were shown and no view shows either now: the owner hears it (`PdfEvent::MapGone`).
     /// The figures' pictures are let go of once no view shows them.
     fn say_map(&mut self, had: bool, cx: &mut Context<Self>) {
-        if !self.figures_shown() && !self.figures_only_open() { self.let_gallery_go(cx) }
+        if !self.gallery_wanted() { self.let_gallery_go(cx) }
         if had && !self.sheet_shown() { cx.emit(PdfEvent::MapGone) }
     }
 
@@ -5597,7 +5597,9 @@ impl Render for PdfView {
         // The figures' head starts after their view's label, which is as wide as its word: 「图片 ∨」 or a wider "Figures ∨".
         // The label's own room (`view_label`): 6 from the edge, its border and padding, the chevron; then the head's gap.
         let label_room = (6. + 1. + 7. + ui::text_width(t("图片"), text_px(11.), window) + 2. + 10. + 4. + 1. + 8.).max(64.);
-        let mut gallery = if self.figures_shown() { Some(self.gallery_view(label_room, cx)) } else { if !self.figures_only_open() { self.let_gallery_go(cx) } None };
+        // Reading mode's panel of figures, drawn before the viewer in a frame, asks for them anew in the next (`gallery/nav.rs`).
+        self.figure_nav_drawn();
+        let mut gallery = if self.figures_shown() { Some(self.gallery_view(label_room, cx)) } else { if !self.gallery_wanted() { self.let_gallery_go(cx) } None };
         let mut pane = |pane: usize| {
             let entity = cx.entity();
             // The map is no list of pages: its own view, under the same label. The figures likewise (`gallery.rs`).

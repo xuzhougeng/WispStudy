@@ -36,6 +36,8 @@ use super::*;
 use wisp_core::figref::Keep;
 use wisp_core::figreport::{Own, Wrong};
 
+mod nav;
+
 /// The longest edge a figure is shown at, in logical pixels: past this a wide column leaves room round it rather
 /// than keep more of every figure.
 const PICTURE_EDGE: f32 = 720.;
@@ -85,6 +87,8 @@ pub(super) struct Gallery {
     /// What the person marked wrong, by place in `found`, and the figure whose menu of reasons is open.
     wrong: HashMap<usize, Wrong>,
     wrong_menu: Option<usize>,
+    /// 图片 as the way through the paper in reading mode (`nav.rs`).
+    nav: nav::Nav,
 }
 
 /// What a report of the file's figures needs from the viewer (`PdfView::figure_report`); the owner reads the file.
@@ -98,7 +102,7 @@ pub(crate) struct ReportFrom {
 
 impl Gallery {
     pub(super) fn new() -> Self {
-        Gallery { found: None, pictures: HashMap::new(), fit: None, round: 0, waiting: None, drawing: false, run: 0, keeping: HashSet::new(), scroll: UniformListScrollHandle::new(), only: false, tabbed: false, grid: UniformListScrollHandle::new(), wrong: HashMap::new(), wrong_menu: None }
+        Gallery { found: None, pictures: HashMap::new(), fit: None, round: 0, waiting: None, drawing: false, run: 0, keeping: HashSet::new(), scroll: UniformListScrollHandle::new(), only: false, tabbed: false, grid: UniformListScrollHandle::new(), wrong: HashMap::new(), wrong_menu: None, nav: nav::Nav::default() }
     }
 
     /// Every picture, to be let go of.
@@ -196,7 +200,7 @@ impl PdfView {
 
     /// The column is on show: its figures once the file is read through, and their pictures drawn.
     pub(super) fn want_gallery(&mut self, cx: &mut Context<Self>) {
-        if !self.figures_shown() && !self.gallery.only { return }
+        if !self.gallery_wanted() { return }
         if self.gallery.found.is_none() && self.figures_settled {
             let sizes = self.sizes.clone();
             self.gallery.found = Some(Arc::new(figref::to_keep(&self.figure_places, |page| sizes.get(page).copied().unwrap_or((595., 842.)), "", &[])));
@@ -224,7 +228,12 @@ impl PdfView {
     fn gallery_room(&self) -> Option<(f32, f32)> {
         let count = self.gallery.found.as_ref().map_or(0, |found| found.len());
         if count == 0 || self.width <= 0. || self.height <= 0. { return None }
-        if self.gallery.only { Some(self.grid_room(count).1) } else if self.figures_shown() { Some(self.column_room()) } else { None }
+        let column = if self.gallery.only { Some(self.grid_room(count).1) } else if self.figures_shown() { Some(self.column_room()) } else { None };
+        // Reading mode's panel beside them: the pictures are of the larger room, which serves the smaller.
+        match (column, self.figure_nav_room()) {
+            (Some(a), Some(b)) => Some((a.0.max(b.0), a.1.max(b.1))),
+            (a, b) => a.or(b),
+        }
     }
 
     /// The pictures are for the room the figures are shown in: drawn for it at first, and anew for a larger one (a
@@ -369,7 +378,7 @@ impl PdfView {
         if on {
             self.overview = false;
             self.want_gallery(cx);
-        } else if !self.figures_shown() {
+        } else if !self.gallery_wanted() {
             self.let_gallery_go(cx);
         }
         cx.notify();
