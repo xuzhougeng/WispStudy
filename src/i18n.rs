@@ -64,10 +64,13 @@ const PHRASES: &[(&str, &str)] = &[
     ("{n} 节", "{0} {0|section|sections}"),
     ("{}译稿", "{0:t} version"),
     ("第 {n} 段", "paragraph {0}"),
+    ("第 {n} 问", "question {0}"),
     ("译文 {n} 字", "{0} {0|character|characters} of translation"),
     ("译文 {n} 词", "{0} {0|word|words} of translation"),
     // What came back (`tools::describe_result`).
     ("{n} 条结果", "{0} {0|result|results}"),
+    ("读了「{}」的 {n} 问，共 {n} 问", "Read {1} of the {2} questions of “{0}”"),
+    ("读了「{}」，共 {n} 问", "Read “{0}”: {1} {1|question|questions}"),
     ("{}：{n} 个网页", "{0}: {1} {1|web page|web pages}"),
     ("改了 {n} 篇，{n} 篇不用改", "Changed {0}, {1} already as asked"),
     ("改了 {n} 篇", "Changed {0} {0|paper|papers}"),
@@ -474,6 +477,7 @@ mod tests {
         }
         assert_eq!((english_of("3 条结果").as_deref(), english_of("1 条结果").as_deref(), english_of("读了 2 页").as_deref()), (Some("3 results"), Some("1 result"), Some("Read 2 pages")));
         assert_eq!(english_of("在「Methods」留了 2 条批注，1 条的原文没有找到").as_deref(), Some("Left 2 comments in “Methods”; the words of 1 were not found"));
+        assert_eq!((english_of("读了「组会」，共 1 问").as_deref(), english_of("读了「组会」的 1 问，共 3 问").as_deref(), english_of("第 2 问").as_deref()), (Some("Read “组会”: 1 question"), Some("Read 1 of the 3 questions of “组会”"), Some("question 2")));
         assert_eq!(english_of("已写入「Methods」，1 句和所引文献的原文大段相同").as_deref(), Some("Wrote “Methods”; 1 sentence repeats the paper cited"));
         // What a person wrote is no sentence of core's.
         assert_eq!((english_of("我的研究：A study of roots"), english_of("3 条意见"), english_of("")), (None, None, None));

@@ -144,6 +144,18 @@ pub fn saying(info: &LibraryInfo, typed: &str) -> Result<Vec<Talk>> {
     Ok(if info.draft { talks.take(1).collect() } else { talks.collect() })
 }
 
+/// The conversations of `info` (opened as `store`) that say every word of `typed`, the latest first, each with where it
+/// says them, but for `except` (the conversation asking): those the window's assistant may look back on. Of a library,
+/// those some 历史 of the window lists (`Store::list_shown_conversations`: a manuscript's too, a paper's in the trash
+/// not); of a conversation not yet made a library, every one it holds, as its own 历史 lists them.
+pub fn recalled(store: &Store, info: &LibraryInfo, typed: &str, except: &str) -> Result<Vec<Talk>> {
+    let mut found = store.conversations_saying(typed)?;
+    found.remove(except);
+    if found.is_empty() { return Ok(vec![]) }
+    let listed = if info.draft { store.list_every_conversation()? } else { store.list_shown_conversations()? };
+    Ok(listed.into_iter().filter_map(|conversation| found.remove(&conversation.id).map(|said| Talk::of(info, conversation, said))).collect())
+}
+
 /// One list of several libraries', the latest first, at most `most`; of two spoken in at the same moment, the one
 /// of the library earlier in `lists` goes first.
 pub fn merged(lists: Vec<Vec<Talk>>, most: usize) -> Vec<Talk> {
@@ -377,6 +389,229 @@ pub fn read(store: &Store, info: &LibraryInfo, id: &str, wanted: &[usize], most:
     Ok(out)
 }
 
+// ---- looking back from a conversation of the window
+
+/// How many conversations `search_conversations` gives at most, the latest: a model that wants another looks with
+/// other words.
+pub const FOUND_MOST: usize = 8;
+
+/// How much of a conversation the window's assistant reads when not told (`read_here`), in characters: what it reads
+/// stays in its conversation, sent again with every request after, so it is less than `READ_CHARS` for an agent
+/// outside, and a question found by `search_conversations` is read by its number.
+pub const WINDOW_READ: usize = 8_000;
+
+/// The conversation a tool that looks back on the others (`tools::PAST`) is called from: the window's assistant, in
+/// the conversation `conversation` (empty before its first question was kept) of the library `info` (or a
+/// conversation of the home page, which is one not yet on the shelf), whose papers are cited by the labels of
+/// `sources`. A paper an earlier conversation named joins `sources` under a label of this one.
+pub struct Here<'a> {
+    pub root: &'a Path,
+    pub info: &'a LibraryInfo,
+    pub conversation: &'a str,
+    pub sources: &'a mut Vec<Source>,
+}
+
+impl Here<'_> {
+    /// The libraries it looks back in, its own first: a library's assistant keeps to its own; the home page's reads
+    /// every library on the shelf and every other conversation of the home page, as 最近对话 there lists them all, and
+    /// writes nothing in any of them (the rule of `tools::ACROSS`).
+    fn reach(&self) -> Vec<LibraryInfo> {
+        let mut all = vec![self.info.clone()];
+        if self.info.draft { all.extend(crate::libraries::list(self.root).into_iter().filter(|info| info.id != self.info.id)) }
+        all
+    }
+}
+
+/// A tool of `tools::PAST` called by the window's assistant from `here`: `search_conversations` in the libraries it
+/// reaches, never giving the conversation it is in, and `read_conversation` of one of them, `WINDOW_READ` characters
+/// unless told. What they give cites by this conversation's labels (`relabel`), so an old `P3` is never copied into a
+/// new answer as a paper it no longer is. A tool's error is a sentence for the model.
+pub fn call_here(here: &mut Here, name: &str, args: &Value) -> Result<Value, String> {
+    let args = crate::tools::fitted(name, args)?;
+    let words = |e: anyhow::Error| format!("{e:#}");
+    let reach = here.reach();
+    match name {
+        "search_conversations" => {
+            let typed = args["query"].as_str().unwrap_or("").trim().to_string();
+            if typed.is_empty() { return Err("请给出要找的词（query），例如「生长素 运输」。".into()) }
+            let mut stores = vec![];
+            for info in &reach {
+                // One that cannot be opened now (a library being moved, a newer database) is passed over: the rest are looked through.
+                if let Ok(store) = Store::open(&info.dir) { stores.push((store, info)) }
+            }
+            let opened: Vec<(&Store, &LibraryInfo)> = stores.iter().map(|(store, info)| (store, *info)).collect();
+            search(&opened, &typed, here.conversation, &here.info.id, Some(here.sources)).map_err(words)
+        }
+        "read_conversation" => {
+            let id = args["id"].as_str().unwrap_or("").trim();
+            if id.is_empty() { return Err("read_conversation 需要参数 id：search_conversations 给出的对话 ID。".into()) }
+            if id == here.conversation { return Err("这就是正在进行的这次对话，它说过的都在上面，不用读。".into()) }
+            let wanted: Vec<usize> = args["questions"].as_array().map(|items| items.iter().filter_map(|n| n.as_u64().and_then(|n| usize::try_from(n).ok())).collect()).unwrap_or_default();
+            let most = args["maxChars"].as_u64().map_or(WINDOW_READ, |n| (n as usize).clamp(READ_MIN, READ_MAX));
+            for info in &reach {
+                let Ok(store) = Store::open(&info.dir) else { continue };
+                let seen = if info.draft { store.conversation_info(id) } else { store.shown_conversation(id) };
+                if seen.map_err(words)?.is_none() { continue }
+                return read_here(&store, info, id, &wanted, most, &here.info.id, here.sources).map_err(words);
+            }
+            Err(format!("没有找到这次对话：{id}。以前的对话的 ID 用 search_conversations 查。"))
+        }
+        _ => Err(format!("{name} 不是读以前的对话的工具。")),
+    }
+}
+
+/// What a conversation is about, in a few words for a row of `search`; a paper of the asking conversation's own library
+/// with its label there (`sources`), by which the answer cites it.
+fn about_said(about: &Value, sources: Option<&[Source]>) -> String {
+    let title = |row: &Value| {
+        let label = sources.and_then(|sources| sources.iter().find(|s| s.library.is_empty() && Some(s.paper_id.as_str()) == row["paperId"].as_str())).map_or_else(String::new, |s| format!("[{}]", s.label));
+        row["title"].as_str().map_or_else(|| "（已不在库里）".to_string(), |title| format!("《{title}》{label}"))
+    };
+    match about["kind"].as_str() {
+        Some("manuscript") => format!("写稿件{}", title(about)),
+        Some("paper") => {
+            let papers: Vec<String> = about["papers"].as_array().into_iter().flatten().map(title).collect();
+            if papers.len() > 1 { format!("对读 {}", papers.join("、")) } else { format!("关于文献{}", papers.concat()) }
+        }
+        _ => "文献库的对话".into(),
+    }
+}
+
+/// The conversations of `libraries` (each opened, its own first) that say every word of `typed`, but for `except`: the
+/// latest `FOUND_MOST`, each with what it is about and, where it says the words, which question that was and the words
+/// about them (`SaidAt::excerpt`). `own` is the id of the library asking; a row of another says which it is. With
+/// `sources` (the window's assistant) the labels of an excerpt are written as that conversation's (`relabel`); without
+/// (an agent outside), as they were said.
+pub fn search(libraries: &[(&Store, &LibraryInfo)], typed: &str, except: &str, own: &str, mut sources: Option<&mut Vec<Source>>) -> Result<Value> {
+    let lists = libraries.iter().map(|(store, info)| recalled(store, info, typed, except)).collect::<Result<Vec<_>>>()?;
+    let all = merged(lists, usize::MAX);
+    let total = all.len();
+    let mut rows = vec![];
+    for talk in all.into_iter().take(FOUND_MOST) {
+        let Some((store, info)) = libraries.iter().find(|(_, info)| info.id == talk.library) else { continue };
+        let labelled = sources.as_deref().filter(|_| talk.library == own).map(Vec::as_slice);
+        let mut row = json!({"id": talk.info.id, "title": talk.info.title, "updatedAt": talk.info.updated_at, "about": about_said(&about(store, &talk.info.paper_id)?, labelled), "questions": talk.info.questions});
+        if talk.library != own { row["library"] = json!(talk.library_name) }
+        let conversation = store.conversation(&talk.info.id)?.unwrap_or_default();
+        if let Some(said) = &talk.said {
+            // Counted as `read` counts them: the question it was asked in, or answered under.
+            let question = conversation.transcript.items.iter().take(said.item + 1).filter(|item| matches!(item, Said::User { .. })).count().max(1);
+            row["question"] = json!(question);
+            row["said"] = json!(if said.answer { "回答" } else { "提问" });
+            row["excerpt"] = json!(said.excerpt);
+        }
+        if let Some(sources) = sources.as_deref_mut() { relabel(&mut row, &conversation.transcript.sources, (&info.id, &info.name), own, sources) }
+        rows.push(row);
+    }
+    let mut out = json!({"query": typed, "total": total, "conversations": rows});
+    if total == 0 {
+        out["note"] = json!("以前的对话里没有同时说到这些词的。可以换一个说法或少用几个词再找；仍然没有，就如实告诉用户没有找到，不要凭印象编。");
+    } else if total > FOUND_MOST {
+        out["note"] = json!(format!("共有 {total} 次对话说到这些词，这里只列出最近的 {FOUND_MOST} 次；要找更早的，换更具体的词。"));
+    }
+    Ok(out)
+}
+
+/// `read` for the window's assistant: the conversation `id` of `info` (opened as `store`) with its labels written as the
+/// asking conversation's (`relabel`; `own` is its library's id), and without what that conversation does not need: the
+/// citations listed apart (the text has them, and `sources` says each label's paper) and the library when it is its own.
+pub fn read_here(store: &Store, info: &LibraryInfo, id: &str, wanted: &[usize], most: usize, own: &str, sources: &mut Vec<Source>) -> Result<Value> {
+    let mut out = read(store, info, id, wanted, most)?;
+    let old: Vec<Source> = serde_json::from_value(out["sources"].take()).unwrap_or_default();
+    for message in out["messages"].as_array_mut().into_iter().flatten() {
+        if let Some(row) = message.as_object_mut() { row.remove("citations"); }
+    }
+    if info.id == own && let Some(row) = out.as_object_mut() { row.remove("library"); }
+    relabel(&mut out, &old, (&info.id, &info.name), own, sources);
+    let here = if info.id == own { "" } else { info.id.as_str() };
+    ai::add_labels_of(&mut out, sources, here);
+    Ok(out)
+}
+
+/// The keys of what was said, in a result of `search` or `read`, whose text may cite by a label.
+const SAID: [&str; 5] = ["text", "call", "result", "excerpt", "label"];
+
+/// The labels an earlier conversation cited by, as the conversation asking's: each paper of `old` (that conversation's
+/// sources) whose label `value` names is found among `sources` as the library `home` (its id and name, the one that
+/// conversation is in) holds it, or joins them under a label after the highest in use (`ai::add_sources_of`), and
+/// every label written in what was said (`SAID`, and the conversation's title) is written as its label here; `sources`
+/// in `value` is then those papers by their labels here. `own` is the asking conversation's library: a paper of it is
+/// its own (`Source::library` empty), any other is read elsewhere. A label cited that the earlier conversation itself
+/// did not know is written `P?`: it named no paper then, and must not name one now.
+pub fn relabel(value: &mut Value, old: &[Source], home: (&str, &str), own: &str, sources: &mut Vec<Source>) {
+    let mut named: HashSet<String> = HashSet::new();
+    let mut cited: HashSet<String> = HashSet::new();
+    walk_said(value, true, &mut |text| {
+        named.extend(ai::labels_in(text));
+        cited.extend(ai::citations(text).into_iter().map(|citation| citation.label.to_ascii_uppercase()));
+        None
+    });
+    let mut map: HashMap<String, String> = HashMap::new();
+    let mut given: Vec<Value> = vec![];
+    for source in old {
+        let label = source.label.to_ascii_uppercase();
+        if !named.contains(&label) || map.contains_key(&label) { continue }
+        let (library, name) = if source.library.is_empty() { home } else { (source.library.as_str(), source.library_name.as_str()) };
+        let (library, name) = if library == own { ("", "") } else { (library, name) };
+        if !sources.iter().any(|s| s.paper_id == source.paper_id && s.library == library) {
+            ai::add_sources_of(sources, library, name, &[(source.paper_id.clone(), source.title.clone())]);
+        }
+        let Some(now) = sources.iter().find(|s| s.paper_id == source.paper_id && s.library == library) else { continue };
+        map.insert(label, now.label.clone());
+        let mut row = json!({"label": now.label, "title": now.title});
+        if !now.library_name.is_empty() { row["libraryName"] = json!(now.library_name) }
+        given.push(row);
+    }
+    for label in cited { map.entry(label).or_insert_with(|| "P?".into()); }
+    if !map.is_empty() { walk_said(value, true, &mut |text| Some(relabelled(text, &map))) }
+    if let Some(row) = value.as_object_mut() && row.contains_key("sources") { row.insert("sources".into(), Value::Array(given)); }
+}
+
+/// Every text of what was said in `value` (`SAID`; and its `title` at the top, a conversation's first question), handed
+/// to `each`, and written back where it gives one.
+fn walk_said(value: &mut Value, top: bool, each: &mut dyn FnMut(&str) -> Option<String>) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(|item| walk_said(item, false, each)),
+        Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                match item {
+                    Value::String(text) if SAID.contains(&key.as_str()) || (top && key == "title") => {
+                        if let Some(new) = each(text) { *text = new }
+                    }
+                    // A paper's title and what a conversation is about are no one's words.
+                    Value::Object(_) | Value::Array(_) if !matches!(key.as_str(), "sources" | "about") => walk_said(item, false, each),
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `text` with every label `map` holds (upper-cased) written as it says: the labels `ai::labels_in` reads, a `P` and
+/// digits standing as a word of their own, in brackets or bare.
+fn relabelled(text: &str, map: &HashMap<String, String>) -> String {
+    let bytes = text.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let (mut out, mut from, mut at) = (String::with_capacity(text.len()), 0, 0);
+    while at < bytes.len() {
+        let b = bytes[at];
+        if matches!(b, b'P' | b'p') && (at == 0 || !word(bytes[at - 1])) {
+            let digits = bytes[at + 1..].iter().take_while(|b| b.is_ascii_digit()).count();
+            if digits > 0 && !bytes.get(at + 1 + digits).is_some_and(|&b| word(b)) && let Some(now) = map.get(&format!("P{}", &text[at + 1..at + 1 + digits])) {
+                out.push_str(&text[from..at]);
+                out.push_str(now);
+                at += 1 + digits;
+                from = at;
+                continue;
+            }
+        }
+        at += 1;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,6 +815,111 @@ mod tests {
         // A number the conversation does not have.
         for out in [0, 5] { assert!(read(&store, &info, &id, &[out], 1300).unwrap_err().to_string().contains("4 个问题")) }
         std::fs::remove_dir_all(info.dir).ok();
+    }
+
+    fn source(label: &str, paper: &str, title: &str) -> Source {
+        Source { label: label.into(), paper_id: paper.into(), title: title.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn an_earlier_conversation_cites_by_the_labels_of_this_one() {
+        // The earlier one called Root hairs P3 and Leaves P7; here Root hairs is P7 and Leaves is not known yet.
+        let old = vec![source("P3", "P-root", "Root hairs"), source("P7", "P-leaf", "Leaves"), source("P8", "P-unsaid", "Unsaid")];
+        let mut here = vec![source("P7", "P-root", "Root hairs"), source("P9", "P-other", "Other")];
+        let mut value = json!({
+            "title": "P3 讲了什么？",
+            "messages": [
+                {"role": "assistant", "text": "根毛会伸长 [P3 p.5 \"They elongate.\"]，叶片见 **P7**；P450 和 p53、MP3 不是标签，[P2] 当时就指不到。"},
+                {"role": "tool", "call": "阅读全文：P3", "result": "读了 2 页"},
+            ],
+            "about": {"kind": "paper", "papers": [{"paperId": "P-root", "title": "P3 in the title of a paper"}]},
+            "sources": [],
+        });
+        relabel(&mut value, &old, ("L-1", "根"), "L-1", &mut here);
+        let text = value["messages"][0]["text"].as_str().unwrap();
+        // Swapped in one pass: the old P3 is P7 here, and the old P7 a new label after the highest in use.
+        assert_eq!(text, "根毛会伸长 [P7 p.5 \"They elongate.\"]，叶片见 **P10**；P450 和 p53、MP3 不是标签，[P?] 当时就指不到。");
+        assert_eq!((value["title"].as_str(), value["messages"][1]["call"].as_str()), (Some("P7 讲了什么？"), Some("阅读全文：P7")));
+        assert_eq!(here.last().unwrap(), &source("P10", "P-leaf", "Leaves"));
+        // A paper's title is no one's words; the papers it named, by their labels here, and only those.
+        assert_eq!(value["about"]["papers"][0]["title"], "P3 in the title of a paper");
+        assert_eq!(value["sources"], json!([{"label": "P7", "title": "Root hairs"}, {"label": "P10", "title": "Leaves"}]));
+        // Read from the home page, a library's paper is one read elsewhere: the library goes with its label.
+        let mut home = vec![];
+        let mut value = json!({"excerpt": "见 [P3]"});
+        relabel(&mut value, &old, ("L-1", "根"), "D-home", &mut home);
+        assert_eq!((value["excerpt"].as_str(), home[0].library.as_str(), home[0].library_name.as_str()), (Some("见 [P1]"), "L-1", "根"));
+        // And a paper the earlier conversation had read in another library keeps that library, or is this one's own.
+        let mut mine = vec![];
+        let elsewhere = vec![Source { library: "L-2".into(), library_name: "叶".into(), ..source("P1", "P-x", "X") }];
+        let mut value = json!({"text": "[P1]"});
+        relabel(&mut value, &elsewhere, ("D-old", "草稿"), "L-2", &mut mine);
+        assert_eq!((value["text"].as_str(), mine[0].library.as_str()), (Some("[P1]"), ""));
+    }
+
+    #[test]
+    fn the_window_looks_back_on_what_its_history_shows() {
+        let info = library("back", false);
+        let mut store = Store::open(&info.dir).unwrap();
+        let kept_paper = store.add_paper(Paper { title: "Kept".into(), ..Default::default() }).unwrap();
+        let binned = store.add_paper(Paper { title: "Binned".into(), ..Default::default() }).unwrap();
+        let manuscript = store.create_manuscript("稿件", "zh").unwrap();
+        let gone = store.create_manuscript("删掉的稿件", "zh").unwrap();
+        let ids: Vec<String> = [("", "2026-11-01"), (kept_paper.id.as_str(), "2026-11-02"), (binned.id.as_str(), "2026-11-03"), (manuscript.id.as_str(), "2026-11-04"), (gone.id.as_str(), "2026-11-05"), ("", "2026-11-06")]
+            .iter().map(|(about, day)| save(&mut store, about, "说到 zeitgeber 的问题", "zeitgeber 是授时因子", &format!("{day}T08:00:00Z"))).collect();
+        store.trash_paper(&binned.id).unwrap();
+        store.remove_manuscript(&gone.id).unwrap();
+        // The library's, a paper's, a manuscript's; not the paper in the trash, not the manuscript taken out, not the one asking.
+        let found: Vec<String> = recalled(&store, &info, "zeitgeber", &ids[5]).unwrap().into_iter().map(|talk| talk.info.id).collect();
+        assert_eq!(found, [ids[3].clone(), ids[1].clone(), ids[0].clone()]);
+        assert!(store.shown_conversation(&ids[2]).unwrap().is_none() && store.shown_conversation(&ids[3]).unwrap().is_some());
+        std::fs::remove_dir_all(info.dir).ok();
+    }
+
+    #[test]
+    fn each_assistant_reaches_its_own_conversations() {
+        let root = std::env::temp_dir().join(format!("wisp-test-reach-{}", crate::model::new_id("T")));
+        let roots = crate::libraries::create(&root, "根", "", "blue").unwrap();
+        let leaves = crate::libraries::create(&root, "叶", "", "blue").unwrap();
+        let home = crate::libraries::create_draft(&root, "首页").unwrap();
+        let (asking, earlier, other) = {
+            let mut store = Store::open(&roots.dir).unwrap();
+            let paper = store.add_paper(Paper { title: "Root hairs".into(), ..Default::default() }).unwrap();
+            let asking = save(&mut store, "", "上次说的 zeitgeber 是什么？", "", "2026-11-03T08:00:00Z");
+            let earlier = kept(&mut store, "", vec![asked("zeitgeber 在根里？"), Said::Answer { text: "是，见 [P4 p.2 \"Clocks tick.\"]".into() }], vec![source("P4", &paper.id, "Root hairs")]);
+            let other = save(&mut Store::open(&leaves.dir).unwrap(), "", "叶里的 zeitgeber", "光", "2026-11-02T08:00:00Z");
+            (asking, earlier, other)
+        };
+        // Inside a library: its own, not the one asking, not another library's.
+        let mut sources = vec![source("P1", "P-something", "Something")];
+        let mut here = Here { root: &root, info: &roots, conversation: &asking, sources: &mut sources };
+        let found = call_here(&mut here, "search_conversations", &json!({"query": "zeitgeber"})).unwrap();
+        assert_eq!(found["conversations"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>(), [earlier.as_str()]);
+        assert_eq!((found["conversations"][0]["question"].as_u64(), found["conversations"][0].get("library")), (Some(1), None));
+        assert!(call_here(&mut here, "read_conversation", &json!({"id": other})).unwrap_err().contains("没有找到这次对话"));
+        assert!(call_here(&mut here, "read_conversation", &json!({"id": asking})).unwrap_err().contains("正在进行"));
+        // Read: the citation is this conversation's label, a new one; the citations listed apart are gone.
+        let read = call_here(&mut here, "read_conversation", &json!({"id": earlier})).unwrap();
+        assert_eq!(read["messages"][1]["text"], "是，见 [P2 p.2 \"Clocks tick.\"]");
+        assert!(read["messages"][1].get("citations").is_none() && read.get("library").is_none());
+        assert_eq!(read["sources"], json!([{"label": "P2", "title": "Root hairs"}]));
+        assert_eq!(sources.iter().map(|s| (s.label.as_str(), s.library.as_str())).collect::<Vec<_>>(), [("P1", ""), ("P2", "")]);
+        // From the home page: every library's, each saying which; read with the library along with the label.
+        let mut sources = vec![];
+        let mut here = Here { root: &root, info: &home, conversation: "", sources: &mut sources };
+        let found = call_here(&mut here, "search_conversations", &json!({"query": "zeitgeber"})).unwrap();
+        let rows: Vec<(&str, &str)> = found["conversations"].as_array().unwrap().iter().map(|row| (row["id"].as_str().unwrap(), row["library"].as_str().unwrap())).collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.contains(&(other.as_str(), "叶")) && rows.contains(&(earlier.as_str(), "根")));
+        let read = call_here(&mut here, "read_conversation", &json!({"id": earlier})).unwrap();
+        assert_eq!((read["library"]["name"].as_str(), read["sources"][0]["libraryName"].as_str()), (Some("根"), Some("根")));
+        assert_eq!((sources[0].library.as_str(), sources[0].label.as_str()), (roots.id.as_str(), "P1"));
+        // Nothing found is said, with what to do.
+        let mut sources = vec![];
+        let mut here = Here { root: &root, info: &roots, conversation: "", sources: &mut sources };
+        assert!(call_here(&mut here, "search_conversations", &json!({"query": "从来没说过"})).unwrap()["note"].as_str().unwrap().contains("不要凭印象编"));
+        assert!(call_here(&mut here, "search_conversations", &json!({})).unwrap_err().contains("query"));
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

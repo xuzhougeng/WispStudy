@@ -83,6 +83,7 @@ wisp search_fulltext --help             # 一个工具的参数
 |---|---|
 | `list_libraries` | 所有文献库的 ID、名称、主题和文献数量；首页上还没有建成文献库的对话不列出，也不算在「只有一个文献库时可以省略 `-l`」之内，用 ID 指定时可以访问。`openLibrary` 是窗口打开着的文献库的 ID（在首页时为 null），`openPaper` 和 `openConversation` 是在其中打开着的文献和正显示着的对话（没有时为 null） |
 | `read_conversation` | 按 ID 读一次保存下来的对话（只读），见[接着窗口里的讨论](#接着窗口里的讨论)；可用 `--questions '[3,4]'` 只读几个问题，`--max-chars` 定篇幅（默认 20000 字，最大 100000） |
+| `search_conversations` | 在一个文献库保存下来的对话里找说到这些词的那几次（只读）：`--query` 一到三个词，空格分开，每个词都要在同一次对话里出现；从近到远最多 8 次，每次给出对话 ID、标题、时间、关于什么、说到这些词的那一问的序号（`question`）和那句话前后的文字（`excerpt`），再用 `read_conversation --questions` 读那一问。只找这个文献库「历史」里有的对话 |
 | `find_paper` | 按 `--doi`、`--pmid` 或 `--title` 找一篇文献，文献列表、「筛选」里等待判断的（`inInbox`）和回收站里的（`inTrash`）都算，附带它已有的附件；没有时 `paper` 为 null（只读） |
 | `add_paper` | 按 DOI / PMID 建一条文献，可带页面上的题录（`--title`、`--authors`、`--journal`、`--year`、`--abstract`、`--url`）：联网查到的优先，页面题录只填空白，离线时用页面题录；已有时原样返回，回收站里的只报告；新条目直接进文献列表（会改动文献库） |
 | `add_files` | 把本机的一个或多个文件挂到一篇文献上：`--paper-id`，`--files` 是 JSON 数组（`path`、`kind`，可选 `name`、`note`、`url`、`source`），一次写完；同内容的文件跳过，所有 PDF 抽逐页文字，不改变筛选状态（会改动文献库） |

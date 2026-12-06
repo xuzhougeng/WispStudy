@@ -1627,6 +1627,8 @@ impl Workspace {
         let sources: Arc<std::sync::Mutex<Vec<ai::Source>>> = Arc::new(std::sync::Mutex::new(chat.sources().to_vec()));
         let (known, read) = (sources.lock().map_or(0, |sources| sources.len()), sources.clone());
         let root = self.root.clone();
+        // The conversation's own id: the tools that look back on the others never give it (`tools::PAST`).
+        let asking = Arc::new(chat.id.clone());
         let (generation, key) = (chat.generation, chat.key);
         chat.running = calls.iter().map(|call| (call.id.clone(), call.unanswered(allowed))).collect();
         let wrote = calls.iter().any(|call| call.writes && (allowed || !call.confirm));
@@ -1647,13 +1649,13 @@ impl Workspace {
         let executor = cx.background_executor().clone();
         let tasks: Vec<gpui::Task<Vec<Ran>>> = if in_order(&calls, allowed) {
             let live = live.clone();
-            vec![executor.spawn(async move { calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, call, allowed, &live)).collect() })]
+            vec![executor.spawn(async move { calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live)).collect() })]
         } else {
             calls
                 .into_iter()
                 .map(|call| {
-                    let (root, info, sources, agent, live) = (root.clone(), info.clone(), sources.clone(), agent.clone(), live.clone());
-                    executor.spawn(async move { vec![run_tool(&root, &info, &sources, &agent, call, allowed, &live)] })
+                    let (root, info, sources, agent, asking, live) = (root.clone(), info.clone(), sources.clone(), agent.clone(), asking.clone(), live.clone());
+                    executor.spawn(async move { vec![run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live)] })
                 })
                 .collect()
         };
@@ -1752,11 +1754,11 @@ impl Workspace {
         chat.scroll.scroll_to_bottom();
         if clear { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
         let (generation, key) = (chat.generation, chat.key);
-        let sources = std::sync::Mutex::new(chat.sources().to_vec());
+        let (sources, asking) = (std::sync::Mutex::new(chat.sources().to_vec()), chat.id.clone());
         let library = info.id.clone();
         let (live, heard) = async_channel::unbounded::<(String, String)>();
         // The person called it: nothing is asked first. The channel closes with the call.
-        let work = cx.background_executor().spawn(async move { run_tool(&root, &info, &sources, "", call, true, &live) });
+        let work = cx.background_executor().spawn(async move { run_tool(&root, &info, &sources, "", &asking, call, true, &live) });
         self.show_progress(talk, library.clone(), (generation, key), HashMap::from([(id, at)]), heard, cx);
         cx.spawn(async move |this, cx| {
             let ran = work.await;
@@ -2198,8 +2200,9 @@ fn kept_args(args: &Result<Value, String>) -> String {
 
 /// Run one tool call for the assistant on a connection of its own (the
 /// window's stays free while a PDF's text is extracted).
-/// What a connector's tool says of how far it has come goes to `live`, with the call's id.
-fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>) -> Ran {
+/// What a connector's tool says of how far it has come goes to `live`, with the call's id. `asking` is the conversation's id.
+#[allow(clippy::too_many_arguments)]
+fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>) -> Ran {
     let ran = |id: String, output: String, failed: bool, shown: String| Ran { id, output, failed, shown, pictures: vec![] };
     if call.confirm && !allowed {
         return ran(call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
@@ -2237,6 +2240,12 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
     let result = call.args.and_then(|args| {
         // A conversation of the home page lists the shelf, and reads a library on it (`tools::ACROSS`): nothing there is changed.
         if info.draft && call.name == "list_libraries" { return tools::call(root, &call.name, &args, &wisp_net::get_text, &wisp_net::download) }
+        // An earlier conversation, found or read (`talks::call_here`): never this one, and what it cites joins this one's papers
+        // under labels of this conversation, as a paper read in another library does.
+        if tools::PAST.contains(&call.name.as_str()) {
+            let mut sources = sources.lock().map_err(|_| t("这次对话的文献列表读不出来。").to_string())?;
+            return wisp_core::talks::call_here(&mut wisp_core::talks::Here { root, info, conversation: asking, sources: &mut sources }, &call.name, &args);
+        }
         if info.draft && let Some(other) = tools::across(root, info, &call.name, &args)? {
             let mut store = Store::open(&other.dir).map_err(|e| format!("{e:#}"))?;
             let mut value = tools::call_in_with(&mut store, &other, &call.name, &args, &wisp_net::get_text, &wisp_net::download, wisp_net::reach())?;

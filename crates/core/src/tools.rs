@@ -851,11 +851,19 @@ pub fn catalog() -> Vec<ToolDef> {
             crate::offer::properties(),
             &["text", "actions"],
         ),
-        // For an agent outside the window; not in the assistant's tables (`TAKING_UP`).
+        // The two that look back on earlier conversations (`PAST`). The window's assistant is given them with a description
+        // of its own (`WINDOW_READ_NOTE`) and runs them through `talks::call_here`; `wisp` and MCP as they are here.
+        scoped(
+            "search_conversations",
+            "查找以前的对话",
+            "在以前的对话里找说到这些词的几次（不含这一次）：对话 ID、标题、时间，那一问的序号和前后的文字。只在用户提到以前说过、讨论过的事时用（「上次」「之前你说」）；普通提问不要用。找不到就如实说没有。原话用 read_conversation 读那一问。",
+            json!({"query": {"type": "string", "description": "一到三个关键词，空格分开，都要在同一次对话里出现；不要写整句。"}}),
+            &["query"],
+        ),
         scoped(
             "read_conversation",
             "读取对话",
-            "按 ID 读一次保存在文献库里的对话，用来接着 Wisp Study 里的讨论往下做。只读，不改动对话，也不重新执行其中的工具调用。ID 来自 list_libraries 的 openConversation（窗口里正开着的那次，文献库用 openLibrary）或 list_note_sources。messages 按说的先后给出：role 为 user（用户的问题）、assistant（回答）或 tool（助手当时调用工具的记录：call 是哪个工具、查了什么，result 是一句结果），question 是它属于第几个问题。问题和回答里的 [P3 p.5 \"原句\"] 是出处，逐条列在 citations：paperId、页码 page（从 1 开始，没有写页码时没有这一项）、原句 quote、附件编号 file；sources 是各个标签对应的文献，library 不为空时那篇在另一个文献库里。回答是助手说的话，不是文献原文，不能当作出处：核对或展开时按 paperId 和页码用 read_fulltext 等工具去读原文。篇幅超过 maxChars 时先保留最近的问题，没有返回的问题序号列在 omitted。不返回：发给模型的提示词、工具结果的全文、图片本身（images 只有 ID、类型和大小，图片存在数据库里，没有文件路径，要取出来用 export_note）。files 是随问题附上的文件，inLibrary 为 true 时 path 相对文献库文件夹，可以交给 read_text_file。",
+            "按 ID 读一次保存在文献库里的对话，用来接着 Wisp Study 里的讨论往下做。只读，不改动对话，也不重新执行其中的工具调用。ID 来自 list_libraries 的 openConversation（窗口里正开着的那次，文献库用 openLibrary）、list_note_sources 或 search_conversations。messages 按说的先后给出：role 为 user（用户的问题）、assistant（回答）或 tool（助手当时调用工具的记录：call 是哪个工具、查了什么，result 是一句结果），question 是它属于第几个问题。问题和回答里的 [P3 p.5 \"原句\"] 是出处，逐条列在 citations：paperId、页码 page（从 1 开始，没有写页码时没有这一项）、原句 quote、附件编号 file；sources 是各个标签对应的文献，library 不为空时那篇在另一个文献库里。回答是助手说的话，不是文献原文，不能当作出处：核对或展开时按 paperId 和页码用 read_fulltext 等工具去读原文。篇幅超过 maxChars 时先保留最近的问题，没有返回的问题序号列在 omitted。不返回：发给模型的提示词、工具结果的全文、图片本身（images 只有 ID、类型和大小，图片存在数据库里，没有文件路径，要取出来用 export_note）。files 是随问题附上的文件，inLibrary 为 true 时 path 相对文献库文件夹，可以交给 read_text_file。",
             json!({
                 "id": {"type": "string", "description": "对话 ID（C-…）。"},
                 "questions": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "只读这几个问题和它们的回答，从 1 开始，与 list_note_sources 的序号相同；省略或空数组表示全部。"},
@@ -916,11 +924,24 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !TAKING_UP.contains(&t.name));
+    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
+        looking_back(tool);
     }
     tools
+}
+
+/// What the window's assistant is told of reading an earlier conversation (`talks::read_here`), in place of what an
+/// agent outside is told: where the id comes from, how little to read, and that the labels are this conversation's.
+pub const WINDOW_READ_NOTE: &str = "读以前的一次对话（ID 来自 search_conversations）。只要一问就把序号填进 questions。文中 [P3] 这样的标签已换成这次对话的，可以照样引用，P? 指不到文献。当时的回答不是原文，要核对就读原文。";
+
+/// A tool of `PAST` as the window's assistant is given it: `read_conversation` with `WINDOW_READ_NOTE`, and less to read
+/// when not told (`talks::WINDOW_READ`).
+fn looking_back(tool: &mut ToolDef) {
+    if tool.name != "read_conversation" { return }
+    tool.description = WINDOW_READ_NOTE;
+    tool.input_schema["properties"]["maxChars"]["description"] = json!(format!("最多返回多少字的问答，默认 {}，最大 {}。", crate::talks::WINDOW_READ, crate::talks::READ_MAX));
 }
 
 /// The tools for `wisp` and MCP whose work the window does in a dialog or a menu of its own (署名与贡献, 稿件往返包:
@@ -935,10 +956,22 @@ pub const WINDOW_HAS: [&str; 8] = ["check_retractions", "manuscript_contribution
 /// stay as they were, byte for byte.
 pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 
-/// What an agent outside the window takes a discussion up with (`talks::read`). The window's assistants are not given
-/// it: they are in their conversation already, and their requests stay as they were. It is no part of the contract with
-/// extensions, so it is not in `OUTSIDE`.
-pub const TAKING_UP: [&str; 1] = ["read_conversation"];
+/// The tools that look back on earlier conversations: the conversations are episodes the assistant remembers by, read
+/// as they were said, with nothing kept apart of them (`talks.rs`). An agent outside the window takes a discussion up
+/// with `read_conversation`; the window's assistant, asked of something said before, finds it with
+/// `search_conversations` and reads it, both through `talks::call_here`: never the conversation it is in, only what a
+/// 历史 of the window shows the person, and cited by its own labels. Neither writes or asks; neither is part of the
+/// contract with extensions (`OUTSIDE`).
+///
+/// They stand in the fixed table, in no group (`GROUPS`), measured both ways on 2026-12-06 (claude-haiku-5-5 and
+/// deepseek-flash, `cache_probe --tools window`, `memory_probe --step 3 --runs 3`). In the table they cost the first
+/// request of a conversation 561 / 365 tokens more (21,057 → 21,618 and 11,381 → 11,746; as a group behind
+/// `more_tools`, 57 / 41), and the second request reads 97% / 96% of it from the cache either way. As a group the
+/// models had to ask for them before searching: the eight cases of 旧对话 went from 48 of 48 right to 42 of 48, with a
+/// step or two more to each, and a question asked of the past is one a person waits on.
+/// Their descriptions are kept short: with them, deepseek-flash offers to keep 「记住……」 less often (6 of 15
+/// against 10 of 15 before; it writes 「按下面的按钮」 and makes no call), and a longer text did not do better.
+pub const PAST: [&str; 2] = ["search_conversations", "read_conversation"];
 
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
@@ -949,8 +982,9 @@ pub const ACROSS: [&str; 13] = ["library_status", "list_papers", "get_paper", "s
 /// `library` on the tools of `ACROSS`, with which it reads the libraries on the shelf without changing them.
 pub fn draft_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
-    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !TAKING_UP.contains(&t.name));
+    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name));
     for tool in &mut tools {
+        looking_back(tool);
         let Some(properties) = tool.input_schema["properties"].as_object_mut() else { continue };
         if ACROSS.contains(&tool.name) {
             properties.insert("library".into(), json!({"type": "string", "description": "要读的文献库的 ID 或名称（list_libraries 列出的那些）；省略时是这次对话自己收进的文献。别的文献库在这里只读。"}));
@@ -1167,6 +1201,7 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             }
             // The words written are for the manuscript, not for the line that says a section is being written.
             ("text", Value::String(text)) if MANUSCRIPT.contains(&name) => numbers.push((key, format!("全文 {}", crate::manuscript::length_said(text)))),
+            ("id", Value::String(_)) if name == "read_conversation" => {}
             // A version of a manuscript: its language by name, the paragraph by its number, the translation by its length.
             ("language", Value::String(code)) if crate::facing::TOOLS.contains(&name) && !code.trim().is_empty() => words.push((key, format!("{}译稿", crate::ai::language_name(code)))),
             ("paragraph", Value::Number(n)) if name == "write_translation" => numbers.push((key, if n.as_u64() == Some(0) { "节名".to_string() } else { format!("第 {n} 段") })),
@@ -1176,6 +1211,8 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             (_, Value::Number(n)) => numbers.push((key, format!("{key} {n}"))),
             ("numbers", Value::Array(items)) if name == "list_references" => numbers.push((key, format!("[{}]", items.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")))),
             ("changes", Value::Array(items)) => numbers.push((key, format!("{} 篇", items.len()))),
+            // An earlier conversation is read by its id, which says nothing to the person; its result names it.
+            ("questions", Value::Array(items)) if name == "read_conversation" && !items.is_empty() => numbers.push((key, format!("第 {} 问", items.iter().map(Value::to_string).collect::<Vec<_>>().join("、")))),
             ("edits", Value::Array(items)) => numbers.push((key, format!("{} 处", items.len()))),
             ("remarks", Value::Array(items)) => numbers.push((key, format!("{} 条", items.len()))),
             ("sections", Value::Array(items)) => numbers.push((key, format!("{} 节", items.len()))),
@@ -1265,6 +1302,11 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
                 format!("读了 {read} 行，共 {total} 行")
             } else if let Some(sentences) = value["sentences"].as_array() {
                 format!("{} 句", sentences.len())
+            } else if let (Some(messages), Some(questions), Some(title)) = (value["messages"].as_array(), value["questions"].as_u64(), value["title"].as_str()) {
+                // An earlier conversation (`talks::read`): which, and how much of it.
+                let read: std::collections::BTreeSet<u64> = messages.iter().filter_map(|m| m["question"].as_u64()).collect();
+                let title: String = if title.chars().count() > 24 { format!("{}…", title.chars().take(24).collect::<String>()) } else { title.to_string() };
+                if read.len() as u64 == questions { format!("读了「{title}」，共 {questions} 问") } else { format!("读了「{title}」的 {} 问，共 {questions} 问", read.len()) }
             } else {
                 "完成".into()
             }
@@ -1440,6 +1482,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
             let most = number(args, "maxChars", crate::talks::READ_CHARS, crate::talks::READ_MAX)?.max(crate::talks::READ_MIN);
             crate::talks::read(store, info, text(args, "id")?, &questions, most)
         }
+        "search_conversations" => crate::talks::search(&[(&*store, info)], text(args, "query")?, "", &info.id, None),
         "prepare_note" => Ok(crate::notes::from_args(store, info, args)?.summary()),
         "export_note" => crate::notes::export(&crate::notes::from_args(store, info, args)?, Path::new(text(args, "path")?)),
         "resolve_note_save" => {
@@ -4151,7 +4194,7 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len() - TAKING_UP.len());
+        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len());
         assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
     }
 
@@ -4629,7 +4672,7 @@ pub(crate) mod tests {
             assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name), "{name}");
         }
         // The window's assistant is given exactly the table it had before these came.
-        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len() - TAKING_UP.len());
+        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len());
     }
 
     #[test]
@@ -4678,10 +4721,19 @@ pub(crate) mod tests {
             assert!(error.contains(&format!("文献库「{}」里没有这次对话", library.name)) && error.contains("library"), "{error}");
         }
         assert!(call(&root, "read_conversation", &json!({"library": here.id, "id": id, "questions": ["一"]})).unwrap_err().contains("questions"));
-        // It reads only, and it is for an agent outside: neither assistant of the window is given it.
-        for name in TAKING_UP {
-            assert!(catalog().iter().any(|t| t.name == name && !t.writes && !t.confirm) && !OUTSIDE.contains(&name));
-            assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name));
+        // Found by what was said in it, with the question to read; another library's conversations are not.
+        let found = call(&root, "search_conversations", &json!({"library": here.id, "query": "静止中心"})).unwrap();
+        assert_eq!((found["total"].as_u64(), found["conversations"][0]["id"].as_str(), found["conversations"][0]["question"].as_u64(), found["conversations"][0]["said"].as_str()), (Some(1), Some(id), Some(1), Some("回答")));
+        assert_eq!(call(&root, "search_conversations", &json!({"library": there.id, "query": "静止中心"})).unwrap()["total"].as_u64(), Some(0));
+        // They read only, and are no part of the contract with extensions. Both assistants of the window have them, with
+        // what the window tells of reading one.
+        for name in PAST {
+            assert!(catalog().iter().any(|t| t.name == name && !t.writes && !t.confirm) && !OUTSIDE.contains(&name) && group_of(name).is_none());
+            for table in [library_catalog(), draft_catalog()] {
+                let tool = table.iter().find(|t| t.name == name).unwrap();
+                assert!(tool.input_schema["properties"].get("library").is_none(), "{name}");
+                assert_eq!(tool.description == WINDOW_READ_NOTE, name == "read_conversation");
+            }
         }
         std::fs::remove_dir_all(root).ok();
     }

@@ -30,6 +30,8 @@
 //! 「试试卡片」 ends in a card of 去筛选, 查找开放全文 and a reply labelled by its whole sentence, which wraps; one
 //! containing 「试试记住」 a card that offers to remember a sentence about the person (`remember`), 「试试术语」 one that
 //! offers a row of the glossary (`glossary_term`), 「试试标准」 a line of the screening goal (`screening_criteria`).
+//! A question beginning with 「试试旧对话」 and a word after it looks back: `search_conversations` for the word, then
+//! `read_conversation` of the first conversation found, then an answer citing the first label of what it read.
 //! Asked by 写作 for three versions (换个说法, 译成…), it gives the three kinds under their headings. Every answer says how
 //! many memories the request gave it (`memory::snapshot`), for what a conversation after one is given. In the
 //! conversation that writes a manuscript (助手写) it calls `edit_section`
@@ -480,6 +482,36 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(reply))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
+        } else if let Some(asked) = ["\"content\":\"试试旧对话", "\"text\":\"试试旧对话"].iter().filter_map(|said| request.rfind(said).map(|at| at + said.len() - "试试旧对话".len())).max().filter(|asked| ["\"content\":\"（假模型）上次的对话", "\"text\":\"（假模型）上次的对话"].iter().filter_map(|said| request.rfind(said)).max().is_none_or(|said| said < *asked)) {
+            // Looking back (`tools::PAST`): the word after the phrase searched for, the first conversation found read, then an answer.
+            // The phrase as a question begins with it, not as a result quotes it (an earlier conversation that said it, found, has
+            // its quotes escaped), and the answer is this conversation's own the same way.
+            let word: String = request[asked + "试试旧对话".len()..].trim_start().chars().take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\\' | '，' | '。')).collect();
+            let (searched, read) = (request[asked..].find("toolu_past_search").map(|at| asked + at), request[asked..].find("toolu_past_read").map(|at| asked + at));
+            let call = |id: &str, name: &str, args: String| format!("{}{}", event(&format!(r#"{{"type":"content_block_start","index":1,"content_block":{{"type":"tool_use","id":"{id}","name":"{name}","input":{{}}}}}}"#)), event(&format!(r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":{}}}}}"#, quoted(&args))));
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            match (searched, read) {
+                (None, _) => {
+                    events.push_str(&event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"我找一下以前的对话。"}}"#));
+                    events.push_str(&call("toolu_past_search", "search_conversations", serde_json::json!({"query": word}).to_string()));
+                    events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
+                }
+                (Some(at), None) => {
+                    // The id of the first conversation the search gave, as the result carries it: `\"id\":\"C-…\"`.
+                    let marker = "\\\"id\\\":\\\"";
+                    let id: String = request[at..].find(marker).map(|found| request[at + found + marker.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect()).unwrap_or_default();
+                    events.push_str(&call("toolu_past_read", "read_conversation", serde_json::json!({"id": id}).to_string()));
+                    events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
+                }
+                (_, Some(at)) => {
+                    // The first label of what was read, written as this conversation's (`talks::relabel`).
+                    let rest = &request[at..];
+                    let label: String = rest.find("[P").map(|found| rest[found + 1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect()).unwrap_or_else(|| "P1".into());
+                    let text = format!("（假模型）上次的对话里说到「{word}」：那次最相关的一篇是 [{label}]，标签已是这次对话的。");
+                    events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(&text))));
+                    events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
+                }
+            }
         } else if answered && request.rfind("试试记住").is_some_and(|asked| request.rfind("toolu_offer").is_none_or(|offered| offered < asked)) {
             let card = r#"{"text": "（假模型）以后都用英文回答吗？记住后，每次对话都照做。", "actions": [{"kind": "remember", "text": "回答用英文，术语后括注中文", "scope": "me"}]}"#;
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
