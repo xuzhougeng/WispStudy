@@ -1,10 +1,10 @@
 //! Reading mode at the PDF: the window holds the pages and nothing else. What goes with reading waits past the
 //! edges and comes over the pages while the pointer is there: at the left the way through the paper (its headings,
-//! or its pages small), at the right the paper's conversation, at the top the paper's header and the PDF's bar.
+//! its pages small, or its figures), at the right the paper's conversation, at the top the paper's header and the PDF's bar.
 //! The pages never move for it. A question asked goes on being answered once the conversation is away again; a
 //! mark at the right edge says how it stands, until the answer was looked at.
 //!
-//! Nothing is stored for it but which of the two ways was last chosen (`Settings::reading_nav`): it follows from
+//! Nothing is stored for it but which of the three ways was last chosen (`Settings::reading_nav`): it follows from
 //! `Library::reading`, the PDF tab and no papers kept beside (`Workspace::immersed`). 提问 and 信息 in reading mode and
 //! papers side by side keep their header and bars, and so does the PDF where 版面 has them stay (`Library::bars`). The headings are `wisp_core::pdfnav`.
 
@@ -49,10 +49,28 @@ const PANELS: [Panel; 3] = [Panel::Nav, Panel::Talk, Panel::Tools];
 pub enum Do {
     /// By key, or on a mark at an edge: the panel comes and stays until it is put away, or goes.
     Toggle(Panel),
-    /// The way through the paper: its pages small, or its headings.
-    Pages(bool),
+    /// The way through the paper: its headings, its pages small or its figures.
+    Way(Way),
     /// To the n-th heading.
     Heading(usize),
+}
+
+/// The ways through the paper at the left, as `Settings::reading_nav` names them (empty for 标题).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Headings,
+    Pages,
+    Figures,
+}
+
+impl Way {
+    fn key(self) -> &'static str {
+        match self { Way::Headings => "headings", Way::Pages => "pages", Way::Figures => "figures" }
+    }
+
+    fn of(key: &str) -> Way {
+        match key { "pages" => Way::Pages, "figures" => Way::Figures, _ => Way::Headings }
+    }
 }
 
 /// The paper's conversation as it was last seen: which, how much of it, and whether it was being answered.
@@ -341,8 +359,8 @@ impl Workspace {
                 }
                 self.immersed_keyboard(was, window, cx);
             }
-            Do::Pages(pages) => {
-                self.settings.reading_nav = if pages { "pages" } else { "headings" }.into();
+            Do::Way(way) => {
+                self.settings.reading_nav = way.key().into();
                 self.save_settings(cx);
                 self.immersed_nav_shown(cx);
             }
@@ -381,9 +399,12 @@ impl Workspace {
         }).detach();
     }
 
-    /// Whether the pages are on show at the left: as last chosen, and where a paper has no headings to go by.
-    fn nav_pages(&self, cx: &App) -> bool {
-        self.settings.reading_nav == "pages" || self.headings_shown(cx).is_none()
+    /// The way through the paper on show at the left: as last chosen, and the pages where a paper has no headings to go by.
+    fn nav_way(&self, cx: &App) -> Way {
+        match Way::of(&self.settings.reading_nav) {
+            Way::Headings if self.headings_shown(cx).is_none() => Way::Pages,
+            way => way,
+        }
     }
 
     /// The heading read under: the one gone to while the page is still there, else the one over the upper part of the view.
@@ -396,12 +417,14 @@ impl Workspace {
 
     /// The way through the paper comes: at where the paper is read.
     fn immersed_nav_shown(&mut self, cx: &mut Context<Self>) {
-        let pages = self.nav_pages(cx);
+        let way = self.nav_way(cx);
         let Some(lib) = self.lib.as_ref() else { return };
-        if pages {
-            if let Some(pdf) = lib.pdf.clone() { pdf.update(cx, |pdf, _| pdf.show_page_column()) }
-        } else if let Some(headings) = self.headings_shown(cx) && let Some(n) = self.heading_read(&headings, cx) {
-            lib.immersed.nav_scroll.scroll_to_item(n, ScrollStrategy::Center);
+        match way {
+            Way::Pages => if let Some(pdf) = lib.pdf.clone() { pdf.update(cx, |pdf, _| pdf.show_page_column()) },
+            Way::Figures => if let Some(pdf) = lib.pdf.clone() { pdf.update(cx, |pdf, _| pdf.show_figure_column()) },
+            Way::Headings => if let Some(headings) = self.headings_shown(cx) && let Some(n) = self.heading_read(&headings, cx) {
+                lib.immersed.nav_scroll.scroll_to_item(n, ScrollStrategy::Center);
+            },
         }
     }
 
@@ -461,18 +484,15 @@ impl Workspace {
     fn render_immersed_nav(&mut self, strip: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let width = NAV_W.min(f32::from(window.viewport_size().width));
         let headings = self.headings_shown(cx);
-        let pages = self.nav_pages(cx);
-        let reading = self.lib.as_ref().is_some_and(|lib| lib.pdf.as_ref().is_some_and(|pdf| matches!(lib.immersed.headings.get(pdf.read(cx).resource_id()), Some(None))));
+        let way = self.nav_way(cx);
         let (page, count) = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map_or((0, 0), |pdf| { let pdf = pdf.read(cx); (pdf.current_page(), pdf.page_count()) });
-        // With no headings there is one way only, and nothing to choose.
-        let choice = if headings.is_some() {
-            crate::settings::segmented("immersed-nav", vec![(t("标题"), Cmd::Immersed(Do::Pages(false))), (t("页面"), Cmd::Immersed(Do::Pages(true)))], usize::from(pages), self, cx).into_any_element()
-        } else {
-            div().text_color(Theme::text_secondary()).child(if reading { t("正在读标题…") } else { t("页面") }).into_any_element()
-        };
+        // 标题 only where the paper has headings: while it is read for them, and with none, the two others.
+        let ways: Vec<(&'static str, Way)> = headings.is_some().then_some((t("标题"), Way::Headings)).into_iter().chain([(t("页面"), Way::Pages), (t("图片"), Way::Figures)]).collect();
+        let chosen = ways.iter().position(|(_, w)| *w == way).unwrap_or(0);
+        let choice = crate::settings::segmented("immersed-nav", ways.into_iter().map(|(label, way)| (label, Cmd::Immersed(Do::Way(way)))).collect(), chosen, self, cx).into_any_element();
         let head = div().flex().flex_none().items_center().justify_between().h(text_px(crate::detail::BAR_H)).px(px(12.)).border_b_1().border_color(Theme::line()).text_size(text_px(12.)).child(choice)
             .when(count > 0, |d| d.child(div().text_color(Theme::text_tertiary()).child(format!("{page} / {count}"))));
-        let list = match headings.filter(|_| !pages) {
+        let list = match headings.filter(|_| way == Way::Headings) {
             Some(headings) => {
                 let here = self.heading_read(&headings, cx);
                 let scroll = self.lib.as_ref().map(|lib| lib.immersed.nav_scroll.clone()).unwrap_or_default();
@@ -498,6 +518,7 @@ impl Workspace {
                 div().size_full().relative().child(rows).child(crate::scrollbar::scrollbar("immersed-headings-bar", scroll)).into_any_element()
             }
             None => match self.lib.as_ref().and_then(|lib| lib.pdf.clone()) {
+                Some(pdf) if way == Way::Figures => pdf.update(cx, |pdf, cx| pdf.figure_column(width, cx)),
                 Some(pdf) => pdf.update(cx, |pdf, cx| pdf.page_column(cx)),
                 None => div().into_any_element(),
             },
