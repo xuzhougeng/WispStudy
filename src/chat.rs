@@ -437,6 +437,14 @@ impl Workspace {
 
 /// Whether a text's key (`Workspace::selectable`) is of the message `at` of a conversation on `side`: `<name>-<side>-<at>`,
 /// with or without more after it (`asked-quote-text-write-3-0`).
+/// A tool call of the conversation as a run of them is drawn.
+struct Call<'a> {
+    call: &'a str,
+    result: &'a Option<(String, bool)>,
+    input: &'a str,
+    output: &'a str,
+}
+
 fn keyed_by(key: &str, side: &str, at: usize) -> bool {
     let needle = format!("-{side}-{at}");
     key.match_indices(&needle).any(|(found, _)| key[found + needle.len()..].is_empty() || key[found + needle.len()..].starts_with('-'))
@@ -1608,7 +1616,7 @@ impl Workspace {
                 }
                 ChatItem::Answer(text) => crate::memo::key((1, text, chat.sources_open.contains(&k), k + 1 == chat.messages.len(), matches!(chat.messages.get(k + 1), Some(ChatItem::User { .. }))))
                 ,
-                ChatItem::Tool { call, result, images } => crate::memo::key((2, call, result, images.iter().map(|image| &image.id).collect::<Vec<_>>(), chat.tools_open.contains(&k), chat.live.get(&k))),
+                ChatItem::Tool { call, result, images, input, output } => crate::memo::key((2, call, result, images.iter().map(|image| &image.id).collect::<Vec<_>>(), (chat.tools_open.contains(&k), chat.calls_open.contains(&k), input.len(), output.len()), chat.live.get(&k))),
             }).collect();
             crate::memo::key((common, said))
         };
@@ -1849,10 +1857,10 @@ impl Workspace {
                 // What the assistant did between two pieces of its answer: one line for the run of calls, the calls themselves on request.
                 ChatItem::Tool { .. } => {
                     let first = i;
-                    let mut run: Vec<(&str, &Option<(String, bool)>)> = vec![];
+                    let mut run: Vec<Call> = vec![];
                     let mut drawn: Vec<&ChatImage> = vec![];
-                    while let Some(ChatItem::Tool { call, result, images }) = chat.messages.get(i) {
-                        run.push((call.as_str(), result));
+                    while let Some(ChatItem::Tool { call, result, images, input, output }) = chat.messages.get(i) {
+                        run.push(Call { call, result, input, output });
                         drawn.extend(images);
                         i += 1;
                     }
@@ -2401,11 +2409,11 @@ impl Workspace {
     }
 
     /// A run of tool calls: those done as one line that unfolds, those
-    /// still running each with a turning mark.
-    fn render_tools(&self, talk: Talk, chat: &Chat, first: usize, run: &[(&str, &Option<(String, bool)>)], cx: &mut Context<Self>) -> AnyElement {
+    /// still running each with a turning mark. A call done opens in turn to what it was given and what it said.
+    fn render_tools(&self, talk: Talk, chat: &Chat, first: usize, run: &[Call], cx: &mut Context<Self>) -> AnyElement {
         let side = talk.side();
-        let done: Vec<(&str, &(String, bool))> = run.iter().filter_map(|(call, result)| result.as_ref().map(|result| (*call, result))).collect();
-        let failed = done.iter().filter(|(_, (_, failed))| *failed).count();
+        let done: Vec<(usize, &Call, &(String, bool))> = run.iter().enumerate().filter_map(|(n, call)| call.result.as_ref().map(|result| (first + n, call, result))).collect();
+        let failed = done.iter().filter(|(_, _, (_, failed))| *failed).count();
         let open = chat.tools_open.contains(&first);
         let waiting = chat.pending.is_some();
         div()
@@ -2425,26 +2433,33 @@ impl Workspace {
                         .text_color(Theme::text_tertiary())
                         .hover(|s| s.text_color(Theme::text_secondary()))
                         .on_click(self.on(Cmd::ToggleTools(talk, first), cx))
-                        .child(div().min_w_0().truncate().child(tools_summary(&done.iter().map(|(call, _)| *call).collect::<Vec<_>>())))
+                        .child(div().min_w_0().truncate().child(tools_summary(&done.iter().map(|(_, call, _)| call.call).collect::<Vec<_>>())))
                         .when(failed > 0, |d| d.child(div().flex_none().text_color(Theme::danger()).child(tn!("· {n} 项没有成功", "· {n} failed", failed, "item"))))
                         .child(ui::icon(if open { "chevron-down" } else { "chevron-right" }, 12., Theme::text_tertiary())),
                 )
                 .when(open, |d| {
-                    d.child(div().flex().flex_col().gap(px(3.)).pl(px(10.)).ml(px(3.)).border_l_1().border_color(Theme::line()).children(done.iter().map(|(call, (outcome, failed))| {
-                        div()
+                    d.child(div().flex().flex_col().gap(px(3.)).pl(px(10.)).ml(px(3.)).border_l_1().border_color(Theme::line()).children(done.iter().map(|(k, call, (outcome, failed))| {
+                        let (k, opens) = (*k, !call.input.is_empty() || !call.output.is_empty());
+                        let shown = opens && chat.calls_open.contains(&k);
+                        let line = div()
+                            .id(SharedString::from(format!("call-{side}-{k}")))
                             .flex()
                             .items_center()
                             .gap(px(8.))
                             .h(text_px(20.))
-                            .child(div().flex_none().max_w(relative(0.62)).truncate().text_color(Theme::text_secondary()).child(crate::i18n::tool_call(call)))
+                            .child(div().flex_none().max_w(relative(0.62)).truncate().text_color(Theme::text_secondary()).child(crate::i18n::tool_call(call.call)))
                             .child(div().min_w_0().truncate().text_color(if *failed { Theme::danger() } else { Theme::text_tertiary() }).child(crate::i18n::phrase(outcome)))
+                            // A call of a conversation from before what it said was kept has nothing to open.
+                            .when(opens, |d| d.cursor_pointer().hover(|s| s.opacity(0.8)).on_click(self.on(Cmd::ToggleCall(talk, k), cx)).child(ui::icon(if shown { "chevron-down" } else { "chevron-right" }, 12., Theme::text_tertiary())));
+                        if !shown { return line.into_any_element() }
+                        div().flex().flex_col().gap(px(4.)).pb(px(4.)).child(line).child(self.render_call(side, k, call, *failed, cx)).into_any_element()
                     })))
                 })
             })
             // The calls still running; those waiting for consent are named on the card that asks for it. A turning mark each
             // and no face: the conversation has one, on its box (`face_on_box`), which also says for how long.
             // Under one, the end of what it says of how far it has come (`Chat::live`), in its own words.
-            .children(run.iter().enumerate().filter(|(_, (_, result))| result.is_none() && !waiting).map(|(n, (call, _))| {
+            .children(run.iter().enumerate().filter(|(_, call)| call.result.is_none() && !waiting).map(|(n, call)| {
                 let line = div()
                     .flex()
                     .items_center()
@@ -2452,11 +2467,28 @@ impl Workspace {
                     .h(text_px(22.))
                     .text_color(Theme::text_secondary())
                     .child(ui::spinner(SharedString::from(format!("tool-{side}-{}", first + n)), 13., Theme::accent()))
-                    .child(div().min_w_0().truncate().child(crate::i18n::tool_call(call)))
+                    .child(div().min_w_0().truncate().child(crate::i18n::tool_call(call.call)))
                     .when(!theme::work_animation(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(elapsed(chat))));
                 let Some(said) = chat.live.get(&(first + n)).filter(|said| !said.is_empty()) else { return line.into_any_element() };
                 div().flex().flex_col().child(line).child(div().pl(px(21.)).text_size(text_px(11.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(said.clone())).into_any_element()
             }))
+            .into_any_element()
+    }
+
+    /// A call opened: what it was given, in a box of its own, and what came back under it, both in the letters of
+    /// code, selectable, each scrolling when long.
+    fn render_call(&self, side: &str, k: usize, call: &Call, failed: bool, cx: &mut Context<Self>) -> AnyElement {
+        let code = |id: String| div().id(SharedString::from(id)).flex().flex_col().max_h(px(240.)).overflow_y_scroll().font_family(theme::MONO_FONT).text_size(text_px(12.)).line_height(text_px(18.));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(8.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(Theme::line())
+            .when(!call.input.is_empty(), |d| d.child(code(format!("call-in-box-{side}-{k}")).px(px(10.)).py(px(6.)).rounded(px(8.)).bg(Theme::bg_sunken()).border_1().border_color(Theme::line()).text_color(Theme::text()).child(self.selectable(format!("call-in-{side}-{k}"), call.input.to_string(), cx))))
+            .when(!call.output.is_empty(), |d| d.child(code(format!("call-out-box-{side}-{k}")).px(px(4.)).text_color(if failed { Theme::danger() } else { Theme::text_secondary() }).child(self.selectable(format!("call-out-{side}-{k}"), call.output.to_string(), cx))))
             .into_any_element()
     }
 
@@ -3252,7 +3284,7 @@ mod tests {
         let said = |text: &str| ChatItem::Answer(text.into());
         let mut review = Review::default();
         // The whole answer, the piece before its tool call included; nothing while the question is the last thing said.
-        let mut messages = vec![asked("/review 根"), said("先查一下。"), ChatItem::Tool { call: "查看概况".into(), result: None, images: vec![] }, said("要求如下。")];
+        let mut messages = vec![asked("/review 根"), said("先查一下。"), ChatItem::Tool { call: "查看概况".into(), result: None, images: vec![], input: String::new(), output: String::new() }, said("要求如下。")];
         assert_eq!(super::review_offer(&messages, 0, &review).as_deref(), Some("先查一下。\n\n要求如下。"));
         assert_eq!(super::review_offer(&messages[..1], 0, &review), None);
         // Taken, it is not offered to the step after: by the mark in this session, by what the record holds in a conversation opened again.

@@ -286,7 +286,7 @@ mod tests {
     }
 
     fn tool(call: &str, failed: bool) -> ChatItem {
-        ChatItem::Tool { call: call.into(), result: Some((String::new(), failed)), images: vec![] }
+        ChatItem::Tool { call: call.into(), result: Some((String::new(), failed)), images: vec![], input: String::new(), output: String::new() }
     }
 
     #[test]

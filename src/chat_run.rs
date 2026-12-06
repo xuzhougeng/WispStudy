@@ -1442,7 +1442,7 @@ impl Workspace {
         for call in calls {
             if let Some((mut outside, confirm, line, details)) = outside.pop().flatten() {
                 if let crate::custom::Outside::Connector(_, _, attach) = &mut outside { attach.images = images.clone() }
-                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![] });
+                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![], input: kept_args(&call.args), output: String::new() });
                 let mut call = PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside) };
                 // A later refusal on a mixed card applies to the calls still asking on it.
                 if call.is_plugin() { call.confirm = chat.permissions.asks(&call) }
@@ -1454,7 +1454,7 @@ impl Workspace {
                 let group = call.args.as_ref().ok().and_then(|args| args["group"].as_str()).unwrap_or("").trim().to_string();
                 let line = format!("取用工具：{}", tools::GROUPS.iter().find(|known| known.key == group).map_or(group.as_str(), |known| known.title));
                 let said = call.args.as_ref().map_err(Clone::clone).and_then(|args| tools::bring(&kind, args)).map(|value| tools::output_text(&value));
-                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![] });
+                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![], input: kept_args(&call.args), output: String::new() });
                 prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)) });
                 continue;
             }
@@ -1483,7 +1483,7 @@ impl Workspace {
                 let name = shelf.iter().find(|(id, name)| id == named || name.eq_ignore_ascii_case(named)).map_or(named, |(_, name)| name.as_str());
                 line = tf!("{line} · 文献库「{name}」", "{line} · in “{name}”");
             }
-            chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![] });
+            chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![], input: kept_args(&args), output: String::new() });
             let args = args.map(|mut args| {
                 // Said of no manuscript, a call of that conversation is about its own.
                 if composes && let Some(about) = &about && args["manuscript"].as_str().is_none_or(|named| named.trim().is_empty()) && args.is_object() { args["manuscript"] = Value::String(about.clone()) }
@@ -1662,8 +1662,9 @@ impl Workspace {
                     let chat = lib.chat_mut(talk);
                     if chat.generation == generation {
                         for (n, ran) in done.iter_mut().enumerate() {
-                            if let Some(ChatItem::Tool { result, images, .. }) = chat.messages.get_mut(first + n) {
+                            if let Some(ChatItem::Tool { result, images, output, .. }) = chat.messages.get_mut(first + n) {
                                 *result = Some((ran.shown.clone(), ran.failed));
+                                *output = tools::kept_output(&ran.output);
                                 *images = std::mem::take(&mut ran.pictures);
                             }
                         }
@@ -1711,6 +1712,7 @@ impl Workspace {
         let asked = chat.protocol.map(|protocol| ai::user_message_with(protocol, &prompt, &wire_images(&images)));
         let attach = crate::custom::Attach { pictures: tool.pictures.clone(), images: if tool.pictures.is_some() { wire_images(&images) } else { vec![] } };
         let id = format!("direct-{}", chat.messages.len());
+        let args_kept = args.clone();
         let call = PreparedCall { id: id.clone(), name: tool.name.clone(), args: Ok(args), writes: false, confirm: false, line: line.clone(), details: vec![], outside: Some(crate::custom::Outside::Connector(connector, tool.tool.clone(), attach)) };
         chat.error.clear();
         chat.note.clear();
@@ -1719,7 +1721,7 @@ impl Workspace {
         if talk != Talk::Paper { chat.materials_open = false }
         chat.messages.push(ChatItem::User { text: question, images, prompt, files: vec![] });
         let at = chat.messages.len();
-        chat.messages.push(ChatItem::Tool { call: line, result: None, images: vec![] });
+        chat.messages.push(ChatItem::Tool { call: line, result: None, images: vec![], input: tools::kept_input(&args_kept), output: String::new() });
         chat.busy = true;
         chat.steps = 0;
         chat.started = Some(Instant::now());
@@ -1738,7 +1740,10 @@ impl Workspace {
                 let Some(lib) = this.lib.as_mut() else { return };
                 let chat = chat_of!(lib, talk);
                 if chat.generation != generation { return }
-                if let Some(ChatItem::Tool { result, .. }) = chat.messages.get_mut(at) { *result = Some((ran.shown, ran.failed)) }
+                if let Some(ChatItem::Tool { result, output, .. }) = chat.messages.get_mut(at) {
+                    *result = Some((ran.shown, ran.failed));
+                    *output = tools::kept_output(&ran.output);
+                }
                 if ran.failed {
                     chat.error = ran.output;
                 } else {
@@ -2070,7 +2075,7 @@ impl Workspace {
                     ChatItem::User { text, images: pictures, prompt, files }
                 }
                 ai::Said::Answer { text } => ChatItem::Answer(text),
-                ai::Said::Tool { call, result, failed, images } => ChatItem::Tool { call, result: Some((result, failed)), images: kept_pictures(&lib.store, &conversation.id, images, &mut chat.stored_images) },
+                ai::Said::Tool { call, result, failed, images, input, output } => ChatItem::Tool { call, result: Some((result, failed)), images: kept_pictures(&lib.store, &conversation.id, images, &mut chat.stored_images), input, output },
             });
         }
         chat.known = conversation.transcript.sources;
@@ -2160,6 +2165,11 @@ fn drawn_pictures(paths: Vec<std::path::PathBuf>) -> (Vec<ChatImage>, Vec<std::p
         shown.push(path);
     }
     (pictures, shown)
+}
+
+/// What a conversation keeps of a call's arguments for its line opened; a call whose arguments did not read keeps nothing.
+fn kept_args(args: &Result<Value, String>) -> String {
+    args.as_ref().map(tools::kept_input).unwrap_or_default()
 }
 
 /// Run one tool call for the assistant on a connection of its own (the
