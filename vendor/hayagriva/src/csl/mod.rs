@@ -108,19 +108,32 @@ impl<'a, T: EntryLike> BibliographyDriver<'a, T> {
     }
 }
 
+/// quiet.md: the layouts a multilingual style (Zotero's `<layout locale="…">`,
+/// from CSL-M) has for one entry in place of its own, each with the locale of
+/// its terms. `None` keeps the style's own layout and the request's locale.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct EntryLayouts<'a> {
+    /// The layout of the entry in a citation.
+    pub citation: Option<(&'a Layout, &'a LocaleCode)>,
+    /// The layout of the entry in the bibliography.
+    pub bibliography: Option<(&'a Layout, &'a LocaleCode)>,
+}
+
 /// Implementations for finishing the bibliography.
 impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
     /// Render the bibliography.
     pub fn finish(self, request: BibliographyRequest<'_>) -> Rendered {
-        self.finish_with_layout(request, |_| None)
+        self.finish_with_layouts(request, |_| EntryLayouts::default())
     }
 
-    /// Render with an optional localized bibliography layout for each entry.
-    /// Sorting, numbering and disambiguation belong to the whole bibliography.
-    pub fn finish_with_layout<'s>(
+    /// quiet.md: render with the layouts `layouts_for` chooses for each entry,
+    /// in its citations and in the bibliography. Sorting, numbering and
+    /// disambiguation belong to the whole bibliography; the affixes and the
+    /// delimiter of a citation as a whole are the style's own layout's.
+    pub fn finish_with_layouts<'s>(
         mut self,
         request: BibliographyRequest<'s>,
-        mut layout_for: impl FnMut(&T) -> Option<(&'s Layout, &'s LocaleCode)>,
+        mut layouts_for: impl FnMut(&T) -> EntryLayouts<'s>,
     ) -> Rendered {
         // 1.  Assign citation numbers by bibliography ordering or by citation
         //     order and render them a first time without their locators.
@@ -142,6 +155,11 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
             request.locale.as_ref(),
             |_| 0,
         );
+        // quiet.md: each entry's layouts, chosen once.
+        let chosen: HashMap<*const T, EntryLayouts<'s>> = entries
+            .iter()
+            .map(|e| (e.entry as *const T, layouts_for(e.entry)))
+            .collect();
         let citation_number = |item: &T| {
             self.citation_number_offset
                 + entries.iter().position(|e| e.entry == item).expect("entry not found")
@@ -202,11 +220,14 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
                     ),
                 };
 
-                let ctx = style.do_citation(
+                // quiet.md: the entry's own layout, and the terms of its language.
+                let localized = style.localized(chosen.get(&(*entry as *const T)), false);
+                let item_style = localized.as_ref().unwrap_or(&style);
+                let ctx = item_style.do_citation(
                     *entry,
                     cite_props.clone(),
                     item.locale.as_ref(),
-                    citation.locale.as_ref(),
+                    item_style.locale_override.as_ref(),
                     item.purpose,
                     None,
                 );
@@ -291,7 +312,11 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
                 for item in cite.items.iter_mut() {
                     if let Some(state) = rerender.get(&(item.entry as _)) {
                         item.cite_props.speculative.disambiguation = state.clone();
-                        item.rendered = do_rerender(&style_ctx, item, cite.request);
+                        // quiet.md: the entry's own layout.
+                        let localized = style_ctx
+                            .localized(chosen.get(&(item.entry as *const T)), false);
+                        item.rendered =
+                            do_rerender(localized.as_ref().unwrap_or(&style_ctx), item);
                     }
                 }
             }
@@ -416,7 +441,11 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
             }
 
             for item in cite.items.iter_mut() {
-                item.rendered = last_purpose_render(&style_ctx, item, cite.request);
+                // quiet.md: the entry's own layout.
+                let localized =
+                    style_ctx.localized(chosen.get(&(item.entry as *const T)), false);
+                item.rendered =
+                    last_purpose_render(localized.as_ref().unwrap_or(&style_ctx), item);
             }
 
             // 6. Add affixes.
@@ -494,18 +523,14 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
                     .find(|item| item.entry == entry.entry)
                     .unwrap();
 
-                let selected = layout_for(entry.entry);
-                let localized = selected.map(|(_, lang)| {
-                    StyleContext::new(request.style, Some(lang.clone()), request.locale_files)
-                });
-                let (layout, term_locale) = selected
-                    .map(|(layout, lang)| (layout, Some(lang)))
-                    .unwrap_or((&bibliography.layout, request.locale.as_ref()));
+                // quiet.md: the entry's own layout, and the terms of its language.
+                let localized =
+                    bib_style.localized(chosen.get(&(entry.entry as *const T)), true);
+                let entry_style = localized.as_ref().unwrap_or(&bib_style);
                 items.push((
                     simplify_children(
-                        localized.as_ref().unwrap_or(&bib_style)
+                        entry_style
                             .bibliography(
-                                layout,
                                 entry.entry,
                                 CiteProperties {
                                     certain: cited_item.cite_props.certain,
@@ -515,7 +540,7 @@ impl<T: EntryLike + Hash + PartialEq + Eq + Debug> BibliographyDriver<'_, T> {
                                         .for_bibliography(),
                                 },
                                 cited_item.locale.as_ref(),
-                                term_locale,
+                                entry_style.locale_override.as_ref(),
                             )
                             .unwrap(),
                     ),
@@ -644,16 +669,17 @@ pub fn standalone_citation<T: EntryLike>(
     }
 }
 
+// quiet.md: the terms are those of `ctx`, which is the request's style or the
+// entry's own (`StyleContext::localized`).
 fn do_rerender<T: EntryLike>(
     ctx: &StyleContext<'_>,
     item: &SpeculativeItemRender<T>,
-    request: &CitationRequest<'_, T>,
 ) -> ElemChildren {
     ctx.citation(
         item.entry,
         item.cite_props.clone(),
         item.locale.as_ref(),
-        request.locale.as_ref(),
+        ctx.locale_override.as_ref(),
         item.purpose,
         item.collapse_verdict,
     )
@@ -725,21 +751,21 @@ pub fn write_year<W: std::fmt::Write>(
     )
 }
 
+// quiet.md: the terms are those of `ctx`, as in `do_rerender`.
 fn last_purpose_render<T: EntryLike + Debug>(
     ctx: &StyleContext<'_>,
     item: &SpeculativeItemRender<T>,
-    request: &CitationRequest<'_, T>,
 ) -> ElemChildren {
     if let Some(CitePurpose::Year) = item.purpose {
         date_replacement(
             ctx,
             item.entry,
             &item.cite_props,
-            request.locale.as_ref(),
+            ctx.locale_override.as_ref(),
             item.locale.as_ref(),
         )
     } else {
-        do_rerender(ctx, item, request)
+        do_rerender(ctx, item)
     }
 }
 
@@ -1628,6 +1654,10 @@ pub(crate) struct StyleContext<'a> {
     locale_files: &'a [Locale],
     /// Which locale we're using.
     locale_override: Option<LocaleCode>,
+    /// quiet.md: the layouts chosen for the entry rendered (`EntryLayouts`),
+    /// in place of the style's own.
+    citation_layout: Option<&'a Layout>,
+    bibliography_layout: Option<&'a Layout>,
 }
 
 impl<'a> StyleContext<'a> {
@@ -1636,7 +1666,44 @@ impl<'a> StyleContext<'a> {
         locale: Option<LocaleCode>,
         locale_files: &'a [Locale],
     ) -> Self {
-        Self { csl: style, locale_files, locale_override: locale }
+        Self {
+            csl: style,
+            locale_files,
+            locale_override: locale,
+            citation_layout: None,
+            bibliography_layout: None,
+        }
+    }
+
+    /// quiet.md: this style for an entry with layouts of its own: those
+    /// layouts, and the terms of the one for a citation or for the
+    /// bibliography. `None` where the entry has none.
+    fn localized(
+        &self,
+        layouts: Option<&EntryLayouts<'a>>,
+        bibliography: bool,
+    ) -> Option<Self> {
+        let layouts = layouts.filter(|l| l.citation.is_some() || l.bibliography.is_some())?;
+        let chosen = if bibliography { layouts.bibliography } else { layouts.citation };
+        Some(Self {
+            csl: self.csl,
+            locale_files: self.locale_files,
+            locale_override: chosen
+                .map_or_else(|| self.locale_override.clone(), |(_, lang)| Some(lang.clone())),
+            citation_layout: layouts.citation.map(|(layout, _)| layout),
+            bibliography_layout: layouts.bibliography.map(|(layout, _)| layout),
+        })
+    }
+
+    /// quiet.md: the layout of a citation: the entry's own or the style's.
+    fn citation_layout(&self) -> &'a Layout {
+        self.citation_layout.unwrap_or(&self.csl.citation.layout)
+    }
+
+    /// quiet.md: the layout of the bibliography: the entry's own or the style's.
+    fn bibliography_layout(&self) -> Option<&'a Layout> {
+        let bibliography = self.csl.bibliography.as_ref()?;
+        Some(self.bibliography_layout.unwrap_or(&bibliography.layout))
     }
 
     fn ctx<'b, T: EntryLike>(
@@ -1703,13 +1770,12 @@ impl<'a> StyleContext<'a> {
     /// Render the given item within a bibliography.
     fn bibliography<T: EntryLike>(
         &self,
-        layout: &Layout,
         entry: &T,
         props: CiteProperties<'a>,
         locale: Option<&LocaleCode>,
         term_locale: Option<&LocaleCode>,
     ) -> Option<ElemChildren> {
-        self.do_bibliography(layout, entry, props, locale, term_locale)
+        self.do_bibliography(entry, props, locale, term_locale)
             .map(|ctx| ctx.flush())
     }
 
@@ -1743,7 +1809,8 @@ impl<'a> StyleContext<'a> {
             };
 
             ctx.writing.push_name_options(&self.csl.citation.name_options);
-            self.csl.citation.layout.render(ctx);
+            // quiet.md: the entry's own layout, where it has one.
+            self.citation_layout().render(ctx);
             ctx.writing.pop_name_options();
 
             if reset {
@@ -1762,7 +1829,8 @@ impl<'a> StyleContext<'a> {
                 },
             );
 
-            if self.csl.citation.layout.will_render(ctx, author_var) {
+            // quiet.md: the entry's own layouts here and below.
+            if self.citation_layout().will_render(ctx, author_var) {
                 // Render name from citation.
                 ctx.set_special_form(Some(SpecialForm::VarOnly(author_var)));
                 do_regular(ctx);
@@ -1773,7 +1841,7 @@ impl<'a> StyleContext<'a> {
                 if ctx.instance.cite_props.speculative.ibid != IbidState::Different {
                     let prev_ibid = ctx.instance.cite_props.speculative.ibid;
                     ctx.instance.cite_props.speculative.ibid = IbidState::Different;
-                    if self.csl.citation.layout.will_render(ctx, author_var) {
+                    if self.citation_layout().will_render(ctx, author_var) {
                         ctx.set_special_form(Some(SpecialForm::VarOnly(author_var)));
                         do_regular(ctx);
                         needs_bibliography = false;
@@ -1786,9 +1854,10 @@ impl<'a> StyleContext<'a> {
                     ctx.set_special_form(Some(SpecialForm::VarOnly(author_var)));
                     let needs_synthesis =
                         if let Some(bibliography) = &self.csl.bibliography {
-                            if bibliography.layout.will_render(ctx, author_var) {
+                            let layout = self.bibliography_layout.unwrap_or(&bibliography.layout);
+                            if layout.will_render(ctx, author_var) {
                                 ctx.writing.push_name_options(&bibliography.name_options);
-                                bibliography.layout.render(ctx);
+                                layout.render(ctx);
                                 ctx.writing.pop_name_options();
                                 false
                             } else {
@@ -1805,7 +1874,7 @@ impl<'a> StyleContext<'a> {
                             vec![LayoutRenderingElement::Names(Names::with_variables(
                                 vec![NameVariable::Author],
                             ))],
-                            self.csl.citation.layout.to_formatting(),
+                            self.citation_layout().to_formatting(),
                             None,
                             None,
                         );
@@ -1824,7 +1893,8 @@ impl<'a> StyleContext<'a> {
             }
             (Some(CitePurpose::Full), Some(bib)) => {
                 ctx.writing.push_name_options(&bib.name_options);
-                bib.layout.render(&mut ctx);
+                // quiet.md: the entry's own layout, where it has one.
+                self.bibliography_layout.unwrap_or(&bib.layout).render(&mut ctx);
                 ctx.writing.pop_name_options();
 
                 if bib.second_field_align.is_some()
@@ -1844,10 +1914,9 @@ impl<'a> StyleContext<'a> {
             }
             (Some(CitePurpose::Prose), _) => {
                 do_author(&mut ctx);
+                // quiet.md: the affixes of the entry's own layout here and below.
                 if !self
-                    .csl
-                    .citation
-                    .layout
+                    .citation_layout()
                     .prefix
                     .as_ref()
                     .is_some_and(|f| f.chars().next().is_some_and(char::is_whitespace))
@@ -1864,24 +1933,24 @@ impl<'a> StyleContext<'a> {
                     )
                 }) {
                     // Print the label.
-                    if let Some(prefix) = self.csl.citation.layout.prefix.as_ref() {
+                    if let Some(prefix) = self.citation_layout().prefix.as_ref() {
                         ctx.push_str(prefix);
                     }
                     do_regular(&mut ctx);
-                    if let Some(suffix) = self.csl.citation.layout.suffix.as_ref() {
+                    if let Some(suffix) = self.citation_layout().suffix.as_ref() {
                         ctx.push_str(suffix);
                     }
                 } else {
                     // Print the citation surrounded by parentheses and suppress
                     // the author.
                     ctx.push_str(
-                        self.csl.citation.layout.prefix.as_deref().unwrap_or("("),
+                        self.citation_layout().prefix.as_deref().unwrap_or("("),
                     );
                     ctx.set_special_form(Some(SpecialForm::SuppressAuthor));
                     do_regular(&mut ctx);
                     ctx.set_special_form(None);
                     ctx.push_str(
-                        self.csl.citation.layout.suffix.as_deref().unwrap_or(")"),
+                        self.citation_layout().suffix.as_deref().unwrap_or(")"),
                     );
                 }
             }
@@ -1895,7 +1964,6 @@ impl<'a> StyleContext<'a> {
     /// Render the given item within a bibliography.
     fn do_bibliography<'b, T: EntryLike>(
         &'b self,
-        layout: &'b Layout,
         entry: &'b T,
         props: CiteProperties<'a>,
         locale: Option<&'b LocaleCode>,
@@ -1905,6 +1973,8 @@ impl<'a> StyleContext<'a> {
         ctx.writing
             .push_name_options(&self.csl.bibliography.as_ref()?.name_options);
 
+        // quiet.md: the entry's own layout, where it has one.
+        let layout = self.bibliography_layout()?;
         let affixes = layout.to_affixes();
 
         let affix_loc = ctx.apply_prefix(&affixes);
@@ -3295,15 +3365,14 @@ impl<'a, T: EntryLike> Context<'a, T> {
 
     /// Checks that neither the bibliography nor the citation layout render the
     /// year suffix.
+    // quiet.md: the layouts of the entry rendered, its own where it has them.
     fn renders_year_suffix_implicitly(&mut self) -> bool {
         !self
             .style
-            .csl
-            .citation
-            .layout
+            .citation_layout()
             .will_render(self, StandardVariable::YearSuffix.into())
-            && !self.style.csl.bibliography.as_ref().is_some_and(|b| {
-                b.layout.will_render(self, StandardVariable::YearSuffix.into())
+            && !self.style.bibliography_layout().is_some_and(|b| {
+                b.will_render(self, StandardVariable::YearSuffix.into())
             })
     }
 
