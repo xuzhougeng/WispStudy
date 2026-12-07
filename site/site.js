@@ -44,7 +44,7 @@
     shelfOpen: 'All tutorials',
     shelfClose: 'Close tutorial list',
     // Search palette
-    searchPlaceholder: 'Search 27 tutorials, 241 sections, tools and FAQ…',
+    searchPlaceholder: 'Search 28 tutorials, 245 sections, tools and FAQ…',
     searchClear: 'Clear search',
     searchLoading: 'Loading index…',
     searchFailed: 'Search index is only available on the built site.',
@@ -102,8 +102,8 @@
     shelfAll: 'All',
     shelfNoModel: 'No model needed',
     shelfShown: (n, total) => `Showing ${n} of ${total} tutorials`,
-    shelfFullSearch: 'Search inside all 241 sections',
-    shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 241 tutorial sections instead.`,
+    shelfFullSearch: 'Search inside all 245 sections',
+    shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 245 tutorial sections instead.`,
     shelfReset: 'Reset filter',
     // BYOK Web Assistant entry
     askFab: 'Ask',
@@ -136,7 +136,7 @@
     toLight: '切换到浅色纸面',
     shelfOpen: '全部教程',
     shelfClose: '收起教程目录',
-    searchPlaceholder: '检索 27 篇教程、241 个小节、工具与问答…',
+    searchPlaceholder: '检索 28 篇教程、245 个小节、工具与问答…',
     searchClear: '清空搜索',
     searchLoading: '正在载入索引…',
     searchFailed: '检索索引需在构建后的站点中加载。',
@@ -154,7 +154,7 @@
       ['idea', '理念'],
     ],
     popular: ['Zotero', '影响因子', 'Word 修订', 'MCP', '思维导图', '引文核查', '不需要模型', '快捷键'],
-    allTutorials: '全部 27 篇教程',
+    allTutorials: '全部 28 篇教程',
     railFilter: '筛选教程…',
     railEmpty: '没有匹配的教程',
     focusOn: '专注阅读',
@@ -189,8 +189,8 @@
     shelfAll: '全部',
     shelfNoModel: '无需模型',
     shelfShown: (n, total) => `显示 ${n} / ${total} 篇教程`,
-    shelfFullSearch: '在 241 个小节正文里全文检索',
-    shelfEmptyText: q => `27 篇教程标题和简介里没有找到「${q}」，可以到全部 241 个小节正文里检索。`,
+    shelfFullSearch: '在 245 个小节正文里全文检索',
+    shelfEmptyText: q => `28 篇教程标题和简介里没有找到「${q}」，可以到全部 245 个小节正文里检索。`,
     shelfReset: '显示全部',
     askFab: '助手',
     askFabBusy: '回答中…',
@@ -1477,7 +1477,7 @@
       if (box.top < 80 || box.bottom > innerHeight - 40) mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }));
 
-    // 4. Homepage 27 tutorials (.guides) — calm 5-phase tabbed showcase
+    // 4. Homepage 28 tutorials (.guides) — calm 5-phase tabbed showcase
     const guides = $('.guides');
     if (guides) {
       const guideLinks = $$('a', guides);
