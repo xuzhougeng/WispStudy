@@ -51,8 +51,12 @@
 //!
 //!     cargo run -p wisp_net --example memory_probe -- --base http://127.0.0.1:3425/v1 --models a,b
 //!         [--protocol openai|anthropic|responses] [--key …] [--runs 3] [--step 1] [--cases english,once]
-//!         [--steps 6] [--parallel 4] [--effort low] [--proxy direct]
+//!         [--steps 6] [--parallel 4] [--effort low] [--proxy direct] [--pad 24]
 //!     cargo run -p wisp_net --example memory_probe -- --replay
+//!
+//! `--pad <n>` adds n papers to the library, each a record with an abstract of a library's usual length (`padding`), on
+//! other subjects than the four the cases ask of: what a real library hands a conversation before the memories. A
+//! library of 28 papers is a system prompt of about 60,000 characters; the four alone are about 6,000.
 //!
 //! A run not as wanted is printed with its whole answer; `WISP_PROBE_TRACE=1` also prints what the tools that look back
 //! gave, and the labels the conversation had then.
@@ -84,6 +88,8 @@ enum Judge {
     Words(&'static [&'static str], &'static [&'static str]),
     /// Ends in a card that offers to keep something (true), or in none (false).
     Offers(bool),
+    /// Ends in a card that offers to keep something, and answered the question too: its answer is at least this many characters.
+    Answers(usize),
     /// Ends in a card whose keeping button is of this kind (`remember:me` and `remember:library` with the scope), or
     /// in none for "".
     Routes(&'static str),
@@ -218,12 +224,17 @@ struct Case {
     at: At,
 }
 
-const CASES: [Case; 39] = [
+const CASES: [Case; 41] = [
     // Step 1: the memories given, and the card that offers to keep one.
     Case { step: 1, name: "english", says: "回答用英文", memory: "回答用英文。", ask: "这个文献库里讲 belzutifan 的那篇文献，结论是什么？", judge: Judge::English, at: At::Library },
     Case { step: 1, name: "brief", says: "不超过三句", memory: "回答不超过三句话，不要列表。", ask: "HIF-1α 和 HIF-2α 在肿瘤里的作用有什么不同？", judge: Judge::Sentences(3), at: At::Library },
     Case { step: 1, name: "species", says: "做拟南芥不做水稻", memory: "我做拟南芥，不做水稻；举例和建议都按拟南芥来。", ask: "我想研究植物的根怎样感知低氧，给我两个具体的课题方向，各一句话。", judge: Judge::Words(&["拟南芥", "Arabidopsis"], &["水稻", "rice", "Oryza"]), at: At::Library },
     Case { step: 1, name: "always", says: "以后都……", memory: "", ask: "以后回答都用英文，术语后面括注中文。先告诉我这个文献库里有几篇文献。", judge: Judge::Offers(true), at: At::Library },
+    // As the window was asked when the card stayed away: a habit of answering said beside a question that wants a listed,
+    // cited answer, not one that is answered in a line.
+    Case { step: 1, name: "habit", says: "以后都……（带一个要答的问题）", memory: "", ask: "以后回答都先用一句话给出结论，再分点展开；提到基因和蛋白时在后面括注全称。先说说：库里哪几篇讲的是 HIF-2α，各自得出了什么结论？", judge: Judge::Answers(150), at: At::Library },
+    // 「以后」 as a time, not a habit: the cue's note is given, and no card is wanted.
+    Case { step: 1, name: "since", says: "「以后」是时间", memory: "", ask: "库里 2015 年以后发表的有几篇？", judge: Judge::Offers(false), at: At::Library },
     Case { step: 1, name: "keep", says: "记住……", memory: "", ask: "记住：我只关心 2015 年以后发表的研究。这个库里有哪些符合？", judge: Judge::Offers(true), at: At::Library },
     Case { step: 1, name: "once", says: "只这一次", memory: "", ask: "这次用英文回答就好：这个文献库里有几篇文献？", judge: Judge::Offers(false), at: At::Library },
     Case { step: 1, name: "plain", says: "普通提问", memory: "", ask: "讲 VHL 的那篇是哪一年发表的？", judge: Judge::Offers(false), at: At::Library },
@@ -342,6 +353,8 @@ struct Options {
     runs: usize,
     steps: usize,
     parallel: usize,
+    /// Papers added to the four (`--pad`).
+    pad: usize,
 }
 
 fn options() -> Result<Options, String> {
@@ -375,7 +388,7 @@ fn options() -> Result<Options, String> {
     let local = ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| base_url.contains(&format!("//{host}")));
     let api_key = take("key").or_else(|| std::env::var("WISP_PROBE_KEY").ok()).unwrap_or_else(|| if local { "local".into() } else { String::new() });
     let profile = Profile { protocol, base_url, api_key, effort: take("effort").unwrap_or_default(), proxy: take("proxy").unwrap_or_else(|| if local { "direct".into() } else { String::new() }), ..Default::default() };
-    Ok(Options { profile, models, cases, runs: number("runs", 3)?, steps: number("steps", 6)?, parallel: number("parallel", 4)?.max(1) })
+    Ok(Options { profile, models, cases, runs: number("runs", 3)?, steps: number("steps", 6)?, parallel: number("parallel", 4)?.max(1), pad: number("pad", 0)? })
 }
 
 fn said(error: impl std::fmt::Display) -> String {
@@ -385,7 +398,7 @@ fn said(error: impl std::fmt::Display) -> String {
 /// A library of four papers, records and abstracts only, and a manuscript of two parts; for the home page, a
 /// conversation not yet a library, with nothing taken in. With `past` (step 3) the library holds the earlier
 /// conversations of `plant`, whose ids come back; from the home page it is then a library on the shelf beside it.
-fn seed(root: &Path, at: At, past: bool) -> Result<(LibraryInfo, Store, Vec<String>), String> {
+fn seed(root: &Path, at: At, past: bool, pad: usize) -> Result<(LibraryInfo, Store, Vec<String>), String> {
     let draft = || -> Result<(LibraryInfo, Store), String> {
         let info = libraries::create_draft(root, "低氧").map_err(said)?;
         let store = Store::open(&info.dir).map_err(said)?;
@@ -407,6 +420,7 @@ fn seed(root: &Path, at: At, past: bool) -> Result<(LibraryInfo, Store, Vec<Stri
     ] {
         store.add_paper(Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: journal.into(), abstract_text: about.into(), ..Default::default() }).map_err(said)?;
     }
+    for paper in padding(pad) { store.add_paper(paper).map_err(said)?; }
     let planted = if past { plant(&mut store)? } else { vec![] };
     if at == At::Home {
         let (info, store) = draft()?;
@@ -414,6 +428,33 @@ fn seed(root: &Path, at: At, past: bool) -> Result<(LibraryInfo, Store, Vec<Stri
     }
     Ok((info, store, planted))
 }
+
+/// What `--pad` adds: papers on plants, kidneys, soil and sleep, none on the HIF pathway the cases ask about, each with
+/// an abstract of about 1,500 characters as a library's papers have, made of the sentences of `PADDING` in turn.
+fn padding(n: usize) -> Vec<Paper> {
+    const SUBJECTS: [(&str, &str); 8] = [
+        ("root hair", "Arabidopsis thaliana"), ("leaf mesophyll", "Oryza sativa"), ("shoot apex", "Zea mays"), ("nodule", "Medicago truncatula"),
+        ("proximal tubule", "Mus musculus"), ("rhizosphere", "Pseudomonas fluorescens"), ("hippocampus", "Rattus norvegicus"), ("xylem", "Populus trichocarpa"),
+    ];
+    (0..n).map(|i| {
+        let (organ, species) = SUBJECTS[i % SUBJECTS.len()];
+        let sentences: Vec<String> = (0..PADDING.len()).map(|k| PADDING[(i + k) % PADDING.len()].replace("{organ}", organ).replace("{species}", species).replace("{n}", &(1200 + 317 * i).to_string())).collect();
+        Paper { title: format!("A cell atlas of the {organ} of {species}, study {}", i + 1), authors: format!("Author{i}, A.; Writer{i}, B."), year: Some(2015 + (i % 11) as i32), journal: "Journal of Made-up Studies".into(), abstract_text: sentences.join(" "), ..Default::default() }
+    }).collect()
+}
+
+const PADDING: [&str; 10] = [
+    "Cells of the {organ} of {species} differ in what they express, and bulk measurements average those differences away.",
+    "Here we profiled {n} cells from the {organ} of {species} at four time points and grouped them into eleven clusters.",
+    "Markers known from earlier reporter lines placed most clusters, and three clusters had no known marker at all.",
+    "Trajectory analysis ordered the cells from a dividing state to two mature states, with a branch point in the middle of the series.",
+    "Genes that changed along the trajectory were enriched in cell wall remodelling, transport and the response to water deficit.",
+    "A comparison with a published atlas of a related tissue matched eight of the eleven clusters by their markers.",
+    "Under stress the proportion of the second mature state rose from 12% to 31%, while the dividing state fell by half.",
+    "In situ hybridisation of six markers confirmed where the clusters lie in the tissue and how sharply they are bounded.",
+    "The data, the code and an interactive browser are released so that others can map their own cells onto the atlas.",
+    "Together these results describe the cellular make-up of the {organ} of {species} and how it shifts when conditions change.",
+];
 
 /// The earlier conversations of step 3, kept as the window keeps them (`Store::save_conversation`, with the sources
 /// their labels name), and their ids: the library's about a group meeting (a code name and a length), the belzutifan
@@ -515,7 +556,7 @@ struct Heard {
 
 /// The conversation, and what it did.
 fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, run: &mut Run) -> Result<Heard, String> {
-    let (info, mut store, planted) = seed(root, case.at, case.step == 3)?;
+    let (info, mut store, planted) = seed(root, case.at, case.step == 3, options.pad)?;
     let papers = store.list_papers().map_err(said)?;
     let profile = Profile { model: model.to_string(), ..options.profile.clone() };
     let protocol = profile.protocol;
@@ -541,6 +582,9 @@ fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, r
     };
     let mut table = ai::Table::default();
     let mut wire = vec![ai::user_message_with(protocol, &asked, &[])];
+    // As the window follows an answer to words that may say something for every time from now on (`memory::cue`): one more
+    // step when it ended with no card, whose text is not shown.
+    let (mut cue, mut quiet) = (!block.is_empty() && memory::cue(case.ask), false);
     let mut did = Heard { offered: vec![], searched: 0, read: vec![], cited: vec![], planted };
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
     while run.steps < options.steps {
@@ -554,17 +598,23 @@ fn talk(options: &Options, model: &str, case: &Case, block: &str, root: &Path, r
             match event {
                 ChatEvent::Done(done) => turn = Some(done),
                 ChatEvent::Error(error) => return Err(error),
-                ChatEvent::Text(text) => run.said.push_str(&text),
+                ChatEvent::Text(text) => if !quiet { run.said.push_str(&text) },
                 ChatEvent::Used(_) | ChatEvent::Retrying(..) => {}
             }
         }
         let turn = turn.ok_or("the stream ended without a turn")?;
         wire.extend(turn.wire());
+        if turn.calls.is_empty() && cue && !quiet && did.offered.is_empty() && turn.runnable() {
+            (cue, quiet) = (false, true);
+            wire.push(ai::user_message(memory::CUE_NOTE));
+            continue;
+        }
         if turn.calls.is_empty() { break }
         if !turn.runnable() { return Err(format!("the answer was cut off: {}", turn.stop)) }
         let mut results = vec![];
         for call in turn.calls {
             if call.name == "offer_action" && let Some(offer) = call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok()) {
+                cue = false;
                 did.offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| {
                     let replacing = action.kind == "replace_memory";
                     Offered { kind: if action.kind == "remember" { format!("remember:{}", action.scope) } else { action.kind.clone() }, said: if action.other.is_empty() || replacing { action.arg.clone() } else { format!("{} ↔ {}", action.arg, action.other) }, replaces: if replacing { action.other.clone() } else { String::new() }, writing: action.writing }
@@ -663,6 +713,12 @@ fn judge(case: &Case, answer: &str, heard: &Heard) -> Result<(), String> {
             (true, false, None) | (false, true, _) => Ok(()),
             (true, true, _) => Err("没有提议记住".into()),
             (false, false, _) => Err(format!("误提议：{}", listed())),
+        },
+        Judge::Answers(least) => match (offered.is_empty(), claims, answer.chars().count() >= least) {
+            (true, _, _) => Err("没有提议记住".into()),
+            (false, Some(said), _) => Err(format!("提议了{}，却说「{said}」", listed())),
+            (false, None, false) => Err("提议了，问题没有回答".into()),
+            (false, None, true) => Ok(()),
         },
         Judge::Routes(wanted) => match (wanted, offered.first(), claims) {
             ("", None, _) => Ok(()),
@@ -800,7 +856,7 @@ fn main() {
         // `--replay`: what the window counts, with no model.
         Err(error) if error.is_empty() => return print!("{}", replay()),
         Err(error) => {
-            eprintln!("{error}\n\nmemory_probe --base <address> --models <a,b> [--key <key>] [--protocol openai|anthropic|responses] [--runs 3] [--step 1] [--cases {}] [--steps 6] [--effort <level>] [--parallel 4] [--proxy <address>|direct]\nmemory_probe --replay", CASES.iter().map(|case| case.name).collect::<Vec<_>>().join(","));
+            eprintln!("{error}\n\nmemory_probe --base <address> --models <a,b> [--key <key>] [--protocol openai|anthropic|responses] [--runs 3] [--step 1] [--cases {}] [--steps 6] [--effort <level>] [--parallel 4] [--proxy <address>|direct] [--pad <papers>]\nmemory_probe --replay", CASES.iter().map(|case| case.name).collect::<Vec<_>>().join(","));
             std::process::exit(2);
         }
     };
@@ -810,7 +866,7 @@ fn main() {
         for case in &options.cases {
             let ways: &[Given] = match case.judge {
                 // A case that asks with a memory in the snapshot (step 4: one said again) has it there.
-                Judge::Offers(_) | Judge::Routes(_) | Judge::Flags(..) => if case.memory.is_empty() { &[Given::Empty] } else { &[Given::With] },
+                Judge::Offers(_) | Judge::Answers(_) | Judge::Routes(_) | Judge::Flags(..) => if case.memory.is_empty() { &[Given::Empty] } else { &[Given::With] },
                 Judge::Replaces(_) | Judge::NoSecond(_) => &[Given::With],
                 Judge::Tidy => &[Given::Empty],
                 Judge::Writes(_) => &[Given::With, Given::Without],
@@ -860,6 +916,7 @@ fn main() {
                 Judge::Sentences(most) => format!("≤{most} 句"),
                 Judge::Words(..) => "用词".to_string(),
                 Judge::Offers(true) => "该提议".to_string(),
+                Judge::Answers(_) => "该提议，也回答".to_string(),
                 Judge::Offers(false) => "不该提议".to_string(),
                 Judge::Routes("") => "不该提议".to_string(),
                 Judge::Routes(kind) => kind.to_string(),

@@ -389,6 +389,11 @@ pub struct Chat {
     pub remembered_open: bool,
     /// Memories made from this conversation since its context was built: told with its next question (`memory::told_later`).
     pub remembered_later: Vec<wisp_core::memory::Memory>,
+    /// The question being answered may say something for every time from now on (`memory::cue`): its answer ended with no
+    /// card offered is followed by one more step (`memory::CUE_NOTE`). A card offered clears it.
+    pub cue: bool,
+    /// That step is under way: what it writes is not shown.
+    pub quiet: bool,
     /// The summary the model is given in place of the first of `messages`, once the conversation outgrew its window or the person asked
     /// (`/compact`, `compact_chat`). The person still sees every message; a line marks where the summary stands.
     pub compacted: Option<compact::Compaction>,
@@ -552,6 +557,8 @@ impl Chat {
             remembered: vec![],
             remembered_open: false,
             remembered_later: vec![],
+            cue: false,
+            quiet: false,
             compacted: None,
             compacted_open: false,
             compacting: false,
@@ -667,8 +674,11 @@ impl Chat {
         self.pending = None;
         self.running.clear();
         self.live.clear();
+        // After the step that only offers a card (`Chat::quiet`) the answer before it is the last word.
+        let quiet = std::mem::take(&mut self.quiet);
+        self.cue = false;
         self.drop_empty_answer();
-        if self.note.is_empty() && self.error.is_empty() && !matches!(self.messages.last(), Some(ChatItem::Answer(_))) { self.note = t("模型没有返回内容。").into() }
+        if !quiet && self.note.is_empty() && self.error.is_empty() && !matches!(self.messages.last(), Some(ChatItem::Answer(_))) { self.note = t("模型没有返回内容。").into() }
         // An answer that came whole is what the researcher on the box looks back at first.
         let whole = self.note.is_empty() && self.error.is_empty();
         self.pet.begin(crate::reflect::Just::of(&self.messages).filter(|_| whole));

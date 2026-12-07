@@ -1025,6 +1025,9 @@ impl Workspace {
         chat.wire.push(ai::user_message_with(profile.protocol, &prompt, &wire_images(&images)));
         // A memory made since the context was built is told with this question, after its words (`memory::told_later`).
         if let Some(note) = wisp_core::memory::told_later(&std::mem::take(&mut chat.remembered_later)) { chat.wire = ai::with_note(profile.protocol, std::mem::take(&mut chat.wire), &note) }
+        // Words that may say something for every time from now on, in a conversation given the memories: the card is asked for after the answer (`memory::cue`).
+        chat.cue = chat.ctx.as_ref().is_some_and(|ctx| !ctx.memory.is_empty()) && wisp_core::memory::cue(&question);
+        chat.quiet = false;
         // Kept with the question, so the conversation taken up later asks what was asked now, whatever the command says by then.
         let sent = if prompt == question { String::new() } else { prompt };
         chat.messages.push(ChatItem::User { text: question, images, prompt: sent, files });
@@ -1338,7 +1341,7 @@ impl Workspace {
                         let more = match event {
                             ChatEvent::Text(text) => {
                                 chat.note.clear();
-                                if let Some(ChatItem::Answer(answer)) = chat.messages.last_mut() { answer.push_str(&text) }
+                                if !chat.quiet && let Some(ChatItem::Answer(answer)) = chat.messages.last_mut() { answer.push_str(&text) }
                                 true
                             }
                             ChatEvent::Retrying(attempt, why) => {
@@ -1394,7 +1397,13 @@ impl Workspace {
                                 // A service that did not count the answer: the ring goes by the estimate of it, as the next request will carry it.
                                 if let Some(held) = chat.held.as_mut().filter(|held| held.answer == 0) { held.answer = (compact::wire_tokens(&said) as f32 * chat.calibration) as usize }
                                 chat.wire.extend(said);
-                                if turn.calls.is_empty() {
+                                if turn.calls.is_empty() && chat.cue && !chat.quiet && ai::stop_note(&turn.stop).is_none() && chat.steps < MAX_CHAT_STEPS {
+                                    // An answer to words for every time from now on ended with no card: one more step, unseen, to offer one (`memory::CUE_NOTE`).
+                                    (chat.cue, chat.quiet) = (false, true);
+                                    chat.wire.push(ai::user_message(wisp_core::memory::CUE_NOTE));
+                                    chat.drop_empty_answer();
+                                    again = true;
+                                } else if turn.calls.is_empty() {
                                     chat.note = ai::stop_note(&turn.stop).unwrap_or_default().to_string();
                                     chat.end_run();
                                 } else if !turn.runnable() || chat.steps >= MAX_CHAT_STEPS {
@@ -1694,7 +1703,10 @@ impl Workspace {
                                 *images = std::mem::take(&mut ran.pictures);
                             }
                         }
-                        if let Some(offer) = offer { chat.offer = Some((chat.messages.len(), offer)) }
+                        if let Some(offer) = offer {
+                            chat.offer = Some((chat.messages.len(), offer));
+                            chat.cue = false;
+                        }
                         let mut results: Vec<(String, String, bool)> = done.into_iter().map(|ran| (ran.id, ran.output, ran.failed)).collect();
                         // A page that stands whole in the documents or in a result still on the wire is said to be there (`ai::without_held`).
                         if !reads.is_empty() {

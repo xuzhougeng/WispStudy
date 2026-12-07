@@ -484,6 +484,25 @@ fn block(given: &[Memory], homes: Homes) -> String {
     out
 }
 
+/// Words with which a person says something for every time from now on (「以后都……」「记住……」), in Chinese and
+/// English, as `cue` looks for them. A time (「2015 年以后」) has some of them too: the note says to leave that be.
+const CUES: [&str; 11] = ["以后", "今后", "往后", "记住", "每次", "一律", "我习惯", "from now on", "remember", "every time", "always"];
+
+/// Whether a question's words may say something for every time from now on (`CUES`). Told only at the end of the
+/// system prompt (`snapshot`), a model that thinks little answered as told and put up no card (`memory_probe --effort
+/// low`); reminded with the question, it put the card up before the answer and then took what it had thought for the
+/// answer, leaving the question unanswered. So an answer to such words that ends with no card offered is followed by
+/// one more step, `CUE_NOTE`, whose text is not shown (`chat_run`). The model still judges whether it is such a thing,
+/// and what to keep; the person still decides.
+pub fn cue(question: &str) -> bool {
+    let lower = question.to_lowercase();
+    CUES.iter().any(|cue| lower.contains(cue))
+}
+
+/// The step after an answer of `cue`. It names no words the model might say in the card's stead: a model told what to
+/// say of the button said it and called nothing (`a_conversation_with_memories_is_told_to_replace_one_said_again`).
+pub const CUE_NOTE: &str = "（系统提示）回答已经写完，这一步只决定要不要放卡片。用户上一句话里如果有要你以后一直照做的事（不只是这一次）：调用 offer_action 放一张卡片，由用户决定记不记，按钮照「记忆」一节选；不放卡片就什么也没有记下。如果只是对这一次的要求，或「以后」只是说时间（例如「2015 年以后发表的」），或「记忆」一节说这次对话里没有地方记这一类，就不调用。这一步写的文字用户看不到：不要重复回答。";
+
 /// What the next question of a conversation says of a memory made while it went on: its snapshot was taken before.
 pub fn told_later(made: &[Memory]) -> Option<String> {
     if made.is_empty() { return None }
@@ -773,5 +792,17 @@ mod tests {
         assert_eq!(told_later(&[]), None);
         let said = told_later(&[memory("a", Scope::Library, "用语：根毛", "", "")]).unwrap();
         assert!(said.contains("- 用语：根毛（关于这个文献库）"));
+    }
+
+    #[test]
+    fn words_for_every_time_bring_the_note_and_others_do_not() {
+        for said in ["以后回答都先给结论。库里哪几篇研究根？", "记住：我只看拟南芥", "From now on, answer in English.", "Remember that I work on roots", "今后术语都括注英文"] {
+            assert!(cue(said), "{said}");
+        }
+        for said in ["库里哪几篇研究的是根？", "这次用英文回答就好", "讲 VHL 的那篇是哪一年发表的？"] {
+            assert!(!cue(said), "{said}");
+        }
+        // It tells the model to call, and gives it no sentence to say in place of the call.
+        assert!(CUE_NOTE.contains("offer_action") && !CUE_NOTE.contains("按下面的按钮"));
     }
 }
