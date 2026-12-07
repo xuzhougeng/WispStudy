@@ -609,7 +609,54 @@ impl Workspace {
             }
         };
         let Some(figure) = figure else { return self.say(t("这篇文献里已经找不到这张图了。"), cx) };
-        let paper = named.paper;
+        self.goto_figure(named.paper, figure, window, cx);
+    }
+
+    /// A figure's number clicked in an answer (`markdown::Figures`): the figure of that number in the paper the
+    /// answer cites by `label`, in the attachment its citation names when that one shows it, else where the paper's
+    /// files show it first. A paper whose PDFs were not read for their figures yet is read now, and gone to when read.
+    pub(crate) fn answer_figure(&mut self, talk: Talk, label: String, file: Option<usize>, key: figref::Key, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let Some(source) = lib.chat(talk).sources().iter().find(|source| source.label == label && source.library.is_empty()) else { return };
+        let paper = source.paper_id.clone();
+        if lib.paper(&paper).is_none() { return self.say(t("这篇文献已经不在文献库里了。"), cx) }
+        let files = self.figure_files(&paper);
+        if files.is_empty() { return self.say(t("这篇文献没有 PDF，看不了它的图。"), cx) }
+        let ids: Vec<String> = files.iter().map(|(id, ..)| id.clone()).collect();
+        // `None`: not read yet; `Some(None)`: being read; else the figure of that number, if the paper shows one.
+        let known = lib.figure_lists.get(&paper).filter(|known| known.files == ids).map(|known| {
+            known.figures.as_ref().map(|figures| figures.iter().find(|figure| figure.place.shown.key == key && file.is_some() && figure.attachment == file).or_else(|| figures.iter().find(|figure| figure.place.shown.key == key)).cloned())
+        });
+        match known {
+            Some(Some(Some(figure))) => self.goto_figure(paper, figure, window, cx),
+            Some(Some(None)) => self.say(tf!("这篇文献的 PDF 里没有找到 {}。", "{} was not found in this paper's PDF.", mention::key_written(key)), cx),
+            Some(None) => self.say(t("还在读这篇文献的图表，稍等再点一次。"), cx),
+            None => {
+                let Some(lib) = self.lib.as_mut() else { return };
+                let library = lib.info.id.clone();
+                lib.figure_lists.insert(paper.clone(), PaperFigures { files: ids.clone(), figures: None });
+                let work = cx.background_executor().spawn(async move { read_figures(files) });
+                cx.spawn_in(window, async move |this, cx| {
+                    let figures = work.await;
+                    this.update_in(cx, |this, window, cx| {
+                        let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+                        let Some(known) = lib.figure_lists.get_mut(&paper).filter(|known| known.files == ids) else { return };
+                        known.figures = Some(figures);
+                        this.figures_ready(cx);
+                        this.answer_figure(talk, label, file, key, window, cx);
+                    })
+                    .ok();
+                })
+                .detach();
+                self.say(t("正在读这篇文献的图表…"), cx);
+            }
+        }
+    }
+
+    /// Go to a figure of a paper: the paper's PDF (the file the figure is in) at the figure, its caption marked, as a
+    /// citation's page is gone to: beside the conversation where there is room.
+    fn goto_figure(&mut self, paper: String, figure: FigureOffer, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
         let file = (lib.main_pdf(&paper).map(|f| f.id.as_str()) != Some(figure.file.as_str())).then(|| figure.file.clone());
         let mut beside = lib.tab == Tab::Ask && lib.talk_papers().contains(&paper);
         self.show_file(&paper, file, cx);

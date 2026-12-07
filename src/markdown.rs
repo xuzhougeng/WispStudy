@@ -3,12 +3,14 @@
 //! rows whose columns are as wide as their words need, links open in the browser. Where the answer
 //! cites (`[P3 p.5 "…"]`), a click is handed to whoever asked for it, and so is the pointer resting on a
 //! citation (`Hover`: the card under it, `cite_card`). A closed block of Mermaid is drawn as the diagram it
-//! describes (`diagram`).
+//! describes (`diagram`). Where it speaks of a figure by its number (`Fig. 2b`), a click is handed on with the paper
+//! cited by it (`Figures`).
 
 use crate::theme::{self, Theme, text_px};
 use gpui::{prelude::FluentBuilder, *};
 use std::rc::Rc;
 use wisp_core::ai::{self, Citation};
+use wisp_core::figref;
 use wisp_core::markdown::{Align, Block, Marker, Rich, parse};
 use wisp_core::mermaid;
 
@@ -22,6 +24,22 @@ pub struct Citing {
     pub hover: Option<OnHover>,
     pub(crate) files: crate::answer_files::AnswerFiles,
     pub(crate) open_file: Rc<dyn Fn(&str, std::path::PathBuf, &mut Window, &mut App)>,
+    /// The figures an answer speaks of by their numbers lead to the figures; `None` where they do not.
+    pub(crate) figures: Option<Figures>,
+}
+
+/// The figures an answer speaks of by their numbers (`Fig. 2b`, `图 3`, `Table 1`): each is of the paper cited by
+/// it (`ai::figure_cited`), in a table of the one paper its row cites, else of the one paper the whole answer
+/// cites, and drawn as a citation is. A number no paper can be told for stays plain words.
+#[derive(Clone)]
+pub struct Figures {
+    /// The label of the one paper the conversation is about: whose figure a number is in an answer that cites nothing.
+    pub lone: Option<String>,
+    /// The figures of the papers whose PDFs were read, by label: a number such a paper has no figure of stays
+    /// plain. One of a paper not read yet is drawn, and read at the click.
+    pub read: Rc<std::collections::HashMap<String, Vec<figref::Key>>>,
+    /// The paper's label, the attachment its citation names (`S1` is 1), and the figure.
+    pub click: Rc<dyn Fn(&str, Option<usize>, figref::Key, &mut Window, &mut App)>,
 }
 
 /// The citation the pointer is on in an answer: which answer (the `id` it was drawn with), the paper named under
@@ -115,6 +133,11 @@ pub struct Selecting {
 /// none for a piece drawn as something other than its text (a diagram).
 struct Draw<'a> {
     id: &'a str,
+    /// The whole text drawn, and the one paper it cites, once asked for (`lone`).
+    text: &'a str,
+    whole: Option<Option<String>>,
+    /// In a row of a table that cites: the one paper the row cites, `None` when it cites several.
+    row: Option<Option<String>>,
     links: usize,
     /// The diagrams and formulas so far: what keeps the buttons of one apart from those of the next.
     diagrams: usize,
@@ -168,7 +191,7 @@ pub fn render_page_interactive(
     on_hover_place: Rc<dyn Fn(Option<Place>, &mut Window, &mut App)>,
     on_click_place: Rc<dyn Fn(Option<Place>, &mut Window, &mut App)>,
 ) -> AnyElement {
-    let mut draw = Draw { id, links: 0, diagrams: 0, cite: None, cited: vec![], selected: None, marks, layouts: vec![], lift: size - ANSWER_SIZE };
+    let mut draw = Draw { id, text, whole: None, row: None, links: 0, diagrams: 0, cite: None, cited: vec![], selected: None, marks, layouts: vec![], lift: size - ANSWER_SIZE };
     let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parsed(text), &mut draw)).text_size(text_px(size));
     let layouts = Rc::new(draw.layouts);
     let measure = spot.map(|((from, to), told)| {
@@ -217,7 +240,7 @@ pub fn render_page_interactive(
 
 fn render_lifted(id: &str, text: &str, cite: Option<Citing>, selecting: Option<Selecting>, lift: f32) -> Div {
     let (selected, marks) = selecting.as_ref().map_or((None, vec![]), |selecting| (selecting.selected, selecting.marks.clone()));
-    let mut draw = Draw { id, links: 0, diagrams: 0, cite, cited: vec![], selected, marks, layouts: vec![], lift };
+    let mut draw = Draw { id, text, whole: None, row: None, links: 0, diagrams: 0, cite, cited: vec![], selected, marks, layouts: vec![], lift };
     let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parsed(text), &mut draw));
     let layouts = Rc::new(draw.layouts);
     let hovering = draw.cite.and_then(|citing| citing.hover).filter(|_| !draw.cited.is_empty()).map(|told| hover_layer(id.to_string(), layouts.clone(), Rc::new(draw.cited), told));
@@ -496,6 +519,7 @@ fn block(block: &Block, links: &mut Draw) -> AnyElement {
             let shares = column_shares(rows);
             let mut lines: Vec<Div> = vec![];
             for (r, row) in rows.iter().enumerate() {
+                links.row = row_cited(row, links);
                 let mut cells: Vec<Div> = vec![];
                 for (c, cell) in row.iter().enumerate() {
                     cells.push(
@@ -516,6 +540,7 @@ fn block(block: &Block, links: &mut Draw) -> AnyElement {
                 }
                 lines.push(div().flex().w_full().border_color(Theme::line()).when(r > 0, |d| d.border_t_1()).when(r == 0, |d| d.bg(Theme::bg_sunken()).font_weight(FontWeight::MEDIUM)).children(cells));
             }
+            links.row = None;
             div().flex().flex_col().rounded(px(8.)).border_1().border_color(Theme::line()).overflow_hidden().text_size(text_px(13.)).line_height(theme::body_line(20.)).children(lines).into_any_element()
         }
     }
@@ -532,14 +557,70 @@ enum Target {
     Url(String),
     File(std::path::PathBuf),
     Cite(Citation),
+    Figure(String, Option<usize>, figref::Key),
+}
+
+/// The one paper a row of a table cites, for the figures its cells speak of: `None` for a row that speaks of no
+/// figure or cites nothing (the answer around says whose they are), `Some(None)` for one that cites several.
+fn row_cited(row: &[Rich], draw: &Draw) -> Option<Option<String>> {
+    draw.cite.as_ref()?.figures.as_ref()?;
+    if !row.iter().any(|cell| !figref::said(&cell.text).is_empty()) { return None }
+    one_cited(row.iter().flat_map(|cell| ai::citations(&cell.text)))
+}
+
+/// The one paper among what is cited: `None` when nothing is, `Some(None)` when several are.
+fn one_cited(cited: impl Iterator<Item = Citation>) -> Option<Option<String>> {
+    let mut labels: Vec<String> = cited.map(|citation| citation.label).collect();
+    labels.sort();
+    labels.dedup();
+    match labels.len() {
+        0 => None,
+        1 => Some(labels.pop()),
+        _ => Some(None),
+    }
+}
+
+/// Whose figure a number is that nothing cited in its own piece says: the one paper its row cites; else the one
+/// the whole answer cites; in an answer that cites nothing, the one the conversation is about.
+fn lone(draw: &mut Draw) -> Option<String> {
+    if let Some(row) = &draw.row { return row.clone() }
+    if draw.whole.is_none() { draw.whole = Some(one_cited(ai::citations(draw.text).into_iter()).unwrap_or_else(|| draw.cite.as_ref().and_then(|citing| citing.figures.as_ref()).and_then(|figures| figures.lone.clone()))) }
+    draw.whole.clone().flatten()
+}
+
+/// The figures a piece of an answer speaks of that lead somewhere: the bytes of each number, its paper's label, the
+/// attachment its citation names, and the figure. Not one inside what already answers a click (`taken`: a link, a
+/// citation and the sentence it quotes) or set as code or a formula (`apart`), nor one its paper is known not to have.
+fn figures_said(text: &str, taken: &[std::ops::Range<usize>], apart: &[std::ops::Range<usize>], draw: &mut Draw) -> Vec<(std::ops::Range<usize>, String, Option<usize>, figref::Key)> {
+    let Some(figures) = draw.cite.as_ref().and_then(|citing| citing.figures.clone()) else { return vec![] };
+    let said = figref::said(text);
+    if said.is_empty() { return vec![] }
+    let spans = ai::citation_spans(text);
+    let mut out = vec![];
+    for said in said {
+        if taken.iter().chain(apart).any(|range| range.start < said.range.end && said.range.start < range.end) { continue }
+        let (label, file) = match ai::figure_cited(text, &said.range, &spans) {
+            Some(citation) => (citation.label.clone(), citation.file),
+            None => match lone(draw) {
+                Some(label) => (label, None),
+                None => continue,
+            },
+        };
+        if figures.read.get(&label).is_some_and(|keys| !keys.contains(&said.key)) { continue }
+        out.push((said.range, label, file, said.key));
+    }
+    out
 }
 
 /// Text with its marks; links in it open on a click, citations go to whoever draws the answer.
 fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
     let mut highlights = vec![];
     let (mut ranges, mut targets) = (vec![], vec![]);
+    // What is set as code or a formula: no figure is spoken of there.
+    let mut apart = vec![];
     for (range, marks) in rich.spans() {
         let mut style = HighlightStyle::default();
+        if marks.code || marks.math { apart.push(range.clone()) }
         if marks.bold { style.font_weight = Some(FontWeight::SEMIBOLD) }
         if marks.italic { style.font_style = Some(FontStyle::Italic) }
         if marks.strike { style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None }) }
@@ -580,6 +661,9 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
     let piece = draw.layouts.len();
     if draw.cite.is_some() {
         let spans = ai::citation_spans(&rich.text);
+        // A figure the text speaks of leads to the figure, in the accent as a citation is: not one in a link or in
+        // a citation's own brackets (the sentence it quotes), where a click already leads elsewhere.
+        let taken: Vec<std::ops::Range<usize>> = ranges.iter().cloned().chain(spans.iter().map(|(range, _)| range.clone())).collect();
         let mut cited: Vec<Vec<Citation>> = spans.iter().map(|(_, cited)| cited.clone()).collect();
         for (at, range) in cited_ranges(spans.into_iter().map(|(range, _)| range).collect(), &ranges) {
             let named = std::mem::take(&mut cited[at]);
@@ -589,6 +673,11 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
                 ranges.push(part);
                 targets.push(Target::Cite(citation));
             }
+        }
+        for (range, label, file, key) in figures_said(&rich.text, &taken, &apart, draw) {
+            highlights = laid_over(highlights, range.clone(), |style| style.color = Some(Theme::accent()));
+            ranges.push(range);
+            targets.push(Target::Figure(label, file, key));
         }
     }
     highlights.sort_by_key(|(range, _)| range.start);
@@ -600,6 +689,7 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
     let cite = draw.cite.as_ref().map(|citing| citing.click.clone());
     let answer = draw.id.to_owned();
     let open_file = draw.cite.as_ref().map(|citing| citing.open_file.clone());
+    let figure = draw.cite.as_ref().and_then(|citing| citing.figures.as_ref()).map(|figures| figures.click.clone());
     InteractiveText::new(SharedString::from(format!("{}-link-{}", draw.id, draw.links)), text)
         .on_click(ranges, move |at, window, cx| match &targets[at] {
             Target::Url(url) => cx.open_url(url),
@@ -609,6 +699,9 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
             Target::Cite(citation) => {
                 if let Some(cite) = &cite { cite(citation, window, cx) }
             }
+            Target::Figure(label, file, key) => {
+                if let Some(figure) = &figure { figure(label, *file, *key, window, cx) }
+            }
         })
         .into_any_element()
 }
@@ -616,7 +709,9 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{cited_ranges, column_shares, label_parts, laid_over, text_between, texts, with_selection};
+    use super::{Citing, Draw, Figures, cited_ranges, column_shares, figures_said, label_parts, laid_over, row_cited, text_between, texts, with_selection};
+    use std::rc::Rc;
+    use wisp_core::figref::{Key, Kind, Series};
     use gpui::{FontWeight, HighlightStyle};
     use wisp_core::ai;
     use wisp_core::markdown::{Block, parse};
@@ -685,6 +780,51 @@ mod tests {
         let laid = laid_over(laid, 8..12, |style| style.color = Some(accent));
         assert_eq!(laid.iter().map(|(range, _)| range.clone()).collect::<Vec<_>>(), [0..5, 8..12, 20..26, 26..34, 34..40]);
         assert!(laid[1].1.color == Some(accent) && laid[1].1.font_weight.is_none());
+    }
+
+    #[test]
+    fn a_figure_an_answer_speaks_of_is_its_papers() {
+        let key = |kind: Kind, series: Series, number: u16| Key { kind, series, number };
+        let fig = |number: u16| key(Kind::Figure, Series::Main, number);
+        // Every figure the answer speaks of that leads somewhere: its words, its paper, the attachment named.
+        let said = |answer: &str, lone: Option<&str>, read: &[(&str, &[Key])]| -> Vec<(String, String, Option<usize>, Key)> {
+            let figures = Figures { lone: lone.map(str::to_string), read: Rc::new(read.iter().map(|(label, keys)| (label.to_string(), keys.to_vec())).collect()), click: Rc::new(|_, _, _, _, _| {}) };
+            let cite = Citing { click: Rc::new(|_, _, _| {}), hover: None, files: Default::default(), open_file: Rc::new(|_, _, _, _| {}), figures: Some(figures) };
+            let mut draw = Draw { id: "answer", text: answer, whole: None, row: None, links: 0, diagrams: 0, cite: Some(cite), cited: vec![], selected: None, marks: vec![], layouts: vec![], lift: 0. };
+            let mut out = vec![];
+            let mut piece = |text: &str, draw: &mut Draw| {
+                let taken: Vec<_> = ai::citation_spans(text).into_iter().map(|(range, _)| range).collect();
+                out.extend(figures_said(text, &taken, &[], draw).into_iter().map(|(range, label, file, key)| (text[range].to_string(), label, file, key)));
+            };
+            for block in parse(answer) {
+                match block {
+                    Block::Paragraph(rich) => piece(&rich.text, &mut draw),
+                    Block::Table { rows, .. } => {
+                        for row in &rows {
+                            draw.row = row_cited(row, &draw);
+                            for cell in row { piece(&cell.text, &mut draw) }
+                        }
+                        draw.row = None;
+                    }
+                    _ => {}
+                }
+            }
+            out
+        };
+        let p = |words: &str, label: &str, file: Option<usize>, key: Key| (words.to_string(), label.to_string(), file, key);
+        // By the citation of its sentence, the attachment with it; one in the sentence a citation quotes is the citation's.
+        assert_eq!(said("粒径约 120 nm（Fig. 2b）[P3 p.5 \"as shown in Fig. 9\"]，补充数据见 Fig. S1 [P3 S1 p.2]。", None, &[]), [p("Fig. 2b", "P3", None, fig(2)), p("Fig. S1", "P3", Some(1), key(Kind::Figure, Series::Supplementary, 1))]);
+        // A row of a table: the one paper the row cites, whichever cell says so; a row that cites two settles nothing.
+        let table = "| 项目 | 结果 | 图 | 出处 |\n|---|---|---|---|\n| 粒径 | 120 nm | Fig. 2b | [P3 p.5] |\n| 形貌 | 球形 | Fig. 3 | [P3], [P4] |";
+        assert_eq!(said(table, None, &[]), [p("Fig. 2b", "P3", None, fig(2))]);
+        // A paragraph that cites nothing: the one paper the whole answer cites; with two cited, nobody's.
+        assert_eq!(said("这篇文献 [P2] 做了三组实验。\n\n结果见图 4 和 Table 1。", None, &[]), [p("图 4", "P2", None, fig(4)), p("Table 1", "P2", None, key(Kind::Table, Series::Main, 1))]);
+        assert_eq!(said("[P2] 和 [P5] 都做了。\n\n结果见图 4。", Some("P1"), &[]), []);
+        // An answer that cites nothing, in a conversation about one paper: that paper's. Elsewhere it stays words.
+        assert_eq!(said("结果见 Fig. 4。", Some("P1"), &[]), [p("Fig. 4", "P1", None, fig(4))]);
+        assert_eq!(said("结果见 Fig. 4。", None, &[]), []);
+        // A paper whose figures were read: a number it has no figure of stays words.
+        assert_eq!(said("见 Fig. 2 和 Fig. 7 [P3]。", None, &[("P3", &[fig(1), fig(2)])]), [p("Fig. 2", "P3", None, fig(2))]);
     }
 
     #[test]

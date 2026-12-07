@@ -9,12 +9,17 @@
 //!
 //!     cargo run -p wisp_net --example read_probe -- --base http://127.0.0.1:3425/v1 --model deepseek/deepseek-flash
 //!         [--protocol openai|anthropic|responses] [--key …] [--effort off] [--steps 8] [--context 128000]
+//!         [--ask <question>]…
 //!
 //! Each paper says something in one part only that its abstract does not (how its seedlings were grown, how much
 //! shorter the mutant's roots were, what it was sequenced on, what it could not show), so an answer is judged by
 //! whether that is in it: the model had to read the part. The same line compares a change to the tools that read
 //! a paper, or to what the model is told about them, with what was there before: build the example in a second
 //! worktree and run both. Nothing of a real library is read or sent.
+//!
+//! `--ask`, once for each question, asks those instead, in one conversation, and prints each answer whole with
+//! nothing judged: what a model says and calls when asked something else of these papers (to see a figure of one,
+//! say), before and after a change to what it is told.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -57,6 +62,8 @@ fn thinking(wire: &[serde_json::Value]) -> usize {
 struct Options {
     profile: Profile,
     steps: usize,
+    /// Questions asked in place of `ASKS`, their answers printed whole.
+    asks: Vec<String>,
 }
 
 fn options() -> Result<Options, String> {
@@ -75,7 +82,8 @@ fn options() -> Result<Options, String> {
     let local = ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| base_url.contains(&format!("//{host}")));
     let api_key = take("key").or_else(|| std::env::var("WISP_PROBE_KEY").ok()).unwrap_or_else(|| if local { "local".into() } else { String::new() });
     let profile = Profile { protocol, base_url, model, api_key, effort: take("effort").unwrap_or_default(), proxy: take("proxy").unwrap_or_else(|| if local { "direct".into() } else { String::new() }), context: number("context", compact::DEFAULT_WINDOW as u64)? as usize, ..Default::default() };
-    Ok(Options { profile, steps: number("steps", 8)? as usize })
+    let asks = words.iter().enumerate().filter(|(_, word)| *word == "--ask").filter_map(|(at, _)| words.get(at + 1)).cloned().collect();
+    Ok(Options { profile, steps: number("steps", 8)? as usize, asks })
 }
 
 /// An error of the engine as a sentence, its causes with it.
@@ -147,7 +155,9 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
     let papers = store.list_papers().map_err(said)?;
     let (profile, protocol) = (&options.profile, options.profile.protocol);
     // Built once, with the first question, as the window does.
-    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &texts, &[], &Scope::Library, ASKS[0].0, &[], 0, &compact::budget(profile));
+    let none: &[&str] = &[];
+    let asks: Vec<(&str, &[&str])> = if options.asks.is_empty() { ASKS.to_vec() } else { options.asks.iter().map(|ask| (ask.as_str(), none)).collect() };
+    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &texts, &[], &Scope::Library, asks[0].0, &[], 0, &compact::budget(profile));
     ctx.add_sources(&papers);
     let catalog = tools::library_catalog();
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
@@ -158,7 +168,7 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
     let (mut most, mut held) = (0, 0);
     // The window's table: the tools of no group, and those of a group once the conversation names them, added at the end (`tools::table`).
     let mut table = ai::Table::default();
-    for (at, (ask, wants)) in ASKS.iter().enumerate() {
+    for (at, (ask, wants)) in asks.iter().enumerate() {
         wire.push(ai::user_message_with(protocol, ask, &[]));
         let mut answer = String::new();
         for step in 0..options.steps {
@@ -216,12 +226,17 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
             }
             wire.extend(ai::tool_results(protocol, &results));
         }
+        if !options.asks.is_empty() {
+            println!("--- {ask}\n{}\n---", answer.trim());
+            continue;
+        }
         let found = wants.iter().all(|want| answer.contains(want));
         right += usize::from(found);
         println!("    {} {}", if found { "答对" } else { "没答出" }, answer.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(110).collect::<String>());
     }
     println!("tools sent at the end: {}", table.tools().len());
-    println!("\n{right} of {} answered; {sent} requests read {input} tokens in all; the longest held {most}, of the {} a conversation may hold before it is compacted; the conversation came to {} by this project's estimate, {} of it the model's thinking; {held} results said what was held already", ASKS.len(), compact::limit(profile), compact::wire_tokens(&wire), thinking(&wire));
+    if !options.asks.is_empty() { return Ok(()) }
+    println!("\n{right} of {} answered; {sent} requests read {input} tokens in all; the longest held {most}, of the {} a conversation may hold before it is compacted; the conversation came to {} by this project's estimate, {} of it the model's thinking; {held} results said what was held already", asks.len(), compact::limit(profile), compact::wire_tokens(&wire), thinking(&wire));
     Ok(())
 }
 
@@ -229,7 +244,7 @@ fn main() {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("{error}\n\nread_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--effort <level>] [--steps 8] [--context 128000]");
+            eprintln!("{error}\n\nread_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--effort <level>] [--steps 8] [--context 128000] [--ask <question>]…");
             std::process::exit(2);
         }
     };

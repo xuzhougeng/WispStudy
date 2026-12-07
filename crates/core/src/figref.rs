@@ -174,6 +174,23 @@ pub fn mentions(marks: &[Mark]) -> Vec<Mention> {
         text.push_str(&mark.text);
     }
     let mark_of = |byte: usize| starts.partition_point(|start| *start <= byte).saturating_sub(1);
+    said(&text).into_iter().map(|said| Mention { from: mark_of(said.range.start), to: mark_of(said.range.end - 1), key: said.key, since: said.since }).collect()
+}
+
+/// A place where a text speaks of a figure: the bytes that say so and the figure meant, as a `Mention` is of a
+/// page's glyphs. "Figs. 2 and 3" is two: `Figs. 2`, and `3`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    pub range: std::ops::Range<usize>,
+    pub key: Key,
+    /// The first number the words stand for (`Mention::since`).
+    pub since: u16,
+}
+
+/// Every place a text speaks of a figure, a table or a scheme by its number, in order: a page's text
+/// (`mentions`), or what an assistant wrote about a paper, where the number leads to the figure as it does on
+/// the page.
+pub fn said(text: &str) -> Vec<Said> {
     let mut out = vec![];
     let mut at = 0;
     while at < text.len() {
@@ -190,7 +207,7 @@ pub fn mentions(marks: &[Mark]) -> Vec<Mention> {
             while let Some((number, supplement, taken)) = number(&text[end..]) {
                 let series = if supplement && series == Series::Main { Series::Supplementary } else { series };
                 let since = run.filter(|(first, of)| *of == series && number > first + 1 && number - first < RUN).map_or(number, |(first, _)| first + 1);
-                out.push(Mention { from: mark_of(from), to: mark_of(end + taken - 1), key: Key { kind, series, number }, since });
+                out.push(Said { range: from..end + taken, key: Key { kind, series, number }, since });
                 any = true;
                 end += taken;
                 let Some((between, through)) = listed(&text[end..], plural) else { break };
