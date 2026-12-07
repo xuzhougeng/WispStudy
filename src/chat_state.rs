@@ -456,10 +456,12 @@ pub(crate) fn said(item: &ChatItem) -> Option<ai::Said> {
 /// Where `Chat::key` comes from.
 static CHAT_KEYS: AtomicU64 = AtomicU64::new(1);
 
-/// Put `other` in a conversation's place and the one there in `other`. The box stays where it is: it is the place's, heard by the window.
+/// Put `other` in a conversation's place and the one there in `other`. The box stays where it is: it is the place's, heard by the window,
+/// and so does the scroll it is drawn in, which the box follows with its caret (`TextInput::follow`).
 pub(crate) fn exchange(place: &mut Chat, other: &mut Chat) {
     std::mem::swap(place, other);
     std::mem::swap(&mut place.input, &mut other.input);
+    std::mem::swap(&mut place.input_scroll, &mut other.input_scroll);
     std::mem::swap(&mut place.mentions, &mut other.mentions);
     std::mem::swap(&mut place.history_find, &mut other.history_find);
 }
