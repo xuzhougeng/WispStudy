@@ -37,10 +37,18 @@ impl Localized {
 /// A style's file as citationberg reads it, with the layouts for languages
 /// taken out first: citationberg reads one layout to a citation and one to a
 /// bibliography. A style that has none is read as it is.
+///
+/// A file citationberg does not read as it is written is read as it is said
+/// in standard CSL (`standard::said`: Zotero's extensions, the slips its
+/// processor passes over), and what is still not read is the error.
 pub(super) fn read(xml: &str) -> Result<(Style, Localized)> {
-    let error = match Style::from_xml(xml) {
+    let strict = |xml: &str| Style::from_xml(xml).map_err(|err| anyhow!("这不是能读的 CSL 样式文件：{err} ({})", err.source));
+    if let Ok(style) = strict(xml) { return Ok((style, Localized::default())) }
+    let said = super::standard::said(xml);
+    let xml = said.as_deref().unwrap_or(xml);
+    let error = match strict(xml) {
         Ok(style) => return Ok((style, Localized::default())),
-        Err(err) => anyhow!("这不是能读的 CSL 样式文件：{err} ({})", err.source),
+        Err(error) => error,
     };
     let Ok(doc) = roxmltree::Document::parse(xml) else { return Err(error) };
     let root = doc.root_element();
@@ -80,7 +88,7 @@ pub(super) fn read(xml: &str) -> Result<(Style, Localized)> {
         start = range.end;
     }
     standard.push_str(&xml[start..]);
-    let style = Style::from_xml(&standard).map_err(|err| anyhow!("这不是能读的 CSL 样式文件：{err} ({})", err.source))?;
+    let style = strict(&standard)?;
     Ok((style, localized))
 }
 

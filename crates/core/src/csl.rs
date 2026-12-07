@@ -31,6 +31,7 @@ use std::str::FromStr as _;
 use std::sync::OnceLock;
 
 mod localized;
+mod standard;
 use localized::Localized;
 
 /// The folder of the data root that holds the styles the person added.
@@ -1133,6 +1134,72 @@ mod tests {
         assert!(list.iter().filter(|(_, entry)| entry.text.contains("2024a") || entry.text.contains("2024b")).count() == 2, "{list:?}");
 
         assert!(parse(&xml.replace(r#" delimiter="; " locale="en""#, r#" delimiter="; ""#), &root).is_err());
+    }
+
+    #[test]
+    fn zotero_s_extensions_and_the_slips_it_passes_over_are_read_as_standard_csl() {
+        // As the GB/T 7714 bilingual styles have them: an author that is an institution and a term of the style's
+        // own for "et al." (CSL-M), and slips Zotero's processor writes on through.
+        let root = temp("zotero-extensions");
+        let source = root.join("zotero-chinese.csl");
+        let xml = r#"<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text" default-locale="zh-CN">
+          <info><title>Zotero Chinese</title><id>http://www.zotero.org/styles/zotero-chinese</id><category citation-format="author-date"/><category field="numeric"/><updated>2024-01-01T00:00:00Z</updated></info>
+          <locale xml:lang="zh"><terms><term name="space-et-al">等人</term><term name="locator">页</term></terms></locale>
+          <locale><terms><term name="space-et-al">et al.</term></terms></locale>
+          <locale xml:lang="en"><terms><date variable="accessed"><date-part name="year"/></date></terms></locale>
+          <macro name="author"><names variable="author"><name/><institution/><substitute><names variable="editor"/></substitute></names></macro>
+          <macro name="intext"><names variable="author"><name form="short"/><et-al term="space-et-al"/></names></macro>
+          <macro name="year"><date variable="issued"><date-part name="year"/></date></macro>
+          <macro name="accessed"><date variable="accessed" form="text" date-parts="year-month-date"/></macro>
+          <macro name="journal">
+            <text variable="container-title" text-case="Uppercase"/>
+            <text/>
+            <group/>
+            <text variable="original-container-title"/>
+            <if variable="DOI"><text variable="DOI" prefix=" doi:"/></if>
+            <choose>
+              <if type="monograph"><text value=" MONOGRAPH"/></if>
+              <else-if type="aritcle-journal article-journal" match="any"><text value=" [J]"/><else/></else-if>
+              <else><text value=" [?]"/></else>
+            </choose>
+            <choose><if variable="archive_location"><text variable="archive_location"/><else><text value=" kept"/></else></if></choose>
+            <choose><if type="book"><text value=" BOOK"/></if><if type="article-journal"><text value=" second"/></if></choose>
+          </macro>
+          <citation et-al-min="2" et-al-use-first="1">
+            <layout prefix="(" suffix=")" delimiter="; " locale="en"><text macro="intext"/><text macro="year" prefix=", "/></layout>
+            <layout prefix="(" suffix=")" delimiter="; " locale=""><text macro="intext"/><text macro="year" prefix=", "/></layout>
+          </citation>
+          <bibliography line-spacing="1.5" et-al-min="4" et-al-use-first="3">
+            <layout suffix="."><text macro="author"/><text macro="year" prefix=", "/><text variable="title" prefix=". "/><text macro="journal" prefix=". "/><text macro="accessed"/></layout>
+          </bibliography></style>"#;
+        assert!(citationberg::Style::from_xml(xml).is_err());
+        std::fs::write(&source, xml).unwrap();
+        let saved = add(&root, &source).unwrap();
+        // The file is kept as it was written; only what citationberg reads is said another way.
+        assert_eq!(xml_of(&saved.key, &root).unwrap(), xml);
+        let style = load(&saved.key, &root).unwrap();
+        let mut en = paper("en", "Smith; Jones; Brown; Hall", 2024, "A plant atlas", "plant letters");
+        en.doi = "10.1/x".into();
+        let zh = paper("zh", "张三; 李四; 王五; 赵六", 2020, "植物图谱", "植物学报");
+        let (cites, list) = render(&style, &[vec![&en], vec![&zh]], "zh");
+        // Each language the style's own words for "et al.".
+        assert_eq!([cites[0].text.as_str(), cites[1].text.as_str()], ["(Smith et al., 2024)", "(张三 等人, 2020)"]);
+        let entry = |id: &str| list.iter().find(|(key, _)| key == id).map(|(_, entry)| entry.text.clone()).unwrap();
+        let (english, chinese) = (entry("en"), entry("zh"));
+        assert!(chinese.starts_with("张三, 李四, 王五") && chinese.contains('等') && !chinese.contains("赵六"), "{chinese}");
+        for said in ["PLANT LETTERS", " doi:10.1/x", " [J]", " kept", " second"] {
+            assert!(english.contains(said), "{said} in {english}");
+        }
+        for unsaid in ["MONOGRAPH", "[?]", "BOOK"] {
+            assert!(!english.contains(unsaid), "{unsaid} in {english}");
+        }
+
+        // A style that names `and others` itself leaves no place for its own term: that is the locale's "et al.".
+        let both = xml.replace(r#"<name/><institution/>"#, r#"<name/><et-al term="and others"/>"#);
+        let (cites, _) = render(&parse(&both, &root).unwrap(), &[vec![&zh]], "zh");
+        assert_eq!(cites[0].text, "(张三 等, 2020)");
+        // What is wrong in another way is still refused.
+        assert!(parse(&xml.replace(r#"text-case="Uppercase""#, r#"font-weight="heavy""#), &root).is_err());
     }
 
     #[test]
