@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/outside.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/outside.html">
+<title>Figures and pages in another AI client · Wisp Study tutorials</title>
+<meta name="description" content="Connect Wisp Study to WorkBuddy, Claude Code, Codex or Claude with one click in Settings, then see figures of the figure library there, turn the pages of a PDF in the side panel, quote a page into the question box and ask about it, and follow a link in the answer back to that page in Wisp Study.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/outside.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 26 · Follow up</p>
+    <h1>Figures and pages in another AI client</h1>
+    <p class="lead">You may ask your questions in a client like WorkBuddy or Claude Code, with no Wisp Study window open. One click on “Connect” in Settings lets that client read the library here: figures of the figure library show in its answers, the pages of a PDF turn in its side panel, a page you want to ask about goes into the question box, and the sources in an answer are links that bring you back to that page in Wisp Study.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>In WorkBuddy you look at the figures kept in the figure library of “Plant single-cell transcriptomics”, turn to the page one of them is on, ask what the figures of that page show, and go back to Wisp Study to read on.</dd></div>
+      <div><dt>Needs</dt><dd>A library with figures in its figure library and the papers' PDFs stored; WorkBuddy installed (or Claude Code, Codex, Claude).</dd></div>
+      <div><dt>Time</dt><dd>About 10 minutes.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Connect with one click</a></li>
+        <li><a href="#s2">See the figures of the figure library</a></li>
+        <li><a href="#s3">Turn pages in the side panel</a></li>
+        <li><a href="#s4">Quote the page and ask</a></li>
+        <li><a href="#s5">Back to this page in Wisp Study</a></li>
+        <li><a href="#s6">Other clients</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Connect with one click</h2>
+        <p>Open “Settings › General” and find “Connect AI clients”. Each of four clients has a row: Claude Code, Claude, Codex, WorkBuddy. On WorkBuddy's row, press “Connect”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/outside-01-connect.jpg" width="1372" height="870" loading="lazy" alt="Settings › General, in the Chinese interface: in the group Connect AI clients, the rows of Claude Code, Claude and Codex say Not connected, with Connect at the right; WorkBuddy's row says in green Connected: ask this client about your libraries, and its button is now Disconnect. The message at the top: Added to WorkBuddy. In WorkBuddy, open Connectors › Custom connectors, find wisp-study and press Trust; then ask it about your libraries. A line under the group: writes wisp mcp into the client's own MCP settings and the client starts it.">
+          <figcaption><b>Figure 1</b>　Once connected, the row says “Connected” and its button becomes “Disconnect”.</figcaption>
+        </figure>
+
+        <p>Connecting writes <code>wisp mcp</code> into WorkBuddy's own MCP settings (<code>~/.workbuddy/mcp.json</code>) under the name wisp-study; everything else in that file stays as it was. From then on WorkBuddy starts it itself, whether or not the Wisp Study window is open, and no token is needed.</p>
+        <p>WorkBuddy does not run a server another program wrote into its settings on its own. As the message says, open WorkBuddy's 连接器 › 自定义连接器 (Connectors › Custom connectors), find wisp-study and press 信任 (Trust). Only you can press it.</p>
+        <aside class="note"><b>Tip</b>To stop, press “Disconnect” on the same row; it takes out the wisp-study entry and nothing else. If the client already has a wisp-study entry that points elsewhere, the row says so, and connecting replaces it with this one.</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>See the figures of the figure library</h2>
+        <p>Start a new task in WorkBuddy and ask:</p>
+        <blockquote><cite>To WorkBuddy</cite><p>Which figures are kept in the figure library of “Plant single-cell transcriptomics”? Show them to me, with one sentence on what each is.</p></blockquote>
+        <p>It lists the figure library first, then calls <code>view_figure</code> for each figure. Each figure comes as a card in the answer, with the picture, its legend and the paper it is from:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/outside-02-figures.jpg" width="1372" height="870" loading="lazy" alt="WorkBuddy's answer: Fig. 2's legend at the top; in the middle a card titled A single-cell transcriptome atlas reveals the transcriptionally earliest state in rice callus, with three buttons at its right, the page, a quotation mark and an arrow; below it Fig. 4: pseudo-time trajectories, density curves and a heat map, then Fig. 4's legend. Under the card the answer says, in Chinese, that the figure library holds three figures, all from one paper.">
+          <figcaption><b>Figure 2</b>　The three figures in the figure library are all from one paper; Fig. 4 is on page 9. The three buttons at the top right of the card: the page (“p. 9”), quote, open in Wisp Study.</figcaption>
+        </figure>
+
+        <p>The model receives these pictures too, not only the legends. At the end of the answer it gave each figure a sentence: Fig. 1 is UMAP and dot plots, Fig. 2 is RNA velocity and pseudo-time, Fig. 4 is how the cell identity of the root meristem niche is established.</p>
+        <p>The page button on the card opens the page the figure is on; it is not there when the paper has no PDF stored.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Turn pages in the side panel</h2>
+        <p>To see a figure as it stands in the paper, ask on:</p>
+        <blockquote><cite>To WorkBuddy</cite><p>Open the page Fig. 2 is on for me.</p></blockquote>
+        <p>It calls <code>view_page</code>, and page 7 opens in WorkBuddy's side panel on the right:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/outside-03-panel.jpg" width="1372" height="870" loading="lazy" alt="On the left WorkBuddy's answer, in Chinese, goes through page 7: A is an RNA velocity stream plot, B a pseudo-time tree, C a pseudo-order scatter plot; the lower half of the page is running text in two columns. A line below gives a wisp-study://open?library=…&amp;paper=…&amp;page=7 address. On the right the side panel, tab view_page: at the right of the title ‹ 7 / 15 ›, minus, plus, a quotation mark and an arrow; below it page 7 of the PDF, Fig. 2 in its upper half.">
+          <figcaption><b>Figure 3</b>　Page 7 in the side panel. At the right of the title: previous page, which page, next page, zoom out, zoom in, quote, open in Wisp Study.</figcaption>
+        </figure>
+
+        <ul>
+          <li>Press ‹ ›, or the ← → keys, for the page before or after. The panel fetches the page itself, with no model in between and no turn of the conversation spent.</li>
+          <li>Minus and plus zoom the page, for the small print of a figure.</li>
+          <li>The model is not told which page you turned to. To have it look at one, use quote, in the next section.</li>
+        </ul>
+        <p>Press › to turn to page 8, with Fig. 3 at its top.</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Quote the page and ask</h2>
+        <p>On page 8, press the quotation mark at the right of the title (“Quote in the conversation”). The panel says “Added to the question box.”, and WorkBuddy's question box has two chips: the paper with the page, and a picture of the page. Then type:</p>
+        <blockquote><cite>To WorkBuddy</cite><p>What do panels A and B of this page each show?</p></blockquote>
+
+        <figure class="shot">
+          <img src="../../img/t/outside-04-quote.jpg" width="1372" height="870" loading="lazy" alt="In the side panel, page 8, Fig. 3 in its upper half: A a PAGA graph, B a pseudo-time colouring, C to E trajectories, D a dot plot. The question box at the bottom left holds two chips, 《A single-cell transcriptome atlas reve… and Image, followed by the question in Chinese about panels A and B of this page.">
+          <figcaption><b>Figure 4</b>　Once quoted, the question box holds the page's source and its picture, so “this page” in the question means something.</figcaption>
+        </figure>
+
+        <p>Sent, the answer begins with “this is Fig. 3, ‘Subcluster analysis of callus founder cell’”: page 8 indeed.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/outside-05-answer.jpg" width="1372" height="870" loading="lazy" alt="The answer on the left, in Chinese: this page is Fig. 3, Subcluster analysis of callus founder cell, and panels A and B are two sides of one thing. Panel A: the cell lineage PAGA predicts, nodes are clusters 1 to 5, the width of an edge is the confidence of the connection, 1 and 4 are procambium cells, 2, 3 and 5 callus founder cells. Panel B: the fate transition coloured by pseudo-time, the brighter the earlier. The last paragraph: A gives who is connected with whom, B which way along the connection. The side panel on the right is still page 8, with Added to the question box under its title.">
+          <figcaption><b>Figure 5</b>　The answer reads panels A and B of the quoted page, down to the numbers of the clusters.</figcaption>
+        </figure>
+
+        <p>It reads A as the lineage PAGA predicts: five clusters, 1 and 4 in greens are procambium cells, 2, 3 and 5 in yellows and oranges are callus founder cells; B is the same cells coloured by pseudo-time. Against the legend, that is how A and B are labelled.</p>
+        <aside class="note"><b>Tip</b>Unless you press quote, a page does not go into the conversation by itself: ten pages turned do not put ten pictures in the question box. It is as in the Wisp Study window: what the assistant is shown is what you put there.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Back to this page in Wisp Study</h2>
+        <p>When it comes to reading closely and annotating, it is time to go back to Wisp Study. <code>wisp mcp</code> asks a client to write the sources it cites from the library as <code>wisp-study://</code> links. The answer of Figure 3 wrote it as a line of code, which cannot be clicked; then say:</p>
+        <blockquote><cite>To WorkBuddy</cite><p>Give me the Wisp Study link of page 8 as a link I can click.</p></blockquote>
+
+        <figure class="shot">
+          <img src="../../img/t/outside-06-link.jpg" width="1372" height="870" loading="lazy" alt="WorkBuddy's answer, in Chinese: the Wisp Study link of page 8, made clickable, then a blue link, Open page 8 in Wisp Study. Below, it says a click turns to page 8 of this paper, and that if the click does nothing the address can be pasted into Wisp Study's address bar, followed by a code block with wisp-study://open?library=…&amp;paper=…&amp;page=8, and that page=7 or page=9 goes to the pages of Fig. 2 and Fig. 4.">
+          <figcaption><b>Figure 6</b>　The blue line is the link. The “address bar of Wisp Study” it mentions does not exist: Wisp Study has none.</figcaption>
+        </figure>
+
+        <p>Click the link. Wisp Study was not open: it starts, opens “Plant single-cell transcriptomics”, selects this paper, and its PDF stops at page 8, framed in green:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/outside-07-window.jpg" width="1372" height="870" loading="lazy" alt="The Wisp Study window in the Chinese interface: the papers of Plant single-cell transcriptomics on the left; on the right the PDF tab of A single-cell transcriptome atlas reveals the transcriptionally earliest state in rice callus, its toolbar at page 8 of 15, 52%. Page 8 has a green frame, and a line above it says that this citation gives only a page and the page is marked. Fig. 4 on the next page has a green dashed frame.">
+          <figcaption><b>Figure 7</b>　The link clicked, Wisp Study opens at page 8.</figcaption>
+        </figure>
+
+        <ul>
+          <li>When the window is already open, the link brings it to the front at that page.</li>
+          <li>A figure of the figure library has a link too, with <code>figure=</code>; it opens that figure in the figure library.</li>
+          <li>The arrow at the top right of the panel and of a figure card is meant to do the same, but WorkBuddy does not let a button in the panel open a <code>wisp-study://</code> link. The panel then says so under its title and lists the link of this place to copy; in WorkBuddy, use the link in the answer.</li>
+        </ul>
+        <aside class="note"><b>Tip</b>Only an installed app answers these links: on macOS, Wisp Study in Applications and opened once; on Windows, the copy the installer put there.</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Other clients</h2>
+        <ul>
+          <li><b>Claude Code, Codex.</b> “Connect” in “Connect AI clients” as well: for Claude Code it goes through Claude Code's own <code>claude mcp add-json</code> into the user settings, for Codex into <code>~/.codex/config.toml</code>, its comments and order kept. They have no side panel; <code>view_page</code> and <code>view_figure</code> give pictures, which their models see all the same, and <code>wisp-study://</code> links in their answers can be followed.</li>
+          <li><b>Claude.</b> “Connect” writes into <code>claude_desktop_config.json</code>, and takes effect once Claude is quit and opened again. It supports MCP Apps, so figures and pages should come in the same reader, but that was not tried.</li>
+          <li><b>The window's MCP server.</b> The previous tutorial, <a href="mcp.html">Go on in another AI client</a>, used the HTTP server the window starts, with a token, which stops when the app quits. The <code>wisp mcp</code> that “Connect” writes is started by the client itself. Both offer the same tools; use either.</li>
+        </ul>
+        <aside class="note warn"><b>Note</b>Once connected, the client can read and write the libraries here: the tools that import, make libraries and write manuscripts are among them, and Wisp Study does not ask you when the client calls one. The pages and figures the client sees go to the model service it uses.</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>Press “Connect” in “Settings › General › Connect AI clients” to write <code>wisp mcp</code> into the client's own settings; WorkBuddy also wants Trust pressed on its side.</li>
+          <li>Figures of the figure library come as cards in the answer, and the model sees the pictures themselves.</li>
+          <li>Pages of a PDF open in WorkBuddy's side panel, and turn and zoom without the model.</li>
+          <li>To ask about a page, press quote to put it in the question box; nothing goes there unless you do.</li>
+          <li>A <code>wisp-study://</code> link in an answer goes back to that page or figure in Wisp Study.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="mcp.html"><small>Previous · 25</small><strong>Go on in another AI client</strong></a>
+    <a class="next" href="libraries.html"><small>Next · 27</small><strong>Several topics at once</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/CLI.md#一键接入-ai-客户端">Command line and MCP: connecting, pages and figures, links back (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots show the Chinese interface of Wisp Study and of WorkBuddy: they are from the run of the Chinese page, on December 6, 2026 on macOS with a development build after v0.31.0 (these features come with the next release), on the demo library; the labels of Wisp Study quoted here are those of its English interface, and the questions are translated. WorkBuddy was 5.12.3 with the model MiniMax-M4. “Connect” in Figure 1 was pressed in Wisp Study and Trust in WorkBuddy. The link was answered by a development build pointed at the demo data, standing in for the installed app. The arrow button of section 5 was found during this run not to open links in WorkBuddy and changed to list the link; it was tried again after the change. Claude Code, Codex, Claude and Windows were not tried in this run. A model answers differently each time: the wording will differ when you follow along, the steps are the same.</p>
+      <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>
