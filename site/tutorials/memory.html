@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/memory.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/memory.html">
+<title>让助手记住你的习惯 · Wisp Study 教程</title>
+<meta name="description" content="说一句「以后回答都……」，助手照做并在回答下面放一张卡片，按「记住」才记下；术语记进术语表，改了主意就替换那一条；在设置里管理、整理记忆；问「上次……」，它去翻以前的对话。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/memory.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>跟进</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 29　·　跟进</p>
+    <h1>让助手记住你的习惯</h1>
+    <p class="lead">同样的要求不想每次都说一遍：回答先给结论，细胞类型括注英文名，pseudotime 译成「拟时序」。本篇在问问题时顺口说一句「以后都……」，助手照做，并在回答下面放一张卡片，按「记住」才记下；之后的对话一开始就带着它。术语不记成记忆，而是记进术语表。改了主意，卡片会替换原来那一条。最后到「设置 › 记忆」里看、改、整理这些记忆，再问一句「之前的对话里……」，看助手怎样翻以前的对话。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>「植物单细胞转录组」文献库，28 篇，其中 21 篇存了 PDF。想让助手以后回答都先给一句结论，提到细胞类型时括注英文名。</dd></div>
+      <div><dt>需要</dt><dd>一个文献库，一个在「设置 › AI」里配置好的模型服务；「设置 › 记忆」里的「使用记忆」开着（默认开着）。</dd></div>
+      <div><dt>用时</dt><dd>约 15 分钟，其中第一个问题要读全文，答了三分多钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">问问题时说一句「以后都……」</a></li>
+        <li><a href="#s2">回答下面的卡片</a></li>
+        <li><a href="#s3">按「记住」，下一个问题就照做</a></li>
+        <li><a href="#s4">术语记进术语表</a></li>
+        <li><a href="#s5">这次带了哪几条记忆</a></li>
+        <li><a href="#s6">在「设置 › 记忆」里看和改</a></li>
+        <li><a href="#s7">改了主意：替换那一条</a></li>
+        <li><a href="#s8">整理：合并重复的，挑出矛盾的</a></li>
+        <li><a href="#s9">以前的对话也算记忆</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>问问题时说一句「以后都……」</h2>
+        <p>打开「植物单细胞转录组」，点侧栏的「助手」。要求和问题可以写在一句话里，不必先单独交代：</p>
+        <blockquote><p>以后回答都先用一句话给出结论，再分点展开；提到细胞类型时在后面括注英文名。这次先说说：库里研究根的那几篇，各自用的是原生质体还是细胞核？</p></blockquote>
+        <p>助手先说「我先去全文里核对这几篇根研究用的材料」，检索了 7 次全文，然后按刚说的样子回答：第一句加粗的就是结论，甘薯 [P13] 和玉米 [P21] 用的是原生质体，拟南芥根尖多组学 [P1] 用的是细胞核，另外三篇没有自己做材料制备，或全文里没写；下面按「用原生质体」「用细胞核」「同时比较两种材料」「没有自己做制备」分点，每篇引一句原文，根毛细胞、表皮细胞后面都括注了英文名。本例用的是本机网关调用的 Claude Sonnet 5.5，思考设为「低」，这一问答了三分多钟。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-01-conclusion.jpg" width="1372" height="870" loading="lazy" alt="助手页：回答开头一行「我先去全文里核对这几篇根研究用的材料。」，下面「检索全文 ×7」；加粗的结论：库里有全文可核对的根研究中，甘薯 [P13] 和玉米 [P21] 用的是原生质体，拟南芥根尖多组学 [P1] 用的是细胞核；另外三篇没有自己做材料制备，或全文里没写。下面分点：用原生质体（protoplast）、用细胞核（nuclei）、同时比较两种材料、没有自己做制备，或全文未写，每篇后面有绿色的出处和原句。">
+          <figcaption><b>图 1</b>　这一问已经照着要求答：先一句结论，再分点，细胞类型括注英文名。</figcaption>
+        </figure>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>回答下面的卡片</h2>
+        <p>回答的最后是一张卡片：「要把这条回答格式习惯记下来,以后在所有文献库里都照做吗?」下面是「写作时也带上」的勾选框，和「记住格式」「只这一次」两个按钮。卡片上的字和按钮的名字是助手写的，每次不完全一样。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-02-card.jpg" width="1372" height="870" loading="lazy" alt="同一个回答的后半部分：分点列出 P13、P21、P1、P22、P3、P16、P10、P5，最后一句「我没有读 [P3]、[P10] 的方法部分，所以“全文未写”只代表检索没有命中。」；下面是「12 个出处」和「请用户决定」两行；回答下方一张卡片：要把这条回答格式习惯记下来,以后在所有文献库里都照做吗?，一个没勾的「写作时也带上」，绿色按钮「记住格式」和按钮「只这一次」，右上角一个 ×。">
+          <figcaption><b>图 2</b>　卡片问要不要记下；按下之前什么都没有记。</figcaption>
+        </figure>
+
+        <p>按下之前什么都没有记：按「只这一次」或卡片右上角的 ×，就当这次只是这一次的要求。助手自己不会记下任何东西，回答里也不会说「我已经记住了」。</p>
+        <aside class="note"><b>提示</b>助手要判断这是「以后都这样」还是「这次这样」。「这次用英文回答就好」不会出卡片；「2015 年以后发表的有几篇」里的「以后」说的是时间，也不会。问题里有「以后」「记住」「每次」这类词、回答却没有放卡片时，应用会让助手在答完之后再想一次要不要放，这一步写的字不显示。</aside>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>按「记住」，下一个问题就照做</h2>
+        <p>按「记住格式」，卡片消失，这条记成了一条「关于我」的记忆：「回答先用一句话给出结论,再分点展开;提到细胞类型时在后面括注英文名」。在同一段对话里接着问：「P21 一共测了多少个细胞，分出了哪几类细胞？」</p>
+        <p>助手按节读了 P21 的全文，回答第一行是加粗的结论：P21 过滤后共得到 1949 个高质量根尖细胞，分成 10 个簇，其中 9 个簇注释为已知细胞类型，簇 0 无法注释。下面分点列出细胞数和 9 种细胞类型，每种都括注了英文名，比如中柱鞘（pericycle）、内皮层（endodermis）。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-03-kept.jpg" width="1372" height="870" loading="lazy" alt="助手页：回答上方是「按节阅读全文」；加粗的结论：P21 过滤后共得到 1949 个高质量根尖细胞，分成 10 个簇，其中 9 个簇注释为已知细胞类型，簇 0 无法注释。下面分点：细胞数（过滤后保留 1949 个，过滤前 2700 个，附原句）；注释出的 9 种细胞类型，如茎柱 / 中柱（stele，簇 1）、成熟皮层（mature cortex，簇 3）、中柱鞘（pericycle，簇 4）、内皮层（endodermis，簇 7）、木质部（xylem，簇 9）；簇 0；验证。">
+          <figcaption><b>图 3</b>　记下之后的下一问：没有再说一遍要求，回答还是先结论、再分点、括注英文名。</figcaption>
+        </figure>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>术语记进术语表</h2>
+        <p>不是所有「以后都……」都记成记忆。一个术语以后都怎样译，有它自己的去处：文献库的术语表，翻译、润色和写作都照它来。点助手页右上角的「新对话」，问：</p>
+        <blockquote><p>以后 pseudotime 一律译成「拟时序」，不要译成「伪时间」。库里哪几篇做了拟时序分析？</p></blockquote>
+        <p>两分多钟后，回答按「明确做了拟时序分析」和「只提到发育轨迹」分组列出各篇；下面的卡片这次是：「把「pseudotime → 拟时序」记进术语表，以后翻译和写作都按它处理。」并写明「术语表里会多一行：拟时序 ↔ pseudotime」，按钮是「记入术语表」和「只这一次」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-04-glossary.jpg" width="1372" height="870" loading="lazy" alt="新对话里回答的后半部分：P15、P20、P21、P24、P25、P27、P28 各一行，下面「只提到发育轨迹，是否用拟时序摘要未写明」列出 P12、P14、P18、P26；「这几篇我没读全文，所以不下结论。」；「16 个出处」「请用户决定」；一行「这条术语的记录按钮在回答下方，按下后才会生效。」和收起的「用了 1 条记忆」；卡片：把「pseudotime → 拟时序」记进术语表，以后翻译和写作都按它处理。术语表里会多一行：拟时序 ↔ pseudotime。按钮「记入术语表」和「只这一次」。">
+          <figcaption><b>图 4</b>　术语的卡片写着会记到哪里、术语表里会多哪一行。</figcaption>
+        </figure>
+
+        <p>按「记入术语表」，文献库的术语表里多了「拟时序 ↔ pseudotime」这一行（在「写作」右侧面板的「术语」里能看到和修改）。同样，「这个库以后只收人体研究」这类话，卡片是「加进筛选目标」；在写稿件时说「这份稿件以后都用美式拼写」，是「记成这份稿件的要求」。这两种按之前先给你看加上这一行之后的全文。</p>
+        <aside class="note"><b>提示</b>对话里没有那个去处，就没有那个按钮：首页的助手没有术语表，不在写稿件时也没有稿件要求。这时助手只照做这一次，不会把它记成别的。</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>这次带了哪几条记忆</h2>
+        <p>图 4 里，回答下面有一行灰色的「用了 1 条记忆」。这是一段新对话：开始时，开着的记忆随说明一起交给了助手。点开这一行，看到这次带的是哪一条：「关于我　回答先用一句话给出结论,再分点展开;提到细胞类型时在后面括注英文名」，下面是「在设置里管理记忆」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-05-used.jpg" width="1372" height="870" loading="lazy" alt="同一个回答，卡片已经消失；「用了 1 条记忆」展开，下面一行「关于我　回答先用一句话给出结论,再分点展开;提到细胞类型时在后面括注英文名」，再下面绿色的「在设置里管理记忆」。">
+          <figcaption><b>图 5</b>　「用了 1 条记忆」展开：这次对话带着哪几条。</figcaption>
+        </figure>
+
+        <p>第 3 节的那一问下面没有这一行：那段对话开始时还没有这条记忆。对话中途新记下的一条，从下一个问题起照做，下一段对话开始时才算在「用了 N 条记忆」里。</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>在「设置 › 记忆」里看和改</h2>
+        <p>点「在设置里管理记忆」，或者「设置 › 记忆」。最上面是「使用记忆」的开关和「整理记忆」；下面两组：</p>
+        <ul>
+          <li><strong>关于我</strong>：在所有文献库里都带上。每条是记忆文件夹里的一个 Markdown 文件，可以直接打开修改，「在访达中显示」打开这个文件夹；不随文献库导出或共享。</li>
+          <li><strong>关于这个文献库</strong>：只在这个文献库里带上，随文献库一起保存；共享的文献库里，每位成员记下的都会给所有成员。</li>
+        </ul>
+        <p>每条下面写着来源和日期：第 3 节记下的那条写着「来自「植物单细胞转录组」的对话」，点它回到那次对话。右边是编辑、忘掉和开关。在「关于这个文献库」的框里写一条再点「添加」，就是手写的一条，比如「这个文献库只关心植物根和叶的单细胞研究；提到一篇时先说物种和器官」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-06-settings.jpg" width="1372" height="870" loading="lazy" alt="设置 › 记忆：使用记忆（开），说明开启后每次开始对话时把开着的记忆交给助手；整理记忆和「整理」按钮。「关于我」一条：回答先用一句话给出结论,再分点展开;提到细胞类型时在后面括注英文名，下面绿色的「来自「植物单细胞转录组」的对话」、2026.12.06、写作时也带上（未勾），右边铅笔、垃圾桶和开关；下面添加的输入框。「关于这个文献库「植物单细胞转录组」」一条：这个文献库只关心植物根和叶的单细胞研究；提到一篇时先说物种和器官，手写、2026.12.06。">
+          <figcaption><b>图 6</b>　「设置 › 记忆」：两组记忆，每条写着从哪来，可以改、关、忘掉。</figcaption>
+        </figure>
+
+        <ul>
+          <li><strong>写作时也带上</strong>：勾上的在写作里润色、仿写、换个说法、译成…时也照做，比如「用英式拼写」「不用 we」。「回答先给结论」只管回答，不勾。</li>
+          <li><strong>开关</strong>：暂时不带这一条，记忆还在。</li>
+          <li><strong>忘掉</strong>（垃圾桶）：不会真的删除，「关于我」的移到记忆文件夹里的 <code>removed</code>，文献库的写进文献库的 <code>removed/forgotten-memories.md</code>。</li>
+        </ul>
+        <aside class="note warn"><b>注意</b>记忆会随问题一起发给所配置的模型服务。不想发，关掉最上面的「使用记忆」：不再把记忆交给助手，也不再提议记住。</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>改了主意：替换那一条</h2>
+        <p>用了一阵，觉得每次先给一句结论有点啰嗦。新对话里说：「以后回答不用先给结论了，直接分点说就行，细胞类型还是括注英文名。」</p>
+        <p>这和已有的一条正相反。卡片不会多加一条，而是「替换记忆」：原来那句划掉，下面是新的一句「回答直接分点说，不用先给结论;提到细胞类型时在后面括注英文名」。这段对话带了 2 条记忆，回答下面写着「用了 2 条记忆」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-07-replace.jpg" width="1372" height="870" loading="lazy" alt="新对话：用户说「以后回答不用先给结论了，直接分点说就行，细胞类型还是括注英文名。」；回答「好的，从现在起我会直接分点作答，不再先给结论。提到细胞类型时，我仍会在后面括注英文名，例如叶肉细胞（mesophyll cell）。」，「请用户决定」，「下面的卡片可以把这个格式设为长期偏好，点一下即可。」，「用了 2 条记忆」；卡片：这条会替换你现有的回答格式记忆：不再先给一句话结论，直接分点，细胞类型仍括注英文名。框里第一行划掉的旧记忆，第二行新记忆；「写作时也带上」；按钮「替换记忆」和「只这一次」。">
+          <figcaption><b>图 7</b>　说的和已有的一条相反：卡片划掉旧的、写着新的。</figcaption>
+        </figure>
+
+        <p>按「替换记忆」，再看「设置 › 记忆」：「关于我」里只有新的一条，来源还是那次对话；旧的移到了 <code>removed</code>，没有多出一条重复的。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-08-replaced.jpg" width="1372" height="870" loading="lazy" alt="设置 › 记忆：「关于我」只有一条：回答直接分点说，不用先给结论;提到细胞类型时在后面括注英文名，来自「植物单细胞转录组」的对话，2026.12.06；「关于这个文献库」还是手写的那一条。">
+          <figcaption><b>图 8</b>　替换之后：还是一条，说的是新的。</figcaption>
+        </figure>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>整理：合并重复的，挑出矛盾的</h2>
+        <p>记得多了，难免有重复和矛盾。这里先手写几条：「关于我」加上「回答用中文」和「回答都用中文写，专业术语在后面括注英文」，「关于这个文献库」加上「提到一篇时不用写物种，直接说结果」，和已有的「提到一篇时先说物种和器官」正相反。然后点最上面的「整理」。</p>
+        <p>不到一分钟，页面上多出「整理的提议」：</p>
+        <ul>
+          <li>「这 2 条说的是一回事，合成一句：」两条「关于我」，箭头后面是合成的一句「回答都用中文写，专业术语在后面括注英文」，按钮「接受」「不接受」。</li>
+          <li>「这 2 条互相矛盾，留哪一条？」两条文献库的记忆，各有一个「留这条」，下面是「都留着」。</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../img/t/memory-09-tidy.jpg" width="1372" height="870" loading="lazy" alt="设置 › 记忆，「整理的提议」：「这 2 条说的是一回事，合成一句：」关于我　回答都用中文写，专业术语在后面括注英文；关于我　回答用中文；→ 回答都用中文写，专业术语在后面括注英文；按钮「接受」「不接受」。「这 2 条互相矛盾，留哪一条？」文献库　提到一篇时不用写物种，直接说结果（留这条）；文献库　这个文献库只关心植物根和叶的单细胞研究；提到一篇时先说物种和器官（留这条）；「都留着」。下面是「关于我」的三条。">
+          <figcaption><b>图 9</b>　整理的提议：每条由你接受或不接受。</figcaption>
+        </figure>
+
+        <p>接受之前什么都不改；合掉的、没留的都移到 <code>removed</code>。合成的一句不会多出原来没有的数字、名称或引号里的话，原来有而合成后没有的会标出来。很久（60 天）没用到的记忆排在最后、颜色变淡，但不会被关掉或删掉。</p>
+      </section>
+
+      <section id="s9">
+        <h2><i>9</i>以前的对话也算记忆</h2>
+        <p>记忆是你让它照做的约定；以前问过、答过的事，留在以前的对话里。新对话里问：「之前的对话里你查过 P21 一共测了多少个细胞，当时说的是多少？」</p>
+        <p>回答上面的一行是「查找以前的对话 ×2 · 读取对话」：它在以前的对话里查找「P21」「1949」，读了第 1 节开始的那一段对话，然后回答：当时说的是过滤后 1949 个高质量根尖细胞，过滤前 2700 个，附着当时引的原句。回答直接分点，每条先说物种和器官，照的是第 6、7 节的两条记忆。</p>
+
+        <figure class="shot">
+          <img src="../img/t/memory-10-earlier.jpg" width="1372" height="870" loading="lazy" alt="新对话：用户问「之前的对话里你查过 P21 一共测了多少个细胞，当时说的是多少？」；回答上方「查找以前的对话 ×2 · 读取对话」；分点：物种和器官：P21 是玉米（B73）的根尖；当时的回答：过滤后共 1949 个高质量根尖细胞，过滤前为 2700 个，附原句 [P21 p.5 “We captured 1949 high-quality root tip cells (before filter 2700)”]；补充：UMI 中位数 754，平均 595 个基因，10 个簇其中 9 个注释为已知细胞类型；核对：和库里 P21 的摘要记录一致。「2 个出处」「用了 2 条记忆」。">
+          <figcaption><b>图 10</b>　问「之前……」：助手查找并读了以前的对话，再回答。</figcaption>
+        </figure>
+
+        <p>普通提问不会去翻旧对话；只有说到「上次」「之前你说」时才查。没找到就直说没有，不会凭印象编。同样的问题我们在另一个窗口里也问过一次，那次助手只查到对话、没读出来，就照实说「说不准当时回答的数字」，并给出文献库记录里的数。</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>要求和问题一起说就行：「以后都……，这次先说说……」。助手先照做并回答，再在回答下面放一张卡片。</li>
+          <li>按「记住」才记下；「只这一次」或 × 什么都不记。助手自己不会记。</li>
+          <li>有去处的记到去处：术语进术语表，收录标准进筛选目标，稿件的要求进这份稿件。</li>
+          <li>新的对话一开始就带着开着的记忆，回答下面「用了 N 条记忆」写着带了哪几条。</li>
+          <li>「设置 › 记忆」：关于我、关于这个文献库两组，每条可以改、关、忘掉，可以手写，可以勾「写作时也带上」；忘掉的移到 <code>removed</code>。</li>
+          <li>说的和已有的一条相反，卡片是「替换记忆」；记多了，点「整理」，合并重复的、挑出矛盾的，每条由你决定。</li>
+          <li>问「上次」「之前」，助手去翻以前的对话再回答。</li>
+          <li>想在别的 AI 客户端里也用这些约定，见<a href="mcp.html">在别的 AI 客户端里接着谈</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="share.html"><small>上一篇 · 28</small><strong>几个人合用一个文献库</strong></a>
+    <a class="next" href="index.html"><small>回到</small><strong>全部教程</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图来自 2026 年 12 月 6 日在 macOS 上的一次实际操作，用的是 v0.31.0 之后的开发版本（问题里说到「以后」时，答完再问一次要不要放卡片，是这之后加上的）。模型是经本机网关调用的 Claude Sonnet 5.5，思考设为「低」。文献库是「植物单细胞转录组」的 28 篇。第 8 节的几条记忆是为了演示整理手写的。模型每次的回答和卡片上的字不一样，你照做时数字和措辞会有出入，步骤是一样的。</p>
+      <p><b>助手可能出错</b>　它的回答和提议都要你确认；关键的数字和结论请对照原文。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>
