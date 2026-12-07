@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/memory.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/memory.html">
+<title>Let the assistant remember your habits · Wisp Study tutorials</title>
+<meta name="description" content="Say “from now on, answer…” and the assistant does so and puts a card under its answer; only pressing it keeps a memory. A term goes into the glossary, a change of mind replaces the old memory; memories are looked after and tidied in Settings; and asked about “last time”, the assistant searches earlier conversations.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/memory.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 29 · Follow up</p>
+    <h1>Let the assistant remember your habits</h1>
+    <p class="lead">Some requests you would rather not repeat every time: give the conclusion first, put the English name after a cell type, translate pseudotime as “<span lang="zh-CN">拟时序</span>”. In this tutorial a question carries a passing “from now on…”; the assistant does so and puts a card under its answer, and only pressing it keeps the memory, which later conversations start with. A term is not kept as a memory but in the glossary. A change of mind replaces the old memory instead of adding one. Last, the memories are looked at, edited and tidied in Settings › Memory, and a question about “earlier” shows how the assistant searches earlier conversations.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>The library “<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics), 28 papers, 21 of them with a PDF. From now on every answer should begin with a one-sentence conclusion and give the English name after a cell type.</dd></div>
+      <div><dt>Needs</dt><dd>A library and a model service configured in Settings › AI; “Use memories” in Settings › Memory on (it is by default).</dd></div>
+      <div><dt>Time</dt><dd>About 15 minutes; the first question reads full texts and took a little over three minutes.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Say “from now on…” while asking</a></li>
+        <li><a href="#s2">The card under the answer</a></li>
+        <li><a href="#s3">Press it, and the next question follows it</a></li>
+        <li><a href="#s4">A term goes into the glossary</a></li>
+        <li><a href="#s5">Which memories this conversation used</a></li>
+        <li><a href="#s6">Look and edit in Settings › Memory</a></li>
+        <li><a href="#s7">A change of mind: replace that one</a></li>
+        <li><a href="#s8">Tidy: merge repeats, pick between contradictions</a></li>
+        <li><a href="#s9">Earlier conversations count too</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Say “from now on…” while asking</h2>
+        <p>Open “<span lang="zh-CN">植物单细胞转录组</span>” and click “Assistant” in the sidebar. The request and the question can share one message; there is no need to set the rule up first:</p>
+        <blockquote><p lang="zh-CN">以后回答都先用一句话给出结论，再分点展开；提到细胞类型时在后面括注英文名。这次先说说：库里研究根的那几篇，各自用的是原生质体还是细胞核？</p><p>(From now on, begin every answer with a one-sentence conclusion, then go into points; give the English name in brackets after a cell type. For now: the papers in the library that study roots, did each use protoplasts or nuclei?)</p></blockquote>
+        <p>The assistant says it will check the materials in the full texts first, searches the full texts 7 times, and answers the way it was just told: the first, bold sentence is the conclusion. Sweet potato [P13] and maize [P21] used protoplasts, the Arabidopsis root-tip multi-omics study [P1] used nuclei, and the other three did not prepare material themselves or do not say. Then come points under “protoplasts”, “nuclei”, “both compared” and “no preparation of their own”, each paper with a quoted sentence, and root hair cells and epidermal cells followed by their English names. The model was Claude Sonnet 5.5 through a local gateway, thinking set to “Low”; this question took a little over three minutes.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-01-conclusion.jpg" width="1372" height="870" loading="lazy" alt="The assistant page: the answer opens with a line saying it will check the root papers' materials in the full texts, then “Search full text ×7”; the bold conclusion: of the root studies with full text, sweet potato [P13] and maize [P21] used protoplasts, the Arabidopsis root-tip multi-omics study [P1] used nuclei; the other three did not prepare material or do not say. Below, points: protoplasts, nuclei, both compared, no preparation of their own or not stated, each paper with a green source and the quoted sentence.">
+          <figcaption><b>Figure 1</b> This question is already answered as asked: a conclusion first, then points, cell types with their English names.</figcaption>
+        </figure>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>The card under the answer</h2>
+        <p>The answer ends with a card asking whether to keep this answer-format habit and follow it from now on in every library. Under it are the “Also when writing” checkbox and two buttons, here “<span lang="zh-CN">记住格式</span>” (remember the format) and “Just this once”. The assistant writes the card's words and the name of its first button, so they differ from time to time.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-02-card.jpg" width="1372" height="870" loading="lazy" alt="The second half of the same answer: points on P13, P21, P1, P22, P3, P16, P10 and P5, ending with a note that it did not read the methods of P3 and P10, so “not stated” only means the search found nothing; then “12 sources” and “Ask for your decision”; under the answer a card asking whether to keep this answer-format habit and follow it in every library, an unticked Also when writing, a green button remember the format and a button Just this once, an × at the top right.">
+          <figcaption><b>Figure 2</b> The card asks whether to keep it; until it is pressed, nothing is kept.</figcaption>
+        </figure>
+
+        <p>Until you press it, nothing is kept: “Just this once” or the × at the card's top right treats this as a request for this time only. The assistant keeps nothing by itself and never says in its answer that it has remembered.</p>
+        <aside class="note"><b>Tip</b>The assistant has to tell “from now on” from “this time”. “Answer in English this time” brings no card; nor does “how many were published after 2015”, where “after” is about time. When the question has words like “from now on”, “remember” or “every time” and the answer carries no card, the app has the assistant think once more after answering whether to offer one; what it writes in that step is not shown.</aside>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Press it, and the next question follows it</h2>
+        <p>Press “<span lang="zh-CN">记住格式</span>”. The card goes, and the habit is kept as an “About me” memory: “Begin answers with a one-sentence conclusion, then go into points; give the English name after a cell type.” In the same conversation, ask: “How many cells did P21 sequence in all, and which cell types did it find?”</p>
+        <p>The assistant reads P21's full text by section and opens with a bold conclusion: after filtering P21 kept 1949 high-quality root-tip cells in 10 clusters, 9 of them annotated as known cell types and cluster 0 left unannotated. Below are points on the cell count and the 9 cell types, each with its English name, such as pericycle and endodermis.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-03-kept.jpg" width="1372" height="870" loading="lazy" alt="The assistant page: “Read full text by section” above the answer; the bold conclusion: after filtering P21 kept 1949 high-quality root-tip cells in 10 clusters, 9 annotated as known cell types, cluster 0 unannotated. Points below: the cell count (1949 kept after filtering, 2700 before, with the sentence quoted); the 9 cell types, such as stele (cluster 1), mature cortex (cluster 3), pericycle (cluster 4), endodermis (cluster 7), xylem (cluster 9); cluster 0; validation.">
+          <figcaption><b>Figure 3</b> The next question after keeping it: the request was not repeated, and the answer still gives the conclusion first, then points, with English names.</figcaption>
+        </figure>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>A term goes into the glossary</h2>
+        <p>Not every “from now on” becomes a memory. How a term is always translated has a home of its own: the library's glossary, which translating, polishing and writing all follow. Click “New chat” at the top right of the assistant page and ask:</p>
+        <blockquote><p lang="zh-CN">以后 pseudotime 一律译成「拟时序」，不要译成「伪时间」。库里哪几篇做了拟时序分析？</p><p>(From now on always translate pseudotime as “<span lang="zh-CN">拟时序</span>”, never as “<span lang="zh-CN">伪时间</span>”. Which papers in the library did a pseudotime analysis?)</p></blockquote>
+        <p>A little over two minutes later the answer lists the papers in two groups, those that clearly did a pseudotime analysis and those that only mention a developmental trajectory. The card this time offers to add “pseudotime → <span lang="zh-CN">拟时序</span>” to the glossary for translating and writing, says that the glossary gains the row “<span lang="zh-CN">拟时序</span> ↔ pseudotime”, and its buttons are “Add to glossary” and “Just this once”.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-04-glossary.jpg" width="1372" height="870" loading="lazy" alt="The second half of the answer in a new chat: one line each for P15, P20, P21, P24, P25, P27 and P28, then a group that only mention a developmental trajectory, P12, P14, P18 and P26, which it did not read in full and so does not judge; “16 sources”, “Ask for your decision”; a line saying the button to record the term is under the answer, and a folded “Used 1 memory”; the card: add pseudotime → 拟时序 to the glossary for translating and writing, the glossary gains the row 拟时序 ↔ pseudotime, with the buttons Add to glossary and Just this once.">
+          <figcaption><b>Figure 4</b> A term's card says where it is kept and which row the glossary gains.</figcaption>
+        </figure>
+
+        <p>Press “Add to glossary”, and the library's glossary has the row “<span lang="zh-CN">拟时序</span> ↔ pseudotime” (seen and edited under “Terms” in the right-hand panel of Writing). In the same way, “this library only takes human studies from now on” brings a card with “Add to the screening criteria”, and “always use American spelling in this manuscript”, said while writing one, brings “Make it this manuscript's requirement”. Those two show the whole text with the line added before you press.</p>
+        <aside class="note"><b>Tip</b>Where a conversation has no such home, there is no such button: the home page's assistant has no glossary, and outside a manuscript there is no manuscript requirement. Then the assistant just does it this once and does not keep it as something else.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Which memories this conversation used</h2>
+        <p>In Figure 4 there is a grey line under the answer, “Used 1 memory”. This is a new conversation: at its start the memories that are on were given to the assistant with its instructions. Open the line to see which: “About me  Begin answers with a one-sentence conclusion…”, and below it “Manage memories in Settings”.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-05-used.jpg" width="1372" height="870" loading="lazy" alt="The same answer, the card gone; “Used 1 memory” open, with the line About me — begin answers with a one-sentence conclusion, then points; give the English name after a cell type — and below it a green Manage memories in Settings.">
+          <figcaption><b>Figure 5</b> “Used 1 memory” opened: which memories this conversation carries.</figcaption>
+        </figure>
+
+        <p>The question of section 3 has no such line: that conversation began before the memory was kept. A memory kept in the middle of a conversation is followed from the next question on, and counted in “Used N memories” from the next conversation.</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Look and edit in Settings › Memory</h2>
+        <p>Click “Manage memories in Settings”, or open Settings › Memory. At the top are the “Use memories” switch and “Tidy memories”; below are two groups:</p>
+        <ul>
+          <li><strong>About me</strong>: given in every library. Each is a Markdown file in the memory folder that you can open and edit, and “Show in Finder” opens the folder; they are never exported or shared with a library.</li>
+          <li><strong>About this library</strong>: given only in this library and kept with it; in a shared library, what any member keeps is given to every member.</li>
+        </ul>
+        <p>Under each memory are where it came from and the date: the one kept in section 3 says “From a conversation in “<span lang="zh-CN">植物单细胞转录组</span>””, and clicking it goes back to that conversation. On the right are edit, forget and the switch. Write in the box of “About this library” and click “Add”, and that one is marked “Typed in”, for example “this library only cares about single-cell studies of plant roots and leaves; when mentioning a paper, give the species and organ first”.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-06-settings.jpg" width="1372" height="870" loading="lazy" alt="Settings › Memory: Use memories (on), with a note that the memories switched on are given to the assistant at the start of every conversation; Tidy memories with an Organise button. About me, one memory: begin answers with a one-sentence conclusion, then points; English names after cell types; below it a green From a conversation in 植物单细胞转录组, 2026.12.06, Also when writing (unticked), and on the right a pencil, a bin and a switch; below, the box to add one. About this library 植物单细胞转录组, one memory: this library only cares about single-cell studies of plant roots and leaves; give the species and organ first, Typed in, 2026.12.06.">
+          <figcaption><b>Figure 6</b> Settings › Memory: two groups, each memory saying where it came from, to be edited, switched off or forgotten.</figcaption>
+        </figure>
+
+        <ul>
+          <li><strong>Also when writing</strong>: when ticked, Polish, Rewrite by example, Reword and Translate into… in Writing follow it too, for instance “use British spelling” or “no ‘we’”. “Conclusion first” is only about answers; leave it unticked.</li>
+          <li><strong>The switch</strong>: leaves the memory out for now; it is still there.</li>
+          <li><strong>Forget</strong> (the bin): nothing is really deleted. An “About me” memory moves to <code>removed</code> in the memory folder; a library's is written to the library's <code>removed/forgotten-memories.md</code>.</li>
+        </ul>
+        <aside class="note warn"><b>Note</b>Memories are sent with your questions to the model service you configured. If you would rather not, switch off “Use memories” at the top: no memory is given to the assistant, and it no longer offers to keep any.</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>A change of mind: replace that one</h2>
+        <p>After a while, the conclusion at the top of every answer feels wordy. In a new chat, say: “From now on you needn't give a conclusion first, just go into points; keep the English names after cell types.”</p>
+        <p>That is the opposite of a memory already kept. The card does not add another one; its button is “<span lang="zh-CN">替换记忆</span>” (replace the memory): the old sentence is struck through, the new one under it reads “answer in points directly, no conclusion first; give the English name after a cell type”. This conversation carried 2 memories, and the line under the answer says “Used 2 memories”.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-07-replace.jpg" width="1372" height="870" loading="lazy" alt="A new chat: the person says they no longer need a conclusion first, just points, still with English names after cell types; the answer agrees and gives mesophyll cell as an example; “Ask for your decision”, a line pointing to the card, “Used 2 memories”; the card says this replaces the current answer-format memory, with the old memory struck through on the first line and the new one on the second, Also when writing, and the buttons replace the memory and Just this once.">
+          <figcaption><b>Figure 7</b> Said the opposite of a memory: the card strikes the old one out and shows the new.</figcaption>
+        </figure>
+
+        <p>Press it and look at Settings › Memory again: “About me” has only the new sentence, still from that conversation; the old one went to <code>removed</code>, and there is no duplicate.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-08-replaced.jpg" width="1372" height="870" loading="lazy" alt="Settings › Memory: About me has one memory, answer in points directly, no conclusion first; English names after cell types, from a conversation in 植物单细胞转录组, 2026.12.06; About this library still has the typed-in one.">
+          <figcaption><b>Figure 8</b> After replacing: still one memory, saying the new thing.</figcaption>
+        </figure>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>Tidy: merge repeats, pick between contradictions</h2>
+        <p>With many memories, some repeat and some contradict. Here a few are typed in for the demonstration: under “About me”, “answer in Chinese” and “write answers in Chinese, with the English after technical terms”; under “About this library”, “no need to give the species when mentioning a paper, just the result”, the opposite of “give the species and organ first”. Then click “Organise” at the top.</p>
+        <p>In under a minute “Tidying proposals” appear on the page:</p>
+        <ul>
+          <li>Two “About me” memories that say the same thing, with an arrow to one merged sentence, “write answers in Chinese, with the English after technical terms”, and the buttons “Accept” and “Decline”.</li>
+          <li>Two library memories that contradict each other, each with “Keep this one”, and “Keep both” below.</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-09-tidy.jpg" width="1372" height="870" loading="lazy" alt="Settings › Memory, Tidying proposals: these 2 say the same thing, merged into one sentence: About me, write answers in Chinese with the English after technical terms; About me, answer in Chinese; → write answers in Chinese with the English after technical terms; Accept, Decline. These 2 contradict each other, which to keep: library, no need to give the species, just the result (Keep this one); library, only single-cell studies of plant roots and leaves, give the species and organ first (Keep this one); Keep both. Below, the three About me memories.">
+          <figcaption><b>Figure 9</b> Tidying proposals: you accept or decline each.</figcaption>
+        </figure>
+
+        <p>Nothing changes before you accept; what is merged away or not kept moves to <code>removed</code>. A merged sentence brings no number, name or quoted words the originals did not have, and what the originals had and it lacks is marked. A memory not used for a long while (60 days) is listed last and paler, but never switched off or forgotten by itself.</p>
+      </section>
+
+      <section id="s9">
+        <h2><i>9</i>Earlier conversations count too</h2>
+        <p>Memories are agreements you asked it to keep; what was asked and answered before stays in earlier conversations. In a new chat, ask: “In an earlier conversation you looked up how many cells P21 sequenced; what number did you give then?”</p>
+        <p>Above the answer is “Search earlier conversations ×2 · Read conversation”: it searched earlier conversations for “P21” and “1949”, read the one begun in section 1, and answers that it said 1949 high-quality root-tip cells after filtering, 2700 before, with the sentence it quoted then. The answer goes into points directly and gives species and organ first, as the two memories of sections 6 and 7 ask.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/memory-10-earlier.jpg" width="1372" height="870" loading="lazy" alt="A new chat: the person asks what number was given in an earlier conversation for P21's cells; above the answer “Search earlier conversations ×2 · Read conversation”; points: species and organ, P21 is maize (B73) root tip; the answer then, 1949 high-quality root-tip cells after filtering, 2700 before, with the quoted sentence [P21 p.5]; more: median UMI 754, 595 genes on average, 10 clusters of which 9 annotated; check: consistent with P21's abstract in the library. “2 sources”, “Used 2 memories”.">
+          <figcaption><b>Figure 10</b> Asked about “earlier”: the assistant searched and read earlier conversations before answering.</figcaption>
+        </figure>
+
+        <p>An ordinary question does not search old conversations; only talk of “last time” or “you said earlier” does. If nothing is found, it says so rather than answering from impression. We asked the same question once more in another window; that time the assistant found the conversation but did not read it out, and said plainly that it could not be sure of the number it gave then, offering the number in the library's record instead.</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>Say the request with the question: “from now on…, and for now…”. The assistant does it and answers, then puts a card under the answer.</li>
+          <li>Only pressing the card keeps it; “Just this once” or × keeps nothing. The assistant keeps nothing by itself.</li>
+          <li>What has a home goes there: a term to the glossary, an inclusion rule to the screening criteria, a manuscript's requirement to that manuscript.</li>
+          <li>A new conversation starts with the memories that are on; “Used N memories” under the answer says which.</li>
+          <li>Settings › Memory: About me and About this library; each memory can be edited, switched off or forgotten, typed in by hand, or ticked “Also when writing”; forgotten ones move to <code>removed</code>.</li>
+          <li>Said the opposite of a memory, the card replaces it; with many memories, “Organise” merges repeats and picks between contradictions, each your decision.</li>
+          <li>Asked about “last time” or “earlier”, the assistant searches earlier conversations before answering.</li>
+          <li>To carry these agreements into another AI client, see <a href="mcp.html">Go on in another AI client</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="share.html"><small>Previous · 28</small><strong>Share one library with a group</strong></a>
+    <a class="next" href="index.html"><small>Back to</small><strong>All tutorials</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page can do (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, on 6 December 2026 on macOS with a development build after v0.31.0 (the second thought after an answer whose question says “from now on” came after that release); the labels quoted here are those of the English interface, and the questions are given in the Chinese they were asked in. The model was Claude Sonnet 5.5 through a local gateway, thinking set to “Low”; the library was the 28 papers of “<span lang="zh-CN">植物单细胞转录组</span>”. The memories of section 8 were typed in to show the tidying. A model words its answers and cards differently every time, so your numbers and wording will differ; the steps are the same.</p>
+      <p><b>The assistant can be wrong.</b> Its answers and proposals wait for you; check the key numbers and conclusions against the papers.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>
