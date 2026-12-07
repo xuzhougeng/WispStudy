@@ -96,6 +96,12 @@ Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\Applications\WispStudy.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Wisp Study"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\WispStudy.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\WispStudy.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\WispStudy.exe"" ""%1"""
+; wisp-study:// links an agent outside the window writes beside what it cites (crates/core/src/openlink.rs): the link is
+; the first argument, handed to a window already open as a PDF is.
+Root: HKA; Subkey: "Software\Classes\wisp-study"; ValueType: string; ValueName: ""; ValueData: "URL:Wisp Study link"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\wisp-study"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\wisp-study\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\WispStudy.exe,0"
+Root: HKA; Subkey: "Software\Classes\wisp-study\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\WispStudy.exe"" ""%1"""
 ; The app among Default apps of the system's settings, where the person may choose it for PDFs (src/default_reader.rs opens
 ; them at the name under RegisteredApplications). It is listed there, no more: the default stays what it was.
 Root: HKA; Subkey: "Software\Wisp Study"; Flags: uninsdeletekeyifempty

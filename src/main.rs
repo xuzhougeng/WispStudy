@@ -165,10 +165,11 @@ fn main() {
     let app = Application::new().with_assets(assets::Assets);
     background::on_reopen(&app);
     // macOS hands a file over (打开方式 › Wisp Study, a PDF dropped on the Dock icon) as an address, maybe
-    // before the window is there: it waits in the channel until the workspace listens (`open_file.rs`).
+    // before the window is there: it waits in the channel until the workspace listens (`open_file.rs`). So does a
+    // `wisp-study://` link an agent outside wrote.
     let (handed, inbox) = async_channel::unbounded::<Vec<std::path::PathBuf>>();
     app.on_open_urls(move |urls| {
-        let paths: Vec<_> = urls.iter().filter_map(|url| open_file::file_url_path(url)).collect();
+        let paths: Vec<_> = urls.iter().filter_map(|url| open_file::handed_of(url)).collect();
         if !paths.is_empty() { handed.try_send(paths).ok(); }
     });
     app.run(|cx: &mut App| {

@@ -129,6 +129,14 @@ cat >"${app}/Contents/Info.plist" <<EOF
       <key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array>
     </dict>
   </array>
+  <!-- wisp-study:// links an agent outside the window writes beside what it cites open that paper and page (crates/core/src/openlink.rs). -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Wisp Study link</string>
+      <key>CFBundleURLSchemes</key><array><string>wisp-study</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 EOF

@@ -90,6 +90,38 @@ pub fn pictures(path: &Path, skip: usize, limit: usize) -> Result<(Vec<Vec<u8>>,
     pictures_of(path, |index| index >= skip, limit)
 }
 
+/// The most bytes a page drawn for an agent outside the window may take: a client takes no part of a result over
+/// 256 KiB as it is written in JSON (WorkBuddy refuses the call a view makes with one), and base64 makes 4 of 3.
+pub const JPEG_BUDGET: usize = 180_000;
+
+/// A drawn page as a JPEG within `JPEG_BUDGET`: a page sent to a model outside the window (`view_page`). Dense print
+/// is written at a lower quality before it is made smaller, and smaller only when that is not enough.
+pub fn jpeg(drawn: Drawn) -> Result<Vec<u8>, String> {
+    let picture = image::RgbaImage::from_raw(drawn.width, drawn.height, drawn.rgba).ok_or("这个 PDF 的页面画不出来。")?;
+    let mut rgb = image::DynamicImage::ImageRgba8(picture).to_rgb8();
+    loop {
+        for quality in [85, 72, 60] {
+            let mut jpeg = vec![];
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality).encode_image(&rgb).map_err(|err| format!("页面图像写不出来：{err}"))?;
+            if jpeg.len() <= JPEG_BUDGET || rgb.width() < 400 { return Ok(jpeg) }
+        }
+        let (width, height) = (rgb.width() * 4 / 5, rgb.height() * 4 / 5);
+        rgb = image::imageops::resize(&rgb, width, height, image::imageops::FilterType::Triangle);
+    }
+}
+
+/// These pages (from 0) of a PDF as JPEG pictures, in order, and how many pages it has (`tools::Draw`).
+pub fn jpegs_at(path: &Path, at: &[usize]) -> Result<(Vec<Vec<u8>>, usize), String> {
+    let data = std::fs::read(path).map_err(|err| format!("无法读取文件：{err}"))?;
+    let mut out = vec![];
+    let count = draw(data, |index| at.contains(&index), at.len(), |w, h| 1.5_f32.min(2000. / w.max(h).max(1.)), &mut |_, drawn| {
+        out.push(jpeg(drawn)?);
+        Ok(())
+    })?;
+    if out.len() != at.len() { return Err(format!("这份 PDF 只有 {count} 页。")) }
+    Ok((out, count))
+}
+
 /// Pictures of these pages (from 0) of a PDF, in order: pages read again.
 pub fn pictures_at(path: &Path, at: &[usize]) -> Result<Vec<Vec<u8>>, String> {
     let (pictures, _) = pictures_of(path, |index| at.contains(&index), at.len())?;
@@ -202,6 +234,14 @@ pub(crate) mod tests {
         assert!(drawn.iter().all(|png| png.starts_with(b"\x89PNG")));
         assert_eq!(image::load_from_memory(&drawn[0]).map(|picture| (picture.width(), picture.height())).ok(), Some((918, 1188)));
         assert_eq!(pictures_at(&path, &[2]).unwrap().len(), 1);
+        // As JPEG for a model outside the window.
+        let (drawn, count) = jpegs_at(&path, &[2]).unwrap();
+        assert!(drawn[0].starts_with(&[0xFF, 0xD8]) && jpegs_at(&path, &[count]).unwrap_err().contains(&count.to_string()));
+        // Noise is the hardest page there is to write small: it still comes within the budget.
+        let mut seed = 7u32;
+        let rgba = (0..1200 * 1600 * 4).map(|_| { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345); (seed >> 16) as u8 }).collect();
+        let noisy = jpeg(Drawn { width: 1200, height: 1600, rgba, size: (800., 1066.) }).unwrap();
+        assert!(noisy.len() <= JPEG_BUDGET && noisy.starts_with(&[0xFF, 0xD8]));
         assert!(pictures_at(&path, &[7]).is_err() && pictures(&path, 9, 40).is_err());
         let _ = std::fs::remove_file(&path);
     }

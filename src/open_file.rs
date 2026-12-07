@@ -5,6 +5,10 @@
 //! Esc leaves the reading for that conversation, where the paper is asked about; 收进文献库 takes it into a library (shelve.rs).
 //! Left with nothing done in it, that conversation goes again, with its copy of the file (`wisp_core::glance`): a PDF
 //! only looked at leaves nothing behind. Several files handed over at once are put on PDF 模式's page instead.
+//!
+//! A `wisp-study://` link comes the same way (`wisp_core::openlink`): one an agent outside the window wrote beside what
+//! it cited, which opens the library at that paper and page, or at a figure of its 图片库. It travels with the files
+//! as a path that is the link's text, and is told from them by its scheme.
 
 use crate::app::{Cmd, Library, Tab, Talk, Workspace};
 use gpui::*;
@@ -12,15 +16,28 @@ use std::path::{Path, PathBuf};
 use wisp_core::glance;
 use wisp_core::libraries;
 use wisp_core::lookup::{self, Identifier};
+use wisp_core::openlink;
 use wisp_core::store::Store;
 
 pub fn is_pdf(path: &Path) -> bool {
     path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
-/// The PDFs named on the command line: Explorer's 打开方式 passes the file as the first argument.
+/// The PDFs named on the command line: Explorer's 打开方式 passes the file as the first argument; and the links, which
+/// Windows hands over the same way (the `wisp-study` class the installer registers).
 pub fn from_args() -> Vec<PathBuf> {
-    std::env::args_os().skip(1).map(PathBuf::from).filter(|path| is_pdf(path)).collect()
+    std::env::args_os().skip(1).map(PathBuf::from).filter(|path| is_pdf(path) || link_of(path).is_some()).collect()
+}
+
+/// What macOS hands over as an address, as it travels to the window: a file's path, or a link as it is.
+pub fn handed_of(url: &str) -> Option<PathBuf> {
+    if openlink::is_link(url) { return Some(PathBuf::from(url)) }
+    file_url_path(url)
+}
+
+/// The link a handed path is, if it is one.
+fn link_of(path: &Path) -> Option<openlink::Target> {
+    openlink::parse(path.to_str()?)
 }
 
 /// A `file://` address, as macOS hands a file over, as a path.
@@ -68,6 +85,8 @@ impl Workspace {
     /// Files handed over from outside the window (Finder, Explorer, the command line): one PDF is read, several are put
     /// together on PDF 模式's page, wherever the window was, and the window comes to the front.
     pub(crate) fn open_handed(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        // A link among them is followed, the last if several came: each would put the window somewhere else.
+        if let Some(target) = paths.iter().rev().find_map(|path| link_of(path)) { return self.open_link(target, window, cx) }
         let pdfs: Vec<PathBuf> = paths.into_iter().filter(|path| is_pdf(path)).collect();
         let Some(first) = pdfs.first().cloned() else { return };
         window.activate_window();
@@ -142,6 +161,30 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// A `wisp-study://` link: the library it names (by id, or by name as a model may write it), and in it the paper at
+    /// its page as a citation of the conversation opens it, or a figure of the 图片库 in its dialog. What is no longer
+    /// there is said, and the window stays where it was.
+    pub(crate) fn open_link(&mut self, target: openlink::Target, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        let wanted = target.library.trim();
+        let Some(info) = self.libraries.iter().find(|l| l.id == wanted).or_else(|| self.libraries.iter().find(|l| l.name.trim() == wanted)).cloned() else {
+            return self.fail(tf!("链接里的文献库「{wanted}」不在这里了。", "The library “{wanted}” of the link is not here any more."), cx);
+        };
+        self.settings_view = None;
+        self.modal = None;
+        if self.tutorials.is_some() { self.run(Cmd::Tutorial(crate::tutorial::Do::Close), window, cx) }
+        if self.lib.as_ref().is_none_or(|lib| lib.info.id != info.id) { self.open_library(&info.id, window, cx) }
+        let Some(lib) = self.lib.as_ref().filter(|lib| lib.info.id == info.id) else { return };
+        if !target.figure.is_empty() {
+            if lib.gallery.figure(&target.figure).is_none() { return self.fail(tf!("这张图已不在「{}」的图片库里。", "This figure is no longer in the figure library of “{}”.", info.name), cx) }
+            return self.run(Cmd::OpenFigure(target.figure), window, cx);
+        }
+        if lib.paper(&target.paper).is_none() { return self.fail(tf!("这篇文献已不在「{}」里。", "This paper is no longer in “{}”.", info.name), cx) }
+        self.run(Cmd::GotoSource(target.paper, (target.page > 0).then_some(target.page), String::new()), window, cx);
+        window.focus(&self.focus);
+        cx.notify();
     }
 
     fn read_held(&mut self, library: &str, paper: &str, window: &mut Window, cx: &mut Context<Self>) {
