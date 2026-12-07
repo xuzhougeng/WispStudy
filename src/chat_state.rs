@@ -31,7 +31,8 @@ pub struct ChatImage {
 pub(crate) fn live_tail(said: &str) -> String {
     let said = said.trim_end();
     let mut from = said.char_indices().rev().nth(599).map_or(0, |(at, _)| at);
-    if let Some((at, _)) = said[from..].rmatch_indices('\n').nth(7) { from = at + 1 }
+    // The break is found in the tail, so its place counts from `from`.
+    if let Some((at, _)) = said[from..].rmatch_indices('\n').nth(7) { from += at + 1 }
     if from == 0 { said.to_string() } else { format!("…{}", said[from..].trim_start()) }
 }
 
@@ -801,6 +802,9 @@ mod tests {
         assert_eq!(live_tail(&lines), format!("…{}", (5..=12).map(|n| format!("第 {n} 行")).collect::<Vec<_>>().join("\n")));
         let long = "图".repeat(1000);
         assert_eq!(live_tail(&long), format!("…{}", "图".repeat(600)));
+        // Over 600 characters and over eight lines: the lines are counted in the tail (once a slice through a character).
+        let both = (1..=40).map(|n| format!("第 {n} 步：检索相关的论文与综述")).collect::<Vec<_>>().join("\n");
+        assert_eq!(live_tail(&both), format!("…{}", (33..=40).map(|n| format!("第 {n} 步：检索相关的论文与综述")).collect::<Vec<_>>().join("\n")));
     }
 
     fn queued(id: u64, text: &str) -> Queued {
