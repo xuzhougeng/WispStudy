@@ -716,8 +716,8 @@ def write_llms_files(
         "## Overview",
         f"- [Project Home (English)]({BASE_URL}en/): Complete run walkthrough, design principles, CLI/MCP tools, FAQ, and downloads.",
         f"- [项目主页（中文）]({BASE_URL}): 完整运行记录、设计理念、命令行与 MCP 工具、常见问题与下载。",
-        f"- [Full Documentation Compendium (English Markdown)]({BASE_URL}llms-full.txt): All 27 tutorials, design principles, tools and FAQ in one plain-text file.",
-        f"- [完整文档汇编（中文 Markdown）]({BASE_URL}llms-zh.txt): 全部 27 篇教程、设计理念、工具一览与问答全文。",
+        f"- [Full Documentation Compendium (English Markdown)]({BASE_URL}llms-full.txt): All 28 tutorials, design principles, tools and FAQ in one plain-text file.",
+        f"- [完整文档汇编（中文 Markdown）]({BASE_URL}llms-zh.txt): 全部 28 篇教程、设计理念、工具一览与问答全文。",
         "",
         "## Design Principles",
     ]

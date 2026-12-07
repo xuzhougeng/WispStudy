@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/outside.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/outside.html">
+<title>在别的 AI 客户端里看图和翻页 · Wisp Study 教程</title>
+<meta name="description" content="在设置里一键把 Wisp Study 接到 WorkBuddy、Claude Code、Codex 或 Claude，在那边看图片库的图、在侧栏里翻 PDF 的页，把这一页引用进提问框再问，点回答里的链接回到 Wisp Study 的那一页。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/outside.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>跟进</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 26　·　跟进</p>
+    <h1>在别的 AI 客户端里看图和翻页</h1>
+    <p class="lead">平时问问题用的是 WorkBuddy、Claude Code 这类客户端，不一定开着 Wisp Study 的窗口。在设置里点一下「接入」，那边就能读这里的文献库：图片库的图直接显示在回答里，PDF 的页在侧栏里翻，看中哪一页就引用进提问框再问；回答里的出处是链接，点一下回到 Wisp Study 的那一页。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>在 WorkBuddy 里看「植物单细胞转录组」图片库里收的几张图，翻到其中一张所在的那页，问这一页的图在说什么，最后回到 Wisp Study 里接着读。</dd></div>
+      <div><dt>需要</dt><dd>一个文献库，图片库里收了图，文献存了 PDF；装好的 WorkBuddy（或 Claude Code、Codex、Claude）。</dd></div>
+      <div><dt>用时</dt><dd>约 10 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">一键接入</a></li>
+        <li><a href="#s2">看图片库的图</a></li>
+        <li><a href="#s3">在侧栏里翻页</a></li>
+        <li><a href="#s4">引用这一页再问</a></li>
+        <li><a href="#s5">回到 Wisp Study 的这一页</a></li>
+        <li><a href="#s6">别的客户端</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>一键接入</h2>
+        <p>打开「设置 › 通用」，找到「接入 AI 客户端」。四个客户端各占一行：Claude Code、Claude、Codex、WorkBuddy。在 WorkBuddy 那一行点「接入」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/outside-01-connect.jpg" width="1372" height="870" loading="lazy" alt="设置 › 通用：「接入 AI 客户端」一组里，Claude Code、Claude、Codex 三行写着未接入，右边是「接入」；WorkBuddy 一行写着绿色的「已接入：在这个客户端里可以直接问这里的文献库。」，右边换成了「断开」。上方的提示：已写入 WorkBuddy。在 WorkBuddy 的 连接器 › 自定义连接器 里找到 wisp-study，点「信任」后就可以在那里问这里的文献库。下面一行小字：把 wisp mcp 写进客户端自己的 MCP 设置，由客户端启动它：不用开着这个窗口，也不用令牌。其他设置不动。">
+          <figcaption><b>图 1</b>　接入以后，这一行变成「已接入」，按钮换成「断开」。</figcaption>
+        </figure>
+
+        <p>接入做的事，是把 <code>wisp mcp</code> 写进 WorkBuddy 自己的 MCP 设置（<code>~/.workbuddy/mcp.json</code>），名字叫 wisp-study；那个文件里原有的其他设置不动。之后由 WorkBuddy 自己启动它，Wisp Study 的窗口开不开都行，也不用令牌。</p>
+        <p>WorkBuddy 不会直接运行别的程序写进来的服务。照提示到 WorkBuddy 的「连接器 › 自定义连接器」里找到 wisp-study，点「信任」。这一步只能你自己点。</p>
+        <aside class="note"><b>提示</b>不想用了，回到这一行点「断开」，只拿掉 wisp-study 这一项。客户端里原来就有一个叫 wisp-study、指向别处的设置时，这一行会说出来，接入会把它换成这里的。</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>看图片库的图</h2>
+        <p>在 WorkBuddy 里新建一个任务，直接问：</p>
+        <blockquote><cite>对 WorkBuddy 说</cite><p>「植物单细胞转录组」的图片库里收藏了哪几张图？把图给我看看，每张一句话说说是什么。</p></blockquote>
+        <p>它先列出图片库里的图，再一张一张调用 <code>view_figure</code>。每张图以一张卡片出现在回答里，卡片上有图、图注，和出自哪篇文献：</p>
+
+        <figure class="shot">
+          <img src="../img/t/outside-02-figures.jpg" width="1372" height="870" loading="lazy" alt="WorkBuddy 的回答：上面是 Fig. 2 的图注；中间一张卡片，标题 A single-cell transcriptome atlas reveals the transcriptionally earliest state in rice callus，右边是「第 9 页」、引号和箭头三个按钮，下面是 Fig. 4 的图：拟时序轨迹、密度曲线和一张热图，再下面是 Fig. 4 的图注。卡片下面一行：「植物单细胞转录组」图片库里一共收藏了 3 张图，全部来自同一篇文献。">
+          <figcaption><b>图 2</b>　图片库里的三张图都出自同一篇文献，Fig. 4 在第 9 页。卡片右上角三个按钮：「第 9 页」、引用、在 Wisp Study 中打开。</figcaption>
+        </figure>
+
+        <p>模型收到的也是这些图片，不只是图注。回答末尾它给每张图写了一句：Fig. 1 是 UMAP 和点图，Fig. 2 是 RNA velocity 和拟时序，Fig. 4 是根尖分生组织微环境的细胞身份怎么建立起来。</p>
+        <p>卡片上的「第 9 页」打开这张图所在的那一页；文献没有存 PDF 时，这个按钮不出现。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>在侧栏里翻页</h2>
+        <p>想看图在原文里的样子，接着问：</p>
+        <blockquote><cite>对 WorkBuddy 说</cite><p>把 Fig. 2 所在的那一页打开给我看。</p></blockquote>
+        <p>它调用 <code>view_page</code>，第 7 页在 WorkBuddy 右边的侧栏里打开：</p>
+
+        <figure class="shot">
+          <img src="../img/t/outside-03-panel.jpg" width="1372" height="870" loading="lazy" alt="左边是 WorkBuddy 的回答，逐条说第 7 页上有什么：A 是 RNA velocity 流场图，B 是伪时间着色的拟时序树，C 是 Pseudo-order 散点图；下半页是正文两栏。下面一行写着一个 wisp-study://open?library=…&amp;paper=…&amp;page=7 的地址。右边的侧栏，标签页 view_page：标题一行右边是 ‹ 7 / 15 ›、减号、加号、引号和箭头；下面是 PDF 的第 7 页，上半页是 Fig. 2。">
+          <figcaption><b>图 3</b>　第 7 页在侧栏里。标题右边：上一页、第几页、下一页，缩小、放大，引用，在 Wisp Study 中打开。</figcaption>
+        </figure>
+
+        <ul>
+          <li>点 ‹ ›，或按键盘的 ← →，就翻到前后一页。翻页由侧栏直接去取，不经过模型，也不花对话的轮次。</li>
+          <li>减号、加号缩放这一页，看清图里的小字。</li>
+          <li>翻到哪页，模型并不知道。要它看哪一页，用下一节的「引用」。</li>
+        </ul>
+        <p>点 › 翻到第 8 页，上面是 Fig. 3。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>引用这一页再问</h2>
+        <p>在第 8 页点标题右边的引号（引用到对话）。侧栏里出现一行「已放进提问框。」，WorkBuddy 的提问框里多了两个块：一个是文献名和页码，一个是这一页的图片。接着打字：</p>
+        <blockquote><cite>对 WorkBuddy 说</cite><p>这页的图 A 和 B 各说明了什么？</p></blockquote>
+
+        <figure class="shot">
+          <img src="../img/t/outside-04-quote.jpg" width="1372" height="870" loading="lazy" alt="右边侧栏里是第 8 页，上半页是 Fig. 3：A 是 PAGA 连线图，B 是伪时间着色，C 到 E 是几条轨迹，D 是点图。左下的提问框里有两个块：《A single-cell transcriptome atlas reve… 和 Image，后面打着：这页的图 A 和 B 各说明了什么？">
+          <figcaption><b>图 4</b>　引用以后，提问框里是这一页的出处和图片，问题里的「这页」就有了着落。</figcaption>
+        </figure>
+
+        <p>发出去，回答从「这页是 Fig. 3『Subcluster analysis of callus founder cell』」开始，说的正是第 8 页：</p>
+
+        <figure class="shot">
+          <img src="../img/t/outside-05-answer.jpg" width="1372" height="870" loading="lazy" alt="左边的回答：这页是 Fig. 3「Subcluster analysis of callus founder cell」，图 A 和 B 讲的是同一件事的两个侧面。图 A：PAGA 预测的细胞谱系，节点是细胞簇 1 到 5，边的粗细是连接的置信度，1、4 属于原形成层细胞，2、3、5 属于愈伤起始细胞。图 B：伪时间着色的命运转变，颜色越亮越早。最后一段：A 给出谁和谁连着，B 给出沿着这条连接往哪个方向走。右边的侧栏仍是第 8 页，标题下一行：已放进提问框。">
+          <figcaption><b>图 5</b>　回答按引用的那一页说图 A 和图 B，连细胞簇的编号都对得上。</figcaption>
+        </figure>
+
+        <p>它把 A 读成 PAGA 预测的谱系：五个细胞簇，绿色系的 1、4 是原形成层细胞，黄橙色的 2、3、5 是愈伤起始细胞；B 是同一批细胞按伪时间着色。对照图注，A 和 B 确实是这样标的。</p>
+        <aside class="note"><b>提示</b>不点「引用」，页面不会自己进到对话里：翻了十页，提问框里也不会多出十张图。这和在 Wisp Study 窗口里一样，要给助手看的东西由你放进去。</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>回到 Wisp Study 的这一页</h2>
+        <p>谈到要细读、做标注的时候，就该回到 Wisp Study 了。<code>wisp mcp</code> 告诉客户端，引用文献库里的文献时把出处写成 <code>wisp-study://</code> 链接。图 3 那次的回答把它写成了一行代码，点不动；这时说一句：</p>
+        <blockquote><cite>对 WorkBuddy 说</cite><p>把第 8 页在 Wisp Study 里的链接写成可以点的链接给我。</p></blockquote>
+
+        <figure class="shot">
+          <img src="../img/t/outside-06-link.jpg" width="1372" height="870" loading="lazy" alt="WorkBuddy 的回答：第 8 页在 Wisp Study 里的链接，做成可点击的：下面一行蓝色的链接「在 Wisp Study 中打开第 8 页」。再下面说点一下会翻到这篇文献的第 8 页；又说点击没反应时可以把地址复制到 Wisp Study 的地址栏，下面是 wisp-study://open?library=…&amp;paper=…&amp;page=8 的一段代码，最后说把 page=8 改成 7 或 9 就能跳到 Fig. 2 和 Fig. 4 那两页。">
+          <figcaption><b>图 6</b>　蓝色的那一行就是链接。它说的「Wisp Study 的地址栏」并不存在，Wisp Study 没有地址栏。</figcaption>
+        </figure>
+
+        <p>点「在 Wisp Study 中打开第 8 页」。Wisp Study 这时没有开着，它启动起来，打开「植物单细胞转录组」，选中这篇文献，PDF 停在第 8 页，这一页用绿框标出：</p>
+
+        <figure class="shot">
+          <img src="../img/t/outside-07-window.jpg" width="1372" height="870" loading="lazy" alt="Wisp Study 的窗口：左边是「植物单细胞转录组」的文献列表；右边是 A single-cell transcriptome atlas reveals the transcriptionally earliest state in rice callus 的 PDF 标签页，工具栏写着 8 / 15 页、52%。第 8 页带着绿色的边框，上方一行提示：此引用仅提供页码，已标出引用页。下一页的 Fig. 4 带着绿色的虚线框。">
+          <figcaption><b>图 7</b>　点了链接，Wisp Study 打开，停在第 8 页。</figcaption>
+        </figure>
+
+        <ul>
+          <li>窗口已经开着时，链接把它叫到前面，翻到那一页。</li>
+          <li>图片库的图也有链接，写的是 <code>figure=</code>，点开是图片库里那张图。</li>
+          <li>侧栏和图卡片右上角的箭头本该做同一件事，但 WorkBuddy 不让面板里的按钮打开 <code>wisp-study://</code> 链接。这时面板在标题下面写一句，把这一处的链接列出来，可以复制；在 WorkBuddy 里，请用回答里的链接。</li>
+        </ul>
+        <aside class="note"><b>提示</b>链接在装好的应用上才认得：macOS 上把 Wisp Study 放进「应用程序」并打开过一次；Windows 上用安装包装好的那一份。</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>别的客户端</h2>
+        <ul>
+          <li><b>Claude Code、Codex。</b>同样在「接入 AI 客户端」里点「接入」：Claude Code 用它自己的 <code>claude mcp add-json</code> 写进用户设置，Codex 写进 <code>~/.codex/config.toml</code>，文件里的注释和顺序都留着。它们没有侧栏，<code>view_page</code> 和 <code>view_figure</code> 的结果是图片，模型照样看得到；回答里的 <code>wisp-study://</code> 链接照样能点。</li>
+          <li><b>Claude。</b>点「接入」写进 <code>claude_desktop_config.json</code>，重开 Claude 后生效。它支持 MCP Apps，图和页会以同一个阅读面板出现，但这一点没有试过。</li>
+          <li><b>窗口里的 MCP 服务。</b>上一篇<a href="mcp.html">在别的 AI 客户端里接着谈</a>用的是窗口启动的 HTTP 服务，要令牌，窗口关了就停；接入用的 <code>wisp mcp</code> 由客户端自己启动，两者用的是同一套工具，任选一种。</li>
+        </ul>
+        <aside class="note warn"><b>注意</b>接入以后，客户端能读写这里的文献库：导入、建库、写稿件这些工具都在，客户端调用时 Wisp Study 不再问你。客户端看到的图和页，会发给它自己用的模型服务。</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>「设置 › 通用 › 接入 AI 客户端」里点「接入」，把 <code>wisp mcp</code> 写进客户端自己的设置；WorkBuddy 还要在它那边点一次「信任」。</li>
+          <li>图片库的图以卡片出现在回答里，模型看得到图本身。</li>
+          <li>PDF 的页在 WorkBuddy 的侧栏里打开，翻页、缩放不经过模型。</li>
+          <li>要问哪一页，点「引用」把它放进提问框；不点就不放。</li>
+          <li>回答里的 <code>wisp-study://</code> 链接回到 Wisp Study 的那一页、那张图。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="mcp.html"><small>上一篇 · 25</small><strong>在别的 AI 客户端里接着谈</strong></a>
+    <a class="next" href="libraries.html"><small>下一篇 · 27</small><strong>几个课题一起推进</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/CLI.md#一键接入-ai-客户端">命令行与 MCP：一键接入、看页面和图、回到窗口的链接</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和内容来自 2026 年 12 月 6 日在 macOS 上用 v0.31.0 之后的开发版（这些功能随下一版发布）的一次实际操作，文献库是演示数据。WorkBuddy 是 5.12.3，模型 MiniMax-M4。图 1 的「接入」是在 Wisp Study 里点的，「信任」是在 WorkBuddy 里点的。点链接打开的是一份指向演示数据的开发版应用，代替装好的 Wisp Study。第 5 节说的箭头按钮，是在这次运行中发现 WorkBuddy 不让它打开链接、改成列出链接的，改过之后又试了一次。Claude Code、Codex、Claude 和 Windows 没有在这次试。模型每次的回答不一样，你照做时措辞会有出入，步骤是一样的。</p>
+      <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>
