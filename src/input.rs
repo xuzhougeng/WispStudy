@@ -1764,14 +1764,22 @@ impl Element for InputElement {
         let entity = self.input.clone();
         let text_style = window.text_style();
         let min = line_height * input.min_lines as f32;
+        // What is answered is a width with the height the text has at that width: taffy keeps the answer and gives it back,
+        // unasked, whenever the field is laid out at that width (#608: said 240px wide and one line high, the field was
+        // drawn 240px wide and stayed one line while its text wrapped to three).
         let id = window.request_measured_layout(style, move |known, available, window, cx| {
-            let width = known.width.or(match available.width {
-                AvailableSpace::Definite(w) => Some(w),
-                _ => None,
+            let width = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(w) => w,
+                // As narrow as it can be, a text that wraps takes no room of its own: the field is as wide as its place
+                // lets it be, not 240px over the edge of a narrow one (the floating conversation's box beside its buttons).
+                AvailableSpace::MinContent => px(0.),
+                // Asked how wide it would like to be, with nothing to go by.
+                AvailableSpace::MaxContent => px(240.),
             });
-            let (rows, _) = shape(entity.read(cx), &text_style, window, width);
+            // At no width every character would be a line of its own: its lines as written are the height said for it.
+            let (rows, _) = shape(entity.read(cx), &text_style, window, (width > px(0.)).then_some(width));
             let height = rows.last().map_or(px(0.), |row| row.top + row.height());
-            size(width.unwrap_or(px(240.)), height.max(min))
+            size(width, height.max(min))
         });
         (id, ())
     }
