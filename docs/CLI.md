@@ -181,6 +181,38 @@ wisp search_fulltext --help             # 一个工具的参数
 }
 ```
 
+### 一键接入 AI 客户端
+
+不想手改配置的话，在「设置 › 通用 › 接入 AI 客户端」里，本机装了的 Claude Code、Claude、Codex、WorkBuddy 各有一行，点「接入」就把 `wisp mcp` 写进那个客户端自己的 MCP 设置，点「断开」再拿掉；它设置里别的内容都不动。客户端自己启动 `wisp`，不用开着 Wisp Study 的窗口，也不用令牌。
+
+- Claude Code 通过它自己的 `claude mcp` 命令加上（用户级，所有项目都能用）；Claude 写进 `claude_desktop_config.json`，要退出 Claude 再打开才生效；Codex 写进 `~/.codex/config.toml`（设了 `CODEX_HOME` 就写那里），注释和顺序都保留；WorkBuddy 写进 `~/.workbuddy/mcp.json`。
+- WorkBuddy 不会直接运行别的程序替它加的服务：接入后到它的「专家·技能·连接器 › 连接器 › 自定义连接器」里找到 wisp-study，点「信任」并打开开关。这一步是 WorkBuddy 的安全确认，只能你自己点。
+- 客户端里已经有一个叫 wisp-study、指向别处的设置时，这一行会说出来，接入会把它换成这里的。
+
+### 看页面和图
+
+`view_page` 把一篇文献 PDF 的一页画成图片（`paperId`、`page`，从 1 数；有几个 PDF 时用 `resourceId` 指定），`view_figure` 给出图片库里的一张图（`figure`）连同图号、图注和出处；两者返回的就是图片，客户端的模型能直接看图、表、公式和版面。它们只给外面的客户端，窗口里的助手不用。
+
+支持 MCP Apps 的客户端（比如 WorkBuddy）会把结果放进 Wisp Study 的阅读面板，不用开 Wisp Study 的窗口：
+
+- 页面在 WorkBuddy 的侧栏里打开。面板里可以翻页（‹ ›、← →）和缩放，翻页时由面板直接去取那一页，不经过模型，也不花对话的轮次。
+- 图片库的图留在回答里，几张图可以一起看；图出自的文献有 PDF 时，「第 N 页」打开它所在的那一页。
+- 「引用」（引号图标）把面板里正在看的页或图连同图片放进提问框，再问「这页的图 2 讲了什么」，模型知道你说的是哪一页。不点就不会放：翻到哪页不会自己告诉模型。
+- 右上角的箭头在 Wisp Study 里打开同一处。
+
+不支持 MCP Apps 的客户端（Codex、Claude Code）照常收到图片。
+
+### 回到窗口的链接
+
+`wisp mcp` 请客户端的模型在回答里引用文献库的文献时，把出处写成链接：
+
+```
+wisp-study://open?library=文献库ID&paper=文献ID&page=5
+wisp-study://open?library=文献库ID&figure=图ID
+```
+
+点一下，Wisp Study 就打开那个文献库，翻到那篇文献的那一页，或打开图片库里的那张图；应用没开时会先启动。`library` 写 ID 或文献库的名字都行。文献已经移走或进了回收站时，窗口里会说一声，别的什么也不做。链接由安装包登记（macOS 的 .app、Windows 的安装程序）；便携版不登记，点了不会打开。
+
 ### 由窗口启动的 MCP 服务
 
 `wisp mcp` 由客户端自己拉起，不需要开着窗口。也可以让 Wisp Study 来提供：在「设置 › 通用 › MCP 服务」点「启动」，再点「复制配置」，粘贴到客户端的 MCP 配置里；打开「随 Wisp Study 启动」，以后打开应用时自动启动。客户端只需要一个地址和一个令牌，不用填 `wisp` 的路径：

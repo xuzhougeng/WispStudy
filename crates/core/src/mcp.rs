@@ -18,7 +18,27 @@ import_pdf 导入本机 PDF 或文件夹，import_references 导入题录文件�
 查出处时先 search_fulltext，再用 read_fulltext 读命中的页面核对上下文；没有保存全文的文献只有书目信息和摘要。\
 用户提到划线、高亮、方框、便签、标注或阅读重点时用 list_pdf_annotations；quote 是选中原文，note 是用户笔记，不代表论文结论，页码属于 resourceId 指定的附件。\
 用户要接着 Wisp Study 里的讨论往下做（「接着 Study 里刚才那段讨论」）时：list_libraries 的 openLibrary、openPaper、openConversation 是窗口正开着的文献库、文献和对话，用 read_conversation 读那次对话，再按其中的出处去读原文；openConversation 为 null（用户已经从对话切到了 PDF 或别的页面），或者用户指的不是正开着的那次时，用 list_note_sources（paperId 填 openPaper，留空是文献库的对话）找对话 ID，最近的在最前。\
+要看图、表、公式或版面时，用 view_page 看 PDF 的一页，用 view_figure 看图片库里的图，返回的是图片本身。\
+回答里引用文献库中的文献时，把出处写成链接，用户点开就在 Wisp Study 里翻到那一页：[简短的题目 p.5](wisp-study://open?library=文献库ID&paper=文献ID&page=5)；图片库的图写成 wisp-study://open?library=文献库ID&figure=图ID。ID 照工具返回的原样填。\
 收录判断（screening）由用户本人决定，只有三种：included（已纳入，进入文献列表）、irrelevant（排除，只用来挡住重复导入）、uncertain（不确定，留在「筛选」里等下一轮）；界面上的名称见 library_status 的 labels。\nsearch_online 只是试检索，不写入；save_search、run_search、undo_import 会改动文献库，新导入的文献都是「待判断」。\n筛选文献时，逐篇读记录和全文后用 suggest_screening 提出建议（附理由和逐字引文）；建议不会改变收录判断，用户在窗口里确认。";
+
+/// 阅读面板: the page a client that shows MCP Apps (WorkBuddy; tried in no other) draws the result of `view_page` and
+/// `view_figure` in, in its conversation or its side panel. It turns pages itself, calling `view_page` through the
+/// client without the model, and quotes what it shows into the conversation when the person asks it to. A client without
+/// them reads the image beside the text.
+pub const READER: &str = "ui://wisp-study/reader.html";
+const READER_TYPE: &str = "text/html;profile=mcp-app";
+const READER_PAGE: &str = include_str!("mcp_reader.html");
+
+/// A tool as `tools/list` gives it; those of `tools::LOOK` name the reader their result is shown in.
+fn listed(tool: &tools::ToolDef) -> Value {
+    let mut listed = json!({"name": tool.name, "title": tool.title, "description": tool.description, "inputSchema": tool.input_schema, "annotations": {"readOnlyHint": !tool.writes}});
+    // `ui/resourceUri` is how the first clients that showed them were told. A page is read beside the conversation, in
+    // WorkBuddy's side panel (`workbuddy.ui.launchSurface`); figures stay in the answer, where several are seen together.
+    if tools::LOOK.contains(&tool.name) { listed["_meta"] = json!({"ui": {"resourceUri": READER}, "ui/resourceUri": READER}) }
+    if tool.name == "view_page" { listed["_meta"]["workbuddy"] = json!({"ui": {"launchSurface": "panel"}}) }
+    listed
+}
 
 /// How this server runs: how its tools reach the network, and whether the
 /// tools that change a library are offered at all.
@@ -41,14 +61,19 @@ pub fn handle(root: &Path, message: &Value, server: &Server) -> Option<Value> {
             let asked = params["protocolVersion"].as_str().unwrap_or("");
             Ok(json!({
                 "protocolVersion": VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]),
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}},
                 // `contract`: the version of what an extension may count on (`extension::CONTRACT`), as `wisp version` says it.
                 "serverInfo": {"name": "wisp-study", "title": "Wisp Study", "version": env!("CARGO_PKG_VERSION"), "contract": crate::extension::CONTRACT},
                 "instructions": INSTRUCTIONS,
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tools::catalog().iter().filter(|t| !(server.read_only && t.writes)).map(|t| json!({"name": t.name, "title": t.title, "description": t.description, "inputSchema": t.input_schema, "annotations": {"readOnlyHint": !t.writes}})).collect::<Vec<_>>()})),
+        "tools/list" => Ok(json!({"tools": tools::catalog().iter().filter(|t| !(server.read_only && t.writes) && !tools::WINDOW_ONLY.contains(&t.name)).map(listed).collect::<Vec<_>>()})),
+        "resources/list" => Ok(json!({"resources": [{"uri": READER, "name": "reader", "title": "Wisp Study 阅读面板", "mimeType": READER_TYPE}]})),
+        "resources/read" => match params["uri"].as_str() {
+            Some(READER) => Ok(json!({"contents": [{"uri": READER, "mimeType": READER_TYPE, "text": READER_PAGE, "_meta": {"ui": {"prefersBorder": false}}}]})),
+            uri => Err((-32002, format!("resource not found: {}", uri.unwrap_or_default()))),
+        },
         "tools/call" => match params["name"].as_str() {
             None => Err((-32602, "tools/call needs the name of a tool".to_string())),
             Some(name) => {
@@ -58,7 +83,7 @@ pub fn handle(root: &Path, message: &Value, server: &Server) -> Option<Value> {
                 let refused = server.read_only && tools::catalog().iter().any(|t| t.name == name && t.writes);
                 let outcome = if refused { Err(format!("这个 MCP 服务以只读方式启动，不能使用 {name}。")) } else { tools::call_with(root, name, args, server.fetch, server.download, server.reach) };
                 Ok(match outcome {
-                    Ok(value) => json!({"content": [{"type": "text", "text": value.to_string()}], "structuredContent": value, "isError": false}),
+                    Ok(value) => answered(value),
                     Err(error) => json!({"content": [{"type": "text", "text": error}], "isError": true}),
                 })
             }
@@ -69,6 +94,17 @@ pub fn handle(root: &Path, message: &Value, server: &Server) -> Option<Value> {
         Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
         Err((code, text)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": text}}),
     })
+}
+
+/// A tool's result as MCP carries it: the JSON as text and as structured content, and a picture it holds
+/// (`tools::IMAGE`, from `view_figure` and `view_page`) as an image beside it, which a client shows its model as one.
+fn answered(mut value: Value) -> Value {
+    let picture = value.as_object_mut().and_then(|object| object.remove(tools::IMAGE));
+    let mut content = vec![json!({"type": "text", "text": value.to_string()})];
+    if let Some(picture) = picture.filter(|p| p["data"].is_string() && p["mimeType"].is_string()) {
+        content.push(json!({"type": "image", "data": picture["data"], "mimeType": picture["mimeType"]}));
+    }
+    json!({"content": content, "structuredContent": value, "isError": false})
 }
 
 /// Whom a client that says hello with `message` writes as, at the asking of the person whose installation this is
@@ -268,7 +304,18 @@ mod tests {
         assert!(failed["result"]["content"][0]["text"].as_str().unwrap().contains("文献不存在"));
 
         assert_eq!(ask(json!({"id": 7, "method": "tools/call", "params": {}})).unwrap()["error"]["code"], -32602);
-        assert_eq!(ask(json!({"id": 8, "method": "resources/list"})).unwrap()["error"]["code"], -32601);
+        assert_eq!(ask(json!({"id": 8, "method": "prompts/list"})).unwrap()["error"]["code"], -32601);
+        // The two tools that show pictures name the reader, which is the one resource; no other tool names one.
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        let shown: Vec<&str> = tools.iter().filter(|t| t["_meta"]["ui"]["resourceUri"] == READER).map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!((shown, tools.iter().filter(|t| t.get("_meta").is_some()).count()), (tools::LOOK.to_vec(), tools::LOOK.len()));
+        let panel = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["_meta"]["workbuddy"]["ui"]["launchSurface"].clone();
+        assert_eq!((panel("view_page"), panel("view_figure")), (json!("panel"), Value::Null));
+        assert_eq!(ask(json!({"id": 8, "method": "resources/list"})).unwrap()["result"]["resources"][0]["uri"], READER);
+        let page = ask(json!({"id": 8, "method": "resources/read", "params": {"uri": READER}})).unwrap();
+        assert_eq!(page["result"]["contents"][0]["mimeType"], READER_TYPE);
+        assert!(page["result"]["contents"][0]["text"].as_str().unwrap().starts_with("<!DOCTYPE html>"));
+        assert_eq!(ask(json!({"id": 8, "method": "resources/read", "params": {"uri": "ui://other"}})).unwrap()["error"]["code"], -32002);
         assert_eq!(parse_error("x")["error"]["code"], -32700);
 
         // Read-only: the tools that change a library are neither listed nor callable.

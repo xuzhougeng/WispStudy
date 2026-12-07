@@ -548,7 +548,10 @@ impl Workspace {
         self.modal_subscriptions.clear();
         // What was put into the skills' folder meanwhile is read on opening the page.
         if page == SettingsPage::Customize { self.load_skills() }
-        if page == SettingsPage::General { self.read_default_reader(cx) }
+        if page == SettingsPage::General {
+            self.read_default_reader(cx);
+            self.read_clients(cx);
+        }
         match self.settings_view.as_mut() {
             Some(view) => {
                 if view.page != page {

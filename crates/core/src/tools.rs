@@ -7,7 +7,10 @@
 //! confirmation flow. Reading a stored PDF may also fill its text cache.
 
 mod local;
+mod look;
 mod outside;
+
+pub use look::IMAGE;
 mod web;
 
 pub use web::{add_reference, printed_references};
@@ -917,6 +920,25 @@ pub fn catalog() -> Vec<ToolDef> {
             }),
             &["paperId", "files"],
         ),
+        // For an agent outside the window, which takes a picture as one (`LOOK`); not in the assistant's tables.
+        scoped(
+            "view_figure",
+            "看图片库的图",
+            "把图片库里的一张图作为图片返回，好让你看图本身，回答图里画了什么、标了什么。ID 来自 list_figures；同时返回图号、图注、出自哪篇文献的哪一页，以及在 Wisp Study 里打开这张图的链接 link。只读。",
+            json!({"figure": {"type": "string", "description": "图的 ID（list_figures 返回的 id）。"}}),
+            &["figure"],
+        ),
+        scoped(
+            "view_page",
+            "看 PDF 的一页",
+            "把一篇文献 PDF 的一页画成图片返回：要看图、表、公式、版面，或者 read_fulltext 读出的文字不清楚时用。一次一页，页码从 1 开始，与 read_fulltext 的相同。同时返回在 Wisp Study 里翻到这一页的链接 link。只读。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "page": {"type": "integer", "minimum": 1, "description": "页码，从 1 开始。"},
+                "resourceId": {"type": "string", "description": "画哪个 PDF 附件（补充材料等）；省略时画正文。"},
+            }),
+            &["paperId", "page"],
+        ),
     ]
 }
 
@@ -924,7 +946,7 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name));
+    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
         looking_back(tool);
@@ -956,6 +978,15 @@ pub const WINDOW_HAS: [&str; 8] = ["check_retractions", "manuscript_contribution
 /// stay as they were, byte for byte.
 pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 
+/// The tools that hand an agent outside the window a picture (`tools/look.rs`): a figure of the 图片库 and a page of a
+/// PDF. Neither assistant of the window is given them, so its requests stay as they were; nor are they part of the
+/// contract with extensions (`OUTSIDE`).
+pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
+
+/// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
+/// outside draws. MCP does not list them (`mcp::handle`).
+pub const WINDOW_ONLY: [&str; 1] = ["offer_action"];
+
 /// The tools that look back on earlier conversations: the conversations are episodes the assistant remembers by, read
 /// as they were said, with nothing kept apart of them (`talks.rs`). An agent outside the window takes a discussion up
 /// with `read_conversation`; the window's assistant, asked of something said before, finds it with
@@ -982,7 +1013,7 @@ pub const ACROSS: [&str; 13] = ["library_status", "list_papers", "get_paper", "s
 /// `library` on the tools of `ACROSS`, with which it reads the libraries on the shelf without changing them.
 pub fn draft_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
-    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name));
+    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name));
     for tool in &mut tools {
         looking_back(tool);
         let Some(properties) = tool.input_schema["properties"].as_object_mut() else { continue };
@@ -1324,7 +1355,13 @@ pub struct Reach<'a> {
     pub search: Option<websearch::Search<'a>>,
     /// Reading the pages of a file that gives no text, with the engine chosen in settings (`ocr`).
     pub read: Option<crate::ocr::Read<'a>>,
+    /// Drawing pages of a PDF as pictures, for `view_page`.
+    pub draw: Option<Draw<'a>>,
 }
+
+/// The pages of a PDF (counted from 0) drawn as JPEG pictures, in the order asked, and how many pages the file has
+/// (`wisp_net::pages::jpegs_at`).
+pub type Draw<'a> = &'a dyn Fn(&Path, &[usize]) -> Result<(Vec<Vec<u8>>, usize), String>;
 
 /// Run a tool against the data folder `root`. The error is a sentence for
 /// whoever called: a person at a terminal or a model.
@@ -1357,6 +1394,7 @@ pub fn call_in_with(store: &mut Store, info: &LibraryInfo, name: &str, args: &Va
     }
     if name == "web_search" { return web_search(args, reach) }
     if name == "ocr_pdf" { return ocr_pdf(store, args, reach).map_err(|e| format!("{e:#}")) }
+    if name == "view_page" { return look::view_page(store, info, args, reach.draw).map_err(|e| format!("{e:#}")) }
     dispatch(store, info, name, args, fetch, download).map_err(|e| format!("{e:#}"))
 }
 
@@ -1503,6 +1541,8 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "find_paper" => outside::find_paper(store, args),
         "add_paper" => outside::add_paper(store, args, fetch),
         "add_files" => outside::add_files(store, args),
+        "view_figure" => look::view_figure(store, info, args),
+        "view_page" => look::view_page(store, info, args, None),
         "find_citations" => find_citations(store, args),
         "find_passages" => find_passages(store, args),
         "find_sentences" => find_sentences(store, args),
@@ -3366,6 +3406,55 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn pictures_reach_an_agent_outside_as_images() {
+        let (root, atlas) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x02\x80\x00\x00\x01\xe0\x08\x02\x00\x00\x00";
+        let mut niche = crate::figure::Figure { paper_id: atlas.clone(), page: 2, label: "Fig. 1".into(), legend: "The quiescent centre.".into(), ..Default::default() };
+        store.add_figure(&mut niche, png).unwrap();
+        let pdf = root.join("atlas.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 not really").unwrap();
+        let held = store.import_file(&atlas, &pdf, "fulltext").unwrap();
+        drop(store);
+        // Neither assistant of the window is given them; MCP lists them, and not the window's own offer_action.
+        assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| !LOOK.contains(&t.name)));
+        let server = crate::mcp::Server { fetch: &offline, download: &no_download, reach: Reach::default(), read_only: true };
+        let listed = crate::mcp::handle(&root, &json!({"id": 1, "method": "tools/list"}), &server).unwrap();
+        let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(LOOK.iter().all(|name| names.contains(name)) && !names.contains(&"offer_action"));
+        // A figure: its words as text, the picture as an image beside them, a link that opens it in the window.
+        let seen = crate::mcp::handle(&root, &json!({"id": 2, "method": "tools/call", "params": {"name": "view_figure", "arguments": {"figure": niche.id}}}), &server).unwrap();
+        let content = seen["result"]["content"].as_array().unwrap();
+        assert_eq!((content[1]["type"].as_str(), content[1]["mimeType"].as_str()), (Some("image"), Some("image/png")));
+        assert_eq!(content[1]["data"].as_str().unwrap(), crate::ai::base64(png));
+        let words = &seen["result"]["structuredContent"];
+        assert!(words.get(IMAGE).is_none() && !content[0]["text"].as_str().unwrap().contains(&crate::ai::base64(png)));
+        assert_eq!((words["label"].as_str(), words["page"].as_u64(), words["paper"]["id"].as_str()), (Some("Fig. 1"), Some(2), Some(atlas.as_str())));
+        // The paper's PDF is there, so the page the figure is on can be looked at.
+        assert_eq!(words["paper"]["pdf"], true);
+        assert_eq!(crate::openlink::parse(words["link"].as_str().unwrap()).unwrap().figure, niche.id);
+        assert!(call(&root, "view_figure", &json!({"figure": "G-none"})).unwrap_err().contains("list_figures"));
+        // A page is drawn by what the front end lends, from 0; without it the tool says so.
+        assert!(call(&root, "view_page", &json!({"paperId": atlas, "page": 3})).unwrap_err().contains("不能画出"));
+        let asked = std::cell::RefCell::new(vec![]);
+        let draw = |path: &Path, at: &[usize]| -> Result<(Vec<Vec<u8>>, usize), String> {
+            asked.borrow_mut().push((path.to_path_buf(), at.to_vec()));
+            Ok((vec![png.to_vec()], 12))
+        };
+        let reach = Reach { draw: Some(&draw), ..Default::default() };
+        let page = call_with(&root, "view_page", &json!({"paperId": atlas, "page": 3}), &offline, &no_download, reach).unwrap();
+        assert_eq!((page["page"].as_u64(), page["pages"].as_u64(), page["resourceId"].as_str(), page[IMAGE]["mimeType"].as_str()), (Some(3), Some(12), Some(held.id.as_str()), Some("image/jpeg")));
+        assert_eq!((page["library"].as_str(), words["library"].as_str()), (Some(info.id.as_str()), Some(info.id.as_str())));
+        assert_eq!(asked.borrow()[0].1, vec![2]);
+        assert!(asked.borrow()[0].0.ends_with("atlas.pdf") || asked.borrow()[0].0.extension().is_some_and(|e| e == "pdf"));
+        let link = crate::openlink::parse(page["link"].as_str().unwrap()).unwrap();
+        assert_eq!((link.library.as_str(), link.paper.as_str(), link.page), (info.id.as_str(), atlas.as_str(), 3));
+        assert!(call_with(&root, "view_page", &json!({"paperId": atlas, "page": 1, "resourceId": "R-none"}), &offline, &no_download, reach).unwrap_err().contains("R-none"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn methods_and_introductions_are_listed_with_their_source() {
         let (root, atlas) = sample();
         let info = find_library(&root, "").unwrap();
@@ -4197,7 +4286,7 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len());
+        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len() - LOOK.len());
         assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
     }
 
@@ -4675,7 +4764,7 @@ pub(crate) mod tests {
             assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name), "{name}");
         }
         // The window's assistant is given exactly the table it had before these came.
-        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len());
+        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len() - LOOK.len());
     }
 
     #[test]

@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<!-- 阅读面板 (`mcp::READER`): a page of a paper or a figure of the 图片库 as an MCP App, drawn by the client that called
+     `view_page` / `view_figure`, in its conversation (inline) or its side panel (fullscreen). It speaks the MCP Apps
+     messages to its host with postMessage and turns pages by calling `view_page` through it. A page goes to the model
+     only when the person quotes it (WorkBuddy puts it in the question box). Nothing is fetched: the pictures come in
+     the results. -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, #ffffff);
+    --bg-soft: var(--color-background-secondary, #f5f5f4);
+    --text: var(--color-text-primary, #1c1917);
+    --text-soft: var(--color-text-secondary, #78716c);
+    --line: var(--color-border-primary, #e7e5e4);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif);
+    --radius: var(--border-radius-md, 8px);
+  }
+  :root.dark {
+    --bg: var(--color-background-primary, #1c1b1a);
+    --bg-soft: var(--color-background-secondary, #262524);
+    --text: var(--color-text-primary, #e7e5e4);
+    --text-soft: var(--color-text-secondary, #a8a29e);
+    --line: var(--color-border-primary, #3a3836);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; color: var(--text); font: 13px/1.5 var(--font); }
+  .bar { display: flex; align-items: center; gap: 6px; padding: 6px 2px; min-height: 36px; }
+  .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+  .count { color: var(--text-soft); font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0 2px; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; min-width: 26px; padding: 0 6px;
+           border: 0; border-radius: 6px; background: transparent; color: var(--text-soft); font: inherit; cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--bg-soft); color: var(--text); }
+  button:disabled { opacity: .35; cursor: default; }
+  button svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .sheet { position: relative; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; overflow: auto; }
+  .sheet img { display: block; width: 100%; height: auto; margin: 0 auto; transition: opacity .15s; }
+  .sheet.busy img { opacity: .45; }
+  body:not(.fullscreen) .sheet { max-height: 560px; }
+  body.fullscreen { height: 100vh; display: flex; flex-direction: column; padding: 0 10px 10px; }
+  body.fullscreen .sheet { flex: 1; min-height: 0; }
+  body.fullscreen .sheet img { width: calc(100% * var(--zoom, 1)); max-width: none; }
+  .zoom { display: none; }
+  body.fullscreen .zoom { display: inline-flex; }
+  .words { padding: 8px 2px 2px; }
+  .words .label { font-weight: 500; }
+  .words .legend { color: var(--text-soft); white-space: pre-wrap; }
+  .note { color: var(--text-soft); padding: 10px 2px; }
+  .note.error { color: #b45309; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="back" title="" hidden><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+  <div class="title" id="title"></div>
+  <button id="tofig" hidden></button>
+  <span id="nav" hidden>
+    <button id="prev"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <span class="count" id="count"></span>
+    <button id="next"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+  </span>
+  <button class="zoom" id="out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button class="zoom" id="in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="quote" hidden><svg viewBox="0 0 24 24"><path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/></svg></button>
+  <button id="open" hidden><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
+</div>
+<div class="note" id="note"></div>
+<div class="sheet" id="sheet" hidden><img id="picture" alt=""></div>
+<div class="words" id="words" hidden><span class="label" id="label"></span> <span class="legend" id="legend"></span></div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const WORDS = {
+    zh: { drawing: (p) => p ? `正在画第 ${p} 页…` : "正在取图…", waiting: "等待结果…", prev: "上一页", next: "下一页", zoomIn: "放大", zoomOut: "缩小",
+          open: "在 Wisp Study 中打开", quote: "引用到对话", quoted: "已放进提问框。", back: "回到图", page: (p) => `第 ${p} 页`, toPage: "看这张图所在的页", noOpen: "这个客户端打不开 wisp-study 链接。" },
+    en: { drawing: (p) => p ? `Drawing page ${p}…` : "Fetching the figure…", waiting: "Waiting for the result…", prev: "Previous page", next: "Next page", zoomIn: "Zoom in", zoomOut: "Zoom out",
+          open: "Open in Wisp Study", quote: "Quote in the conversation", quoted: "Added to the question box.", back: "Back to the figure", page: (p) => `p. ${p}`, toPage: "See the page this figure is on", noOpen: "This client cannot open wisp-study links." },
+  };
+  let words = WORDS.zh;
+  let host = {}; // hostCapabilities
+  let shown = null; // what is drawn: {kind, data, picture}
+  let behind = null; // the figure a page was opened from
+  const pages = new Map(); // "resource:page" → result, so a page turned back to is not drawn again
+  let zoom = 1;
+
+  // JSON-RPC over postMessage with the host.
+  let lastId = 0;
+  const waiting = new Map();
+  const send = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const id = ++lastId;
+    waiting.set(id, { resolve, reject });
+    send({ id, method, params });
+  });
+  const notify = (method, params) => send({ method, params });
+
+  window.addEventListener("message", (event) => {
+    const message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    if (message.method === undefined && waiting.has(message.id)) {
+      const { resolve, reject } = waiting.get(message.id);
+      waiting.delete(message.id);
+      message.error ? reject(new Error(message.error.message || "error")) : resolve(message.result);
+      return;
+    }
+    const params = message.params || {};
+    switch (message.method) {
+      case "ui/notifications/tool-input": return asked(params.arguments || {});
+      case "ui/notifications/tool-result": return answered(params);
+      case "ui/notifications/host-context-changed": return context(params);
+      case "ui/notifications/tool-cancelled": return say(words.waiting);
+      case "ui/resource-teardown": case "ping": if (message.id !== undefined) send({ id: message.id, result: {} }); return;
+    }
+  });
+
+  function context(ctx) {
+    if (!ctx) return;
+    if (ctx.theme) document.documentElement.classList.toggle("dark", ctx.theme === "dark");
+    const variables = ctx.styles && ctx.styles.variables;
+    if (variables) for (const [name, value] of Object.entries(variables)) if (value) document.documentElement.style.setProperty(name, value);
+    if (ctx.locale) words = /^zh/i.test(ctx.locale) ? WORDS.zh : WORDS.en;
+    if (ctx.displayMode) document.body.classList.toggle("fullscreen", ctx.displayMode === "fullscreen");
+    labels();
+    if (shown) draw();
+  }
+
+  function labels() {
+    for (const [id, key] of [["prev", "prev"], ["next", "next"], ["in", "zoomIn"], ["out", "zoomOut"], ["open", "open"], ["quote", "quote"], ["back", "back"], ["tofig", "toPage"]]) $(id).title = words[key];
+  }
+
+  function say(text, error) {
+    $("note").textContent = text || "";
+    $("note").hidden = !text;
+    $("note").classList.toggle("error", !!error);
+    size();
+  }
+
+  function asked(args) {
+    if (!shown) say(words.drawing(args.page || (args.figure ? 0 : 1)));
+  }
+
+  // A result of view_page or view_figure: its words, and its picture beside them.
+  function read(result) {
+    const content = (result && result.content) || [];
+    if (result && result.isError) return { error: content.map((c) => c.text || "").join("\n") };
+    let data = result && result.structuredContent;
+    if (!data) { try { data = JSON.parse((content.find((c) => c.type === "text") || {}).text || "{}"); } catch { data = {}; } }
+    const image = content.find((c) => c.type === "image");
+    return { data, picture: image ? `data:${image.mimeType};base64,${image.data}` : "" };
+  }
+
+  function answered(result) {
+    const got = read(result);
+    if (got.error) return say(got.error, true);
+    shown = { kind: got.data.figure !== undefined || got.data.label !== undefined ? "figure" : "page", ...got };
+    if (shown.kind === "page") pages.set(`${got.data.resourceId}:${got.data.page}`, got);
+    say("");
+    draw();
+  }
+
+  function draw() {
+    const { kind, data, picture } = shown;
+    $("title").textContent = kind === "figure" ? (data.paper && data.paper.title) || data.label || "" : data.title || "";
+    $("title").title = $("title").textContent;
+    $("nav").hidden = kind !== "page";
+    if (kind === "page") {
+      $("count").textContent = data.pages ? `${data.page} / ${data.pages}` : words.page(data.page);
+      $("prev").disabled = data.page <= 1;
+      $("next").disabled = !!data.pages && data.page >= data.pages;
+    }
+    const pageOf = kind === "figure" && data.paper && data.paper.pdf && data.page;
+    $("tofig").hidden = !pageOf;
+    if (pageOf) $("tofig").textContent = words.page(data.page);
+    $("back").hidden = !(kind === "page" && behind);
+    $("open").hidden = !(host.openLinks && data.link);
+    $("quote").hidden = !(host.updateModelContext && picture);
+    $("words").hidden = kind !== "figure" || !(data.label || data.legend);
+    $("label").textContent = data.label || "";
+    $("legend").textContent = data.legend || "";
+    $("sheet").hidden = !picture;
+    $("sheet").classList.remove("busy");
+    if ($("picture").getAttribute("src") !== picture) $("picture").src = picture;
+    document.documentElement.style.setProperty("--zoom", zoom);
+    size();
+  }
+
+  // Another page of the paper shown, drawn by view_page through the host without the model.
+  async function turn(page, from) {
+    const data = from || shown.data;
+    const key = `${data.resourceId || ""}:${page}`;
+    const kept = data.resourceId && pages.get(key);
+    let got = kept;
+    if (!got) {
+      $("sheet").classList.add("busy");
+      try {
+        const args = { library: data.library, paperId: data.paperId || (data.paper && data.paper.id), page };
+        if (data.resourceId) args.resourceId = data.resourceId;
+        got = read(await request("tools/call", { name: "view_page", arguments: args }));
+      } catch (error) {
+        got = { error: String(error.message || error) };
+      }
+      if (got.error) { $("sheet").classList.remove("busy"); return say(got.error, true); }
+      pages.set(`${got.data.resourceId}:${got.data.page}`, got);
+    }
+    shown = { kind: "page", ...got };
+    say("");
+    draw();
+    $("sheet").scrollTop = 0;
+  }
+
+  // What is shown, quoted into the conversation at the person's asking: its words and its picture.
+  function quote() {
+    const { kind, data, picture } = shown;
+    const text = kind === "page"
+      ? `《${data.title}》第 ${data.page} 页（共 ${data.pages} 页；library=${data.library}，paperId=${data.paperId}，resourceId=${data.resourceId}）`
+      : `图片库的图 ${data.label || data.id}（library=${data.library}，figure=${data.id}${data.paper ? `，出自《${data.paper.title}》第 ${data.page} 页` : ""}）：${data.legend || ""}`;
+    const [, mimeType, base64] = picture.match(/^data:([^;]+);base64,(.*)$/) || [];
+    const content = [{ type: "text", text }];
+    if (base64) content.push({ type: "image", data: base64, mimeType });
+    request("ui/update-model-context", { content }).then(() => say(words.quoted)).catch((error) => say(String(error.message || error), true));
+  }
+
+  $("prev").onclick = () => shown && shown.kind === "page" && turn(shown.data.page - 1);
+  $("next").onclick = () => shown && shown.kind === "page" && turn(shown.data.page + 1);
+  $("tofig").onclick = () => { if (!shown || shown.kind !== "figure") return; behind = shown; turn(shown.data.page, { library: shown.data.library, paperId: shown.data.paper.id }); };
+  $("back").onclick = () => { if (!behind) return; shown = behind; behind = null; draw(); };
+  $("in").onclick = () => { zoom = Math.min(4, zoom * 1.25); draw(); };
+  $("out").onclick = () => { zoom = Math.max(0.5, zoom / 1.25); draw(); };
+  $("quote").onclick = () => shown && quote();
+  $("open").onclick = () => shown && request("ui/open-link", { url: shown.data.link }).catch(() => say(words.noOpen, true));
+  document.addEventListener("keydown", (event) => {
+    if (!shown || shown.kind !== "page" || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "ArrowLeft" && !$("prev").disabled) turn(shown.data.page - 1);
+    if (event.key === "ArrowRight" && !$("next").disabled) turn(shown.data.page + 1);
+  });
+
+  // The height the host should give the frame in its conversation.
+  let lastHeight = 0;
+  function size() {
+    if (document.body.classList.contains("fullscreen")) return;
+    const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    if (height === lastHeight) return;
+    lastHeight = height;
+    notify("ui/notifications/size-changed", { height });
+  }
+  $("picture").addEventListener("load", size);
+  if (window.ResizeObserver) new ResizeObserver(size).observe(document.body);
+
+  labels();
+  say(words.waiting);
+  request("ui/initialize", {
+    appInfo: { name: "wisp-study-reader", version: "1" },
+    appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+    protocolVersion: "2026-01-26",
+  }).then((answer) => {
+    host = (answer && answer.hostCapabilities) || {};
+    context(answer && answer.hostContext);
+    notify("ui/notifications/initialized", {});
+  }).catch(() => notify("ui/notifications/initialized", {}));
+})();
+</script>
+</body>
+</html>

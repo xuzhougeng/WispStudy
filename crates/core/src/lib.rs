@@ -51,6 +51,7 @@
 //! - `screening` the person's side of 筛选: the keys, a round of papers one by one, suggestions confirmed together
 //! - `sources`  literature database searches: URLs to ask, records read from the replies
 //! - `openaccess` where a paper's full text can be had for free: addresses to ask, candidates read from the replies
+//! - `openlink` `wisp-study://` links an agent outside writes beside what it cites, which open the window at that paper and page
 //! - `share`    共享文件夹: a library kept in step through a shared folder, each device appending its own change records there
 //! - `serve`    `wisp serve`: a group's own server, tokens and roles, one order of the change records, who writes in which section
 //! - `settings` settings.json, and where it and the libraries live
@@ -60,6 +61,7 @@
 //! - `memory`   记忆: the person's conventions for the assistant, 关于我 as Markdown files and 关于这个文献库 as rows, and what a conversation is given of them
 //! - `mention`  @ in the assistant's question box: tokens naming a paper or a library, what the popup offers, what the model is told
 //! - `offer`    a card of buttons the assistant puts under its answer, run only when the person presses one
+//! - `connect`  接入 AI 客户端: `wisp mcp` written into the MCP settings of Claude Code, Claude, Codex and WorkBuddy
 //! - `connector` the person's own MCP servers the assistant may call; `oauth` signing in to one in the browser
 //! - `update`   which release is the newest, and whether it is newer than this build
 
@@ -85,6 +87,7 @@ pub mod comment;
 pub mod compact;
 pub mod complete;
 pub mod compose;
+pub mod connect;
 pub mod connector;
 pub mod contexts;
 pub mod csl;
@@ -138,6 +141,7 @@ pub mod notes;
 pub mod ocr;
 pub mod oauth;
 pub mod openaccess;
+pub mod openlink;
 pub mod panes;
 pub mod organise;
 pub mod passage;
