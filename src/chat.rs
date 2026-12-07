@@ -1564,6 +1564,24 @@ impl Workspace {
         ui::fade_in("materials-in", panel).into_any_element()
     }
 
+    /// What the figures an answer speaks of by their numbers lead to (`markdown::Figures`): the figures of the
+    /// papers of this library it cites. Not in a conversation that is no library yet, which reads the papers of others.
+    fn answer_figures(&self, talk: Talk, chat: &Chat, cx: &mut Context<Self>) -> Option<crate::markdown::Figures> {
+        let lib = self.lib.as_ref().filter(|lib| !lib.info.draft)?;
+        let label = |paper: &str| chat.sources().iter().find(|source| source.paper_id == paper && source.library.is_empty()).map(|source| source.label.clone());
+        // A paper's own conversation is about that paper, when it is about one.
+        let lone = (talk == Talk::Paper).then(|| lib.talk_papers()).filter(|papers| papers.len() == 1).and_then(|papers| label(&papers[0]));
+        let read = lib.figure_lists.iter().filter_map(|(paper, known)| Some((label(paper)?, known.figures.as_ref()?.iter().map(|figure| figure.place.shown.key).collect()))).collect();
+        let workspace = cx.entity().downgrade();
+        Some(crate::markdown::Figures {
+            lone,
+            read: Rc::new(read),
+            click: Rc::new(move |label, file, key, window, cx| {
+                workspace.update(cx, |this, cx| this.run(Cmd::AnswerFigure(talk, label.to_string(), file, key), window, cx)).ok();
+            }),
+        })
+    }
+
     /// What was said, in order: questions, the assistant's tool calls
     /// folded by run, the pieces of its answers with their sources.
     fn render_messages(&self, talk: Talk, chat: &Chat, review: Option<&wisp_core::review::Review>, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1579,7 +1597,10 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let hovering = workspace.clone();
         let opening = workspace.clone();
+        let figures = self.answer_figures(talk, chat, cx);
+        let figures_print = figures.as_ref().map(|figures| (figures.lone.clone(), figures.read.iter().map(|(label, keys)| (label.clone(), keys.len())).collect::<std::collections::BTreeMap<_, _>>()));
         let cite = crate::markdown::Citing {
+            figures,
             files: chat.answer_files.clone(),
             open_file: Rc::new(move |answer, path, window, cx| {
                 let Some(workspace) = opening.upgrade() else { return };
@@ -1606,7 +1627,7 @@ impl Workspace {
         let (rows, band) = (&chat.rows, crate::rows::band(&chat.scroll));
         rows.frame();
         let papers = self.lib.as_ref().map_or(0, |lib| lib.papers.len());
-        let common = crate::memo::key(((crate::rows::look(), chat.drawn_width.to_bits(), chat.busy, chat.pending.is_some(), chat.running.len(), chat.steps), (quiet, has_manuscript, draft, offered, covered), (review.map(|review| review.step()), chat.review_mark, chat.sources().len(), chat.checks.len(), papers)));
+        let common = crate::memo::key(((crate::rows::look(), chat.drawn_width.to_bits(), chat.busy, chat.pending.is_some(), chat.running.len(), chat.steps), (quiet, has_manuscript, draft, offered, covered), (review.map(|review| review.step()), chat.review_mark, chat.sources().len(), chat.checks.len(), papers), figures_print));
         let item_print = |from: usize, to: usize| -> u64 {
             let said: Vec<u64> = (from..to).map(|k| match &chat.messages[k] {
                 ChatItem::User { text, images, files, .. } => {

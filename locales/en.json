@@ -959,6 +959,8 @@
   "就这几篇文献提问，输入 / 选择命令，@ 指图表或文献": "Ask about these papers; type / for commands, @ for a figure or a paper",
   "图表": "Figures",
   "还在读这篇文献的图表，稍等再点一次。": "Still reading this paper's figures. Click again in a moment.",
+  "正在读这篇文献的图表…": "Reading this paper's figures…",
+  "这篇文献没有 PDF，看不了它的图。": "This paper has no PDF, so its figures cannot be shown.",
   "这篇文献里已经找不到这张图了。": "This figure is no longer found in the paper.",
   "这篇文献已经不在文献库里了。": "This paper is no longer in the library.",
   "正在截取问题里点到的图，截好就发送…": "Cutting out the figures the question names; it is sent once they are ready…",

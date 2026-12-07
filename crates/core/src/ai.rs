@@ -318,6 +318,7 @@ const RULES: &str = "回答时遵循：\n\
 - 用户要求整理文献（打标签、加星标、改阅读状态、记一段笔记）时用 organise_papers，一次调用写全所有要改的文献；用户会先看到每一篇要改什么再决定是否允许。标签优先用文献库已有的。没有被要求时不要整理。\n\
 - list_pdf_annotations 读取用户在 PDF 上的下划线、高亮、方框、便签、文本框和笔记；用户提到划线、标注、阅读重点时主动读取。quote 是用户选中的原文，note 是用户自己的理解，不能把笔记当作论文结论。用 resourceId 区分同一文献的不同附件，页码属于该附件；引用前核对原文上下文。\n\
 - read_table 读文献的表格附件（副表、补充表格：.xlsx、.csv、.tsv），附件的 ID 见 get_paper 的 files。用户问到补充表格、附表里的数据（某个基因的表达量、引物序列、样本信息）时主动去读，不要只凭正文里对它的描述作答；表很大时用 find 只取含某个词的行。说到表里的数据时写明出自哪个附件的哪个表和第几行，后面照常跟文献标签；表里没有的数值不要编。Word 的 .docx 附件（补充材料的图注、方法、表格）用 read_text_file 读，path 见 get_paper 的 files；图片本身读不到，只读得到它在哪里和图注。\n\
+- 文献的图和表：你读得到图注（read_fulltext_section 的 legends）和正文里的描述，看不到图片本身；图注和正文没写的图中细节不要断言。说到某张图或表时照文献的写法写出图号，后面跟文献标签，如「Fig. 2b [P3 p.5]」：窗口里图号可以点，点了就在 PDF 里打开那张图。所以用户要看某张图时，写出图号并告诉他点它即可，不需要他截图或收藏，也不用为此查 list_figures（它查的是图片库：用户收藏、上传、生成的图片，不是文献里有哪些图；那里没有不等于文献没有图）。只有用户要你解读图里的内容时，才请他在这篇文献的「提问」里输入 @ 选这张图（图片会随问题发给你），或把截图贴进来。\n\
 - list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript（在 more_tools 的 writing 一组里）把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。\n\
 - 工具结果里每篇文献带有 label，就是引用它时用的标签；工具的 paperId、id 和 paper 参数可以直接填标签（如 P3）。没有保存全文的文献只有记录和摘要，回答依据的只是摘要时要说明。\n\
 - 人物之间的合作、方法的步骤、时间先后、分类这类关系，画成图比文字清楚时，用 ```mermaid 代码块写一张图（flowchart、sequenceDiagram、mindmap、timeline、pie 等），窗口会把它画出来。图里只放材料里有的内容，节点不宜过多；节点文字含括号、引号或标点时用双引号包起来，例如 A[\"张伟 (2021)\"]。不要给图指定颜色（classDef、style 里的 fill、stroke、color）：窗口按浅色或深色主题上色，写死的颜色换了主题可能看不清；要突出某些节点，用不同的形状或粗线（==>、===）。图只是辅助：结论和引用标签仍写在文字里。\n\
@@ -746,6 +747,24 @@ pub fn citation_spans(answer: &str) -> Vec<(std::ops::Range<usize>, Vec<Citation
         if !found.is_empty() { spans.push((range, found)) }
     }
     spans
+}
+
+/// The citation that says which paper a figure spoken of in `text` (at `said`, a number as `figref::said` finds
+/// them) is of, among the citations of that text (`citation_spans`): the next one in its sentence, a label
+/// standing after what it supports, one written right after the sentence's full stop too; else the nearest
+/// before it; else the next one, wherever it is. `None` in a text that cites nothing: whoever asks knows what
+/// the text around is about.
+pub fn figure_cited<'a>(text: &str, said: &std::ops::Range<usize>, spans: &'a [(std::ops::Range<usize>, Vec<Citation>)]) -> Option<&'a Citation> {
+    let after = spans.iter().find(|(range, _)| range.start >= said.end);
+    let before = spans.iter().rev().find(|(range, _)| range.end <= said.start);
+    let ends = |c: char| matches!(c, '。' | '；' | ';' | '！' | '？' | '!' | '?' | '\n');
+    // Its sentence may end before the label: "…（Fig. 2b）。[P3 p.5]".
+    let same = |(range, _): &&(std::ops::Range<usize>, Vec<Citation>)| text.get(said.end..range.start).is_some_and(|between| !between.trim_end().trim_end_matches(ends).contains(ends));
+    match (after.filter(same), before) {
+        (Some((_, cited)), _) => cited.first(),
+        (None, Some((_, cited))) => cited.last(),
+        (None, None) => after.and_then(|(_, cited)| cited.first()),
+    }
 }
 
 /// The pairs of brackets of an answer, one after another: the bytes each
@@ -2576,6 +2595,22 @@ pub fn error_message(status: u16, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_figure_is_of_the_paper_cited_by_it() {
+        let of = |text: &str| {
+            let spans = citation_spans(text);
+            crate::figref::said(text).into_iter().map(|said| (text[said.range.clone()].to_string(), figure_cited(text, &said.range, &spans).map(|c| (c.label.clone(), c.file)))).collect::<Vec<_>>()
+        };
+        let p = |label: &str| Some((label.to_string(), None));
+        // The label after the sentence, the full stop before it or after.
+        assert_eq!(of("粒径约 120 nm（Fig. 2b）[P3 p.5]；形貌见 Fig. 3。[P4]"), [("Fig. 2b".to_string(), p("P3")), ("Fig. 3".to_string(), p("P4"))]);
+        // No label in its sentence: the one before it. An attachment's page says the file.
+        assert_eq!(of("[P4 S1 p.2] 做了透射电镜。Fig. S3 是它的照片。另一篇 [P5]"), [("Fig. S3".to_string(), Some(("P4".to_string(), Some(1))))]);
+        // Only one after it, in another sentence; and a text that cites nothing.
+        assert_eq!(of("见 Table 1。粒径如下 [P2]"), [("Table 1".to_string(), p("P2"))]);
+        assert_eq!(of("见图 2 和 Fig. 3"), [("图 2".to_string(), None), ("Fig. 3".to_string(), None)]);
+    }
 
     #[test]
     fn papers_read_in_another_library_are_cited_by_labels_of_their_own() {

@@ -566,6 +566,8 @@ pub enum Cmd {
     MentionSection(String, String),
     /// A figure's mention clicked in a sent question (its token's value): the figure in the paper's PDF.
     MentionFigure(String),
+    /// A figure's number clicked in an answer: the paper by its label there, the attachment its citation names, the figure.
+    AnswerFigure(Talk, String, Option<usize>, wisp_core::figref::Key),
     /// Choose pictures to go with the next question.
     AttachImages(Talk),
     RemoveAttachment(Talk, usize),
@@ -2255,6 +2257,7 @@ impl Workspace {
             Cmd::MentionTag(tag) => self.mention_tag(tag, window, cx),
             Cmd::MentionSection(manuscript, section) => self.mention_section(manuscript, section, window, cx),
             Cmd::MentionFigure(value) => self.mention_figure(value, window, cx),
+            Cmd::AnswerFigure(talk, label, file, key) => self.answer_figure(talk, label, file, key, window, cx),
             Cmd::PickSlash(place, at) => {
                 self.pick_slash(place, at, cx);
                 if let Some(input) = self.mention_box(place) { input.read(cx).focus(window) }
