@@ -1461,12 +1461,12 @@
         }
       }
     },
-    "链接里的中转服务器地址不对。": {
+    "链接里的中转服务器用不了：要用 https，只有同一个网络里的电脑可以用 http。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The relay address in the link is not right."
+            "value": "The link's relay cannot be used: it must be https; only a computer on the same network may use http."
           }
         }
       }

@@ -120,7 +120,7 @@ struct PDFKitView: UIViewRepresentable {
         }
         // A view not yet laid out goes nowhere (and lays out at page 1 after): it goes once it has a size.
         view.once = { [page, quote] view in
-            if let selection { view.go(to: selection) } else { view.go(to: target) }
+            if let selection { view.go(to: Self.destination(of: selection, on: target, in: view)) } else { view.go(to: target) }
             current = page
             if !quote.isEmpty { found = selection != nil }
         }
@@ -128,6 +128,21 @@ struct PDFKitView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PDFView, context: Context) {}
+
+    /// Where to stand for a quotation found on a page: its first line a quarter of the way down the part of the
+    /// view not under the bars. `go(to: PDFSelection)` puts the selection at the scroll view's top edge, under the
+    /// navigation bar (and the demo's banner), so a sentence above a figure ended out of sight.
+    static func destination(of selection: PDFSelection, on page: PDFPage, in view: PDFView) -> PDFDestination {
+        let bounds = selection.bounds(for: page)
+        let scale = max(view.scaleFactor, 0.01)
+        let insets = view.safeAreaInsets
+        let visible = max(view.bounds.height - insets.top - insets.bottom, 1)
+        // Page space runs upwards: the destination's point is the view's top left, so it stands above the line.
+        let above = (insets.top + visible / 4) / scale
+        let box = page.bounds(for: view.displayBox)
+        let top = min(bounds.maxY + above, box.maxY + insets.top / scale)
+        return PDFDestination(page: page, at: CGPoint(x: box.minX, y: top))
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(current: $current) }
 
