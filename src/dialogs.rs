@@ -958,7 +958,7 @@ impl Workspace {
                         body()
                             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("词条是这个文献库给每篇文献加的字段，可以填写、筛选，也可以作为表格的一列。它们只属于当前文献库。删除词条会同时删除各文献里它的值。")))
                             .child(if rows.is_empty() {
-                                div().flex().items_center().gap(px(10.)).p(px(12.)).rounded(px(8.)).bg(Theme::bg_sunken()).child(div().flex_1().text_color(Theme::text_secondary()).child(t("还没有词条。可以从一组预设开始，再按自己的主题修改。"))).child(ui::secondary_button("field-preset", t("添加单细胞文献预设")).on_click(self.on(Cmd::AddPreset, cx)))
+                                div().flex().items_center().gap(px(10.)).p(px(12.)).rounded(px(8.)).bg(Theme::bg_sunken()).child(div().flex_1().min_w_0().text_color(Theme::text_secondary()).child(t("还没有词条。可以从一组预设开始，再按自己的主题修改。"))).child(ui::secondary_button("field-preset", t("添加单细胞文献预设")).on_click(self.on(Cmd::AddPreset, cx)))
                             } else {
                                 div().flex().flex_col().gap(px(2.)).children(rows)
                             })

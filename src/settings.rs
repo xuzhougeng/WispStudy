@@ -2286,7 +2286,7 @@ impl Workspace {
                     .items_start()
                     .gap(px(16.))
                     .w(px(wide))
-                    .child(div().flex().flex_col().flex_1().gap(px(2.)).child(t("提示词")).child(div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(t("留空则用默认的要求。可以指定别的目标语言、术语的译法或输出的格式；改了以后，同一段文字按新的要求重新翻译。"))))
+                    .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.)).child(t("提示词")).child(div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(t("留空则用默认的要求。可以指定别的目标语言、术语的译法或输出的格式；改了以后，同一段文字按新的要求重新翻译。"))))
                     .when(!settings.translation_prompt.is_empty(), |d| d.child(link_button("translation-reset", t("恢复默认")).on_click(self.on(Cmd::ResetTranslationPrompt, cx)))),
             )
             .child(div().w(px(wide)).child(ui::field(&view.translation_prompt, window, cx)))
