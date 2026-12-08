@@ -1,0 +1,20 @@
+# Adds the demo's own paper to a library the `seed` example made: the record, the typeset
+# sample article as its PDF and full text, a few reading marks and a conversation about it.
+# Run by ../make.sh; it is no member of the repository's workspace.
+[package]
+name = "demo_paper"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+wisp_core = { path = "../../../crates/core" }
+anyhow = "1"
+
+# The same patched crates as the repository's workspace (vendor/PATCHES.md).
+[patch.crates-io]
+hayagriva = { path = "../../../vendor/hayagriva" }
+hayro-interpret = { path = "../../../vendor/hayro-interpret" }
+lopdf = { path = "../../../vendor/lopdf" }

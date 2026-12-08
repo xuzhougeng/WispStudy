@@ -1,0 +1,92 @@
+{
+ "library": "大语言模型",
+ "total": 5,
+ "offset": 0,
+ "papers": [
+  {
+   "id": "P-1796731396679-3751982e59153eda",
+   "title": "Attention Is All You Need",
+   "authors": "Vaswani, Ashish 等",
+   "year": 2017,
+   "journal": "Advances in Neural Information Processing Systems",
+   "doi": "10.48550/arxiv.1706.03762",
+   "pmid": "",
+   "screening": "included",
+   "reading": "read",
+   "fulltext": "linked",
+   "starred": true,
+   "tags": [
+    "注意力",
+    "架构"
+   ],
+   "suggested": null
+  },
+  {
+   "id": "P-1796731396680-65a91d0d3d7b64f3",
+   "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+   "authors": "Devlin, Jacob 等",
+   "year": 2019,
+   "journal": "NAACL-HLT",
+   "doi": "10.18653/v1/n19-1423",
+   "pmid": "",
+   "screening": "pending",
+   "reading": "skimmed",
+   "fulltext": "linked",
+   "starred": false,
+   "tags": [
+    "预训练"
+   ],
+   "suggested": null
+  },
+  {
+   "id": "P-1796731396680-0d9f77a2203311f7",
+   "title": "Long Short-Term Memory",
+   "authors": "Hochreiter, Sepp; Schmidhuber, Jürgen",
+   "year": 1997,
+   "journal": "Neural Computation",
+   "doi": "10.1162/neco.1997.9.8.1735",
+   "pmid": "",
+   "screening": "pending",
+   "reading": "unread",
+   "fulltext": "linked",
+   "starred": false,
+   "tags": [
+    "架构"
+   ],
+   "suggested": null
+  },
+  {
+   "id": "P-1796731396681-5b4b5157687e003a",
+   "title": "Language Models are Few-Shot Learners",
+   "authors": "Brown, Tom B. 等",
+   "year": 2020,
+   "journal": "Advances in Neural Information Processing Systems",
+   "doi": "",
+   "pmid": "",
+   "screening": "pending",
+   "reading": "unread",
+   "fulltext": "missing",
+   "starred": false,
+   "tags": [
+    "预训练",
+    "评测"
+   ],
+   "suggested": null
+  },
+  {
+   "id": "P-1796731396681-2cdae3476e467799",
+   "title": "一篇只有题目的条目：等待补全信息",
+   "authors": "",
+   "year": null,
+   "journal": "",
+   "doi": "",
+   "pmid": "",
+   "screening": "pending",
+   "reading": "unread",
+   "fulltext": "missing",
+   "starred": false,
+   "tags": [],
+   "suggested": null
+  }
+ ]
+}
