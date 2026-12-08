@@ -182,6 +182,10 @@ extension RelayPeer {
         private var pending: [(id: String, sealed: Data, untilEnd: Bool)] = []
         /// Requests in `send`'s loop now: it tries them on the relay chosen itself.
         private var sending: Set<String> = []
+        /// The post each request of `send`'s loop has on its way, and the relay it goes to: those on a relay left
+        /// behind are cancelled by a change, to be sent again at once on the one in use (a relay gone silent would
+        /// hold them to their timeouts).
+        private var posting: [String: (way: Way, task: Task<Void, Error>)] = [:]
         private var poll: Task<Void, Never>?
         /// Which poll is the present one: a poll of the relay left behind ends at its next turn.
         private var round = 0
@@ -273,6 +277,7 @@ extension RelayPeer {
         private func move(to want: Way, first: Bool) async {
             way = want
             failures = 0
+            for (_, post) in posting where post.way != want { post.task.cancel() }
             for (_, watcher) in reachWatchers { watcher.yield(reach) }
             round += 1
             poll?.cancel()
@@ -280,6 +285,9 @@ extension RelayPeer {
             if first { startPolling(); return }
             update(want) { $0.opened = false }
             startPolling()
+            // Taken now: a request in `send`'s loop is sent again by that loop, and one that leaves it while this
+            // waits below was sent there already.
+            let again = pending.filter { !sending.contains($0.id) }
             let id = randomHex()
             let frames = register(id)
             if let sealed = try? seal(["do": "hello", "device": device], id: id) {
@@ -289,7 +297,7 @@ extension RelayPeer {
                 }
                 await postOnce(sealed, id: id)
             }
-            for request in pending where !sending.contains(request.id) {
+            for request in again where pending.contains(where: { $0.id == request.id }) {
                 await postOnce(request.sealed, id: request.id)
             }
         }
@@ -417,10 +425,19 @@ extension RelayPeer {
             while true {
                 let way = self.way
                 do {
-                    try await openRoom(way)
-                    try await route(way).client.post(to: .desk, sealed)
+                    let post = Task {
+                        try await self.openRoom(way)
+                        try await self.route(way).client.post(to: .desk, sealed)
+                    }
+                    posting[id] = (way, post)
+                    defer { posting[id] = nil }
+                    try await withTaskCancellationHandler { try await post.value } onCancel: { post.cancel() }
                     failures = 0
                     return
+                } catch where self.way != way && !Task.isCancelled {
+                    // The phone moved while this post was on its way (and the post was cancelled): sent again at
+                    // once on the relay in use now, not counted as a failure.
+                    continue
                 } catch RelayClient.Failure.gone {
                     update(way) { $0.opened = false; $0.after = 0 }
                 } catch RelayClient.Failure.busy(let seconds) {
