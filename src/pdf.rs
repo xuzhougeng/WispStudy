@@ -2224,7 +2224,7 @@ impl PdfView {
         } else {
             let edit = existing.clone();
             div().flex().flex_col().gap(px(8.))
-                .child(div().line_height(text_px(20.)).text_color(if text.is_empty() { Theme::text_placeholder() } else { Theme::text() }).child(if text.is_empty() { t("（空白便签）").to_string() } else { text }))
+                .child(div().line_height(text_px(20.)).text_color(if text.is_empty() { Theme::text_placeholder() } else { Theme::text() }).child(if text.is_empty() { t("（空白便签）").to_string() } else { wisp_core::math::worded(&text).into_owned() }))
                 .child(div().flex().items_center().gap(px(4.))
                     .child(button("pdf-note-edit", t("编辑")).text_color(Theme::accent()).on_click(cx.listener(move |this, _, window, cx| if let Some(id) = edit.clone() { this.open_note(id, true, window, cx) })))
                     .child(div().flex_1())
@@ -5538,7 +5538,7 @@ impl PdfView {
                         })))
                         .child(button("annotation-delete", t("删除")).on_click(cx.listener(move |this, _, _, cx| cx.emit(PdfEvent::RemoveAnnotation { resource: this.resource_id.clone(), id: remove_id.clone() })))))
                     .when(!annotation.quote.is_empty(), |d| d.child(div().max_h(px(100.)).overflow_hidden().child(annotation.quote.clone())))
-                    .when(!editing && !annotation.note.is_empty(), |d| d.child(div().text_color(Theme::text_secondary()).child(annotation.note.clone())))
+                    .when(!editing && !annotation.note.is_empty(), |d| d.child(div().text_color(Theme::text_secondary()).child(wisp_core::math::worded(&annotation.note).into_owned())))
                     .when(editing, |d| d.child(ui::field(&self.annotation_note, window, cx)).child(div().flex().gap(px(5.))
                         .child(button("annotation-save", t("保存笔记")).text_color(Theme::accent()).on_click(cx.listener(|this, _, _, cx| {
                             if let Some(id) = this.annotation_edit.clone() { cx.emit(PdfEvent::AnnotationNote { resource: this.resource_id.clone(), id, note: this.annotation_note.read(cx).text().to_string() }) }

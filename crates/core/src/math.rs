@@ -4,6 +4,7 @@
 //! drawn as the letters it would be set in where Unicode has them (`e^{-x}` as `e⁻ˣ`, `\alpha` as `α`,
 //! `\frac{a}{b+c}` as `a/(b + c)`) and written out where it has none (`E_b` stays `E_b`).
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// A formula starting at the head of `rest`: how long its opening mark is, the byte its closing mark starts at,
@@ -55,6 +56,24 @@ pub fn linear(tex: &str) -> String {
     let mut reader = Reader { chars: tex.chars().collect(), at: 0, out: String::new(), tight: false, gap: false, envs: vec![] };
     reader.run(None);
     tidy(&reader.out)
+}
+
+/// A text with each of its formulas as words (`linear`), for where a note is shown as plain words: a sticky
+/// note that holds `$\text{DAPI}^-$` reads `DAPI⁻`. What is kept is the text as written, so nothing of a
+/// formula is lost to this; a text without one is given back as it is.
+pub fn worded(text: &str) -> Cow<'_, str> {
+    if !text.contains('$') && !text.contains("\\(") && !text.contains("\\[") { return Cow::Borrowed(text) }
+    let found = formulas(text);
+    if found.is_empty() { return Cow::Borrowed(text) }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (whole, inner) in found {
+        out.push_str(&text[at..whole.start]);
+        out.push_str(&linear(&text[inner]));
+        at = whole.end;
+    }
+    out.push_str(&text[at..]);
+    Cow::Owned(out)
 }
 
 /// The signs a formula names, as a text writes them.
@@ -494,6 +513,18 @@ mod tests {
         assert_eq!(found("$$\na = b\n$$"), ["\na = b\n"]);
         // Empty marks hold nothing.
         assert!(found("$$ $$").is_empty());
+    }
+
+    #[test]
+    fn a_text_is_shown_with_its_formulas_as_words() {
+        // What a sticky note held after a paste (#617).
+        assert_eq!(worded("$\\text{DAPI}^-$ 与 $\\text{DAPI}^+$ 两群，$-$ 和 $+$"), "DAPI⁻ 与 DAPI⁺ 两群，− 和 +");
+        assert_eq!(worded("浓度 \\(10^{5}\\) 个/mL，$\\alpha$ 亚基"), "浓度 10⁵ 个/mL，α 亚基");
+        // No formula, nothing changed: two prices, and words alone.
+        assert!(matches!(worded("between $5 and $10 a day"), Cow::Borrowed(_)));
+        assert!(matches!(worded("先看图 3，再读方法"), Cow::Borrowed(_)));
+        // A line break outside a formula stays.
+        assert_eq!(worded("第一行 $x^2$\n第二行"), "第一行 x²\n第二行");
     }
 
     #[test]

@@ -200,9 +200,9 @@ fn page_label(entry: &Entry) -> Option<String> {
 
 /// The first and the second line of a note's row: what it says, and what was written on the text it marks.
 /// A highlight or an underline says the text marked, with the person's words under it when there are some;
-/// everything else says the person's words.
+/// everything else says the person's words, a formula among them as words (`math::worded`, as the note's card has it).
 fn row_lines(entry: &Entry) -> (String, Option<String>) {
-    let (quote, note) = (ui::one_line(&entry.quote), ui::one_line(&entry.note));
+    let (quote, note) = (ui::one_line(&entry.quote), ui::one_line(&wisp_core::math::worded(&entry.note)));
     if quote.is_empty() { (note, None) } else { (quote, (!note.is_empty()).then_some(note)) }
 }
 
@@ -717,6 +717,8 @@ mod tests {
         assert_eq!(row_lines(&entry("PLT gradients", " ")), ("PLT gradients".to_string(), None));
         // Words written on the page, or a paper's own notes: they are what the row says.
         assert_eq!(row_lines(&entry("", "先看图 3，\n再读方法")), ("先看图 3， 再读方法".to_string(), None));
+        // A formula pasted into a note is read, not spelt out (#617).
+        assert_eq!(row_lines(&entry("", "$\\text{DAPI}^-$ 的一群")), ("DAPI⁻ 的一群".to_string(), None));
     }
 
     #[test]
