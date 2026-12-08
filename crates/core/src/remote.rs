@@ -25,6 +25,11 @@ use std::path::Path;
 /// The relay a new pairing goes through unless the person set another (设置 › 手机 › 中转服务器). The owner sets the
 /// real address once a relay runs there; `.invalid` is a name that is never anyone's.
 pub const RELAY: &str = "https://relay.example.invalid";
+/// Where the iPhone app is had (its TestFlight link now, the App Store's later), shown in 设置 › 手机 and 配对新手机.
+/// Empty until the owner sets it; an empty one is not shown.
+pub const IOS_APP: &str = "";
+/// Where the Android app is had (the page of its APK), shown as `IOS_APP` is. Empty until the owner sets it.
+pub const ANDROID_APP: &str = "";
 /// The salt of every derivation (HKDF-SHA256), in ASCII.
 pub const SALT: &[u8] = b"wisp-study-remote-v1";
 /// The version of a frame's head (`"v"`); one above it is answered `too_new`. Within it the protocol only grows.

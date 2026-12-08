@@ -16,8 +16,9 @@
 //! only, never in the settings: it is written there with the phone's first hello, and the dialog closed before that (or
 //! the app quit) withdraws it, so a code photographed off the screen is worth nothing once the dialog is gone.
 //!
-//! Until the owner runs a relay at `remote::RELAY` and the iOS app is in the App Store, the page is listed only when
-//! `WISP_STUDY_PHONE` is set (`offered`), and nothing of this runs otherwise.
+//! The page is listed always. 手机连接 is off until the person turns it on, and off nothing of this runs: nothing is
+//! sent anywhere and no port is opened. With no far relay (`remote::RELAY` still the placeholder) 本机网络 is the way a
+//! phone reaches the computer, and a pairing is offered only once there is a way (`ways`).
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::chat_state::{Chat, ChatItem, PreparedCall};
@@ -219,14 +220,37 @@ impl Phones {
 
 // ---- what is decided without a window
 
-/// Whether 设置 › 手机 is listed and anything of it runs: a relay of the owner's is named in `remote::RELAY`, or
-/// `WISP_STUDY_PHONE` asks for the page (to try it against a relay of one's own).
-pub fn offered() -> bool {
-    offered_with(remote::RELAY, wisp_core::settings::env("PHONE").is_some_and(|value| !value.trim().is_empty()))
+/// The ways a phone can reach this computer for a new pairing, as the settings say: a far relay (中转服务器 as typed,
+/// else `remote::RELAY` once it is a real address) and 本机网络.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ways {
+    pub far: bool,
+    pub near: bool,
 }
 
-fn offered_with(relay: &str, asked: bool) -> bool {
-    asked || !relay_placeholder(relay)
+pub fn ways(settings: &Settings) -> Ways {
+    Ways { far: relay_problem(&settings.phone_relay).is_none() && !relay_placeholder(&relay_of(settings)), near: settings.phone_near }
+}
+
+/// What 手机连接 says under its name, as a key for `t`, and whether it is something to do: switched on with no way for
+/// a phone to reach the computer, what to turn on.
+pub fn link_said(settings: &Settings) -> (&'static str, bool) {
+    let ways = ways(settings);
+    if settings.phone_on && !ways.far && !ways.near { return ("手机还连不到这台电脑：打开下面的本机网络（手机和电脑连着同一个网络时用），或者填一个中转服务器。", true) }
+    ("打开后，配对过的手机可以查看这台电脑上的文献库，也可以向这里的助手提问。关着的时候，什么都不会发出去，也不会打开任何端口。", false)
+}
+
+/// Whether 配对新手机 is offered, or what it waits for, as a key for `t`: 手机连接 on, and a way for the phone to come.
+pub fn pairing_offered(settings: &Settings) -> Result<(), &'static str> {
+    let ways = ways(settings);
+    if !settings.phone_on { return Err("先打开手机连接。") }
+    if !ways.far && !ways.near { return Err("先打开本机网络，或者填一个中转服务器。") }
+    Ok(())
+}
+
+/// Where the phone apps are had, those set: the iPhone's and the Android's, by the names people know them by.
+pub fn app_sources(ios: &str, android: &str) -> Vec<(&'static str, String)> {
+    [("iPhone", ios), ("Android", android)].into_iter().filter(|(_, url)| !url.trim().is_empty()).map(|(name, url)| (name, url.trim().to_string())).collect()
 }
 
 /// Whether `relay` is the address that stands for none (`.invalid` is nobody's name).
@@ -273,9 +297,9 @@ pub fn paired(phones: &[Phone]) -> Vec<&Phone> {
     phones.iter().filter(|phone| !phone.device.is_empty()).collect()
 }
 
-/// Whether the link is to run: the page offered, 手机连接 on, and a phone to answer.
-pub fn runs(offered: bool, settings: &Settings, waiting: bool) -> bool {
-    offered && settings.phone_on && (waiting || !paired(&settings.phones).is_empty())
+/// Whether the link is to run: 手机连接 on, and a phone to answer.
+pub fn runs(settings: &Settings, waiting: bool) -> bool {
+    settings.phone_on && (waiting || !paired(&settings.phones).is_empty())
 }
 
 /// What a phone's hello did to the settings.
@@ -459,7 +483,7 @@ impl Workspace {
     /// The link started, kept or stopped as the settings and the dialog now ask (`runs`), and every phone to answer
     /// handed to it: at the app's start, and after anything that changes what it answers.
     pub(crate) fn phones_tend(&mut self, cx: &mut Context<Self>) {
-        if !runs(offered(), &self.settings, self.phones.waiting.is_some()) {
+        if !runs(&self.settings, self.phones.waiting.is_some()) {
             // Dropped, the desk stops every pairing: nothing more is answered or sent. Its own relay goes with it.
             (self.phones.near, self.phones.near_failed) = (None, None);
             self.phones.desk = None;
@@ -715,8 +739,8 @@ impl Workspace {
         if !self.settings.phone_on { return }
         let relay = relay_of(&self.settings);
         if let Some(problem) = relay_problem(&self.settings.phone_relay) { return self.fail(t(problem), cx) }
-        let far = !relay_placeholder(&relay);
-        if !far && !self.settings.phone_near { return self.fail(t("还没有中转服务器：请填你自己运行的 wisp relay 的地址，或者打开本机网络。"), cx) }
+        if let Err(waits) = pairing_offered(&self.settings) { return self.fail(t(waits), cx) }
+        let far = ways(&self.settings).far;
         self.pairing_withdraw();
         // 本机网络's relay runs before the link is made, which names it: with the desk, whose pairings it lets in.
         if self.settings.phone_near {
@@ -844,7 +868,9 @@ impl Workspace {
     /// 设置 › 手机 opened: its field made the first time, and the relay asked about.
     pub(crate) fn phones_page_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.phones.relay.is_none() {
-            let input = cx.new(|cx| TextInput::new(remote::RELAY, cx).with_text(&self.settings.phone_relay));
+            // The placeholder relay is no address to show anyone: the field then hints only at the form of one.
+            let hint = if relay_placeholder(remote::RELAY) { "https://" } else { remote::RELAY };
+            let input = cx.new(|cx| TextInput::new(hint, cx).with_text(&self.settings.phone_relay));
             // Asked once the typing paused: an address on its way passes through others.
             let typed = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
                 if *event != InputEvent::Changed { return }
@@ -887,11 +913,9 @@ impl Workspace {
         let relay = relay_of(&self.settings);
         let said: (SharedString, Hsla) = if let Some(problem) = problem {
             (t(problem).into(), Theme::danger())
-        } else if relay_placeholder(&relay) && self.settings.phone_near {
-            // Not wrong: the phones on the same network need none.
-            (t("没有中转服务器：只有和这台电脑在同一个网络里的手机连得上。").into(), Theme::text_tertiary())
         } else if relay_placeholder(&relay) {
-            (t("还没有默认的中转服务器：请填你自己运行的 wisp relay 的地址，或者打开本机网络。").into(), Theme::danger())
+            // Not wrong, and not needed: what it is for, for whom.
+            (t("可选。要让手机在别的网络里（比如在外面用流量时）也连得到这台电脑，填你自己运行的 wisp relay 的地址，或者别人给你的地址。").into(), Theme::text_tertiary())
         } else if !on {
             (t("手机连接关着，不会连接中转服务器。").into(), Theme::text_tertiary())
         } else {
@@ -909,10 +933,12 @@ impl Workspace {
             Some(input) => field_of(input, 280., problem.is_some(), window, cx),
             None => div(),
         };
+        // The way a phone comes first: on the same network, with nothing else to run; a relay is for elsewhere.
+        let (link_said, to_do) = link_said(&self.settings);
         let link = group(None, vec![
-            row(t("手机连接"), Some(t("打开后，配对过的手机可以通过中转服务器查看这台电脑上的文献库。关着的时候，什么都不会发出去。").into()), switch("phone-on", on).on_click(self.on(Cmd::Phone(Do::Toggle), cx))).into_any_element(),
-            row_said(t("中转服务器"), Some(said), field).into_any_element(),
+            row_said(t("手机连接"), Some((t(link_said).into(), if to_do { Theme::danger() } else { Theme::text_tertiary() })), switch("phone-on", on).on_click(self.on(Cmd::Phone(Do::Toggle), cx))).into_any_element(),
             row_said(t("本机网络"), Some(self.near_said()), switch("phone-near", self.settings.phone_near).on_click(self.on(Cmd::Phone(Do::Near), cx))).into_any_element(),
+            row_said(t("中转服务器"), Some(said), field).into_any_element(),
         ]);
         let mut rows: Vec<AnyElement> = paired(&self.settings.phones)
             .into_iter()
@@ -927,12 +953,13 @@ impl Workspace {
                 row(named(&phone.name), Some(seen.into()), button(("phone-unpair", i), t("取消配对")).on_click(self.on(Cmd::Phone(Do::AskUnpair(phone.secret.clone())), cx))).into_any_element()
             })
             .collect();
-        let pair = if on {
+        let offered = pairing_offered(&self.settings);
+        let pair = if offered.is_ok() {
             button("phone-pair", t("配对…")).on_click(self.on(Cmd::Phone(Do::Pair), cx))
         } else {
             button("phone-pair", t("配对…")).opacity(0.5).cursor_default()
         };
-        rows.push(row(t("配对新手机"), Some(if on { t("用手机上的 Wisp Study 扫一个二维码。") } else { t("先打开手机连接。") }.into()), pair).into_any_element());
+        rows.push(row(t("配对新手机"), Some(t(offered.err().unwrap_or("用手机上的 Wisp Study 扫一个二维码。")).into()), pair).into_any_element());
         div()
             .flex()
             .flex_col()
@@ -940,16 +967,26 @@ impl Workspace {
             .gap(px(24.))
             .child(link)
             .child(group(Some(t("配对")), rows))
+            .children(self.apps_line("phone-page-app", cx))
             .child(note(t("手机上看到的都来自这台电脑：电脑要开着、没有睡眠，并且打开着 Wisp Study，手机才连得上。")))
             // What the system asks when the relay first listens is said before it asks.
             .when(self.settings.phone_near, |page| page.child(note(t("本机网络只在手机和电脑连着同一个网络（比如同一个 Wi-Fi）时有用。打开后系统可能会问是否允许 Wisp Study 接受传入的网络连接：选「允许」，手机才连得上；手机第一次连过来时，也会问是否允许它访问本地网络。"))))
             .into_any_element()
     }
 
+    /// Where the phone apps are had, as links, those of `remote::IOS_APP` and `remote::ANDROID_APP` that are set; nothing
+    /// when neither is.
+    fn apps_line(&self, id: &'static str, cx: &mut Context<Self>) -> Option<Div> {
+        let sources = app_sources(remote::IOS_APP, remote::ANDROID_APP);
+        if sources.is_empty() { return None }
+        let links = sources.into_iter().enumerate().map(|(i, (name, url))| div().id((id, i)).text_color(Theme::accent()).cursor_pointer().hover(|d| d.underline()).child(name).on_click(self.on(Cmd::OpenUrl(url), cx)));
+        Some(div().flex().flex_wrap().gap(px(12.)).px(px(4.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("手机上的 Wisp Study：")).children(links))
+    }
+
     /// The line under 本机网络: what it is, where it listens, or why it does not.
     fn near_said(&self) -> (SharedString, Hsla) {
         if !self.settings.phone_near || !self.settings.phone_on {
-            return (t("手机和这台电脑在同一个网络里时直接连过来，不经过中转服务器。").into(), Theme::text_tertiary());
+            return (t("手机和这台电脑连着同一个网络（比如家里或办公室的同一个 Wi-Fi）时，手机直接连到这台电脑，不需要别的服务器。").into(), Theme::text_tertiary());
         }
         if let Some(near) = &self.phones.near { return (tf!("在 {} 等手机连过来。", "Phones connect at {}.", near.url).into(), Theme::success()) }
         if let Some(why) = &self.phones.near_failed { return (why.clone().into(), Theme::danger()) }
@@ -1005,11 +1042,12 @@ impl Workspace {
                         .px(px(20.))
                         .py(px(8.))
                         .child(line("在手机上打开 Wisp Study，扫这个二维码。"))
+                        .children(self.apps_line("pair-app", cx))
                         .child(code)
                         // What decides whether to go on comes before the link, which is for a phone without a camera:
                         // at a large interface font the link takes six lines.
-                        .child(line("配对后，这台手机可以查看这台电脑上的文献库、读 PDF 和以前的对话，不能改动任何东西。"))
-                        .child(line("手机和电脑之间的内容都经过加密，中转服务器只负责转交，读不到。"))
+                        .child(line("配对后，这台手机可以查看这台电脑上的文献库、读 PDF 和以前的对话，也可以向这里的助手提问；要你同意的步骤，只能回到电脑上做。"))
+                        .child(line("手机和电脑之间的内容都经过加密；经过中转服务器时，它只负责转交，读不到。"))
                         .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("二维码 10 分钟内有效，只能配对一台手机；关掉这个窗口，它就作废。没有相机（比如模拟器）时，复制下面的链接粘贴过去。")))
                         .child(link),
                 )
@@ -1021,7 +1059,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{Code, Hello, QUIET, answer_after, forget, hello, left, line_state, link_relays, offered_with, paired, platform_word, relay_of, relay_problem, runs, seen};
+    use super::{Code, Hello, QUIET, Ways, answer_after, app_sources, forget, hello, left, line_state, link_relays, link_said, paired, pairing_offered, platform_word, relay_of, relay_problem, runs, seen, ways};
     use crate::chat_state::ChatItem;
     use std::time::Duration;
     use wisp_core::remote::{self, Device, Link, Phone};
@@ -1077,13 +1115,46 @@ mod tests {
     }
 
     #[test]
-    fn the_page_is_offered_with_a_real_relay_or_when_asked() {
-        assert!(!offered_with("https://relay.example.invalid", false));
-        assert!(!offered_with("https://relay.example.invalid/", false));
-        assert!(offered_with("https://relay.example.invalid", true));
-        assert!(offered_with("https://relay.wisp.study", false));
-        // The placeholder this build has stays one until the owner names the relay: the page is not shown by itself.
-        assert!(!offered_with(remote::RELAY, false));
+    fn a_pairing_is_offered_once_a_phone_has_a_way_to_the_computer() {
+        let mut settings = Settings::default();
+        // As shipped: no far relay (the placeholder), nothing on.
+        assert_eq!(ways(&settings), Ways { far: false, near: false });
+        assert_eq!(pairing_offered(&settings), Err("先打开手机连接。"));
+        assert!(!link_said(&settings).1, "off, it says what it does");
+        // On with no way: it says what to turn on, and no pairing is offered.
+        settings.phone_on = true;
+        assert!(link_said(&settings).1);
+        assert!(link_said(&settings).0.contains("本机网络"));
+        assert_eq!(pairing_offered(&settings), Err("先打开本机网络，或者填一个中转服务器。"));
+        // 本机网络 is a way on its own.
+        settings.phone_near = true;
+        assert_eq!(ways(&settings), Ways { far: false, near: true });
+        assert!(!link_said(&settings).1);
+        assert_eq!(pairing_offered(&settings), Ok(()));
+        // So is a relay typed, but not one that cannot be one.
+        settings.phone_near = false;
+        settings.phone_relay = "http://relay.example.org".into();
+        assert!(!ways(&settings).far);
+        assert!(pairing_offered(&settings).is_err());
+        settings.phone_relay = "https://relay.example.org".into();
+        assert_eq!(ways(&settings), Ways { far: true, near: false });
+        assert_eq!(pairing_offered(&settings), Ok(()));
+        // Off again: nothing is offered, whatever the ways.
+        settings.phone_on = false;
+        assert!(pairing_offered(&settings).is_err());
+        // The placeholder this build has is no way until the owner names the relay.
+        settings.phone_relay = String::new();
+        assert_eq!(relay_of(&settings), remote::RELAY);
+        assert!(!ways(&settings).far);
+    }
+
+    #[test]
+    fn the_phone_apps_are_shown_where_they_are_set() {
+        assert!(app_sources("", " ").is_empty());
+        assert_eq!(app_sources("https://testflight.apple.com/join/x", ""), [("iPhone", "https://testflight.apple.com/join/x".to_string())]);
+        assert_eq!(app_sources("a", "b").iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["iPhone", "Android"]);
+        // As this build has them: none, so no line.
+        assert!(app_sources(remote::IOS_APP, remote::ANDROID_APP).is_empty());
     }
 
     #[test]
@@ -1107,13 +1178,13 @@ mod tests {
         // A pairing that never had its hello (of `remote_desk`, on the same folder) is not listed, nor answered.
         settings.phones = vec![phone("a", ""), phone("b", "device-b")];
         assert_eq!(paired(&settings.phones).iter().map(|p| p.secret.as_str()).collect::<Vec<_>>(), ["b"]);
-        assert!(!runs(true, &settings, false), "off");
+        assert!(!runs(&settings, false), "off");
+        assert!(!runs(&settings, true), "off, even with a pairing on show");
         settings.phone_on = true;
-        assert!(runs(true, &settings, false));
-        assert!(!runs(false, &settings, true), "not offered");
+        assert!(runs(&settings, false));
         settings.phones.retain(|p| p.device.is_empty());
-        assert!(!runs(true, &settings, false), "nobody to answer");
-        assert!(runs(true, &settings, true), "a pairing on show");
+        assert!(!runs(&settings, false), "nobody to answer");
+        assert!(runs(&settings, true), "a pairing on show");
     }
 
     #[test]
