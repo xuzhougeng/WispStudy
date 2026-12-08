@@ -1,0 +1,43 @@
+{
+ "id": "P-1796731396679-3751982e59153eda",
+ "title": "Attention Is All You Need",
+ "doi": "10.48550/arxiv.1706.03762",
+ "pmid": "",
+ "authors": "Vaswani, Ashish; Shazeer, Noam; Parmar, Niki; Uszkoreit, Jakob; Jones, Llion; Gomez, Aidan N.; Kaiser, Lukasz; Polosukhin, Illia",
+ "year": 2017,
+ "journal": "Advances in Neural Information Processing Systems",
+ "volume": "",
+ "issue": "",
+ "pages": "",
+ "publicationStatus": "preprint",
+ "url": "",
+ "abstract": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.",
+ "notes": "编码器和解码器都只用注意力，训练可以并行。\n位置编码用的是正弦函数。",
+ "tags": [
+  "注意力",
+  "架构"
+ ],
+ "screening": "included",
+ "screeningReason": "奠基性工作",
+ "reviewedAt": "2026-12-08T12:03:16.679Z",
+ "reading": "read",
+ "starred": true,
+ "source": "示例数据",
+ "fields": {
+  "方法": [
+   "Transformer"
+  ],
+  "重要程度": [
+   "必读"
+  ]
+ },
+ "fulltext": "linked",
+ "addedAt": "2026-11-10T08:00:00.000Z",
+ "updatedAt": "2026-12-08T12:03:16.679Z",
+ "fieldProposals": [],
+ "link": "https://doi.org/10.48550/arxiv.1706.03762",
+ "journalMetrics": null,
+ "suggestion": null,
+ "files": [],
+ "pdfAnnotationCount": 0
+}

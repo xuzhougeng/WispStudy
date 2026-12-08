@@ -1,0 +1,46 @@
+{
+ "id": "C-1796731396681-71b057875f83cf2f",
+ "title": "这篇文献的主要贡献是什么？",
+ "library": {
+  "id": "L-1796731396655-d0e8e760bc96aaf9",
+  "name": "大语言模型"
+ },
+ "about": {
+  "kind": "paper",
+  "papers": [
+   {
+    "paperId": "P-1796731396679-3751982e59153eda",
+    "title": "Attention Is All You Need"
+   }
+  ]
+ },
+ "createdAt": "2026-12-08T12:03:16.681Z",
+ "updatedAt": "2026-12-08T12:03:16.681Z",
+ "questions": 2,
+ "messages": [
+  {
+   "role": "user",
+   "text": "这篇文献的主要贡献是什么？",
+   "question": 1
+  },
+  {
+   "role": "assistant",
+   "text": "提出了只用注意力机制的 Transformer 架构，在机器翻译上超过了当时最好的循环和卷积模型，训练时间也短得多。",
+   "question": 1,
+   "shown": "提出了只用注意力机制的 Transformer 架构，在机器翻译上超过了当时最好的循环和卷积模型，训练时间也短得多。"
+  },
+  {
+   "role": "user",
+   "text": "多头注意力有什么用？",
+   "question": 2
+  },
+  {
+   "role": "assistant",
+   "text": "让模型同时从不同的表示子空间看同一句话：有的头盯着句法关系，有的头盯着指代。",
+   "question": 2,
+   "shown": "让模型同时从不同的表示子空间看同一句话：有的头盯着句法关系，有的头盯着指代。"
+  }
+ ],
+ "sources": [],
+ "omitted": []
+}

@@ -1,0 +1,83 @@
+{
+ "id": "P-1796731397621-1046ce0ade71c115",
+ "title": "Cell Identity Along a Model Root Tip: A Sample Single-Cell Atlas",
+ "doi": "",
+ "pmid": "",
+ "authors": "Wisp Study Demo Team",
+ "year": 2026,
+ "journal": "Wisp Study Demo",
+ "volume": "",
+ "issue": "",
+ "pages": "",
+ "publicationStatus": "unknown",
+ "url": "",
+ "abstract": "Roots grow from a small group of stem cells at their tip. In this sample article we describe how an atlas of cell identities can be read from single-cell transcriptomes. We profiled 8,412 cells from root tips and grouped them into nine cell types. Each type was recognised by a short list of marker genes. The quiescent centre formed the smallest cluster, with 96 cells.",
+ "notes": "演示用的示例文章：数字是虚构的，只用来展示应用。\n表 1 的九类细胞可以和 Zhang 2019 的图谱对照。",
+ "tags": [
+  "单细胞",
+  "示例"
+ ],
+ "screening": "pending",
+ "screeningReason": "",
+ "reviewedAt": "",
+ "reading": "skimmed",
+ "starred": true,
+ "source": "示例数据",
+ "fields": {},
+ "fulltext": "stored",
+ "addedAt": "2026-11-12T08:00:00.000Z",
+ "updatedAt": "2026-12-08T12:03:17.621Z",
+ "fieldProposals": [],
+ "sections": [
+  {
+   "section": "introduction",
+   "firstPage": 1,
+   "lastPage": 1,
+   "paragraphs": 3,
+   "chars": 863
+  },
+  {
+   "section": "methods",
+   "firstPage": 2,
+   "lastPage": 2,
+   "paragraphs": 7,
+   "chars": 1212
+  },
+  {
+   "section": "results",
+   "firstPage": 3,
+   "lastPage": 4,
+   "paragraphs": 7,
+   "chars": 771
+  },
+  {
+   "section": "discussion",
+   "firstPage": 4,
+   "lastPage": 4,
+   "paragraphs": 2,
+   "chars": 534
+  },
+  {
+   "section": "legends",
+   "firstPage": 3,
+   "lastPage": 3,
+   "paragraphs": 2,
+   "chars": 185
+  }
+ ],
+ "link": "",
+ "journalMetrics": null,
+ "suggestion": null,
+ "files": [
+  {
+   "id": "R-1796731397622-bbbe03ec9f6be48e",
+   "kind": "fulltext",
+   "title": "demo-article.pdf",
+   "format": "pdf",
+   "sizeBytes": 112646,
+   "path": "/tmp/wisp-study-demo/L-1796731396681-1cab5927f9dd8a00/papers/R-1796731397622-bbbe03ec9f6be48e.pdf",
+   "textPages": 4
+  }
+ ],
+ "pdfAnnotationCount": 4
+}

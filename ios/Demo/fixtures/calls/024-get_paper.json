@@ -1,0 +1,58 @@
+{
+ "id": "P-1796731396680-0d9f77a2203311f7",
+ "title": "Long Short-Term Memory",
+ "doi": "10.1162/neco.1997.9.8.1735",
+ "pmid": "",
+ "authors": "Hochreiter, Sepp; Schmidhuber, Jürgen",
+ "year": 1997,
+ "journal": "Neural Computation",
+ "volume": "",
+ "issue": "",
+ "pages": "",
+ "publicationStatus": "published",
+ "url": "",
+ "abstract": "Learning to store information over extended time intervals by recurrent backpropagation takes a very long time, mostly because of insufficient, decaying error backflow.",
+ "notes": "",
+ "tags": [
+  "架构"
+ ],
+ "screening": "pending",
+ "screeningReason": "",
+ "reviewedAt": "",
+ "reading": "unread",
+ "starred": false,
+ "source": "示例数据",
+ "fields": {
+  "方法": [
+   "RNN"
+  ],
+  "重要程度": [
+   "参考"
+  ]
+ },
+ "fulltext": "linked",
+ "addedAt": "2026-11-08T08:00:00.000Z",
+ "updatedAt": "2026-12-08T12:03:16.680Z",
+ "fieldProposals": [],
+ "link": "https://doi.org/10.1162/neco.1997.9.8.1735",
+ "journalMetrics": {
+  "names": [
+   "NEURAL COMPUTATION"
+  ],
+  "issn": "0899-7667",
+  "eissn": "1530-888X",
+  "impact": 2.1,
+  "quartile": "Q3",
+  "quartileCategory": "COMPUTER SCIENCE, ARTIFICIAL INTELLIGENCE",
+  "cas": 4,
+  "casTop": false,
+  "casCategory": "计算机科学",
+  "xr": 3,
+  "xrTop": false,
+  "xrCategory": "计算机科学",
+  "warning": ""
+ },
+ "suggestion": null,
+ "files": [],
+ "pdfAnnotationCount": 0
+}

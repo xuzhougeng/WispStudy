@@ -1,0 +1,90 @@
+{
+ "id": "L-1796731396655-d0e8e760bc96aaf9",
+ "name": "大语言模型",
+ "topic": "Transformer 架构、预训练语言模型及其评测方法；关注注意力机制的改进与长上下文建模。",
+ "draft": false,
+ "note": "",
+ "screeningGoal": "",
+ "folder": "/tmp/wisp-study-demo/L-1796731396655-d0e8e760bc96aaf9",
+ "papers": 5,
+ "inbox": 0,
+ "inTrash": 0,
+ "screening": {
+  "pending": 4,
+  "included": 1,
+  "uncertain": 0,
+  "irrelevant": 0
+ },
+ "reading": {
+  "unread": 3,
+  "skimmed": 1,
+  "read": 1
+ },
+ "fulltext": {
+  "missing": 2,
+  "linked": 3,
+  "stored": 0,
+  "textless": 0
+ },
+ "fields": [
+  {
+   "id": "F-1796731396679-9bff26b8333b301f",
+   "name": "方法",
+   "kind": "tags",
+   "options": [
+    "Transformer",
+    "RNN",
+    "预训练"
+   ],
+   "hint": ""
+  },
+  {
+   "id": "F-1796731396679-b8236c9061134541",
+   "name": "重要程度",
+   "kind": "select",
+   "options": [
+    "必读",
+    "参考",
+    "了解"
+   ],
+   "hint": ""
+  }
+ ],
+ "tags": [
+  {
+   "tag": "架构",
+   "papers": 2
+  },
+  {
+   "tag": "预训练",
+   "papers": 2
+  },
+  {
+   "tag": "注意力",
+   "papers": 1
+  },
+  {
+   "tag": "评测",
+   "papers": 1
+  }
+ ],
+ "labels": {
+  "screening": {
+   "pending": "待判断",
+   "included": "纳入",
+   "uncertain": "不确定",
+   "irrelevant": "排除"
+  },
+  "reading": {
+   "unread": "未读",
+   "skimmed": "已浏览",
+   "read": "已精读"
+  },
+  "fulltext": {
+   "missing": "无全文",
+   "linked": "有链接",
+   "stored": "已存 PDF",
+   "textless": "PDF 无文字"
+  }
+ }
+}
