@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# The release key and its passwords never come into the repository (RELEASE.md).
+signing.properties
+*.jks
+*.keystore

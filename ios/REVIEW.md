@@ -17,18 +17,21 @@ What to put in App Store Connect's review notes, and what a reviewer needs to kn
 > **离开 / Leave** in the banner at the top returns to the first screen.
 >
 > Pairing with a computer (扫码配对 / Scan to Pair) needs the desktop app, which shows a QR code under
-> Settings › Phone › Pair a New Phone. The camera is used only to read that code.
+> Settings › Phone › Pair a New Phone. The camera is used only to read that code. Once paired, the app may ask for
+> local network access: on the same Wi-Fi as the computer it reaches the computer directly, without the relay.
 
 ## What the app does and does not do
 
 - No account, no in-app purchase, no advertising, no analytics, no third-party SDK. `WispStudy/PrivacyInfo.xcprivacy`
   declares no data collected and no tracking; the only required-reason API used is file timestamps (C617.1: the
   PDF cache, by when a file was last read).
-- Network: only the relay address the computer's QR code names (HTTPS), and nothing in the demo. Answers are drawn in a
-  web view that loads only files inside the app.
+- Network: only the relay addresses the computer gives: the relay its QR code names (HTTPS), and, when the desktop's
+  本机网络 is on, the computer's own relay on the local network (plain `http`, taken only for a private address or a
+  `.local` name; the frames are sealed either way, `NSAllowsLocalNetworking` in `project.yml`). Nothing in the demo.
+  Answers are drawn in a web view that loads only files inside the app.
 - Encryption: ChaCha20-Poly1305 with keys derived by HKDF-SHA256 (CryptoKit), to protect the person's own data in
   transit; standard algorithms through the system's framework, so `ITSAppUsesNonExemptEncryption` is `NO` in
-  `project.yml`. Whether the app's distribution in a given country also needs an export filing is the owner's to
+  `project.yml` (App Store Connect then asks no export question for each build). Whether the app's distribution in a given country also needs an export filing is the owner's to
   confirm (App Store Connect's export compliance questions).
 - Camera: `NSCameraUsageDescription` says it reads the pairing code; frames are not kept or sent.
 - User-generated content: the questions the person asks go to their own computer only; nothing is shared with other

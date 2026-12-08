@@ -141,6 +141,7 @@ const ROWS: &[Entry] = &[
     on("文献数据库", Network, "NCBI API key PubMed Europe PMC 数据库"),
     on("手机连接", Phone, "phone iPhone Android mobile 手机 移动 远程 remote"),
     on("中转服务器", Phone, "relay server wisp relay 中转 服务器"),
+    on("本机网络", Phone, "local network LAN Wi-Fi 局域网 本地网络 直连 direct near relay"),
     on("配对新手机", Phone, "pair pairing QR code 二维码 扫码 配对 iPhone Android"),
     on("已移除的文献库", Storage, "removed restore delete 恢复 删除 回收 移除"),
     on("开始引导", Guide, "tour onboarding getting started 新手 引导 上手 入门"),

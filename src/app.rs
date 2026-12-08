@@ -1308,16 +1308,37 @@ impl Workspace {
             self.extract_missing(cx);
             return;
         }
-        let store = match Store::open(&info.dir) {
-            Ok(store) => store,
-            Err(err) => return self.fail(format!("{err:#}"), cx),
+        let mut lib = match self.build_library(info, window, cx) {
+            Ok(lib) => lib,
+            Err(err) => return self.fail(err, cx),
         };
-        let file_places = store.reading_places().unwrap_or_default();
         self.write_snapshot("leave");
-        info.opened_at = time::now_iso();
-        let _ = libraries::save(&info);
-        theme::set_accent(&info.color);
-        window.set_window_title(&format!("{} — Wisp Study", info.name));
+        lib.info.opened_at = time::now_iso();
+        let _ = libraries::save(&lib.info);
+        theme::set_accent(&lib.info.color);
+        window.set_window_title(&format!("{} — Wisp Study", lib.info.name));
+        // A conversation not yet made a library is its conversation: the page 助手, its last conversation taken up again.
+        let draft = lib.info.draft;
+        if draft { lib.page = Page::Ask }
+        let last = if draft { lib.store.list_conversations("").ok().and_then(|list| list.into_iter().next()) } else { None };
+        // Opened anew where it was open already, it is not left.
+        if let Some(open) = self.lib.as_mut().filter(|open| open.info.id == lib.info.id) { open.info.glance = None }
+        self.close_library(cx);
+        self.lib = Some(lib);
+        self.share_watch(cx);
+        window.focus(&self.focus);
+        if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
+        self.explore_take_up(window, cx);
+        self.referee_take_up(window, cx);
+        self.audit_take_up(cx);
+        self.extract_missing(cx);
+    }
+
+    /// A library as `open_library` makes it, read from its folder and not yet put anywhere: on show, or among
+    /// `parked` for a question asked from a phone (`remote.rs`). Nothing of the window changes.
+    pub(crate) fn build_library(&mut self, info: LibraryInfo, window: &mut Window, cx: &mut Context<Self>) -> Result<Library, String> {
+        let store = Store::open(&info.dir).map_err(|err| format!("{err:#}"))?;
+        let file_places = store.reading_places().unwrap_or_default();
         let search = cx.new(|cx| TextInput::new("搜索题目、作者、DOI、标签、词条、笔记…", cx));
         let notes = cx.new(|cx| TextInput::new("读这篇文献时想到的…", cx).multiline(4));
         let scope_find = cx.new(|cx| TextInput::new("在这些文献里找：题目、作者、标签、摘要…", cx));
@@ -1582,24 +1603,8 @@ impl Workspace {
             left_talks: vec![],
             _subscriptions: subscriptions,
         };
-        if let Err(err) = lib.reload() {
-            return self.fail(format!("{err:#}"), cx);
-        }
-        // A conversation not yet made a library is its conversation: the page 助手, its last conversation taken up again.
-        let draft = lib.info.draft;
-        if draft { lib.page = Page::Ask }
-        let last = if draft { lib.store.list_conversations("").ok().and_then(|list| list.into_iter().next()) } else { None };
-        // Opened anew where it was open already, it is not left.
-        if let Some(open) = self.lib.as_mut().filter(|open| open.info.id == lib.info.id) { open.info.glance = None }
-        self.close_library(cx);
-        self.lib = Some(lib);
-        self.share_watch(cx);
-        window.focus(&self.focus);
-        if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
-        self.explore_take_up(window, cx);
-        self.referee_take_up(window, cx);
-        self.audit_take_up(cx);
-        self.extract_missing(cx);
+        lib.reload().map_err(|err| format!("{err:#}"))?;
+        Ok(lib)
     }
 
     // ---- one paper

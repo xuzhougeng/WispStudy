@@ -3,6 +3,15 @@
 //! tells the window what is its own over a channel (`Heard`): a phone that said hello is written into
 //! `Settings::phones`, one that unpaired is taken out, a question for the assistant is answered here (`phone_asked`).
 //!
+//! A phone's question is the window's assistant answering in a conversation of the library like any other, set aside
+//! from the one on show (`Library::aside`), in a library loaded for the background when it is not open (`parked`). What
+//! comes of it is sent to the phone as it comes (`phone_follow`, called where the conversation's answer moves on).
+//!
+//! 本机网络 (step 5): while the link runs and the switch is on, the window runs a relay of its own on the local network
+//! (`wisp_net::relay::start_own`, opening only the rooms of the desk's pairings), named in new pairing links (`near`, or
+//! as the only relay when there is no far one) and in every `hello` (`Desk::set_near`). It starts and stops with the
+//! desk, whose pairings it lets in.
+//!
 //! 配对新手机 is a dialog (`Modal::Pair`) with the pairing's link as a QR code. The pairing waiting in it is held here
 //! only, never in the settings: it is written there with the phone's first hello, and the dialog closed before that (or
 //! the app quit) withdraws it, so a code photographed off the screen is worth nothing once the dialog is gone.
@@ -10,25 +19,31 @@
 //! Until the owner runs a relay at `remote::RELAY` and the iOS app is in the App Store, the page is listed only when
 //! `WISP_STUDY_PHONE` is set (`offered`), and nothing of this runs otherwise.
 
-use crate::app::{Cmd, Workspace};
+use crate::app::{Cmd, Talk, Workspace};
+use crate::chat_state::{Chat, ChatItem, PreparedCall};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::modal::Modal;
 use crate::settings::{button, field_of, group, note, row, row_said, switch};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
-use gpui::*;
+use gpui::{prelude::FluentBuilder, *};
+use serde_json::json;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use wisp_core::ai::Scope;
 use wisp_core::remote::{self, Device, Link, Phone};
 use wisp_core::settings::Settings;
 use wisp_core::time;
 use wisp_net::relay::Backoff;
 use wisp_net::remote::{Config, Desk, Heard, Reply};
 
-/// What a phone's question is answered with until the window's assistant takes them (step 4 of `docs/dev/mobile.md`).
-/// In Chinese, as every sentence of the protocol is: the phone shows it as it comes.
-pub const NO_ASKING: &str = "这个版本的 Wisp Study 还不能回答从手机上问的问题：请在电脑上问，或者等电脑上的应用更新。";
+/// The result a tool that waits for a yes gets in a phone's question, and what the model reads of it: nobody can give it
+/// there. In Chinese, as every sentence of the protocol is.
+pub const NOT_FROM_PHONE: &str = "这个问题是从手机上问的，那里不能同意这一步；回到电脑上可以接着这次对话做。";
+/// The text of an answer goes to the phone a frame at most this often (`docs/dev/mobile.md`, "Events of an `ask`").
+const TEXT_EVERY: Duration = Duration::from_millis(150);
 /// How often the relay is asked whether it is still there while the page is on show and it was.
 const STILL_THERE: Duration = Duration::from_secs(30);
 
@@ -44,6 +59,8 @@ pub enum Do {
     AskUnpair(String),
     /// 取消配对 confirmed.
     Unpair(String),
+    /// 本机网络 turned on or off.
+    Near,
 }
 
 /// Whether the relay of new pairings answers, as last asked.
@@ -111,6 +128,86 @@ pub(crate) struct Phones {
     asked: usize,
     /// Counts what was typed into 中转服务器: what was typed is taken once the typing paused.
     typed: usize,
+    /// The question each phone (by its secret) has being answered: one at a time.
+    asking: HashMap<String, Asking>,
+    /// 本机网络's relay while it runs, and why it did not start when it did not.
+    near: Option<Near>,
+    near_failed: Option<String>,
+}
+
+/// The computer's own relay on the local network, and the address a phone reaches it at. Dropped, it stops.
+struct Near {
+    url: String,
+    _running: wisp_net::relay::Running,
+}
+
+/// Where a phone's question is being answered: the `ask`'s id, the library, and the conversation's place and key (`in_chat`).
+#[derive(Clone, Debug)]
+struct Asking {
+    ask: String,
+    library: String,
+    talk: Talk,
+    key: u64,
+}
+
+/// A phone's question as its conversation carries it (`Chat::phone`): what was sent to the phone so far.
+pub(crate) struct Asked {
+    secret: String,
+    reply: Reply,
+    library: String,
+    key: u64,
+    /// The question's place among the conversation's messages: what comes after it is its answer.
+    at: usize,
+    showing: remote::Showing,
+    /// When text was last sent, and whether a send held back by `TEXT_EVERY` is on its way.
+    sent: Option<Instant>,
+    due: bool,
+    /// The calls of its answer by their line's place: the call's id and the tool's name (`phone_tools`).
+    calls: HashMap<usize, (String, String)>,
+    /// The lines refused by themselves for want of a yes.
+    refused: HashSet<usize>,
+    /// The state last sent of each line.
+    told: HashMap<usize, &'static str>,
+    /// `done` or `failed` was sent: nothing more is.
+    ended: bool,
+}
+
+/// The answer to the question at `at`, as the phone is sent it: its pieces (the text between tool calls) one after another.
+fn answer_after(messages: &[ChatItem], at: usize) -> String {
+    let mut text = String::new();
+    for item in messages.iter().skip(at + 1) {
+        let ChatItem::Answer(piece) = item else { continue };
+        if piece.is_empty() { continue }
+        if !text.is_empty() { text.push_str("\n\n") }
+        text.push_str(piece);
+    }
+    text
+}
+
+/// The state of a tool's line as the phone is told it.
+fn line_state(result: &Option<(String, bool)>, refused: bool) -> &'static str {
+    match result {
+        _ if refused => "refused",
+        None => "running",
+        Some((_, true)) => "failed",
+        Some((_, false)) => "done",
+    }
+}
+
+/// A turn's calls in a phone's question, before they are run (`run_tools`): each is noted for the phone by its line, and
+/// one that would wait for a yes, or for a save dialog to say where its file goes, is refused by itself with
+/// `NOT_FROM_PHONE`. Nothing for a conversation no phone asked in.
+pub(crate) fn phone_tools(chat: &mut Chat, calls: &mut [PreparedCall], first: usize) {
+    let Some(asked) = chat.phone.as_mut().filter(|asked| !asked.ended) else { return };
+    for (n, call) in calls.iter_mut().enumerate() {
+        asked.calls.insert(first + n, (call.id.clone(), call.name.clone()));
+        let dialog = crate::chat_run::PLACED.contains(&call.name.as_str()) && call.outside.is_none() && call.args.is_ok();
+        if chat.permissions.asks(call) || dialog {
+            call.args = Err(NOT_FROM_PHONE.into());
+            call.confirm = false;
+            asked.refused.insert(first + n);
+        }
+    }
 }
 
 impl Phones {
@@ -266,6 +363,39 @@ fn computer_name() -> String {
     NAME.clone()
 }
 
+/// A phone's question answered with an error in place of events.
+/// The relays a new pairing link names, `relay` and `near`: the far one with the computer's own beside it when that
+/// runs, and the computer's own alone when there is no far one (`docs/dev/mobile.md`, "Two relays", 1).
+fn link_relays(far: Option<&str>, near: Option<&str>) -> Option<(String, String)> {
+    match (far, near) {
+        (Some(far), near) => Some((far.to_string(), near.unwrap_or_default().to_string())),
+        (None, Some(near)) => Some((near.to_string(), String::new())),
+        (None, None) => None,
+    }
+}
+
+/// The computer's own relay on all interfaces at `remote::NEAR_PORT`, letting in the desk's pairings, and the address a
+/// phone on the local network reaches it at (`near_host`: the `.local` name, else the IP). The error is a sentence for
+/// 设置 › 手机.
+fn start_near(desk: &Desk) -> Result<Near, String> {
+    let address = format!("0.0.0.0:{}", remote::NEAR_PORT);
+    // Tried first on its own so a port taken is told apart: the relay's listener says only that it could not listen.
+    if let Err(err) = std::net::TcpListener::bind(&address) {
+        return Err(if err.kind() == std::io::ErrorKind::AddrInUse {
+            tf!("端口 {} 已经被别的程序占用（也许是另一个 Wisp Study 或 wisp relay）。关掉它，再把本机网络关上重开。", "Port {} is taken by another program (another Wisp Study or wisp relay, perhaps). Quit it, then turn Local network off and on again.", remote::NEAR_PORT)
+        } else {
+            tf!("开不起来：{}", "It could not start: {}", err)
+        });
+    }
+    let quiet: wisp_net::relay::Heard = Arc::new(|_: &str, _: &str, _: u16| {});
+    let running = wisp_net::relay::start_own(&address, desk.opens(), quiet).map_err(|why| tf!("开不起来：{}", "It could not start: {}", why))?;
+    Ok(Near { url: format!("http://{}:{}", wisp_net::relay::near_host(), running.address().port()), _running: running })
+}
+
+fn refuse(reply: &Reply, code: &str, sentence: &str) {
+    reply.error(code, sentence);
+}
+
 /// The room of a pairing let go deleted on the relay, on a thread of its own: nothing waits for it.
 fn delete_room(phone: &Phone) {
     let Some(keys) = phone.keys() else { return };
@@ -305,6 +435,14 @@ impl Workspace {
                 };
                 self.modal = Some(Modal::Confirm { title: tf!("取消与「{name}」的配对？", "Unpair “{name}”?"), message, action: t("取消配对").into(), cmd: Cmd::Phone(Do::Unpair(secret)) });
             }
+            Do::Near => {
+                self.settings.phone_near = !self.settings.phone_near;
+                self.save_settings(cx);
+                // A phone paired through this relay alone has no other way to the computer.
+                let cut = self.phones.near.as_ref().filter(|_| !self.settings.phone_near).is_some_and(|near| paired(&self.settings.phones).iter().any(|phone| phone.relay == near.url));
+                self.phones_tend(cx);
+                if cut { self.say(t("本机网络关了：只通过它配对的手机现在连不上这台电脑。"), cx) }
+            }
             Do::Unpair(secret) => {
                 if let Some(desk) = &self.phones.desk { desk.unpair(&secret) }
                 if let Some(phone) = forget(&mut self.settings.phones, &secret) {
@@ -322,22 +460,13 @@ impl Workspace {
     /// handed to it: at the app's start, and after anything that changes what it answers.
     pub(crate) fn phones_tend(&mut self, cx: &mut Context<Self>) {
         if !runs(offered(), &self.settings, self.phones.waiting.is_some()) {
-            // Dropped, the desk stops every pairing: nothing more is answered or sent.
+            // Dropped, the desk stops every pairing: nothing more is answered or sent. Its own relay goes with it.
+            (self.phones.near, self.phones.near_failed) = (None, None);
             self.phones.desk = None;
             return;
         }
-        if self.phones.desk.is_none() {
-            let (desk, hear) = Desk::start(Config { root: self.root.clone(), name: computer_name(), app: env!("CARGO_PKG_VERSION").into(), around: Arc::new(crate::nap::awake) });
-            self.phones.run += 1;
-            let run = self.phones.run;
-            cx.spawn(async move |this, cx| {
-                while let Ok(heard) = hear.recv().await {
-                    if this.update(cx, |this, cx| if this.phones.run == run && this.phones.desk.is_some() { this.phone_heard(heard, cx) }).is_err() { break }
-                }
-            })
-            .detach();
-            self.phones.desk = Some(desk);
-        }
+        self.phones_desk(cx);
+        self.phones_near();
         let Some(desk) = &self.phones.desk else { return };
         let mut failed = None;
         for phone in paired(&self.settings.phones).into_iter().chain(self.phones.waiting.as_ref().map(|waiting| &waiting.phone)) {
@@ -346,13 +475,50 @@ impl Workspace {
         if let Some(why) = failed { self.fail(tf!("有一台手机连不上：{}", "A phone cannot be reached: {}", crate::i18n::phrase(&why)), cx) }
     }
 
+    /// The desk started, when it is not running, with what it hears taken to `phone_heard`.
+    fn phones_desk(&mut self, cx: &mut Context<Self>) {
+        if self.phones.desk.is_none() {
+            // A relay of an earlier desk lets in that desk's pairings only.
+            self.phones.near = None;
+            let (desk, hear) = Desk::start(Config { root: self.root.clone(), name: computer_name(), app: env!("CARGO_PKG_VERSION").into(), around: Arc::new(crate::nap::awake) });
+            self.phones.run += 1;
+            let run = self.phones.run;
+            // With the window: a library a phone asks about may have to be loaded (`build_library`).
+            let main = self.main_window;
+            cx.spawn(async move |this, cx| {
+                while let Ok(heard) = hear.recv().await {
+                    let Some(this) = this.upgrade() else { break };
+                    let went = cx.update_window(main, |_, window, cx| this.update(cx, |this, cx| if this.phones.run == run && this.phones.desk.is_some() { this.phone_heard(heard, window, cx) }));
+                    if went.is_err() { break }
+                }
+            })
+            .detach();
+            self.phones.desk = Some(desk);
+        }
+    }
+
+    /// 本机网络's relay started or stopped as the switch says, while the desk runs, and the desk told where it is: every
+    /// pairing is answered there too, and a phone learns of it from its next `hello`.
+    fn phones_near(&mut self) {
+        let Some(desk) = &self.phones.desk else { return };
+        if !self.settings.phone_near {
+            (self.phones.near, self.phones.near_failed) = (None, None);
+        } else if self.phones.near.is_none() {
+            match start_near(desk) {
+                Ok(near) => (self.phones.near, self.phones.near_failed) = (Some(near), None),
+                Err(why) => self.phones.near_failed = Some(why),
+            }
+        }
+        desk.set_near(self.phones.near.as_ref().map(|near| near.url.as_str()));
+    }
+
     /// The proxy changed: the pairings go on through the new one (a pairing's way to the relay is made when it starts).
     pub(crate) fn phones_proxy_changed(&mut self, cx: &mut Context<Self>) {
         if self.phones.desk.take().is_some() { self.phones_tend(cx) }
         self.phones_ask_relay(cx);
     }
 
-    fn phone_heard(&mut self, heard: Heard, cx: &mut Context<Self>) {
+    fn phone_heard(&mut self, heard: Heard, window: &mut Window, cx: &mut Context<Self>) {
         match heard {
             Heard::Hello { secret, device, .. } => match hello(&mut self.settings.phones, self.phones.waiting.as_ref().map(|waiting| &waiting.phone), &secret, &device, &time::now_iso()) {
                 Hello::Paired(name) => {
@@ -371,9 +537,12 @@ impl Workspace {
             Heard::Seen { secret } => {
                 if seen(&mut self.settings.phones, &secret, &time::now_iso()) { self.save_settings(cx) }
             }
-            Heard::Ask { secret, ask, reply } => self.phone_asked(&secret, ask, reply, cx),
-            // Nothing is answering here that a stop could end (step 4 ends the question it names).
-            Heard::Stop { .. } => {}
+            Heard::Ask { secret, ask, reply } => self.phone_asked(&secret, ask, reply, window, cx),
+            // The answer stops as 停止 stops it; it is told to the phone as one that ended (`phone_follow`).
+            Heard::Stop { secret, ask } => {
+                let Some(asking) = self.phones.asking.get(&secret).filter(|asking| asking.ask == ask).cloned() else { return };
+                self.in_library(&asking.library, cx, |this, cx| this.in_chat(asking.talk, asking.key, cx, |this, cx| this.stop_chat(asking.talk, cx)));
+            }
             Heard::Unpaired { secret } => {
                 if let Some(phone) = forget(&mut self.settings.phones, &secret) {
                     self.save_settings(cx);
@@ -388,11 +557,156 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A question from the phone `secret` for the assistant. This version answers none: the phone is told so. Step 4
-    /// runs it here in the window's assistant (`docs/dev/mobile.md`, "Asking"), with `ask` (the library, the paper or
-    /// none, the conversation to go on with or none, the text) and `reply` to send its events back through.
-    fn phone_asked(&mut self, _secret: &str, _ask: remote::Ask, reply: Reply, _cx: &mut Context<Self>) {
-        reply.error(remote::REFUSED, NO_ASKING);
+    /// A question from the phone `secret` for the assistant, answered by the window's in the library it names, which is
+    /// loaded for the background when it is neither on show nor answering off screen, and let go when it is done.
+    fn phone_asked(&mut self, secret: &str, ask: remote::Ask, reply: Reply, window: &mut Window, cx: &mut Context<Self>) {
+        // One at a time; one whose conversation is no longer anywhere (its library removed meanwhile) is not waited for.
+        if let Some(asking) = self.phones.asking.get(secret) {
+            if self.still_answering(asking) { return refuse(&reply, remote::BUSY, "这台手机上一个问题还没答完：等它答完，或者先停下它。") }
+            self.phones.asking.remove(secret);
+        }
+        let Some(info) = self.libraries.iter().find(|info| !info.draft && (info.id == ask.library || info.name == ask.library)).cloned() else { return refuse(&reply, remote::NOT_FOUND, "电脑上没有这个文献库：它可能已经被移除了。") };
+        let id = info.id.clone();
+        if !self.lib.as_ref().is_some_and(|lib| lib.info.id == id) && !self.parked.iter().any(|lib| lib.info.id == id) {
+            match self.build_library(info, window, cx) {
+                // Among those answering off screen: `in_library` lets it go again if nothing comes to be at work in it.
+                Ok(lib) => self.parked.push(lib),
+                Err(why) => return refuse(&reply, remote::FAILED, &why),
+            }
+        }
+        let secret = secret.to_string();
+        self.in_library(&id, cx, |this, cx| this.phone_ask_here(secret, ask, reply, cx));
+    }
+
+    /// The question asked in the library in `lib`'s place (`in_library`): in a conversation of its own, never the one on show,
+    /// unless the phone goes on with that very one. Its scope is what the phone names, not what the window shows.
+    fn phone_ask_here(&mut self, secret: String, ask: remote::Ask, reply: Reply, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let (talk, scope, about, taken) = match &ask.conversation {
+            Some(id) => {
+                if lib.talks().any(|(_, chat)| chat.id == *id && chat.busy) { return refuse(&reply, remote::BUSY, "这次对话正在回答：等它答完再接着问。") }
+                let conversation = match lib.store.conversation(id) {
+                    Ok(Some(conversation)) => conversation,
+                    Ok(None) => return refuse(&reply, remote::NOT_FOUND, "这次对话已经不在了。"),
+                    Err(err) => return refuse(&reply, remote::FAILED, &format!("{err:#}")),
+                };
+                let papers: Vec<String> = conversation.paper_id.split('+').filter(|paper| !paper.is_empty()).map(str::to_string).collect();
+                let scope = match papers.as_slice() {
+                    [] => Scope::Library,
+                    _ if papers.iter().any(|paper| lib.paper(paper).is_none()) => return refuse(&reply, remote::REFUSED, "手机上只能接着文献库和文献的对话问；写作里的对话回到电脑上接着。"),
+                    [one] => Scope::Paper(one.clone()),
+                    several => Scope::Papers(several.to_vec()),
+                };
+                let talk = if papers.is_empty() { Talk::Library } else { Talk::Paper };
+                // An idle copy kept from before would be stale once the phone's answer is saved: the kept one is read instead.
+                lib.left_talks.retain(|chat| chat.id != *id);
+                (talk, scope, (!papers.is_empty()).then(|| conversation.paper_id.clone()), Some(conversation))
+            }
+            None => match &ask.paper {
+                Some(paper) if lib.paper(paper).is_none() => return refuse(&reply, remote::NOT_FOUND, "这个文献库里没有这篇文献：它可能已经被移除了。"),
+                Some(paper) => (Talk::Paper, Scope::Paper(paper.clone()), Some(paper.clone()), None),
+                None => (Talk::Library, Scope::Library, None, None),
+            },
+        };
+        // The one on show is gone on with where it is; any other is put in a place of its own for the question, and set aside after.
+        let here = taken.as_ref().is_some_and(|conversation| lib.chat(talk).id == conversation.id);
+        let mut held = Chat::new("", cx);
+        let Some(lib) = self.lib.as_mut() else { return };
+        if !here {
+            std::mem::swap(lib.chat_mut(talk), &mut held);
+            if let Some(conversation) = taken { crate::chat_run::fill_conversation(lib, talk, conversation) }
+        }
+        let library = lib.info.id.clone();
+        let chat = lib.chat_mut(talk);
+        let key = chat.key;
+        chat.given = Some(scope);
+        if !here { chat.about = about }
+        chat.phone = Some(Asked { secret: secret.clone(), reply, library: library.clone(), key, at: chat.messages.len(), showing: Default::default(), sent: None, due: false, calls: HashMap::new(), refused: HashSet::new(), told: HashMap::new(), ended: false });
+        let sent = self.send_question(talk, Some((ask.text.clone(), vec![], vec![])), None, cx);
+        let model = self.chat_profile(crate::mention::Place::Chat(talk)).model;
+        let Some(lib) = self.lib.as_mut() else { return };
+        let chat = lib.chat_mut(talk);
+        let Some(asked) = chat.phone.take() else { return };
+        if sent {
+            asked.reply.event(json!({"kind": "started", "conversation": chat.id, "model": model}));
+            chat.phone = Some(asked);
+            self.phones.asking.insert(secret, Asking { ask: ask.id, library, talk, key });
+        } else {
+            let why = if chat.error.is_empty() { "这个问题没能发出去。".to_string() } else { chat.error.clone() };
+            refuse(&asked.reply, remote::FAILED, &why);
+        }
+        if !here && let Some(lib) = self.lib.as_mut() {
+            std::mem::swap(lib.chat_mut(talk), &mut held);
+            if sent { lib.aside.push((talk, held)) }
+        }
+        cx.notify();
+    }
+
+    /// Whether the conversation a phone's question is answered in still answers, in the library on show or one off screen.
+    fn still_answering(&self, asking: &Asking) -> bool {
+        self.lib.iter().chain(self.parked.iter()).filter(|lib| lib.info.id == asking.library).any(|lib| lib.talks().any(|(_, chat)| chat.key == asking.key && chat.busy))
+    }
+
+    /// What came of a phone's question since it was last told, sent to it: the tools' lines as they begin and end, the
+    /// text as `remote::Showing` gives it (a frame every `TEXT_EVERY` at most), and `done` or `failed` once the answer
+    /// ended (`stopped` when it was stopped). Called where the answer of `talk`'s conversation moves on; nothing for a
+    /// conversation no phone asked in.
+    pub(crate) fn phone_follow(&mut self, talk: Talk, stopped: bool, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let (store, own) = (&lib.store, lib.info.id.clone());
+        let chat = chat_of!(lib, talk);
+        let Some(mut asked) = chat.phone.take() else { return };
+        if asked.ended { return chat.phone = Some(asked) }
+        // The `S2` of a citation is the paper's second PDF, counted as the window counts them; of a paper in another library, none.
+        let attachment = |library: &str, paper: &str, n: usize| (library == own).then(|| store.paper_files(paper).ok()).flatten()?.into_iter().filter(|file| file.kind != "fulltext" && file.format == "pdf").nth(n.checked_sub(1)?).map(|file| file.id);
+        let sources = chat.sources().to_vec();
+        let text = answer_after(&chat.messages, asked.at);
+        let mut flushed = false;
+        let mut lines = vec![];
+        for (place, item) in chat.messages.iter().enumerate().skip(asked.at + 1) {
+            let ChatItem::Tool { call, result, .. } = item else { continue };
+            let state = line_state(result, asked.refused.contains(&place));
+            if asked.told.get(&place) == Some(&state) { continue }
+            asked.told.insert(place, state);
+            let (id, name) = asked.calls.get(&place).cloned().unwrap_or_else(|| (place.to_string(), String::new()));
+            lines.push(json!({"kind": "tool", "call": id, "name": name, "title": call, "state": state}));
+        }
+        // What was written before a tool began is the phone's before the tool's line.
+        if !lines.is_empty() || !chat.busy || asked.sent.is_none_or(|sent| sent.elapsed() >= TEXT_EVERY) {
+            let add = asked.showing.more(&text, &sources, &asked.library, &attachment);
+            if !add.is_empty() {
+                asked.reply.event(json!({"kind": "text", "add": add}));
+                asked.sent = Some(Instant::now());
+            }
+            flushed = true;
+        }
+        for line in lines { asked.reply.event(line); }
+        let mut ended = None;
+        if !chat.busy {
+            if chat.error.is_empty() {
+                let shown = remote::shown(&text, &sources, &asked.library, &attachment);
+                asked.reply.event(json!({"kind": "done", "conversation": chat.id, "stopped": stopped, "shown": shown}));
+            } else {
+                asked.reply.event(json!({"kind": "failed", "message": chat.error}));
+            }
+            asked.ended = true;
+            ended = Some(asked.secret.clone());
+        } else if !flushed && !asked.due {
+            // Held back: sent once the time is up, whether or not more came by then.
+            asked.due = true;
+            let wait = TEXT_EVERY.saturating_sub(asked.sent.map_or(Duration::ZERO, |sent| sent.elapsed()));
+            let (library, key) = (asked.library.clone(), asked.key);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.in_chat(talk, key, cx, |this, cx| {
+                    if let Some(asked) = this.lib.as_mut().and_then(|lib| lib.chat_mut(talk).phone.as_mut()) { asked.due = false }
+                    this.phone_follow(talk, false, cx)
+                }))).ok();
+            })
+            .detach();
+        }
+        chat.phone = Some(asked);
+        if let Some(secret) = ended { self.phones.asking.remove(&secret); }
     }
 
     // ---- 配对新手机
@@ -401,12 +715,31 @@ impl Workspace {
         if !self.settings.phone_on { return }
         let relay = relay_of(&self.settings);
         if let Some(problem) = relay_problem(&self.settings.phone_relay) { return self.fail(t(problem), cx) }
+        let far = !relay_placeholder(&relay);
+        if !far && !self.settings.phone_near { return self.fail(t("还没有中转服务器：请填你自己运行的 wisp relay 的地址，或者打开本机网络。"), cx) }
         self.pairing_withdraw();
-        let link = match Link::new(&relay, &computer_name()) {
-            Ok(link) => link,
-            Err(why) => return self.fail(why, cx),
+        // 本机网络's relay runs before the link is made, which names it: with the desk, whose pairings it lets in.
+        if self.settings.phone_near {
+            self.phones_desk(cx);
+            self.phones_near();
+        }
+        let near = self.phones.near.as_ref().map(|near| near.url.as_str());
+        let made = match link_relays(far.then_some(relay.as_str()), near) {
+            Some((relay, near)) => Link::new(&relay, &computer_name()).map(|link| link.with_near(&near)),
+            None => Err(self.phones.near_failed.clone().unwrap_or_else(|| t("本机网络没有开起来。").to_string())),
         };
-        let Some(code) = Code::of(&link.url()) else { return self.fail(t("配对链接太长，画不成二维码。"), cx) };
+        let link = match made {
+            Ok(link) => link,
+            Err(why) => {
+                // The desk started for it stops again when it has nothing else to answer.
+                self.phones_tend(cx);
+                return self.fail(why, cx);
+            }
+        };
+        let Some(code) = Code::of(&link.url()) else {
+            self.phones_tend(cx);
+            return self.fail(t("配对链接太长，画不成二维码。"), cx);
+        };
         let phone = Phone::waiting(&link);
         let (secret, paired_at) = (phone.secret.clone(), phone.paired_at.clone());
         self.phones.waiting = Some(Waiting { link, phone, code: Arc::new(code) });
@@ -554,8 +887,11 @@ impl Workspace {
         let relay = relay_of(&self.settings);
         let said: (SharedString, Hsla) = if let Some(problem) = problem {
             (t(problem).into(), Theme::danger())
+        } else if relay_placeholder(&relay) && self.settings.phone_near {
+            // Not wrong: the phones on the same network need none.
+            (t("没有中转服务器：只有和这台电脑在同一个网络里的手机连得上。").into(), Theme::text_tertiary())
         } else if relay_placeholder(&relay) {
-            (t("还没有默认的中转服务器：请填你自己运行的 wisp relay 的地址。").into(), Theme::danger())
+            (t("还没有默认的中转服务器：请填你自己运行的 wisp relay 的地址，或者打开本机网络。").into(), Theme::danger())
         } else if !on {
             (t("手机连接关着，不会连接中转服务器。").into(), Theme::text_tertiary())
         } else {
@@ -576,6 +912,7 @@ impl Workspace {
         let link = group(None, vec![
             row(t("手机连接"), Some(t("打开后，配对过的手机可以通过中转服务器查看这台电脑上的文献库。关着的时候，什么都不会发出去。").into()), switch("phone-on", on).on_click(self.on(Cmd::Phone(Do::Toggle), cx))).into_any_element(),
             row_said(t("中转服务器"), Some(said), field).into_any_element(),
+            row_said(t("本机网络"), Some(self.near_said()), switch("phone-near", self.settings.phone_near).on_click(self.on(Cmd::Phone(Do::Near), cx))).into_any_element(),
         ]);
         let mut rows: Vec<AnyElement> = paired(&self.settings.phones)
             .into_iter()
@@ -604,7 +941,20 @@ impl Workspace {
             .child(link)
             .child(group(Some(t("配对")), rows))
             .child(note(t("手机上看到的都来自这台电脑：电脑要开着、没有睡眠，并且打开着 Wisp Study，手机才连得上。")))
+            // What the system asks when the relay first listens is said before it asks.
+            .when(self.settings.phone_near, |page| page.child(note(t("本机网络只在手机和电脑连着同一个网络（比如同一个 Wi-Fi）时有用。打开后系统可能会问是否允许 Wisp Study 接受传入的网络连接：选「允许」，手机才连得上；手机第一次连过来时，也会问是否允许它访问本地网络。"))))
             .into_any_element()
+    }
+
+    /// The line under 本机网络: what it is, where it listens, or why it does not.
+    fn near_said(&self) -> (SharedString, Hsla) {
+        if !self.settings.phone_near || !self.settings.phone_on {
+            return (t("手机和这台电脑在同一个网络里时直接连过来，不经过中转服务器。").into(), Theme::text_tertiary());
+        }
+        if let Some(near) = &self.phones.near { return (tf!("在 {} 等手机连过来。", "Phones connect at {}.", near.url).into(), Theme::success()) }
+        if let Some(why) = &self.phones.near_failed { return (why.clone().into(), Theme::danger()) }
+        // The desk runs only with a phone to answer, and its relay with it.
+        (t("有配对的手机时才运行。").into(), Theme::text_tertiary())
     }
 
     /// 配对新手机: the code, the link, what a phone may do and what the relay sees.
@@ -671,10 +1021,56 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{Code, Hello, QUIET, forget, hello, left, offered_with, paired, platform_word, relay_of, relay_problem, runs, seen};
+    use super::{Code, Hello, QUIET, answer_after, forget, hello, left, line_state, link_relays, offered_with, paired, platform_word, relay_of, relay_problem, runs, seen};
+    use crate::chat_state::ChatItem;
     use std::time::Duration;
     use wisp_core::remote::{self, Device, Link, Phone};
     use wisp_core::settings::Settings;
+
+    fn tool(result: Option<(&str, bool)>) -> ChatItem {
+        ChatItem::Tool { call: "文献库概况".into(), result: result.map(|(said, failed)| (said.into(), failed)), images: vec![], input: String::new(), output: String::new() }
+    }
+
+    fn user(text: &str) -> ChatItem {
+        ChatItem::User { text: text.into(), images: vec![], prompt: String::new(), files: vec![] }
+    }
+
+    #[test]
+    fn a_phone_is_sent_the_answer_after_its_question_as_one_text() {
+        let asked = |last: &str| vec![user("先前的问题"), ChatItem::Answer("先前的回答".into()), user("手机上的问题"), ChatItem::Answer("我先看看。".into()), tool(Some(("完成", false))), ChatItem::Answer(last.into())];
+        let messages = asked("");
+        // The answer's pieces so far; an empty piece (the next step, nothing written yet) adds nothing.
+        assert_eq!(answer_after(&messages, 2), "我先看看。");
+        let more = asked("找到了 [P1 p.2]。");
+        let grown = answer_after(&more, 2);
+        assert_eq!(grown, "我先看看。\n\n找到了 [P1 p.2]。");
+        // What was sent before is the beginning of what is sent next, as `remote::Showing` needs.
+        assert!(grown.starts_with(&answer_after(&messages, 2)));
+        assert_eq!(answer_after(&messages, 5), "");
+    }
+
+    #[test]
+    fn a_link_names_the_far_relay_and_the_computers_own_beside_or_its_own_alone() {
+        let (far, near) = ("https://relay.example.org", "http://mac-mini.local:4880");
+        assert_eq!(link_relays(Some(far), Some(near)), Some((far.to_string(), near.to_string())));
+        assert_eq!(link_relays(Some(far), None), Some((far.to_string(), String::new())));
+        assert_eq!(link_relays(None, Some(near)), Some((near.to_string(), String::new())));
+        assert_eq!(link_relays(None, None), None);
+        // As the phone reads it: `near` only beside a far relay.
+        let link = Link::new(far, "Mac").unwrap().with_near(near);
+        assert!(link.url().contains("&near=http%3A%2F%2Fmac-mini.local%3A4880"), "{}", link.url());
+        assert!(!Link::new(near, "Mac").unwrap().with_near("").url().contains("near="));
+    }
+
+    #[test]
+    fn a_tool_line_is_told_by_its_state() {
+        assert_eq!(line_state(&None, false), "running");
+        assert_eq!(line_state(&Some(("完成".into(), false)), false), "done");
+        assert_eq!(line_state(&Some(("出错".into(), true)), false), "failed");
+        // Refused for want of a yes: so to the end, though its result is a failure.
+        assert_eq!(line_state(&None, true), "refused");
+        assert_eq!(line_state(&Some((super::NOT_FROM_PHONE.into(), true)), true), "refused");
+    }
 
     fn phone(secret: &str, device: &str) -> Phone {
         Phone { device: device.into(), name: format!("phone {secret}"), secret: secret.into(), relay: "https://relay.example.org".into(), paired_at: "2026-12-08T10:00:00Z".into(), ..Default::default() }

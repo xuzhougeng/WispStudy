@@ -12,6 +12,9 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
+    # The version a tester sees, here and nowhere else (Info.plist reads both). The build number is the
+    # scripts' to give: `scripts/archive.sh <build>` passes CURRENT_PROJECT_VERSION on the command line,
+    # and App Store Connect takes each build number of one version only once. "1" is for builds of Xcode.
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     # No Apple Developer team is configured yet: the app is built and tested for the
@@ -61,7 +64,16 @@ targets:
           UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Every orientation, which settles "All interface orientations must be supported unless the app requires
+        # full screen" (a device build's warning). The screens are SwiftUI and already turn to landscape; upside
+        # down is portrait's layout, and iPhones with Face ID never turn to it. The other way out,
+        # UIRequiresFullScreen, is deprecated since iOS 26 and would say something untrue of an app that runs in
+        # any window an iPad gives it.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # NO, as REVIEW.md answers the export question: the only encryption is CryptoKit's (ChaCha20-Poly1305,
+        # HKDF-SHA256) and the system's HTTPS, standard algorithms through Apple's frameworks, used to keep the
+        # person's own data private in transit. With the key in Info.plist App Store Connect does not ask again
+        # for each build; whether a country also wants a filing is the owner's to confirm.
         ITSAppUsesNonExemptEncryption: false
         # The computer's own relay on the local network (step 5) is plain http, in every build;
         # the app itself takes http only for a host on the local network (RelayAddress in Links.swift),

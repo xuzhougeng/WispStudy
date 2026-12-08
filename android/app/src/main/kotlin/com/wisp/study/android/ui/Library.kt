@@ -1,0 +1,151 @@
+package com.wisp.study.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.wisp.study.android.R
+import com.wisp.study.remote.at
+import com.wisp.study.remote.bool
+import com.wisp.study.remote.int
+import com.wisp.study.remote.jsonOf
+import com.wisp.study.remote.list
+import com.wisp.study.remote.text
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonElement
+
+/** A library's papers, with search; 历史 and the library's assistant in the bar. */
+@Composable
+fun LibraryScreen(s: Screen, route: Route.Library) {
+    val load = s.keep("load") { Held<Load<JsonElement>>(Load.Loading) }
+    val query = s.keep("query") { Held("") }
+    val shown = s.keep("shown") { Held<String?>(null) }
+    val list = s.keep("list") { LazyListState() }
+    suspend fun reload() {
+        val args = buildMap<String, Any?> { put("library", route.id); put("limit", 200); if (query.value.isNotBlank()) put("query", query.value.trim()) }
+        load(work = { s.peer.call("list_papers", jsonOf(*args.toList().toTypedArray())).json })?.let { load.value = it; shown.value = query.value }
+    }
+    LaunchedEffect(query.value) {
+        if (shown.value == query.value) return@LaunchedEffect
+        if (shown.value != null) delay(300)
+        reload()
+    }
+    val retry = s.keep("retry") { Held(0) }
+    LaunchedEffect(retry.value) { if (retry.value > 0) { load.value = Load.Loading; reload() } }
+
+    Column(Modifier.fillMaxSize()) {
+        Bar(route.name, onBack = s.back) {
+            IconButton(onClick = { s.nav.push(Route.History(route.id, null, route.name)) }, modifier = Modifier.testTag("history")) {
+                Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.history))
+            }
+            IconButton(onClick = { s.nav.push(Route.Assistant(route.id, null, null, route.name)) }, modifier = Modifier.testTag("ask-library")) {
+                Icon(Icons.Outlined.Forum, contentDescription = stringResource(R.string.ask_assistant))
+            }
+        }
+        SearchField(query.value, { query.value = it }, stringResource(R.string.search_papers), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Loaded(load.value, retry = { retry.value++ }) { answer ->
+            val papers = answer.at("papers").list
+            if (papers.isEmpty()) {
+                if (query.value.isBlank()) Empty(Icons.Outlined.Description, stringResource(R.string.library_empty), stringResource(R.string.library_empty_why))
+                else Empty(Icons.Outlined.SearchOff, stringResource(R.string.search_nothing, query.value), null)
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), state = list) {
+                    val total = answer.at("total").int
+                    if (total != null && total > papers.size) item {
+                        Text(stringResource(R.string.papers_shown, total, papers.size), style = MaterialTheme.typography.bodySmall, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    }
+                    items(papers, key = { it.at("id").text }) { paper ->
+                        PaperRow(paper) { s.nav.push(Route.Paper(route.id, paper.at("id").text, paper.at("title").text)) }
+                        HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A field to search in: a grey pill with the magnifier, cleared by its ×. */
+@Composable
+fun SearchField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, onSubmit: (() -> Unit)? = null) {
+    val focus = LocalFocusManager.current
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 44.dp).background(wisp.bubble, RoundedCornerShape(12.dp)).padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Search, contentDescription = null, tint = wisp.muted, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(8.dp))
+        Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = wisp.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicTextField(
+                value = value, onValueChange = onChange, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = wisp.ink), cursorBrush = SolidColor(wisp.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke(); focus.clearFocus() }),
+                modifier = Modifier.fillMaxWidth().testTag("search"),
+            )
+        }
+        if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.clear), tint = wisp.muted) }
+    }
+}
+
+@Composable
+fun PaperRow(paper: JsonElement, open: () -> Unit) {
+    val large = LocalDensity.current.fontScale > 1.4f
+    Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(paper.at("title").text.ifEmpty { stringResource(R.string.untitled) }, style = MaterialTheme.typography.bodyLarge, maxLines = if (large) 8 else 3, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (paper.at("starred").bool == true) {
+                Icon(Icons.Rounded.Star, contentDescription = stringResource(R.string.starred), tint = Color(0xFFE9B10F), modifier = Modifier.size(14.dp))
+                Spacer(Modifier.size(6.dp))
+            }
+            if (paper.at("fulltext").text == "stored") {
+                Icon(Icons.Outlined.PictureAsPdf, contentDescription = stringResource(R.string.has_pdf), tint = wisp.muted, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.size(6.dp))
+            }
+            val byline = listOf(paper.at("authors").text, paper.at("year").int?.toString() ?: "", paper.at("journal").text).filter { it.isNotEmpty() }.joinToString(" · ")
+            Text(byline, style = MaterialTheme.typography.bodySmall, color = wisp.muted, maxLines = if (large) 4 else 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

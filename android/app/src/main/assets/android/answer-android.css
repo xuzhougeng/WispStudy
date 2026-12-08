@@ -1,0 +1,24 @@
+/* The answer page on Android: the system's `-apple-system-*` type and colours are not here, so the type is
+   the platform's sans at the app's size (the web view's text zoom follows the system's font scale) and the
+   colours are the app's own, light or dark as the app is (a class the app sets on <html>). */
+body { font-family: sans-serif; font-size: 16px; }
+code, .math-error { font-family: monospace; }
+.mermaid-source::before { font: 13px sans-serif; }
+html.wisp-light {
+  color-scheme: light;
+  --ink: #1f1d1a;
+  --muted: #6b665f;
+  --line: rgba(60, 50, 40, 0.16);
+  --soft: rgba(60, 50, 40, 0.06);
+  --cite: #5b4bc4;
+  --cite-soft: rgba(91, 75, 196, 0.11);
+}
+html.wisp-dark {
+  color-scheme: dark;
+  --ink: #ece8e1;
+  --muted: #a39d94;
+  --line: rgba(236, 232, 225, 0.18);
+  --soft: rgba(236, 232, 225, 0.07);
+  --cite: #b9a5fb;
+  --cite-soft: rgba(167, 139, 250, 0.18);
+}

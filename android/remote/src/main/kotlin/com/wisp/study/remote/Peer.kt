@@ -1,0 +1,155 @@
+package com.wisp.study.remote
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * What the app talks to: the computer through the relay ([RelayPeer]), or the demo's library built into the app
+ * ([com.wisp.study.remote.demo.DemoPeer]). Every screen takes a `Peer`, so the demo is the app itself with another
+ * peer. docs/dev/mobile.md, "The phone" and "The Android app".
+ */
+interface Peer {
+    /** True for the demo: the screens show the 演示 banner. */
+    val isDemo: Boolean
+
+    /** `hello`: the computer's name, the app's version, the contract and the libraries. */
+    suspend fun hello(): Hello
+
+    /** `call`: one tool of `remote::ALLOWED` with its arguments as the tool's schema names them. */
+    suspend fun call(tool: String, args: JsonObject): CallAnswer
+
+    /** `file`: a file of a paper in parts, starting at byte `from` (to go on after a break). */
+    fun file(library: String, paper: String, file: String, from: Long): Flow<FilePart>
+
+    /** `ask`: a question to the computer's assistant; the events end with `done` or `failed`. */
+    fun ask(question: Question): Asking
+
+    /** `stop`: the `ask` of this id ends with `done` and `stopped: true`. Sent, not waited on. */
+    suspend fun stop(ask: String)
+
+    /** Whether the computer is there, as it changes; the first value is the present state. Watched while collected. */
+    fun presence(): Flow<Presence>
+
+    /** Ends the pairing: tells the computer and forgets the secret's state. Nothing for the demo. */
+    suspend fun unpair()
+
+    /** The network came back or changed: a wait between tries ends at once, and the relay is chosen again. */
+    fun networkChanged() {}
+
+    /** The app came to the front: the relay is chosen again. */
+    fun cameToFront() {}
+
+    /** The relay the computer is reached by now, as it changes; null before one is chosen, and for the demo. */
+    fun route(): Flow<Route?> = flowOf(null)
+
+    /** Stops whatever this peer runs. */
+    fun close() {}
+}
+
+data class Hello(val name: String, val app: String, val contract: Int, val libraries: JsonElement) {
+    companion object {
+        fun of(ok: JsonElement) = Hello(ok.at("name").text, ok.at("app").text, ok.at("contract").int ?: 0, ok.at("libraries"))
+    }
+}
+
+/** What a `call` answered: the tool's JSON, and a picture when the tool gave one (`view_page`, `view_figure`), which travels as the frame's body. */
+class CallAnswer(val json: JsonElement, val image: ByteArray? = null, val mimeType: String? = null)
+
+/** One part of a file: its place in the whole, the whole's size and hash, and the bytes. */
+class FilePart(val from: Long, val size: Long, val total: Long, val sha256: String?, val last: Boolean, val bytes: ByteArray)
+
+data class Question(
+    val library: String,
+    /** The paper asked about, or null for the library's assistant. */
+    val paper: String?,
+    /** The conversation gone on with, or null for a new one. */
+    val conversation: String?,
+    val text: String,
+)
+
+/** An `ask` under way: its id (for `stop`) and its events, sent when collected. */
+class Asking(val id: String, val events: Flow<AskEvent>)
+
+enum class ToolState(val wire: String) {
+    RUNNING("running"), DONE("done"), FAILED("failed"), REFUSED("refused");
+
+    companion object {
+        fun of(wire: String) = entries.firstOrNull { it.wire == wire } ?: RUNNING
+    }
+}
+
+sealed class AskEvent {
+    data class Started(val conversation: String, val model: String) : AskEvent()
+    /** More of the answer as `remote::shown` gives it: what was sent is always the beginning of what is sent next. */
+    data class Text(val add: String) : AskEvent()
+    data class Tool(val call: String, val name: String, val title: String, val state: ToolState) : AskEvent()
+    data class Done(val conversation: String, val stopped: Boolean, val shown: String) : AskEvent()
+    data class Failed(val error: PeerError) : AskEvent()
+
+    companion object {
+        /** An event of an `ask` as the page lists them; null for a kind this app does not know (passed over). */
+        fun of(event: JsonElement): AskEvent? = when (event.at("kind").text) {
+            "started" -> Started(event.at("conversation").text, event.at("model").text)
+            "text" -> Text(event.at("add").text)
+            "tool" -> Tool(event.at("call").text, event.at("name").text, event.at("title").text, ToolState.of(event.at("state").text))
+            "done" -> Done(event.at("conversation").text, event.at("stopped").bool ?: false, event.at("shown").text)
+            "failed" -> Failed(PeerError(PeerError.Code.FAILED, event.at("message").text))
+            else -> null
+        }
+    }
+}
+
+/** The tools a phone may call, as `remote::ALLOWED` lists them: each reads, none writes. */
+val ALLOWED = setOf(
+    "list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations",
+    "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations",
+)
+
+/** Whether the computer can answer now. */
+enum class Presence {
+    /** Not known yet: the first request is on its way. */
+    CONNECTING,
+    /** The computer answered lately. */
+    HERE,
+    /** The relay is reachable and the computer has not been seen for a while (asleep, or the app closed). */
+    AWAY,
+    /** The relay cannot be reached (no network, or the relay is down). */
+    OFFLINE,
+    /** The pairing was ended. */
+    UNPAIRED,
+}
+
+/**
+ * An error a screen shows: the computer's sentence when it gave one ([said]), or the app's own words for [code],
+ * which the app has in its strings (the protocol has no words of its own to show).
+ */
+class PeerError(val code: Code, val said: String? = null) : Exception(said ?: code.name) {
+    enum class Code(val wire: String?) {
+        REFUSED("refused"), NOT_FOUND("not_found"), BUSY("busy"), TOO_NEW("too_new"), FAILED("failed"),
+        /** The computer did not answer in time. */
+        AWAY(null),
+        /** The relay could not be reached. */
+        OFFLINE(null),
+        /** The pairing is gone. */
+        UNPAIRED(null),
+        /** The computer speaks a newer protocol than this app. */
+        APP_TOO_OLD(null),
+        /** The answer could not be read, or a file's hash did not match. */
+        BROKEN(null),
+        /** The relay did not take the request. */
+        NOT_TAKEN(null),
+        /** The demo has nothing for this. */
+        NOT_IN_DEMO(null);
+
+        companion object {
+            fun of(wire: String) = entries.firstOrNull { it.wire == wire } ?: FAILED
+        }
+    }
+
+    override fun toString() = "PeerError($code${said?.let { ", $it" } ?: ""})"
+}
+
+internal val Null: JsonElement = JsonNull
