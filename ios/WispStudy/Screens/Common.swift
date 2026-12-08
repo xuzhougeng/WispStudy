@@ -110,7 +110,7 @@ struct FailedView: View {
     private var title: LocalizedStringKey {
         switch error.code {
         case .away: "电脑不在"
-        case .offline: "没有网络"
+        case .offline: "连不上"
         case .notFound: "找不到了"
         case .refused: "电脑没有答应"
         case .busy: "电脑正忙"
@@ -123,7 +123,7 @@ struct FailedView: View {
     private var symbol: String {
         switch error.code {
         case .away: "desktopcomputer.trianglebadge.exclamationmark"
-        case .offline: "wifi.slash"
+        case .offline: "network.slash"
         case .notFound: "questionmark.folder"
         case .appTooOld: "arrow.down.app"
         default: "exclamationmark.triangle"
@@ -161,7 +161,7 @@ struct PresenceBadge: View {
         case .here: "在线"
         case .connecting: "连接中"
         case .away: "不在"
-        case .offline: "没有网络"
+        case .offline: "连不上"
         case .unpaired: "已取消配对"
         }
     }

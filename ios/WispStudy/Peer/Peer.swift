@@ -118,7 +118,7 @@ struct PeerError: Error, Sendable, Equatable, LocalizedError {
     var errorDescription: String? { message }
 
     static func away() -> PeerError { PeerError(code: .away, message: String(localized: "电脑没有回应：它可能睡着了，或者 Wisp Study 没开。")) }
-    static func offline() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上中转服务器，请检查网络。")) }
+    static func offline() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上中转服务器：手机没有网络，或者中转服务器没有开着。")) }
     static func unpaired() -> PeerError { PeerError(code: .unpaired, message: String(localized: "和电脑的配对已经取消。")) }
     static func appTooOld() -> PeerError { PeerError(code: .appTooOld, message: String(localized: "电脑上的 Wisp Study 比这个应用新，请更新应用。")) }
     static func broken() -> PeerError { PeerError(code: .broken, message: String(localized: "收到的内容读不出来。")) }

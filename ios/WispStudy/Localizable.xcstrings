@@ -871,16 +871,6 @@
         }
       }
     },
-    "没有网络": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No network"
-          }
-        }
-      }
-    },
     "没能读到": {
       "localizations": {
         "en": {
@@ -1331,12 +1321,22 @@
         }
       }
     },
-    "连不上中转服务器，请检查网络。": {
+    "连不上": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cannot reach the relay. Please check the network."
+            "value": "Can't connect"
+          }
+        }
+      }
+    },
+    "连不上中转服务器：手机没有网络，或者中转服务器没有开着。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't reach the relay: the phone has no network, or the relay is not running."
           }
         }
       }
