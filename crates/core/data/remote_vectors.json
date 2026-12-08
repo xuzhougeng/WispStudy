@@ -1,0 +1,58 @@
+{
+  "about" : "Test vectors for docs/dev/mobile.md (pairing secret -> room, relay token, keys; sealed frames). Made with CryptoKit; the Rust and the Swift side both test against this file. Do not regenerate: a change here is a change of the protocol.",
+  "cases" : [
+    {
+      "frames" : [
+        {
+          "body" : "",
+          "head" : "{\"v\":1,\"id\":\"00112233445566778899aabbccddeeff\",\"do\":\"call\",\"tool\":\"list_papers\",\"args\":{\"library\":\"大语言模型\",\"query\":\"attention\",\"limit\":2}}",
+          "nonce" : "a0a1a2a3a4a5a6a7a8a9aaab",
+          "plain" : "000000937b2276223a312c226964223a223030313132323333343435353636373738383939616162626363646465656666222c22646f223a2263616c6c222c22746f6f6c223a226c6973745f706170657273222c2261726773223a7b226c696272617279223a22e5a4a7e8afade8a880e6a8a1e59e8b222c227175657279223a22617474656e74696f6e222c226c696d6974223a327d7d",
+          "sealed" : "a0a1a2a3a4a5a6a7a8a9aaab1a6a94681c876ad25891619a41da44ba6f5d156138d9d3d944193a981e669827b900522a2bb1f2d2bb8bf4a24a816c7a249a87f44024d07fa29fb0827be9c07d79a5529be5288300c59893aab0cd0230966103c4514821c0aa3df526416a643a8477f70925e70379e852371fe7b264eb5c5e42fe193adb64e512410225ce4ac37fe8d1ea2c513cc51b885cb9bd959bd0f62c2c5cf8db456fb7e710a4337ff9f6eb6987d7c035ea",
+          "to" : "desk"
+        },
+        {
+          "body" : "255044462d",
+          "head" : "{\"v\":1,\"re\":\"00112233445566778899aabbccddeeff\",\"part\":{\"from\":0,\"size\":5,\"total\":5,\"last\":true}}",
+          "nonce" : "101316191c1f2225282b2e31",
+          "plain" : "000000607b2276223a312c227265223a223030313132323333343435353636373738383939616162626363646465656666222c2270617274223a7b2266726f6d223a302c2273697a65223a352c22746f74616c223a352c226c617374223a747275657d7d255044462d",
+          "sealed" : "101316191c1f2225282b2e31c1b61fe60d3cd23e69965bb643ea06f076e14e4807f812181c308765754d0574287cd3ef10569bcdcfd092a59aeed2f61899adcf2623c0a1bfe89566b03bf653d99054ccfcc9a90f266a31c9be798f14cbcf82eb76f5b77acc339c25d423f01c03b699735eeaa9187f649de0c4b2b35f130f95e4c2987b2473",
+          "to" : "phone"
+        }
+      ],
+      "keyToDesk" : "1a171a3cee5705d884f41b96b77dc102985283d05e2952af25621dcf89adf0c4",
+      "keyToPhone" : "32865f06faff514d3e7b067fa4c3da7c2f04729a337c2a2801b0be218f20e9db",
+      "relayToken" : "IpXsuZSmKauITWSTqSmkNN054k4zrdX1i1ZPezdUtX8",
+      "room" : "2352596c5409e811f36b67fe5b41b6c7",
+      "secret" : "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "secretHex" : "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    },
+    {
+      "frames" : [
+        {
+          "body" : "",
+          "head" : "{\"v\":1,\"id\":\"00112233445566778899aabbccddeeff\",\"do\":\"call\",\"tool\":\"list_papers\",\"args\":{\"library\":\"大语言模型\",\"query\":\"attention\",\"limit\":2}}",
+          "nonce" : "a1a2a3a4a5a6a7a8a9aaabac",
+          "plain" : "000000937b2276223a312c226964223a223030313132323333343435353636373738383939616162626363646465656666222c22646f223a2263616c6c222c22746f6f6c223a226c6973745f706170657273222c2261726773223a7b226c696272617279223a22e5a4a7e8afade8a880e6a8a1e59e8b222c227175657279223a22617474656e74696f6e222c226c696d6974223a327d7d",
+          "sealed" : "a1a2a3a4a5a6a7a8a9aaabac7f02ffd976f840f84cfec66356c24e205c83e61cfabe0ef056e30f2bb59fee2015df9523ddf24f17f8696a268c0e4d879bb63eaf695d1c16704d46a9551ec4f20afba078d4c5becc0070a56c7136fdb85788b71fd2573c935d6e5df4736e3c6d575526f1cfa49e60cadd124e718a0abee42004e6a47e98ae29380bc03ccb5fe1b5850392e885243fb616ead165b1845c23e5be983fdaddd351c2195bb4f8adc7bd39f3d1cb77d5",
+          "to" : "desk"
+        },
+        {
+          "body" : "255044462d",
+          "head" : "{\"v\":1,\"re\":\"00112233445566778899aabbccddeeff\",\"part\":{\"from\":0,\"size\":5,\"total\":5,\"last\":true}}",
+          "nonce" : "1114171a1d202326292c2f32",
+          "plain" : "000000607b2276223a312c227265223a223030313132323333343435353636373738383939616162626363646465656666222c2270617274223a7b2266726f6d223a302c2273697a65223a352c22746f74616c223a352c226c617374223a747275657d7d255044462d",
+          "sealed" : "1114171a1d202326292c2f3278157eab6147f688e737c6b7fd3940a334f416730c44c28c2a8e689713cc9d0de9728cea882e5d5e590408a14531830fc91f82604ff6b935a2577d63ec717ea058cfeb3e696f49d3792310a4c3d7f3396895681f6d8ffcd0475553c157cff8593daaa52e1563c443260eb8073f9e2c5dc7653cf6d00cc66279",
+          "to" : "phone"
+        }
+      ],
+      "keyToDesk" : "acb1ad82d1024e2651faf7e32c037ed4d89c3846ba552e8dda5d51e40a6fe7b3",
+      "keyToPhone" : "a26ddb8bb50978f6355f5a4b540a83324cf5e1935e5b722f871aba55a72117d4",
+      "relayToken" : "s-ODfMO-QSP6uIbyqhYJu2OS0ILsM694qZxCIHaTNJU",
+      "room" : "c0f8f4254a33d9dc063213430bb29ff7",
+      "secret" : "__jx6uPc1c7HwLmyq6Sdlo-IgXpzbGVeV1BJQjs0LSY",
+      "secretHex" : "fff8f1eae3dcd5cec7c0b9b2aba49d968f88817a736c655e575049423b342d26"
+    }
+  ],
+  "salt" : "wisp-study-remote-v1"
+}
