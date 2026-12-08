@@ -825,6 +825,9 @@ fn determine_flex_base_size(
     }
 }
 
+/// quiet.md: how far over its container's width a line may be and still be one line (`collect_flex_lines`).
+const WRAP_SLACK: f32 = 0.01;
+
 /// Collect flex items into flex lines.
 ///
 /// # [9.3. Main Size Determination](https://www.w3.org/TR/css-flexbox-1/#main-sizing)
@@ -901,7 +904,11 @@ fn collect_flex_lines<'a>(
                             // So first item in the line does not contribute a gap to the line length
                             let gap_contribution = if idx == 0 { 0.0 } else { main_axis_gap };
                             line_length += child.hypothetical_outer_size.main(constants.dir) + gap_contribution;
-                            line_length > main_axis_available_space && idx != 0
+                            // quiet.md: a container as wide as its items is given the sum of their widths, worked out in
+                            // another order than here, and with widths that are no binary fractions (a display scaled to
+                            // 110%, 120%, 130% …) the two sums differ in their last bit: the last item went to a line of
+                            // its own, in a container one line high. A hundredth of a pixel over is not over.
+                            line_length > main_axis_available_space + WRAP_SLACK && idx != 0
                         })
                         .map(|(idx, _)| idx)
                         .unwrap_or(flex_items.len());

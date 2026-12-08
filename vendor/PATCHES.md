@@ -71,6 +71,7 @@ diff -ru $R/hayagriva-0.10.1/src vendor/hayagriva/src
 | 文件 | 改动 | 用途 |
 |---|---|---|
 | `compute/grid/track_sizing.rs` | 「超出限制」阶段只对受影响的轨道分配空间，增长上限只看 `fit-content()` 参数。这是从 taffy 0.13 移植的修复 | 跨多个 auto 行的合并单元格在 min-content 约束下原来不会撑高这些行 |
+| `compute/flexbox.rs` | `collect_flex_lines`：一行的长度超出容器不到 0.01 px（`WRAP_SLACK`）不算超出 | 宽度随内容的 `flex_wrap` 容器，宽度是各项之和，换行时又按另一种顺序加一遍；显示缩放不是二进制小数（Windows 的 110%、120%、130%、140%、160%…）时两次的和差最后一位，最后一项掉到第二行，容器却只有一行高（设置里的分段选择「紧凑 / 标准 / 舒适」）|
 
 ## xattr 0.2.3
 
