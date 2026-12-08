@@ -7,6 +7,11 @@
 //! from the one on show (`Library::aside`), in a library loaded for the background when it is not open (`parked`). What
 //! comes of it is sent to the phone as it comes (`phone_follow`, called where the conversation's answer moves on).
 //!
+//! 本机网络 (step 5): while the link runs and the switch is on, the window runs a relay of its own on the local network
+//! (`wisp_net::relay::start_own`, opening only the rooms of the desk's pairings), named in new pairing links (`near`, or
+//! as the only relay when there is no far one) and in every `hello` (`Desk::set_near`). It starts and stops with the
+//! desk, whose pairings it lets in.
+//!
 //! 配对新手机 is a dialog (`Modal::Pair`) with the pairing's link as a QR code. The pairing waiting in it is held here
 //! only, never in the settings: it is written there with the phone's first hello, and the dialog closed before that (or
 //! the app quit) withdraws it, so a code photographed off the screen is worth nothing once the dialog is gone.
@@ -22,7 +27,7 @@ use crate::modal::Modal;
 use crate::settings::{button, field_of, group, note, row, row_said, switch};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
-use gpui::*;
+use gpui::{prelude::FluentBuilder, *};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -54,6 +59,8 @@ pub enum Do {
     AskUnpair(String),
     /// 取消配对 confirmed.
     Unpair(String),
+    /// 本机网络 turned on or off.
+    Near,
 }
 
 /// Whether the relay of new pairings answers, as last asked.
@@ -123,6 +130,15 @@ pub(crate) struct Phones {
     typed: usize,
     /// The question each phone (by its secret) has being answered: one at a time.
     asking: HashMap<String, Asking>,
+    /// 本机网络's relay while it runs, and why it did not start when it did not.
+    near: Option<Near>,
+    near_failed: Option<String>,
+}
+
+/// The computer's own relay on the local network, and the address a phone reaches it at. Dropped, it stops.
+struct Near {
+    url: String,
+    _running: wisp_net::relay::Running,
 }
 
 /// Where a phone's question is being answered: the `ask`'s id, the library, and the conversation's place and key (`in_chat`).
@@ -348,6 +364,34 @@ fn computer_name() -> String {
 }
 
 /// A phone's question answered with an error in place of events.
+/// The relays a new pairing link names, `relay` and `near`: the far one with the computer's own beside it when that
+/// runs, and the computer's own alone when there is no far one (`docs/dev/mobile.md`, "Two relays", 1).
+fn link_relays(far: Option<&str>, near: Option<&str>) -> Option<(String, String)> {
+    match (far, near) {
+        (Some(far), near) => Some((far.to_string(), near.unwrap_or_default().to_string())),
+        (None, Some(near)) => Some((near.to_string(), String::new())),
+        (None, None) => None,
+    }
+}
+
+/// The computer's own relay on all interfaces at `remote::NEAR_PORT`, letting in the desk's pairings, and the address a
+/// phone on the local network reaches it at (`near_host`: the `.local` name, else the IP). The error is a sentence for
+/// 设置 › 手机.
+fn start_near(desk: &Desk) -> Result<Near, String> {
+    let address = format!("0.0.0.0:{}", remote::NEAR_PORT);
+    // Tried first on its own so a port taken is told apart: the relay's listener says only that it could not listen.
+    if let Err(err) = std::net::TcpListener::bind(&address) {
+        return Err(if err.kind() == std::io::ErrorKind::AddrInUse {
+            tf!("端口 {} 已经被别的程序占用（也许是另一个 Wisp Study 或 wisp relay）。关掉它，再把本机网络关上重开。", "Port {} is taken by another program (another Wisp Study or wisp relay, perhaps). Quit it, then turn Local network off and on again.", remote::NEAR_PORT)
+        } else {
+            tf!("开不起来：{}", "It could not start: {}", err)
+        });
+    }
+    let quiet: wisp_net::relay::Heard = Arc::new(|_: &str, _: &str, _: u16| {});
+    let running = wisp_net::relay::start_own(&address, desk.opens(), quiet).map_err(|why| tf!("开不起来：{}", "It could not start: {}", why))?;
+    Ok(Near { url: format!("http://{}:{}", wisp_net::relay::near_host(), running.address().port()), _running: running })
+}
+
 fn refuse(reply: &Reply, code: &str, sentence: &str) {
     reply.error(code, sentence);
 }
@@ -391,6 +435,14 @@ impl Workspace {
                 };
                 self.modal = Some(Modal::Confirm { title: tf!("取消与「{name}」的配对？", "Unpair “{name}”?"), message, action: t("取消配对").into(), cmd: Cmd::Phone(Do::Unpair(secret)) });
             }
+            Do::Near => {
+                self.settings.phone_near = !self.settings.phone_near;
+                self.save_settings(cx);
+                // A phone paired through this relay alone has no other way to the computer.
+                let cut = self.phones.near.as_ref().filter(|_| !self.settings.phone_near).is_some_and(|near| paired(&self.settings.phones).iter().any(|phone| phone.relay == near.url));
+                self.phones_tend(cx);
+                if cut { self.say(t("本机网络关了：只通过它配对的手机现在连不上这台电脑。"), cx) }
+            }
             Do::Unpair(secret) => {
                 if let Some(desk) = &self.phones.desk { desk.unpair(&secret) }
                 if let Some(phone) = forget(&mut self.settings.phones, &secret) {
@@ -408,11 +460,26 @@ impl Workspace {
     /// handed to it: at the app's start, and after anything that changes what it answers.
     pub(crate) fn phones_tend(&mut self, cx: &mut Context<Self>) {
         if !runs(offered(), &self.settings, self.phones.waiting.is_some()) {
-            // Dropped, the desk stops every pairing: nothing more is answered or sent.
+            // Dropped, the desk stops every pairing: nothing more is answered or sent. Its own relay goes with it.
+            (self.phones.near, self.phones.near_failed) = (None, None);
             self.phones.desk = None;
             return;
         }
+        self.phones_desk(cx);
+        self.phones_near();
+        let Some(desk) = &self.phones.desk else { return };
+        let mut failed = None;
+        for phone in paired(&self.settings.phones).into_iter().chain(self.phones.waiting.as_ref().map(|waiting| &waiting.phone)) {
+            if let Err(why) = desk.pair(phone) { failed = Some(why) }
+        }
+        if let Some(why) = failed { self.fail(tf!("有一台手机连不上：{}", "A phone cannot be reached: {}", crate::i18n::phrase(&why)), cx) }
+    }
+
+    /// The desk started, when it is not running, with what it hears taken to `phone_heard`.
+    fn phones_desk(&mut self, cx: &mut Context<Self>) {
         if self.phones.desk.is_none() {
+            // A relay of an earlier desk lets in that desk's pairings only.
+            self.phones.near = None;
             let (desk, hear) = Desk::start(Config { root: self.root.clone(), name: computer_name(), app: env!("CARGO_PKG_VERSION").into(), around: Arc::new(crate::nap::awake) });
             self.phones.run += 1;
             let run = self.phones.run;
@@ -428,12 +495,21 @@ impl Workspace {
             .detach();
             self.phones.desk = Some(desk);
         }
+    }
+
+    /// 本机网络's relay started or stopped as the switch says, while the desk runs, and the desk told where it is: every
+    /// pairing is answered there too, and a phone learns of it from its next `hello`.
+    fn phones_near(&mut self) {
         let Some(desk) = &self.phones.desk else { return };
-        let mut failed = None;
-        for phone in paired(&self.settings.phones).into_iter().chain(self.phones.waiting.as_ref().map(|waiting| &waiting.phone)) {
-            if let Err(why) = desk.pair(phone) { failed = Some(why) }
+        if !self.settings.phone_near {
+            (self.phones.near, self.phones.near_failed) = (None, None);
+        } else if self.phones.near.is_none() {
+            match start_near(desk) {
+                Ok(near) => (self.phones.near, self.phones.near_failed) = (Some(near), None),
+                Err(why) => self.phones.near_failed = Some(why),
+            }
         }
-        if let Some(why) = failed { self.fail(tf!("有一台手机连不上：{}", "A phone cannot be reached: {}", crate::i18n::phrase(&why)), cx) }
+        desk.set_near(self.phones.near.as_ref().map(|near| near.url.as_str()));
     }
 
     /// The proxy changed: the pairings go on through the new one (a pairing's way to the relay is made when it starts).
@@ -639,12 +715,31 @@ impl Workspace {
         if !self.settings.phone_on { return }
         let relay = relay_of(&self.settings);
         if let Some(problem) = relay_problem(&self.settings.phone_relay) { return self.fail(t(problem), cx) }
+        let far = !relay_placeholder(&relay);
+        if !far && !self.settings.phone_near { return self.fail(t("还没有中转服务器：请填你自己运行的 wisp relay 的地址，或者打开本机网络。"), cx) }
         self.pairing_withdraw();
-        let link = match Link::new(&relay, &computer_name()) {
-            Ok(link) => link,
-            Err(why) => return self.fail(why, cx),
+        // 本机网络's relay runs before the link is made, which names it: with the desk, whose pairings it lets in.
+        if self.settings.phone_near {
+            self.phones_desk(cx);
+            self.phones_near();
+        }
+        let near = self.phones.near.as_ref().map(|near| near.url.as_str());
+        let made = match link_relays(far.then_some(relay.as_str()), near) {
+            Some((relay, near)) => Link::new(&relay, &computer_name()).map(|link| link.with_near(&near)),
+            None => Err(self.phones.near_failed.clone().unwrap_or_else(|| t("本机网络没有开起来。").to_string())),
         };
-        let Some(code) = Code::of(&link.url()) else { return self.fail(t("配对链接太长，画不成二维码。"), cx) };
+        let link = match made {
+            Ok(link) => link,
+            Err(why) => {
+                // The desk started for it stops again when it has nothing else to answer.
+                self.phones_tend(cx);
+                return self.fail(why, cx);
+            }
+        };
+        let Some(code) = Code::of(&link.url()) else {
+            self.phones_tend(cx);
+            return self.fail(t("配对链接太长，画不成二维码。"), cx);
+        };
         let phone = Phone::waiting(&link);
         let (secret, paired_at) = (phone.secret.clone(), phone.paired_at.clone());
         self.phones.waiting = Some(Waiting { link, phone, code: Arc::new(code) });
@@ -792,8 +887,11 @@ impl Workspace {
         let relay = relay_of(&self.settings);
         let said: (SharedString, Hsla) = if let Some(problem) = problem {
             (t(problem).into(), Theme::danger())
+        } else if relay_placeholder(&relay) && self.settings.phone_near {
+            // Not wrong: the phones on the same network need none.
+            (t("没有中转服务器：只有和这台电脑在同一个网络里的手机连得上。").into(), Theme::text_tertiary())
         } else if relay_placeholder(&relay) {
-            (t("还没有默认的中转服务器：请填你自己运行的 wisp relay 的地址。").into(), Theme::danger())
+            (t("还没有默认的中转服务器：请填你自己运行的 wisp relay 的地址，或者打开本机网络。").into(), Theme::danger())
         } else if !on {
             (t("手机连接关着，不会连接中转服务器。").into(), Theme::text_tertiary())
         } else {
@@ -814,6 +912,7 @@ impl Workspace {
         let link = group(None, vec![
             row(t("手机连接"), Some(t("打开后，配对过的手机可以通过中转服务器查看这台电脑上的文献库。关着的时候，什么都不会发出去。").into()), switch("phone-on", on).on_click(self.on(Cmd::Phone(Do::Toggle), cx))).into_any_element(),
             row_said(t("中转服务器"), Some(said), field).into_any_element(),
+            row_said(t("本机网络"), Some(self.near_said()), switch("phone-near", self.settings.phone_near).on_click(self.on(Cmd::Phone(Do::Near), cx))).into_any_element(),
         ]);
         let mut rows: Vec<AnyElement> = paired(&self.settings.phones)
             .into_iter()
@@ -842,7 +941,20 @@ impl Workspace {
             .child(link)
             .child(group(Some(t("配对")), rows))
             .child(note(t("手机上看到的都来自这台电脑：电脑要开着、没有睡眠，并且打开着 Wisp Study，手机才连得上。")))
+            // What the system asks when the relay first listens is said before it asks.
+            .when(self.settings.phone_near, |page| page.child(note(t("本机网络只在手机和电脑连着同一个网络（比如同一个 Wi-Fi）时有用。打开后系统可能会问是否允许 Wisp Study 接受传入的网络连接：选「允许」，手机才连得上；手机第一次连过来时，也会问是否允许它访问本地网络。"))))
             .into_any_element()
+    }
+
+    /// The line under 本机网络: what it is, where it listens, or why it does not.
+    fn near_said(&self) -> (SharedString, Hsla) {
+        if !self.settings.phone_near || !self.settings.phone_on {
+            return (t("手机和这台电脑在同一个网络里时直接连过来，不经过中转服务器。").into(), Theme::text_tertiary());
+        }
+        if let Some(near) = &self.phones.near { return (tf!("在 {} 等手机连过来。", "Phones connect at {}.", near.url).into(), Theme::success()) }
+        if let Some(why) = &self.phones.near_failed { return (why.clone().into(), Theme::danger()) }
+        // The desk runs only with a phone to answer, and its relay with it.
+        (t("有配对的手机时才运行。").into(), Theme::text_tertiary())
     }
 
     /// 配对新手机: the code, the link, what a phone may do and what the relay sees.
@@ -909,7 +1021,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{Code, Hello, QUIET, answer_after, forget, hello, left, line_state, offered_with, paired, platform_word, relay_of, relay_problem, runs, seen};
+    use super::{Code, Hello, QUIET, answer_after, forget, hello, left, line_state, link_relays, offered_with, paired, platform_word, relay_of, relay_problem, runs, seen};
     use crate::chat_state::ChatItem;
     use std::time::Duration;
     use wisp_core::remote::{self, Device, Link, Phone};
@@ -935,6 +1047,19 @@ mod tests {
         // What was sent before is the beginning of what is sent next, as `remote::Showing` needs.
         assert!(grown.starts_with(&answer_after(&messages, 2)));
         assert_eq!(answer_after(&messages, 5), "");
+    }
+
+    #[test]
+    fn a_link_names_the_far_relay_and_the_computers_own_beside_or_its_own_alone() {
+        let (far, near) = ("https://relay.example.org", "http://mac-mini.local:4880");
+        assert_eq!(link_relays(Some(far), Some(near)), Some((far.to_string(), near.to_string())));
+        assert_eq!(link_relays(Some(far), None), Some((far.to_string(), String::new())));
+        assert_eq!(link_relays(None, Some(near)), Some((near.to_string(), String::new())));
+        assert_eq!(link_relays(None, None), None);
+        // As the phone reads it: `near` only beside a far relay.
+        let link = Link::new(far, "Mac").unwrap().with_near(near);
+        assert!(link.url().contains("&near=http%3A%2F%2Fmac-mini.local%3A4880"), "{}", link.url());
+        assert!(!Link::new(near, "Mac").unwrap().with_near("").url().contains("near="));
     }
 
     #[test]
