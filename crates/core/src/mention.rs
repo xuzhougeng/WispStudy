@@ -5,7 +5,8 @@
 //! manuscript cites it, `[@Zhang2024]` (its key, `cite::Index`); anything else as `[@kind:value]`: a library on the
 //! shelf `[@library:<id>]`, a tag `[@tag:<name>]`, a section of a manuscript `[@section:<id>]`, a figure or table of
 //! a paper `[@figure:<paper>/<file>/<number>]` (`figure_value`), a method or an introduction of 方法库 / 导言库
-//! `[@excerpt:<id>]` (one kind for both: the record says which). A value holds what a
+//! `[@excerpt:<id>]` (one kind for both: the record says which), an earlier conversation of the library
+//! `[@conversation:<id>]`. A value holds what a
 //! token cannot (a blank, a bracket) percent-encoded (`token`, `decode`). A token whose kind is not known, or whose
 //! key, id or tag nothing has, stays the text it is. So Undo, 撤回, history and copying need nothing of their own.
 //!
@@ -14,7 +15,9 @@
 //! with what it needs to read it. A tag is a group named, a section a place named: neither changes what the
 //! conversation reads. A figure goes with its caption, its page and, cut out of its page, its picture. A method or an
 //! introduction goes with its passage (the source paper's words, to learn from and not to copy), the person's notes,
-//! its tags, where it is from as answers cite, and for a method the figures linked to it.
+//! its tags, where it is from as answers cite, and for a method the figures linked to it. An earlier conversation goes
+//! as what it asked and the start of what was answered, within a bound (`talks::quoted`), the rest a tool call away:
+//! naming one must not put the whole of it into every request after.
 
 use crate::excerpt::{Excerpt, METHOD};
 use crate::figref::{self, Key};
@@ -35,8 +38,10 @@ pub const SECTION: &str = "section";
 pub const FIGURE: &str = "figure";
 /// The kind of `[@excerpt:<id>]`: a method of 方法库 or an introduction of 导言库, by its id.
 pub const EXCERPT: &str = "excerpt";
+/// The kind of `[@conversation:<id>]`: an earlier conversation of the library, by its id.
+pub const CONVERSATION: &str = "conversation";
 /// The kinds a token other than a paper's may name. A kind not here leaves its token as written.
-pub const KINDS: [&str; 5] = [LIBRARY, TAG, SECTION, FIGURE, EXCERPT];
+pub const KINDS: [&str; 6] = [LIBRARY, TAG, SECTION, FIGURE, EXCERPT, CONVERSATION];
 /// How far back from the caret an `@` is looked for, in characters: what is typed after it to find a paper.
 pub const QUERY_MAX: usize = 40;
 /// Rows the popup offers.
@@ -62,6 +67,8 @@ const EXCERPT_TEXT_MAX: usize = 2000;
 const EXCERPT_LABEL_MAX: usize = 16;
 /// How much of a linked figure's caption the note gives.
 const LINKED_LEGEND_MAX: usize = 200;
+/// How much of a conversation's title its folded label shows.
+const TALK_LABEL_MAX: usize = 16;
 
 /// What a token names, as written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +175,7 @@ pub fn without(text: &str) -> String {
 
 /// `text` with its tokens written as a person reads them where nothing better is known (a conversation's title
 /// listed where the library is not at hand): a paper by its key, `@Zhang2024`, a tag `#name`, a section `§`, a
-/// figure by its number (`Fig. 3`), a library by its id.
+/// figure by its number (`Fig. 3`), an earlier conversation `@对话`, a library by its id.
 pub fn readable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -179,6 +186,7 @@ pub fn readable(text: &str) -> String {
             Named::Other { kind: TAG, value } => out.push_str(&format!("#{}", decode(value))),
             Named::Other { kind: SECTION, .. } => out.push('§'),
             Named::Other { kind: EXCERPT, .. } => out.push('¶'),
+            Named::Other { kind: CONVERSATION, .. } => out.push_str("@对话"),
             Named::Other { kind: FIGURE, value } => out.push_str(&figure_named(&decode(value)).map_or_else(|| format!("@{}", decode(value)), |named| key_written(named.key))),
             Named::Other { value, .. } => out.push_str(&format!("@{}", decode(value))),
         }
@@ -415,6 +423,49 @@ pub fn excerpt_side(excerpt: &Excerpt, paper: Option<&Paper>, english: bool) -> 
     if excerpt.page > 0 { format!("{name} · p.{}", excerpt.page) } else { name }
 }
 
+/// An earlier conversation the popup may offer: its title as it is listed, and the title of what it was about.
+pub struct TalkCandidate<'a> {
+    pub title: &'a str,
+    pub about: &'a str,
+}
+
+/// Whether a query begins to write the kind itself, 对话 / 历史 / conversation / chat (two Latin letters at least): it
+/// then lists the conversations, the latest first, as `fig` lists the figures.
+fn typed_talk(query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() { return false }
+    if ["对话", "历史"].iter().any(|word| word.starts_with(&query)) { return true }
+    query.len() >= 2 && ["conversation", "chat", "history"].iter().any(|word| word.starts_with(&query))
+}
+
+/// The conversations a query names, in the order given (the latest first): those whose title begins with it, or all
+/// of them when it writes the kind (`typed_talk`), first; then those whose title or what they were about holds every
+/// word of it. With each one's place in `talks` and its rank, as `matching_ranked`.
+pub fn matching_talks<'a>(query: &str, talks: impl IntoIterator<Item = TalkCandidate<'a>>, limit: usize) -> Vec<(u8, usize)> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() { return vec![] }
+    let kind = typed_talk(query);
+    let mut found: Vec<(u8, usize)> = talks
+        .into_iter()
+        .enumerate()
+        .filter_map(|(n, talk)| {
+            let (title, about) = (talk.title.to_lowercase(), talk.about.to_lowercase());
+            if kind { return Some((0, n)) }
+            if !words.iter().all(|word| title.contains(word.as_str()) || about.contains(word.as_str())) { return None }
+            Some((if title.starts_with(words[0].as_str()) { 0 } else { 1 }, n))
+        })
+        .collect();
+    found.sort_by_key(|(rank, _)| *rank);
+    found.truncate(limit);
+    found
+}
+
+/// An earlier conversation as its mention is drawn: `对话·标题` / `Chat · title`, the title cut short.
+pub fn talk_label(title: &str, english: bool) -> String {
+    let name = cut(&readable(title), TALK_LABEL_MAX);
+    if english { format!("Chat · {name}") } else { format!("对话·{name}") }
+}
+
 /// How many of `total` rows each kind gets when `@` alone lists them, the kinds in the order they are listed and
 /// `have` how many rows each could give: every kind that has rows one first, then each up to `FLOOR` in their order,
 /// what is left to the kinds in their order. So with up to four kinds each has two; with five or six (助手 with its
@@ -581,6 +632,48 @@ impl FigureSeen {
     }
 }
 
+/// One question of an earlier conversation and what was answered, as much of each as the note gives; `*_left` is how
+/// many characters of it were left out (an answer left out whole has none given and all of it left).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TalkTurn {
+    /// Its number among the conversation's questions, one-based: what `read_conversation` takes in `questions`.
+    pub number: usize,
+    pub question: String,
+    pub question_left: usize,
+    pub answer: String,
+    pub answer_left: usize,
+}
+
+/// An earlier conversation found for the model (`talks::quoted`): what it is, and of what was said in it as much as
+/// the bound it was read with lets through, its labels already those of the conversation asking.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TalkSeen {
+    pub id: String,
+    pub title: String,
+    /// What it was about, in a few words: 文献库的对话, 关于文献《…》[P3], 写稿件《…》.
+    pub about: String,
+    /// The day it was last spoken in, `2026.12.07`.
+    pub day: String,
+    /// How many questions it has in all.
+    pub questions: usize,
+    /// Those given, in the order they were asked. Earlier ones are left out before later ones.
+    pub turns: Vec<TalkTurn>,
+    /// The papers what is given cites, each by its label in the conversation asking and its title.
+    pub cited: Vec<(String, String)>,
+}
+
+impl TalkSeen {
+    /// Everything asked and answered is given, word for word.
+    pub fn whole(&self) -> bool {
+        self.turns.len() == self.questions && self.turns.iter().all(|turn| turn.question_left == 0 && turn.answer_left == 0)
+    }
+
+    /// How many characters of what was said the note gives.
+    pub fn given(&self) -> usize {
+        self.turns.iter().map(|turn| turn.question.chars().count() + turn.answer.chars().count()).sum()
+    }
+}
+
 /// What a token was found to name, for the model.
 #[derive(Clone, Debug)]
 pub enum Thing<'a> {
@@ -597,6 +690,8 @@ pub enum Thing<'a> {
     /// without a paper, or whose paper is gone), the number of the attachment its words were selected in, and for a
     /// method the figures of 图片库 linked to it.
     Excerpt { excerpt: &'a Excerpt, paper: Option<(&'a Paper, String)>, attachment: Option<usize>, figures: Vec<&'a Figure> },
+    /// An earlier conversation of the library, as much of it as its bound lets through.
+    Talk(TalkSeen),
 }
 
 impl Thing<'_> {
@@ -608,6 +703,7 @@ impl Thing<'_> {
             (Thing::Section { section: a, .. }, Thing::Section { section: b, .. }) => a.id == b.id,
             (Thing::Figure(a), Thing::Figure(b)) => a.cited() == b.cited() && a.key == b.key,
             (Thing::Excerpt { excerpt: a, .. }, Thing::Excerpt { excerpt: b, .. }) => a.id == b.id,
+            (Thing::Talk(a), Thing::Talk(b)) => a.id == b.id,
             _ => false,
         }
     }
@@ -621,6 +717,7 @@ impl Thing<'_> {
             Thing::Section { manuscript, section } => format!("稿件「{}」的「{}」一节", manuscript.shown_title(), section.name.trim()),
             Thing::Figure(figure) => format!("{} 的 {}", figure.cited(), figure.key),
             Thing::Excerpt { excerpt, .. } => format!("{}「{}」", if excerpt.kind == METHOD { "方法" } else { "导言" }, excerpt_name(excerpt, 40)),
+            Thing::Talk(talk) => format!("以前的对话「{}」", cut(&talk.title, 40)),
         }
     }
 }
@@ -707,6 +804,7 @@ pub fn note(named: &[Thing]) -> String {
                 }
             }
             Thing::Excerpt { excerpt, paper, attachment, figures } => out.push_str(&excerpt_note(excerpt, paper.as_ref().map(|(paper, label)| (*paper, label.as_str())), *attachment, figures)),
+            Thing::Talk(talk) => out.push_str(&talk_note(talk)),
         }
     }
     out.push_str("点名只说明问的是哪一个，不是让你改动它们，也不表示用户同意了任何改动。");
@@ -765,6 +863,40 @@ fn excerpt_note(excerpt: &Excerpt, paper: Option<(&Paper, &str)>, attachment: Op
             .collect();
         out.push_str(&format!("  用户给它关联的图（这个方法做出来的结果）：{}。图本身没有附在这个问题里，要看就用 list_figures 找到它的文件。\n", listed.join("；")));
     }
+    out
+}
+
+/// What the note says of an earlier conversation: what it is, and what was asked and answered in it. One short enough
+/// is given whole; of a longer one each question and the start of its answer, as far as the bound it was read with
+/// goes (`talks::quoted`), each cut said with how much is left, and the tool that reads a question whole. It is what was
+/// said then, not a source: a claim taken from it is checked against the paper.
+fn talk_note(talk: &TalkSeen) -> String {
+    let whole = talk.whole();
+    let mut out = format!("- 以前的对话「{}」（ID {}，{}，{}，共 {} 问）：", cut(&talk.title, 80), talk.id, talk.about, talk.day, talk.questions);
+    if talk.turns.is_empty() {
+        out.push_str(&format!("内容没有附在这里，用 read_conversation 读（id 填 {}）。\n", talk.id));
+        return out;
+    }
+    let unlisted = talk.questions.saturating_sub(talk.turns.len());
+    out.push_str(if whole { "下面是它的全部问答。\n" } else { "它比较长，下面只是摘录：各个问题，和回答的开头。\n" });
+    out.push_str("<<<\n");
+    if unlisted > 0 { out.push_str(&format!("（更早的 {unlisted} 问没有列出。）\n")) }
+    for turn in &talk.turns {
+        out.push_str(&format!("第 {} 问：{}{}\n", turn.number, turn.question.trim(), if turn.question_left > 0 { "……" } else { "" }));
+        match (turn.answer.trim(), turn.answer_left) {
+            ("", 0) => out.push_str("答：（没有回答）\n"),
+            ("", left) => out.push_str(&format!("答：（{left} 字，没有摘录）\n")),
+            (answer, 0) => out.push_str(&format!("答：{answer}\n")),
+            (answer, left) => out.push_str(&format!("答：{answer}……（后面还有 {left} 字）\n")),
+        }
+    }
+    out.push_str(">>>\n");
+    if !talk.cited.is_empty() {
+        let listed: Vec<String> = talk.cited.iter().map(|(label, title)| format!("[{label}] {}", cut(title, 80))).collect();
+        out.push_str(&format!("  其中的文献标签已经换成这次对话的：{}。\n", listed.join("；")));
+    }
+    if !whole { out.push_str(&format!("  摘录里没有的，用 read_conversation 读（id 填 {}，questions 填要读的那几问的序号）：问题用得到哪一问就读哪一问，不要整个读。\n", talk.id)) }
+    out.push_str("  这是当时说过的话，不是文献原文：用到其中的结论时，回到文献核对后再引用。\n");
     out
 }
 
@@ -835,6 +967,25 @@ mod tests {
         let shelf = [LibraryInfo { id: "a".into(), name: "根发育".into(), topic: "root development".into(), ..Default::default() }, LibraryInfo { id: "b".into(), name: "Root hairs".into(), ..Default::default() }];
         let found: Vec<&str> = matching_libraries("root", &shelf, OFFERED).into_iter().map(|info| info.id.as_str()).collect();
         assert_eq!(found, ["b", "a"]);
+    }
+
+    #[test]
+    fn an_earlier_conversation_is_offered_by_its_title_and_what_it_was_about() {
+        let talks = [("根毛怎么伸长？", "Root hairs"), ("[@Zhang2024] 的方法可靠吗", "Auxin transport"), ("写引言", "")];
+        let found = |query: &str| matching_talks(query, talks.iter().map(|(title, about)| TalkCandidate { title, about }), OFFERED);
+        // By the title's beginning first, then by words in the title or in what it was about.
+        assert_eq!(found("根毛"), vec![(0, 0)]);
+        assert_eq!(found("root"), vec![(1, 0)]);
+        assert_eq!(found("方法 auxin"), vec![(1, 1)]);
+        assert_eq!(found("没有"), vec![]);
+        // The kind itself typed lists them all, in the order given; one Latin letter is not the kind.
+        assert_eq!(found("对话"), vec![(0, 0), (0, 1), (0, 2)]);
+        assert_eq!(found("chat").len(), 3);
+        assert_eq!(found("c"), vec![]);
+        assert_eq!(token(CONVERSATION, "C-1"), "[@conversation:C-1]");
+        assert_eq!(readable("接着 [@conversation:C-1] 说"), "接着 @对话 说");
+        // Its label names it by its title, a token in the title read as a person reads it.
+        assert_eq!((talk_label("[@Zhang2024] 的方法可靠吗，再细说一下实验设计", false), talk_label("Root hairs", true)), ("对话·@Zhang2024 的方法可…".to_string(), "Chat · Root hairs".to_string()));
     }
 
     #[test]

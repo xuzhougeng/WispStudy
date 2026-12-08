@@ -3704,5 +3704,12 @@
   "没有找到说同一件事或互相矛盾的记忆。": "No memories say the same thing or contradict each other.",
   "留这条": "Keep this one",
   "让助手看一遍开着的记忆，找出说同一件事的和互相矛盾的。每条提议由你接受或不接受；接受之前什么都不改，合掉的移到 removed 文件夹。": "Have the assistant look through the memories that are on and find those that say the same thing or contradict each other. You accept or decline each proposal; nothing changes before you accept, and merged-away memories move to the removed folder.",
-  "都留着": "Keep both"
+  "都留着": "Keep both",
+  "在助手里引用": "Quote in Assistant",
+  "这就是助手里正在进行的对话，不用引用。": "This is the conversation the Assistant is in: nothing to quote.",
+  "这次对话还没有可以引用的内容。": "This conversation has nothing to quote yet.",
+  "这次对话已经不在历史里了。": "That conversation is no longer in the history.",
+  "这是几篇文献对读时的对话，在这几篇文献的历史里。": "That conversation was with several papers side by side: it is in the history of those papers.",
+  "在助手里接着聊": "Continue in Assistant",
+  "已接到助手里继续，原对话仍留在文献的历史里": "Continued in the Assistant; the original stays in the paper's history"
 }

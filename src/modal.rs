@@ -673,6 +673,7 @@ impl Workspace {
                 let Some(lib) = self.lib.as_mut() else { return };
                 match lib.store.rename_conversation(&id, &name).and_then(|()| lib.list_history(talk)) {
                     Ok(list) => {
+                        lib.read_past();
                         if lib.chat(talk).history.is_some() { lib.chat_mut(talk).history = Some(list) }
                         self.run(Cmd::CloseModal, window, cx);
                     }

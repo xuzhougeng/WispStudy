@@ -31,7 +31,7 @@ use wisp_core::{compact, time, tools, usage};
 /// A method or an introduction of `kept` (when `offers.excerpts`) by its passage, notes and source, its paper under a
 /// label as a paper named is.
 #[allow(clippy::too_many_arguments)]
-fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper], tags: &[(String, usize)], manuscripts: &[Manuscript], shelf: &[LibraryInfo], offers: crate::mention::Offers, figures: &[(String, wisp_core::mention::FigureSeen)], kept: &Kept, sources: Option<&mut Vec<ai::Source>>) -> String {
+fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper], tags: &[(String, usize)], manuscripts: &[Manuscript], shelf: &[LibraryInfo], offers: crate::mention::Offers, figures: &[(String, wisp_core::mention::FigureSeen)], talks: &[wisp_core::mention::TalkSeen], kept: &Kept, sources: Option<&mut Vec<ai::Source>>) -> String {
     use wisp_core::mention::{self, Named, Thing};
     let Some(sources) = sources else { return prompt.to_string() };
     let tokens = mention::tokens(prompt);
@@ -79,6 +79,8 @@ fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper],
                 let (_, seen) = figures.iter().find(|(known, _)| *known == value)?;
                 Some(Thing::Figure(mention::FigureSeen { label: label(&figure_paper(&value)?)?, ..seen.clone() }))
             }
+            // An earlier conversation, as `quoted_talks` read it; one no longer in 历史 stays the words of its token.
+            Named::Other { kind: mention::CONVERSATION, value } => talks.iter().find(|seen| seen.id == *value).cloned().map(Thing::Talk),
             Named::Other { kind: mention::EXCERPT, value } => {
                 let excerpt = excerpt(value)?;
                 let paper = papers.iter().find(|paper| !excerpt.paper_id.is_empty() && paper.id == excerpt.paper_id).and_then(|paper| Some((paper, label(&paper.id)?)));
@@ -96,6 +98,20 @@ fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper],
     };
     let (text, named) = mention::resolve(prompt, find, crate::i18n::is_english());
     if named.is_empty() { prompt.to_string() } else { format!("{text}\n\n{}", mention::note(&named)) }
+}
+
+/// The earlier conversations of the library a question names with @, each read once for the note (`talks::quoted`):
+/// what it asked and the start of what was answered, all of them together within what one question may carry
+/// (`talks::quoted_room`), their labels written as this conversation's and the papers they name joining `sources`.
+/// Never `own`, the conversation asking. None where they are not offered.
+fn quoted_talks(prompt: &str, store: &wisp_core::store::Store, info: &LibraryInfo, own: &str, offers: crate::mention::Offers, sources: Option<&mut Vec<ai::Source>>) -> Vec<wisp_core::mention::TalkSeen> {
+    use wisp_core::mention::{self, Named};
+    let Some(sources) = sources.filter(|_| offers.talks) else { return vec![] };
+    let mut ids: Vec<&str> = vec![];
+    for token in mention::tokens(prompt) {
+        if let Named::Other { kind: mention::CONVERSATION, value } = token.named && value != own && !ids.contains(&value) { ids.push(value) }
+    }
+    ids.iter().enumerate().filter_map(|(at, id)| wisp_core::talks::quoted(store, info, id, wisp_core::talks::quoted_room(ids.len(), at), &info.id, sources).ok().flatten()).collect()
 }
 
 /// The methods and introductions a question may name, as `mention_note` reads them: the library's, the links to
@@ -937,7 +953,9 @@ impl Workspace {
         let excerpt_files: Vec<(String, Option<usize>)> = lib.excerpts.items.iter().filter(|excerpt| named.contains(&excerpt.id) && !excerpt.resource_id.is_empty()).map(|excerpt| (excerpt.id.clone(), lib.attachment_number(&excerpt.paper_id, &excerpt.resource_id))).collect();
         let kept = Kept { excerpts: &lib.excerpts.items, links: &lib.excerpts.links, figures: &lib.gallery.items, files: excerpt_files };
         let chat = chat_of!(lib, talk);
-        let prompt = mention_note(&prompt, &lib.keys, &lib.papers, &lib.tags, &lib.writing.manuscripts, &shelf, offers, &figures.seen, &kept, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
+        // The earlier conversations named, read now: a part of each within a bound, never the whole of one.
+        let talks = quoted_talks(&prompt, &lib.store, &lib.info, &chat.id, offers, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
+        let prompt = mention_note(&prompt, &lib.keys, &lib.papers, &lib.tags, &lib.writing.manuscripts, &shelf, offers, &figures.seen, &talks, &kept, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
         // The passages selected in a PDF go first, written as the answers cite: the labels are known by now.
         // A question asked again has them in its words already; the box's stay for the box.
         let quotes = if asked_again { vec![] } else { std::mem::take(&mut chat.quotes) };
@@ -2008,6 +2026,8 @@ impl Workspace {
         chat.stored_images.extend(kept);
         (chat.id, chat.created_at) = (conversation.id, conversation.created_at);
         chat.kept = result.is_ok();
+        // Kept with its questions as they stand: what `@` may name of the library's conversations is read again.
+        lib.read_past();
         if let Err(err) = result { self.fail(tf!("这次对话没能保存：{err:#}", "Conversation not saved: {err:#}"), cx) }
     }
 
@@ -2074,6 +2094,50 @@ impl Workspace {
             ScopeDo::Unpin(id) => lib.asked.retain(|asked| *asked != id),
             ScopeDo::UnpinAll => lib.asked.clear(),
         }
+        cx.notify();
+    }
+
+    /// 在助手里接着聊 on a paper's conversation of 历史: what was said in it is taken up in 助手 as a new conversation of
+    /// the library's, kept under an id of its own with its pictures, as a branch is (`fork_chat`); the paper's own stays
+    /// in that paper's 历史 as it is. The conversation 助手 has on show gives way as to any taken up from 历史. The first
+    /// question still sent says which paper it was with (`talks::carried_note`): 「这篇文献」 means nothing in 助手.
+    pub(crate) fn carry_talk(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref().filter(|lib| !lib.info.draft) else { return };
+        let conversation = match lib.store.conversation(id) {
+            Ok(Some(conversation)) => conversation,
+            Ok(None) => return self.fail(t("这次对话已经不在了。"), cx),
+            Err(err) => return self.fail(format!("{err:#}"), cx),
+        };
+        // A paper's, or several papers'; the library's own and a manuscript's are gone on with where they are.
+        let about: Vec<String> = conversation.paper_id.split('+').filter(|id| !id.is_empty()).map(str::to_string).collect();
+        if about.is_empty() || lib.writing.manuscripts.iter().any(|m| m.id == conversation.paper_id) { return }
+        if lib.chat(Talk::Library).busy { self.chat_aside(Talk::Library, cx) } else { self.stop_chat(Talk::Library, cx) }
+        self.show_conversation(Talk::Library, conversation, cx);
+        let Some(lib) = self.lib.as_mut() else { return };
+        let papers: Vec<(String, String)> = about.iter().map(|id| {
+            let known = lib.library_chat.known.iter().find(|source| source.paper_id == *id && source.library.is_empty());
+            let title = lib.paper(id).map(|paper| paper.title.clone()).or_else(|| known.map(|source| source.title.clone())).unwrap_or_default();
+            (known.map(|source| source.label.clone()).unwrap_or_default(), title)
+        }).filter(|(_, title)| !title.trim().is_empty()).collect();
+        let note = wisp_core::talks::carried_note(&papers);
+        let chat = &mut lib.library_chat;
+        // Before the first question the model is still sent: one a summary stands for is not sent again.
+        let from = chat.compacted.as_ref().map_or(0, |compacted| compacted.at.min(chat.messages.len()));
+        if let Some(ChatItem::User { text, prompt, .. }) = chat.messages[from..].iter_mut().find(|item| matches!(item, ChatItem::User { .. })) && !note.is_empty() {
+            *prompt = format!("{note}\n\n{}", if prompt.is_empty() { ai::expand_slash(text) } else { prompt.clone() });
+        }
+        // Kept anew under an id of its own, its pictures with it, as a branch is.
+        chat.id.clear();
+        chat.created_at.clear();
+        chat.kept = false;
+        chat.stored_images.clear();
+        chat.history = None;
+        lib.focus_box = Some(Talk::Library);
+        self.save_chat(Talk::Library, cx);
+        // Asked about, a paper has the window: out of that first, so the library's page is on show.
+        if self.asking(window) { self.run(Cmd::LeaveAsk, window, cx) }
+        self.run(Cmd::SetPage(crate::app::Page::Ask), window, cx);
+        self.say(t("已接到助手里继续，原对话仍留在文献的历史里"), cx);
         cx.notify();
     }
 
