@@ -10,6 +10,9 @@ struct Pairing: Codable, Equatable, Sendable {
     /// The computer's name, from the link and then from its `hello`.
     var name: String
     var pairedAt: Date
+    /// The computer's own relay on the local network (step 5), from the link and then from its `hello`; nil when
+    /// it runs none. A pairing kept by an earlier build has none.
+    var near: URL? = nil
 
     var secretBytes: Data? { Base64URL.decode(secret) }
 }

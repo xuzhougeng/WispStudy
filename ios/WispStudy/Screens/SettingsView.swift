@@ -20,6 +20,10 @@ struct SettingsView: View {
                         LabeledContent("电脑") { Text(verbatim: model.hello?.name ?? pairing.name) }
                         LabeledContent("状态") { PresenceBadge(presence: model.presence, name: "").labelsHidden() }
                         LabeledContent("中转服务器") { Text(verbatim: pairing.relay.host() ?? pairing.relay.absoluteString).lineLimit(1) }
+                        if let reach = model.reach {
+                            LabeledContent("连接") { Text(reach == .direct ? "直接连接" : "经中转") }
+                                .accessibilityIdentifier("reach")
+                        }
                         LabeledContent("配对于") { Text(pairing.pairedAt, format: .dateTime.year().month().day()) }
                         if let app = model.hello?.app, !app.isEmpty {
                             LabeledContent("电脑上的版本") { Text(verbatim: app) }

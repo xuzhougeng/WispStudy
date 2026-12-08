@@ -8,6 +8,8 @@ import Foundation
 /// switched on by the tests: a lost answer, a frame delivered again, a restart that forgets every room.
 final class FakeRelay: @unchecked Sendable {
     nonisolated(unsafe) static var current: FakeRelay?
+    /// Relays by host, for a pairing with two (step 5); a host not here goes to `current`.
+    nonisolated(unsafe) static var byHost: [String: FakeRelay] = [:]
 
     struct Room {
         var token: String
@@ -36,6 +38,18 @@ final class FakeRelay: @unchecked Sendable {
     private(set) var asked: [JSON] = []
     private var delivered: [(seq: UInt64, bytes: Data)] = []
     var deskSeen: Double? = 3
+    /// Every request is lost on the network, `GET /` too: a relay gone, or a phone off its network.
+    var down = false
+    /// `POST`s are taken and then lost before the desk read them: a relay that died with them.
+    var swallowPosts = false
+    /// The next `POST` reaches the desk, which answers on this relay, and then the relay goes down before the phone
+    /// heard back: the answer stays here.
+    var dieAfterNextPost = false
+    /// The desk behind this relay and another (step 5): it passes a repeated id over and knows which relay a frame
+    /// of the phone last came by.
+    var shared: FakeDesk?
+    /// How many times `GET /` was asked.
+    private(set) var probes = 0
 
     init(secret: Data, desk: @escaping (Frame) -> [Frame]) {
         keys = RemoteKeys(secret: secret)
@@ -69,6 +83,11 @@ final class FakeRelay: @unchecked Sendable {
         let parts = url.path.split(separator: "/").map(String.init)
         // Only this relay's room is logged: a peer of an earlier test may still be polling its own.
         if parts.contains(keys.room) { lock.withLock { log.append("\(method) /\(parts.joined(separator: "/"))") } }
+        if lock.withLock({ down }) { return nil }
+        if method == "GET" && !parts.contains("rooms") {
+            lock.withLock { probes += 1 }
+            return (200, Data("{\"relay\":\"wisp-study\",\"version\":1}".utf8))
+        }
         guard request.value(forHTTPHeaderField: "Wisp-Relay") == "1" else { return (426, Data("Wisp-Relay 1 only".utf8)) }
         if parts.contains(keys.room), lock.withLock({ () -> Bool in if busyNext > 0 { busyNext -= 1; return true }; return false }) {
             return (503, Data("{\"error\":\"中转服务器正忙，请稍后再试。\",\"retryAfter\":0}".utf8))
@@ -102,7 +121,18 @@ final class FakeRelay: @unchecked Sendable {
                 return false
             }
             if fail { return nil }
+            if lock.withLock({ swallowPosts }) { return (200, Data("{\"seq\":1}".utf8)) }
             guard let plain = try? Seal.open(body, key: keys.toDesk, room: keys.room, to: .desk), let frame = Frame(bytes: plain) else { return (200, Data("{\"seq\":0}".utf8)) }
+            switch shared?.heard(frame, by: self) {
+            case .passOver?:
+                lock.withLock { asked.append(frame.head) }
+                return (200, Data("{\"seq\":1}".utf8))
+            case .again(let last)?:
+                lock.withLock { asked.append(frame.head); enqueue(last, room: room) }
+                return (200, Data("{\"seq\":1}".utf8))
+            case .answer?, nil:
+                break
+            }
             let answers = lock.withLock { () -> [Frame] in
                 asked.append(frame.head)
                 var r = rooms[room]!
@@ -112,6 +142,7 @@ final class FakeRelay: @unchecked Sendable {
                 return []
             } + desk(frame)
             lock.withLock { for answer in answers { enqueue(answer, room: room) } }
+            if lock.withLock({ () -> Bool in if dieAfterNextPost { dieAfterNextPost = false; down = true; return true }; return false }) { return nil }
             return (200, Data("{\"seq\":1}".utf8))
         case ("GET", "phone"?):
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -129,6 +160,7 @@ final class FakeRelay: @unchecked Sendable {
                 Thread.sleep(forTimeInterval: 0.02)
             }
             return lock.withLock { () -> (Int, Data)? in
+                if down { return nil }
                 guard let r = rooms[room] else { return (404, Data()) }
                 var frames = r.queues["phone"]!
                 if repeatNext { repeatNext = false; frames = delivered + frames }
@@ -146,6 +178,47 @@ final class FakeRelay: @unchecked Sendable {
         default:
             return (400, Data())
         }
+    }
+}
+
+/// The desk polling two relays of one pairing (docs/dev/mobile.md, "Two relays"): a request is answered on the relay
+/// it came by; an id seen before is passed over when it comes by the same relay, and answered again when it comes by
+/// another (8), but an `ask` is not asked twice; what the desk sends by itself goes to the relay the phone was last
+/// heard on.
+final class FakeDesk: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: [String: ObjectIdentifier] = [:]
+    /// The last frame of an `ask` that ended, by its id: sent again when the ask comes by another relay.
+    private var ended: [String: Frame] = [:]
+    private(set) weak var last: FakeRelay?
+
+    enum Heard { case answer, passOver, again(Frame) }
+
+    /// A frame of the phone came by `relay`: answered, passed over (an id seen by this relay before, or an `ask`
+    /// still running), or an ended ask's last frame sent again.
+    func heard(_ frame: Frame, by relay: FakeRelay) -> Heard {
+        lock.withLock {
+            last = relay
+            guard let id = frame.head["id"].string else { return .answer }
+            let before = ids[id]
+            ids[id] = ObjectIdentifier(relay)
+            guard let before else { return .answer }
+            if before == ObjectIdentifier(relay) { return .passOver }
+            if frame.head["do"].text == "ask" { return ended[id].map { .again($0) } ?? .passOver }
+            return .answer
+        }
+    }
+
+    /// The `ask` of this id ended with this frame (sent on the relay it was on then).
+    func end(_ id: String, with frame: Frame) {
+        lock.withLock { ended[id] = frame }
+    }
+
+    var lastRelay: FakeRelay? { lock.withLock { last } }
+
+    /// A frame sent by the desk itself (an event of an `ask`), on the relay the phone was last heard on.
+    func says(_ frame: Frame) {
+        lastRelay?.deskSays(frame)
     }
 }
 
@@ -180,7 +253,7 @@ final class FakeRelayProtocol: URLProtocol, @unchecked Sendable {
                 }
                 stream.close()
             }
-            guard let relay = FakeRelay.current, let (status, data) = relay.handle(request, body: body) else {
+            guard let relay = request.url?.host().flatMap({ FakeRelay.byHost[$0] }) ?? FakeRelay.current, let (status, data) = relay.handle(request, body: body) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
                 return
             }
