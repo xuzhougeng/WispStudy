@@ -126,6 +126,19 @@ final class NearRelayTests: XCTestCase {
         try await eventually { reach.value.last == .relayed }
     }
 
+    /// Rule 8: the desk read the request on the near relay and answered there, and the relay died before the phone
+    /// heard back. Sent again with its id by the far one, it is answered again there, not passed over.
+    func testARequestAnsweredOnADeadRelayIsAnsweredAgainOnTheOtherOne() async throws {
+        let peer = try peer(near: nearURL)
+        _ = try await peer.hello()
+        near.dieAfterNextPost = true
+        let answer = try await peer.call("twice", [:])
+        XCTAssertEqual(answer.json["tool"].text, "twice")
+        XCTAssertEqual(calls(near), ["twice"], "the desk read it on the near relay")
+        XCTAssertEqual(calls(far), ["twice"], "and again on the far one")
+        XCTAssertEqual(near.heads.last { $0["do"].text == "call" }?["id"], far.heads.last { $0["do"].text == "call" }?["id"], "with the same id")
+    }
+
     func testAPostLostOnTheNearRelayGoesToTheFarOne() async throws {
         let peer = try peer(near: nearURL)
         _ = try await peer.hello()
@@ -179,6 +192,23 @@ final class NearRelayTests: XCTestCase {
             .text("九"),
             .done(conversation: "C-1", stopped: false, shown: "九类细胞"),
         ])
+    }
+
+    /// The answer ended while the near relay was gone, its `done` lost there: the ask, sent again by the far relay,
+    /// brings its last frame (rule 8), and the answer ends from it.
+    func testAnAskThatEndedWhileMovingEndsFromItsLastFrameSentAgain() async throws {
+        let peer = try peer(near: nearURL)
+        let asking = peer.ask(Question(library: "L-1", paper: nil, conversation: nil, text: "几类？"))
+        let events = Box<[AskEvent]>([])
+        let reading = Task { for await event in asking.events { events.change { $0.append(event) } } }
+        try await eventually { events.value.count == 2 }
+        near.down = true
+        let done = Frame(head: ["v": 1, "re": .string(asking.id), "event": ["kind": "done", "conversation": "C-1", "stopped": false, "shown": "九类细胞"]])
+        near.deskSays(done)
+        desk.end(asking.id, with: done)
+        await reading.value
+        XCTAssertEqual(events.value.last, .done(conversation: "C-1", stopped: false, shown: "九类细胞"))
+        XCTAssertEqual(far.heads.filter { $0["do"].text == "ask" }.map { $0["id"].text }, [asking.id], "the ask sent again, with its id, by the far relay")
     }
 
     func testTheOnlyRelayOnTheLocalNetworkSaysHowToAllowIt() async throws {

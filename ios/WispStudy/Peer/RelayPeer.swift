@@ -87,7 +87,7 @@ final class RelayPeer: Peer, @unchecked Sendable {
         let (events, continuation) = AsyncStream<AskEvent>.makeStream()
         let task = Task {
             do {
-                let frames = try await link.stream(["do": "ask", "library": .string(question.library), "paper": question.paper.json, "conversation": question.conversation.json, "text": .string(question.text)], id: id)
+                let frames = try await link.stream(["do": "ask", "library": .string(question.library), "paper": question.paper.json, "conversation": question.conversation.json, "text": .string(question.text)], id: id, untilEnd: true)
                 for try await frame in frames {
                     if let error = Link.error(of: frame) { continuation.yield(.failed(error.message)); break }
                     guard let event = Self.event(frame.head["event"]) else { continue }
@@ -177,8 +177,9 @@ extension RelayPeer {
         private var failures = 0
         private var waiting: [String: AsyncThrowingStream<Frame, Error>.Continuation] = [:]
         /// Requests sent and not yet answered, sealed, in the order sent: sent again with their ids on the relay
-        /// chosen next (the computer passes a repeated id over).
-        private var pending: [(id: String, sealed: Data)] = []
+        /// chosen next (the computer answers a request sent again by another relay, rule 8). An `ask` stays until it
+        /// ends (`untilEnd`): sent again, it brings its last frame when it ended while the phone was moving.
+        private var pending: [(id: String, sealed: Data, untilEnd: Bool)] = []
         /// Requests in `send`'s loop now: it tries them on the relay chosen itself.
         private var sending: Set<String> = []
         private var poll: Task<Void, Never>?
@@ -371,11 +372,11 @@ extension RelayPeer {
 
         /// Sends a request and gives the frames that answer it, as they come; ends with an error when the
         /// computer is silent for `streamWait`.
-        func stream(_ body: JSON, id: String = randomHex(), silence: Duration = RelayPeer.streamWait) async throws -> AsyncThrowingStream<Frame, Error> {
+        func stream(_ body: JSON, id: String = randomHex(), silence: Duration = RelayPeer.streamWait, untilEnd: Bool = false) async throws -> AsyncThrowingStream<Frame, Error> {
             let frames = register(id)
             startPolling()
             do {
-                try await send(body, id: id, keep: true)
+                try await send(body, id: id, keep: true, untilEnd: untilEnd)
             } catch {
                 forget(id)
                 throw error
@@ -406,9 +407,9 @@ extension RelayPeer {
 
         /// Seals a request for the desk and posts it on the relay in use; a room the relay forgot is opened again
         /// first. `keep`: kept until answered, to be sent again on another relay.
-        func send(_ body: JSON, id: String, keep: Bool = false) async throws {
+        func send(_ body: JSON, id: String, keep: Bool = false, untilEnd: Bool = false) async throws {
             let sealed = try seal(body, id: id)
-            if keep { pending.append((id, sealed)) }
+            if keep { pending.append((id, sealed, untilEnd)) }
             sending.insert(id)
             defer { sending.remove(id) }
             await chooseFirst()
@@ -519,7 +520,7 @@ extension RelayPeer {
                 return
             }
             set(.here)
-            if let re = frame.head["re"].string { pending.removeAll { $0.id == re } }
+            if let re = frame.head["re"].string { pending.removeAll { $0.id == re && !$0.untilEnd } }
             if (frame.head["v"].int ?? 1) > Frame.version {
                 if let re = frame.head["re"].string { waiting[re]?.finish(throwing: PeerError.appTooOld()) }
                 return
