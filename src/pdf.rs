@@ -12,7 +12,7 @@ use crate::theme::{Theme, text_px};
 use crate::ui;
 use crate::input::{InputEvent, TextInput};
 use gpui::{prelude::FluentBuilder, *};
-use wisp_core::annotation::{Annotation, COLORS, Kind, TextPart, TextStyle};
+use wisp_core::annotation::{Annotation, COLORS, Kind, TEXT_SIZES, TextPart, TextStyle, parse_text_size, text_size_label, text_size_step};
 use wisp_core::citeref::{self, Cited};
 use wisp_core::figfind;
 use wisp_core::figref;
@@ -155,12 +155,15 @@ const HANDLE: f32 = 9.;
 const GRIP: f32 = 7.;
 /// The note card's width.
 const NOTE_W: f32 = 280.;
-/// A text box's words, in the page's points so they grow and shrink with it: their size, the room between
-/// lines (times the size), the room kept inside the box's edge; and a box made with a click instead of a drag.
-const TEXT_PT: f32 = 11.;
+/// A text box's words, in the page's points so they grow and shrink with it: the room between lines (times their
+/// size, the box's own `TextStyle::size`), the room kept inside the box's edge; and a box made with a click instead of a drag.
 const TEXT_LEADING: f32 = 1.4;
 const TEXT_PAD: f32 = 4.;
 const TEXT_NEW: (f32, f32) = (180., 40.);
+/// About how wide a chosen text box's menu stands, in pixels, before its rows wrap: its first row, its sizes, its swatches.
+const TEXT_MENU_W: f32 = 480.;
+const TEXT_SIZES_W: f32 = 460.;
+const TEXT_COLOURS_W: f32 = 280.;
 /// The names of the text box's colours, by key.
 pub(crate) fn text_color_name(key: &str) -> &'static str {
     match key {
@@ -170,6 +173,13 @@ pub(crate) fn text_color_name(key: &str) -> &'static str {
 }
 fn text_part_name(part: TextPart) -> &'static str {
     match part { TextPart::Fill => "填充", TextPart::Border => "边框", TextPart::Ink => "文字" }
+}
+
+/// What a chosen text box's menu has open in a row under it: the swatches of one of its colours, or its sizes (字号, #612).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextOpen {
+    Colour(TextPart),
+    Size,
 }
 
 /// The text box being written: one already kept (`id`), or a new one not kept until something is written in it,
@@ -1692,13 +1702,15 @@ pub struct PdfView {
     note_editing: bool,
     note_input: Entity<TextInput>,
     /// The text box being written in, on the page itself (`text_input`); what a new one is drawn in (the
-    /// colours last chosen for one); how tall each one's words stand, in points, by id ("" the new one), as
-    /// last drawn: a box is never shorter than its words; the colours of the chosen one being picked.
+    /// colours and size last chosen for one); how tall each one's words stand, in points, by id ("" the new one), as
+    /// last drawn: a box is never shorter than its words; the colours or the size of the chosen one being picked,
+    /// and 字号's field, where a size is typed (Enter sets it).
     text_edit: Option<TextEdit>,
     text_input: Entity<TextInput>,
     text_style: TextStyle,
     text_tall: HashMap<String, f32>,
-    text_palette: Option<(String, TextPart)>,
+    text_palette: Option<(String, TextOpen)>,
+    text_size_input: Entity<TextInput>,
     /// The text box written in a moment ago and put away with Esc: chosen once it is kept and has an id.
     text_choose: Option<(usize, [f32; 4])>,
     /// Hears the text box's field lose the keyboard: what was written is kept then.
@@ -1792,10 +1804,16 @@ impl EventEmitter<PdfEvent> for PdfView {}
 
 impl PdfView {
     pub fn new(path: &Path, zoom: Zoom, file: &wisp_core::model::PaperFile, annotations: Vec<Annotation>, cx: &mut Context<Self>) -> Self {
-        // A new text box takes the colours of the one last changed in this file.
+        // A new text box takes the colours and the size of the one last changed in this file.
         let text_style = annotations.iter().filter(|a| a.kind == Kind::Text).max_by(|a, b| a.updated_at.cmp(&b.updated_at)).and_then(|a| a.style.clone()).unwrap_or_default();
         let text_input = cx.new(|cx| TextInput::new("输入文字", cx).multiline(1));
         cx.subscribe(&text_input, |this: &mut Self, _, event: &InputEvent, cx| if matches!(event, InputEvent::Cancel) { this.finish_text(true, cx) }).detach();
+        let text_size_input = cx.new(|cx| TextInput::new("字号", cx));
+        cx.subscribe(&text_size_input, |this: &mut Self, _, event: &InputEvent, cx| match event {
+            InputEvent::Submit => this.type_text_size(cx),
+            InputEvent::Cancel => { this.text_palette = None; cx.notify() }
+            _ => {}
+        }).detach();
         let (requests, request_rx) = mpsc::channel();
         let (reply_tx, replies) = async_channel::unbounded();
         let worker_file = path.to_path_buf();
@@ -1902,6 +1920,7 @@ impl PdfView {
             text_style,
             text_tall: HashMap::new(),
             text_palette: None,
+            text_size_input,
             text_choose: None,
             text_blur: None,
             focus: cx.focus_handle(),
@@ -2043,14 +2062,38 @@ impl PdfView {
         cx.notify();
     }
 
-    /// The chosen text box takes another colour for one of its parts; a new one is drawn in these colours from now on.
-    fn restyle_text(&mut self, part: TextPart, key: &str, cx: &mut Context<Self>) {
+    /// The chosen text box takes another style; a new one is drawn in it from now on.
+    fn restyle_chosen_text(&mut self, change: impl FnOnce(TextStyle) -> TextStyle, cx: &mut Context<Self>) {
         let Some(a) = self.chosen_mark().filter(|a| a.kind == Kind::Text) else { return };
-        let style = a.style.clone().unwrap_or_default().with(part, key);
+        let style = change(a.style.clone().unwrap_or_default());
         let (id, changed) = (a.id.clone(), a.style.as_ref() != Some(&style));
         self.text_style = style.clone();
         if changed { cx.emit(PdfEvent::RestyleText { resource: self.resource_id.clone(), id, style }) }
         cx.notify();
+    }
+
+    /// The chosen text box takes another colour for one of its parts.
+    fn restyle_text(&mut self, part: TextPart, key: &str, cx: &mut Context<Self>) {
+        self.restyle_chosen_text(|style| style.with(part, key), cx);
+    }
+
+    /// The chosen text box's words in another size (字号), brought into the range: they wrap anew to its width, and
+    /// the box grows to hold them (`grown`); made smaller, it goes back to the edges it was given.
+    fn resize_text(&mut self, size: f32, cx: &mut Context<Self>) {
+        self.restyle_chosen_text(|style| style.sized(size), cx);
+        let now = self.chosen_mark().and_then(|a| a.style.as_ref()).map(|style| style.sized(size).size);
+        if let Some(now) = now { self.text_size_input.update(cx, |input, cx| input.set_text(&text_size_label(now), cx)) }
+    }
+
+    /// Enter in 字号's field: the size typed, or (nothing that reads as one) the field back to the size the box has.
+    fn type_text_size(&mut self, cx: &mut Context<Self>) {
+        match parse_text_size(self.text_size_input.read(cx).text()) {
+            Some(size) => self.resize_text(size, cx),
+            None => {
+                let size = self.chosen_mark().and_then(|a| a.style.clone()).unwrap_or_default().size;
+                self.text_size_input.update(cx, |input, cx| input.set_text(&text_size_label(size), cx));
+            }
+        }
     }
 
     /// Write in the text box being written as if typed (a debug step): `\n` breaks the line.
@@ -2063,7 +2106,7 @@ impl PdfView {
         });
     }
 
-    /// A text box as its page draws it at `scale`: filled, edged and written in its colours, its words wrapped
+    /// A text box as its page draws it at `scale`: filled, edged and written in its colours and size, its words wrapped
     /// to its width (the field they are being written in, `writing`). What they take is measured as drawn
     /// (`measured_text`), so the box stands as tall as they are.
     fn text_box(&self, key: String, rect: [f32; 4], style: &TextStyle, text: Option<SharedString>, scale: f32, cx: &mut Context<Self>) -> Div {
@@ -2081,7 +2124,7 @@ impl PdfView {
         let words = match text { Some(text) => inner.child(text), None => inner.child(self.text_input.clone()) };
         div().absolute().left(px(x0 * scale)).top(px(y0 * scale)).w(px((x1 - x0) * scale)).h(px((y1 - y0) * scale)).overflow_hidden().rounded(px(2.)).bg(Theme::text_fill(&style.fill))
             .when_some(border, |d, edge| d.border(px(edge)).border_color(Theme::text_border(&style.border)))
-            .child(div().relative().w(px(width)).p(px(pad)).text_size(px(TEXT_PT * scale)).line_height(px(TEXT_PT * TEXT_LEADING * scale)).text_color(Theme::text_ink(&style.ink)).child(words).child(measure))
+            .child(div().relative().w(px(width)).p(px(pad)).text_size(px(style.size * scale)).line_height(px(style.size * TEXT_LEADING * scale)).text_color(Theme::text_ink(&style.ink)).child(words).child(measure))
     }
 
     /// The mark placed on the page under a point of a 0-based page, and where it is held: the chosen one by a
@@ -5308,7 +5351,7 @@ impl PdfView {
         )
     }
 
-    fn mark_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn mark_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // A chosen mark's menu stands under it where it is now, clear of its handles, and steps aside while it is dragged.
         let (menu, gap) = match (&self.mark_menu, self.chosen_mark()) {
             (Some(menu), _) => (menu.clone(), 6.),
@@ -5323,12 +5366,15 @@ impl PdfView {
         let [x, line_top, _, line_foot] = self.on_sheet(menu.page, [menu.x, menu.line.0, menu.x, menu.line.1])?;
         const HEIGHT: f32 = 34.;
         if mark.kind == Kind::Text {
-            let open = self.text_palette.as_ref().filter(|(id, _)| *id == mark.id).map(|(_, part)| *part);
-            let tall = if open.is_some() { HEIGHT * 2. } else { HEIGHT };
+            let open = self.text_palette.as_ref().filter(|(id, _)| *id == mark.id).map(|(_, open)| *open);
+            // In a narrow viewer its rows wrap to the width there is, each line as tall as a row.
+            let room = (self.width - 16.).max(200.);
+            let lines = |wide: f32| (wide / room).ceil().max(1.);
+            let tall = HEIGHT * (lines(TEXT_MENU_W) + open.map_or(0., |open| lines(if open == TextOpen::Size { TEXT_SIZES_W } else { TEXT_COLOURS_W })));
             let below = line_foot + gap;
             let top = if below + tall + 8. <= self.height { below } else { line_top - gap - tall };
-            let left = x.clamp(8., (self.width - 400.).max(8.));
-            return Some(self.text_menu(mark, open, left, top.clamp(8., (self.height - tall - 8.).max(8.)), cx));
+            let left = x.clamp(8., (self.width - TEXT_MENU_W.min(room) - 8.).max(8.));
+            return Some(self.text_menu(mark, open, left, top.clamp(8., (self.height - tall - 8.).max(8.)), room, window, cx));
         }
         let marked = mark.kind == Kind::Cut;
         let button = |id: &'static str, label: &'static str| div().id(id).flex().flex_none().items_center().h(text_px(26.)).px(px(9.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).child(label);
@@ -5380,9 +5426,10 @@ impl PdfView {
         )
     }
 
-    /// The menu of a text box chosen: its three colours, each a chip that opens its swatches in a row under it,
-    /// writing in it again, and 删除文本框.
-    fn text_menu(&self, mark: &Annotation, open: Option<TextPart>, left: f32, top: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// The menu of a text box chosen: its three colours, each a chip that opens its swatches in a row under it, and
+    /// the size of its words (字号), whose row steps it down or up, takes one typed or one of `TEXT_SIZES`; writing in
+    /// it again, and 删除文本框.
+    fn text_menu(&self, mark: &Annotation, open: Option<TextOpen>, left: f32, top: f32, room: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let style = mark.style.clone().unwrap_or_default();
         let button = |id: &'static str, label: &'static str| div().id(id).flex().flex_none().items_center().h(text_px(26.)).px(px(9.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).child(label);
         let rule = || div().flex_none().w(px(1.)).h(px(16.)).mx(px(4.)).bg(Theme::line());
@@ -5390,18 +5437,47 @@ impl PdfView {
             let key = style.get(part).to_string();
             div().id(SharedString::from(format!("pdf-text-{}", text_part_name(part))))
                 .flex().flex_none().items_center().gap(px(5.)).h(text_px(26.)).px(px(7.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover()))
-                .when(open == Some(part), |d| d.bg(Theme::hover()))
+                .when(open == Some(TextOpen::Colour(part)), |d| d.bg(Theme::hover()))
                 .child(text_swatch(part, &key, 14.)).child(t(text_part_name(part))).child(ui::icon("chevron-down", 12., Theme::text_tertiary()))
                 .tooltip(ui::tip(tf!("{}颜色：{}", "{} colour: {}", t(text_part_name(part)), t(text_color_name(&key)))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let Some(id) = this.chosen.clone() else { return };
-                    this.text_palette = if this.text_palette.as_ref().is_some_and(|(_, was)| *was == part) { None } else { Some((id, part)) };
+                    this.text_palette = if this.text_palette.as_ref().is_some_and(|(_, was)| *was == TextOpen::Colour(part)) { None } else { Some((id, TextOpen::Colour(part))) };
                     cx.notify();
                 }))
         });
-        let palette = open.map(|part| {
+        let size = style.size;
+        let size_chip = div().id("pdf-text-size")
+            .flex().flex_none().items_center().gap(px(5.)).h(text_px(26.)).px(px(7.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+            .when(open == Some(TextOpen::Size), |d| d.bg(Theme::hover()))
+            .child(t("字号")).child(div().text_color(Theme::text_secondary()).child(text_size_label(size))).child(ui::icon("chevron-down", 12., Theme::text_tertiary()))
+            .tooltip(ui::tip(tf!("字号：{} 磅", "Font size: {} pt", text_size_label(size))))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let Some(id) = this.chosen.clone() else { return };
+                this.text_palette = if this.text_palette.as_ref().is_some_and(|(_, was)| *was == TextOpen::Size) { None } else { Some((id, TextOpen::Size)) };
+                this.text_size_input.update(cx, |input, cx| input.set_text(&text_size_label(size), cx));
+                cx.notify();
+            }));
+        let sizes = (open == Some(TextOpen::Size)).then(|| {
+            let step = |id: &'static str, icon: &'static str, tip: &'static str, larger: bool| div().id(id).flex().flex_none().items_center().justify_center().size(px(26.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+                .child(ui::icon(icon, 13., Theme::text_secondary())).tooltip(ui::tip(t(tip)))
+                .on_click(cx.listener(move |this, _, _, cx| this.resize_text(text_size_step(size, larger), cx)));
+            let field = div().id("pdf-text-size-field").flex_none().w(px(52.)).tooltip(ui::tip(t("输入字号后按 Enter，单位是磅"))).child(ui::field(&self.text_size_input, window, cx).px(px(6.)).py(px(3.)));
+            div().flex().flex_wrap().items_center().gap(px(1.)).pt(px(3.)).mt(px(2.)).border_t_1().border_color(Theme::line())
+                .child(step("pdf-text-smaller", "minus", "减小字号", false))
+                .child(field)
+                .child(step("pdf-text-larger", "plus", "增大字号", true))
+                .child(rule())
+                .children(TEXT_SIZES.iter().map(|&each| {
+                    div().id(SharedString::from(format!("pdf-text-size-{each}"))).flex().flex_none().items_center().justify_center().h(text_px(26.)).min_w(px(24.)).px(px(4.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+                        .when(each == size, |d| d.bg(Theme::accent_soft()).text_color(Theme::accent()))
+                        .child(text_size_label(each))
+                        .on_click(cx.listener(move |this, _, _, cx| this.resize_text(each, cx)))
+                }))
+        });
+        let palette = open.and_then(|open| match open { TextOpen::Colour(part) => Some(part), TextOpen::Size => None }).map(|part| {
             let now = style.get(part).to_string();
-            div().flex().items_center().gap(px(1.)).pt(px(3.)).mt(px(2.)).border_t_1().border_color(Theme::line()).children(part.keys().iter().map(|&key| {
+            div().flex().flex_wrap().items_center().gap(px(1.)).pt(px(3.)).mt(px(2.)).border_t_1().border_color(Theme::line()).children(part.keys().iter().map(|&key| {
                 div().id(SharedString::from(format!("pdf-text-{key}"))).flex().flex_none().items_center().justify_center().size(px(26.)).rounded_full().cursor_pointer().hover(|s| s.bg(Theme::hover()))
                     .when(now == key, |d| d.border_2().border_color(Theme::text_secondary()))
                     .child(text_swatch(part, key, 16.)).tooltip(ui::tip(t(text_color_name(key))))
@@ -5422,16 +5498,19 @@ impl PdfView {
             .border_1()
             .border_color(Theme::line_strong())
             .shadow(crate::theme::shadow_card())
+            .max_w(px(room))
             .text_size(text_px(12.))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().flex().items_center().gap(px(1.))
+            .child(div().flex().flex_wrap().items_center().gap(px(1.))
                 .children(parts)
+                .child(size_chip)
                 .child(rule())
                 .child(button("pdf-text-write", t("编辑文字")).on_click(cx.listener(move |this, _, window, cx| this.start_text(TextEdit { id: Some(id.clone()), page, rect }, window, cx))))
                 .child(rule())
                 .child(button("pdf-mark-remove", t("删除文本框")).text_color(Theme::danger()).on_click(cx.listener(|this, _, _, cx| this.remove_mark(cx)))))
             .children(palette)
+            .children(sizes)
             .into_any_element()
     }
 
@@ -5647,7 +5726,7 @@ impl Render for PdfView {
         let link_card = self.link_card(cx);
         let cite_card = self.cite_card(cx);
         let return_chip = self.return_chip(cx);
-        let mark_menu = self.mark_menu(cx);
+        let mark_menu = self.mark_menu(window, cx);
         let note_card = self.note_card(window, cx);
         let notice = match self.citation.status {
             CitationStatus::PageOnly => Some(t("此引用仅提供页码，已标出引用页。")),

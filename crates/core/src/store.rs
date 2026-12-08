@@ -652,6 +652,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("manuscript_sources", "cited", "TEXT NOT NULL DEFAULT ''"),
     // How the file was read when the manuscript was made of it (`docx::READING`); a manuscript of a build before the column, the first way.
     ("manuscript_sources", "reading", "INTEGER NOT NULL DEFAULT 1"),
+    // 字号 of a text box on a PDF page, in points (#612); 0, a box of a build before it, is drawn in `annotation::TEXT_SIZE`.
+    ("pdf_texts", "size", "REAL NOT NULL DEFAULT 0"),
 ];
 
 /// The turns kept for a file's pages (`Store::page_turns`): what does not read is left out.
