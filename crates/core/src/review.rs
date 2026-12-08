@@ -21,9 +21,6 @@ CREATE TABLE IF NOT EXISTS review_conversations (
     conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     review_id TEXT UNIQUE NOT NULL REFERENCES review_projects(id) ON DELETE CASCADE
 );
--- A review lives with its conversation: one whose conversation is gone (removed by a build
--- that knew nothing of reviews) could not be reached from anywhere.
-DELETE FROM review_projects WHERE id NOT IN (SELECT review_id FROM review_conversations);
 -- What builds between two releases put on the tables of the papers to watch a source change.
 -- A judgment now keeps a fingerprint of what was read instead (`Store::evidence_fingerprint`).
 DROP TRIGGER IF EXISTS review_preserve_evidence;
@@ -47,6 +44,17 @@ DROP TRIGGER IF EXISTS review_version_restored;
 DROP TABLE IF EXISTS review_text_digests;
 DROP TABLE IF EXISTS review_source_versions;
 "#;
+
+/// A review lives with its conversation: one whose conversation is gone (removed by a build that knew nothing of
+/// reviews) could not be reached from anywhere, and goes. Looked for first: a `DELETE` takes the write lock even
+/// when it deletes nothing, and opening a library writes nothing as a rule.
+pub(crate) fn drop_unreachable(db: &rusqlite::Connection) -> Result<()> {
+    const UNREACHABLE: &str = "FROM review_projects WHERE id NOT IN (SELECT review_id FROM review_conversations)";
+    if db.query_row(&format!("SELECT EXISTS(SELECT 1 {UNREACHABLE})"), [], |r| r.get::<_, bool>(0))? {
+        db.execute(&format!("DELETE {UNREACHABLE}"), [])?;
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

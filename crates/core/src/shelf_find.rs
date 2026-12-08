@@ -6,7 +6,7 @@
 use crate::filter;
 use crate::libraries::LibraryInfo;
 use crate::model::Paper;
-use crate::store::Store;
+use crate::store::{DB_FILE, Store};
 
 /// A paper of a library on the shelf, as the palette lists it.
 #[derive(Clone, Debug)]
@@ -40,6 +40,11 @@ impl Shelf {
 pub fn read(shelf: &[LibraryInfo]) -> Shelf {
     let (mut libraries, mut papers, mut failed) = (vec![], vec![], vec![]);
     for info in shelf {
+        // `Store::open` makes a library where there is none: one gone stays gone.
+        if !info.dir.join(DB_FILE).is_file() {
+            failed.push(info.name.clone());
+            continue;
+        }
         let listed = Store::open(&info.dir).and_then(|store| store.list_papers());
         let Ok(listed) = listed else {
             failed.push(info.name.clone());
@@ -93,9 +98,13 @@ mod tests {
             Paper { title: "Lateral roots".into(), abstract_text: "Auxin maxima mark where a lateral root begins.".into(), ..Default::default() },
         ]);
         let (second, leaves) = library("leaves", &[Paper { title: "Stomata under drought".into(), tags: vec!["auxin".into()], authors: "Okada, K".into(), ..Default::default() }]);
-        let gone = LibraryInfo { id: "L-gone".into(), name: "gone".into(), dir: PathBuf::from("/nonexistent/wisp-shelf-find"), ..Default::default() };
+        // A folder no system has: `/nonexistent` is on drive D: of a Windows machine, and anyone may make it there.
+        let missing = std::env::temp_dir().join(format!("wisp-shelf-find-gone-{}", new_id("T")));
+        let gone = LibraryInfo { id: "L-gone".into(), name: "gone".into(), dir: missing.clone(), ..Default::default() };
         let shelf = read(&[roots, gone, leaves]);
         assert_eq!(shelf.failed, ["gone"]);
+        // Reading made nothing in its place.
+        assert!(!missing.exists());
         assert_eq!(shelf.libraries.len(), 2);
         assert_eq!(shelf.papers.len(), 3);
         // The abstract is looked through, and not kept twice.
