@@ -69,8 +69,18 @@ pub struct Running {
 
 /// A relay listening on `address` (`127.0.0.1:0` for any free port), its requests told to `heard`.
 pub fn start(address: &str, heard: Heard) -> Result<Running, String> {
+    start_relay(address, Relay::new(), heard)
+}
+
+/// The computer's own relay (step 5): on `address` (all interfaces, `0.0.0.0:4880`), opening only the rooms `only`
+/// says are of its pairings (`Relay::only`).
+pub fn start_own(address: &str, only: relay::Opens, heard: Heard) -> Result<Running, String> {
+    start_relay(address, Relay::only(only), heard)
+}
+
+fn start_relay(address: &str, relay: Relay, heard: Heard) -> Result<Running, String> {
     let (listener, at) = bind(address)?;
-    let (relay, stopped) = (Arc::new(Relay::new()), Arc::new(AtomicBool::new(false)));
+    let (relay, stopped) = (Arc::new(relay), Arc::new(AtomicBool::new(false)));
     let thread = std::thread::Builder::new().name("wisp-relay-listen".into()).spawn({
         let (relay, stopped) = (relay.clone(), stopped.clone());
         move || serve_until(listener, relay, heard, &stopped)
@@ -79,8 +89,9 @@ pub fn start(address: &str, heard: Heard) -> Result<Running, String> {
 }
 
 impl Running {
+    /// Its address as this computer reaches it: one bound to all interfaces is reached on the loopback.
     pub fn url(&self) -> String {
-        format!("http://{}", self.at)
+        format!("http://{}", reached(self.at))
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -93,7 +104,7 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::SeqCst);
         self.relay.close();
-        let woken = TcpStream::connect_timeout(&self.at, Duration::from_secs(1)).is_ok();
+        let woken = TcpStream::connect_timeout(&reached(self.at), Duration::from_secs(1)).is_ok();
         if woken && let Some(thread) = self.thread.take() { let _ = thread.join(); }
     }
 }
@@ -226,7 +237,7 @@ impl Client {
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_global(Some(Duration::from_secs(relay::WAIT_MOST + 60)))
             .user_agent(crate::USER_AGENT)
-            .proxy(crate::proxy_for("")?)
+            .proxy(proxy_of(relay)?)
             .build()
             .into();
         Ok(Client { base: relay.trim().trim_end_matches('/').to_string(), room: room.to_string(), token: token.to_string(), agent })
@@ -297,11 +308,51 @@ impl Client {
     }
 }
 
+/// Where a listener bound to `at` is reached from this computer: the loopback for one bound to all interfaces.
+fn reached(at: SocketAddr) -> SocketAddr {
+    match at.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => SocketAddr::from(([127, 0, 0, 1], at.port())),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, at.port())),
+        _ => at,
+    }
+}
+
+/// The proxy a request to `relay` takes: the settings' one, but none for a relay on the local network
+/// (`remote::nearby`), which a proxy out to the internet cannot reach.
+fn proxy_of(relay: &str) -> Result<Option<ureq::Proxy>, String> {
+    crate::proxy_for(if wisp_core::remote::nearby(wisp_core::remote::host_of(relay.trim())) { "direct" } else { "" })
+}
+
+/// The host a phone on the local network reaches this computer by: its local host name with `.local` (macOS's
+/// 本地主机名, which Bonjour answers), else its address on the network it goes out by, else the loopback.
+pub fn near_host() -> String {
+    #[cfg(target_os = "macos")]
+    if let Ok(output) = std::process::Command::new("scutil").args(["--get", "LocalHostName"]).output() {
+        let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if output.status.success() && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return format!("{name}.local") }
+    }
+    near_address().map_or_else(|| "127.0.0.1".to_string(), |ip| ip.to_string())
+}
+
+/// This computer's address on the network it goes out by: the one a socket is given toward a far address, with
+/// nothing sent (UDP only connects in name).
+pub fn near_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
 /// Whether a relay of Wisp Study answers at `relay` (`GET /`, which needs no room and no token), the way every request
 /// of the app goes (through the proxy of the settings). The error is a sentence for the person: not reached, or
 /// something else answered there.
 pub fn greet(relay: &str) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_connect(Some(Duration::from_secs(10))).timeout_global(Some(Duration::from_secs(20))).user_agent(crate::USER_AGENT).proxy(crate::proxy_for("")?).build().into();
+    greet_within(relay, Duration::from_secs(20))
+}
+
+/// `greet`, given up after `within`: how a phone tells whether the computer's own relay is near (1.5 s).
+pub fn greet_within(relay: &str, within: Duration) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_connect(Some(within.min(Duration::from_secs(10)))).timeout_global(Some(within)).user_agent(crate::USER_AGENT).proxy(proxy_of(relay)?).build().into();
     let base = relay.trim().trim_end_matches('/');
     let mut response = agent.get(format!("{base}/")).call().map_err(crate::network_error)?;
     let status = response.status().as_u16();

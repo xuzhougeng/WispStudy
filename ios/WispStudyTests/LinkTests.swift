@@ -71,3 +71,49 @@ final class LinkTests: XCTestCase {
 extension Result {
     var failure: Failure? { if case .failure(let f) = self { f } else { nil } }
 }
+
+/// Step 5: the near relay in the pairing link and in `hello`, and which relays the app takes.
+final class NearLinkTests: XCTestCase {
+    func testAPairingLinkMayNameANearRelay() throws {
+        let secret = Base64URL.encode(Data(repeating: 3, count: 32))
+        let both = try PairingLink.parse("wisp-study://pair?relay=https%3A%2F%2Frelay.example.org&secret=\(secret)&name=Mac&near=http%3A%2F%2Fstudy-mac.local%3A4880").get()
+        XCTAssertEqual(both.relay.absoluteString, "https://relay.example.org")
+        XCTAssertEqual(both.near?.absoluteString, "http://study-mac.local:4880")
+        XCTAssertNil(try PairingLink.parse("wisp-study://pair?relay=https%3A%2F%2Fr.org&secret=\(secret)").get().near)
+        // A near relay the app may not use is passed over; the link is taken for its far one.
+        XCTAssertNil(try PairingLink.parse("wisp-study://pair?relay=https%3A%2F%2Fr.org&secret=\(secret)&near=http%3A%2F%2Fexample.org").get().near)
+        // The computer's own relay as the only one: plain http on the local network, in every build.
+        XCTAssertEqual(try PairingLink.parse("wisp-study://pair?relay=http%3A%2F%2F192.168.1.20%3A4880&secret=\(secret)").get().relay.host(), "192.168.1.20")
+        XCTAssertEqual(PairingLink.parse("wisp-study://pair?relay=http%3A%2F%2Frelay.example.org&secret=\(secret)").failure, .badRelay)
+    }
+
+    func testPlainHttpOnlyOnTheLocalNetwork() {
+        let takes = { (text: String) in RelayAddress.usable(URL(string: text)!) }
+        for local in ["http://10.0.0.5:4880", "http://172.16.0.1", "http://172.31.255.1", "http://192.168.1.20:4880", "http://169.254.3.4", "http://mac.local", "http://Mac.Local.:4880", "http://[fe80::1]:4880", "http://[fd12:3456::1]", "https://anything.example.org"] {
+            XCTAssertTrue(takes(local), local)
+        }
+        for remote in ["http://172.32.0.1", "http://8.8.8.8", "http://example.org", "http://local", "http://[2001:db8::1]", "http://192.168.1", "ftp://192.168.1.20"] {
+            XCTAssertFalse(takes(remote), remote)
+        }
+        // This Mac, for the simulator: a debug build only (the tests are one).
+        XCTAssertTrue(takes("http://127.0.0.1:4879"))
+        XCTAssertTrue(takes("http://localhost:4879"))
+        XCTAssertTrue(takes("http://[::1]:4879"))
+    }
+
+    func testHelloSaysTheNearRelayInThreeWays() {
+        XCTAssertEqual(Hello(["name": "Mac"]).near, .unsaid)
+        XCTAssertEqual(Hello(["name": "Mac", "near": .null]).near, .none)
+        XCTAssertEqual(Hello(["name": "Mac", "near": "http://192.168.1.20:4880"]).near, .at(URL(string: "http://192.168.1.20:4880")!))
+        XCTAssertEqual(Hello(["name": "Mac", "near": "http://example.org"]).near, .unsaid, "a relay the app may not use")
+    }
+
+    func testAPairingKeptByAnEarlierBuildHasNoNearRelay() throws {
+        let old = Data(#"{"relay":"https:\/\/r.org","secret":"abc","name":"Mac","pairedAt":0}"#.utf8)
+        let pairing = try JSONDecoder().decode(Pairing.self, from: old)
+        XCTAssertNil(pairing.near)
+        var kept = pairing
+        kept.near = URL(string: "http://mac.local:4880")
+        XCTAssertEqual(try JSONDecoder().decode(Pairing.self, from: JSONEncoder().encode(kept)).near, kept.near)
+    }
+}

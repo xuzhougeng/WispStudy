@@ -20,6 +20,23 @@
           }
         }
       }
+    },
+    "NSLocalNetworkUsageDescription": {
+      "comment": "Why the local network is asked for",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the phone and the computer are on the same network, Wisp Study reaches the computer directly, without going through the relay server."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手机和电脑在同一个网络里时，直接连到电脑上的 Wisp Study，不经过中转服务器。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

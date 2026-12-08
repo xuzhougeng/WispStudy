@@ -63,10 +63,12 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
-        # A relay on this computer (`wisp relay` on localhost) is plain http; the app itself
-        # takes an http relay only in a debug build (Pairing.swift). Remote http stays refused.
+        # The computer's own relay on the local network (step 5) is plain http, in every build;
+        # the app itself takes http only for a host on the local network (RelayAddress in Links.swift),
+        # and this Mac too in a debug build. Remote http stays refused.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: 手机和电脑在同一个网络里时，直接连到电脑上的 Wisp Study，不经过中转服务器。
         NSCameraUsageDescription: 相机只用来读电脑上显示的配对二维码，画面不保存、不发送。
         CFBundleURLTypes:
           - CFBundleURLName: com.wisp.study.ios

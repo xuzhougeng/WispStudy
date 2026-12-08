@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use wisp_core::relay::{self, Side};
-use wisp_core::remote::{self, Ask, Device, Frame, Keys, Link, Phone, Request, Seen};
+use wisp_core::remote::{self, Arrived, Ask, Device, Frame, Keys, Link, Phone, Request, Seen};
 use wisp_core::store::Store;
 
 /// How long one fetch waits at the relay for what the phone sends, in seconds.
@@ -69,45 +69,54 @@ struct Shared {
     app: String,
     around: Around,
     heard: async_channel::Sender<Heard>,
+    /// The relay the computer runs itself now (`Desk::set_near`), which `hello` tells a phone of.
+    near: RwLock<Option<String>>,
 }
 
 /// Every pairing of this computer, while it runs.
 pub struct Desk {
     shared: Arc<Shared>,
-    pairings: Mutex<HashMap<String, Arc<Pairing>>>,
+    pairings: Arc<Mutex<HashMap<String, Arc<Pairing>>>>,
 }
 
 impl Desk {
     /// A desk with no pairing yet, and where it tells the window what is the window's.
     pub fn start(config: Config) -> (Desk, async_channel::Receiver<Heard>) {
         let (heard, hear) = async_channel::unbounded();
-        let shared = Arc::new(Shared { root: RwLock::new(config.root), name: config.name, app: config.app, around: config.around, heard });
-        (Desk { shared, pairings: Mutex::default() }, hear)
+        let shared = Arc::new(Shared { root: RwLock::new(config.root), name: config.name, app: config.app, around: config.around, heard, near: RwLock::new(None) });
+        (Desk { shared, pairings: Arc::default() }, hear)
     }
 
     fn pairings(&self) -> MutexGuard<'_, HashMap<String, Arc<Pairing>>> {
         self.pairings.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Answer the phone `phone` from now on, one already paired or a new pairing waiting for its first hello. One
+    /// Answer the phone `phone` from now on, one already paired or a new pairing waiting for its first hello, on every
+    /// relay of it (`Phone::relays`: the one it was paired through and the computer's own while it runs one). One
     /// running already goes on as it was.
     pub fn pair(&self, phone: &Phone) -> Result<(), String> {
         let mut pairings = self.pairings();
         pairings.retain(|_, pairing| !pairing.stopped.load(Ordering::SeqCst));
         if pairings.contains_key(&phone.secret) { return Ok(()) }
         let keys = phone.keys().ok_or("这次配对的密钥读不出来。")?;
-        let relay = if phone.relay.is_empty() { remote::RELAY } else { &phone.relay };
-        let client = Client::new(relay, &keys.room, &keys.token)?;
-        let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, client, phone: phone.clone(), device: Mutex::new(phone.device.clone()), outbox: Outbox::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), working: AtomicUsize::new(0), seen: Mutex::new(None), shared: self.shared.clone() });
-        let (poller, poster) = (pairing.clone(), pairing.clone());
-        std::thread::Builder::new().name("wisp-remote-fetch".into()).spawn(move || poller.fetching()).map_err(|e| e.to_string())?;
-        std::thread::Builder::new().name("wisp-remote-post".into()).spawn(move || poster.posting()).map_err(|e| e.to_string())?;
+        let near = self.near();
+        let vias = phone.relays(near.as_deref()).into_iter().map(|url| Ok(Via { client: Client::new(&url, &keys.room, &keys.token)?, url, outbox: Outbox::default() })).collect::<Result<Vec<Via>, String>>()?;
+        let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, phone: phone.clone(), device: Mutex::new(phone.device.clone()), posting: AtomicUsize::new(vias.len()), vias, last: AtomicUsize::new(0), seen: Mutex::default(), finished: Mutex::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), working: AtomicUsize::new(0), told_seen: Mutex::new(None), shared: self.shared.clone() });
+        for via in 0..pairing.vias.len() {
+            let (poller, poster) = (pairing.clone(), pairing.clone());
+            let fetching = std::thread::Builder::new().name("wisp-remote-fetch".into()).spawn(move || poller.fetching(via));
+            let posting = fetching.and_then(|_| std::thread::Builder::new().name("wisp-remote-post".into()).spawn(move || poster.posting(via)));
+            if let Err(err) = posting {
+                pairing.end(None);
+                return Err(err.to_string());
+            }
+        }
         pairings.insert(phone.secret.clone(), pairing);
         Ok(())
     }
 
-    /// End the pairing `secret` from this side: the phone is told (`remote::unpaired`) and it deletes the room when it
-    /// reads it; nothing more is answered here.
+    /// End the pairing `secret` from this side: the phone is told (`remote::unpaired`) on every relay of it, and it
+    /// deletes the room when it reads it; nothing more is answered here.
     pub fn unpair(&self, secret: &str) {
         if let Some(pairing) = self.pairings().remove(secret) { pairing.end(Some(remote::unpaired())) }
     }
@@ -122,9 +131,51 @@ impl Desk {
         self.pairings().iter().filter(|(_, pairing)| !pairing.stopped.load(Ordering::SeqCst)).map(|(secret, _)| secret.clone()).collect()
     }
 
+    /// The relays the pairing `secret` is answered on now.
+    pub fn relays(&self, secret: &str) -> Vec<String> {
+        self.pairings().get(secret).map(|pairing| pairing.vias.iter().map(|via| via.url.clone()).collect()).unwrap_or_default()
+    }
+
     /// Answer out of another data folder from the next request on.
     pub fn set_root(&self, root: &Path) {
         *self.shared.root.write().unwrap_or_else(PoisonError::into_inner) = root.to_path_buf();
+    }
+
+    /// The relay the computer runs itself now (step 5), as a phone reaches it; `None` when it stopped running one.
+    pub fn near(&self) -> Option<String> {
+        self.shared.near.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The computer runs its own relay at `near` from now on, or none: every pairing is answered on it as well (a
+    /// phone paired before learns of it from the next `hello`), each taken up anew on the relays it has now. A question
+    /// answering meanwhile goes on, but what it sends no longer reaches the phone, which has `done` to ask again by.
+    pub fn set_near(&self, near: Option<&str>) {
+        let near = near.map(|near| near.trim().trim_end_matches('/').to_string()).filter(|near| !near.is_empty());
+        {
+            let mut kept = self.shared.near.write().unwrap_or_else(PoisonError::into_inner);
+            if *kept == near { return }
+            *kept = near;
+        }
+        let running: Vec<Arc<Pairing>> = self.pairings().drain().map(|(_, pairing)| pairing).collect();
+        for pairing in running {
+            // One that ended by itself (unpaired, lapsed) stays ended.
+            let live = !pairing.stopped.load(Ordering::SeqCst) && !pairing.stopped_fetching.load(Ordering::SeqCst);
+            pairing.end(None);
+            if !live { continue }
+            let phone = Phone { device: pairing.device(), ..pairing.phone.clone() };
+            let _ = self.pair(&phone);
+        }
+    }
+
+    /// Which rooms the computer's own relay opens (`relay::start_own`): those of the pairings this desk answers, asked
+    /// at each `PUT`, so a pairing made later is let in too.
+    pub fn opens(&self) -> relay::Opens {
+        let pairings = Arc::downgrade(&self.pairings);
+        Arc::new(move |room: &str| {
+            let Some(pairings) = pairings.upgrade() else { return false };
+            let pairings = pairings.lock().unwrap_or_else(PoisonError::into_inner);
+            pairings.values().any(|pairing| pairing.keys.room == room && !pairing.stopped.load(Ordering::SeqCst))
+        })
     }
 }
 
@@ -134,7 +185,7 @@ impl Drop for Desk {
     }
 }
 
-/// Where the events of one `ask` go back to the phone.
+/// Where the events of one `ask` go back to the phone: by the relay a frame of the phone last came by.
 #[derive(Clone)]
 pub struct Reply {
     re: String,
@@ -153,15 +204,22 @@ impl Reply {
         &self.re
     }
 
-    /// Send one event (`{"kind": "text", "add": …}`, …) to the phone; it is posted in order, after those before it.
-    /// `false` once the pairing stopped. It never waits.
+    /// Send one event (`{"kind": "text", "add": …}`, …) to the phone; it is posted in order, after those before it, on
+    /// the relay the phone was last heard on. `false` once the pairing stopped. It never waits.
     pub fn event(&self, event: Value) -> bool {
-        self.pairing.outbox.push(remote::event(&self.re, event), false, &self.pairing.stopped)
+        let last = event["kind"] == "done" || event["kind"] == "failed";
+        self.send(remote::event(&self.re, event), last)
     }
 
     /// Answer the `ask` with an error instead of events (`remote::BUSY` for a conversation that is answering, …).
     pub fn error(&self, code: &str, sentence: &str) -> bool {
-        self.pairing.outbox.push(remote::error(&self.re, code, sentence), false, &self.pairing.stopped)
+        self.send(remote::error(&self.re, code, sentence), true)
+    }
+
+    fn send(&self, frame: Frame, last: bool) -> bool {
+        // The last frame is kept: a phone that changed relays before it came asks again, and is sent it there.
+        if last { self.pairing.finish(&self.re, frame.clone()) }
+        self.pairing.push(self.pairing.last.load(Ordering::SeqCst), frame, false)
     }
 
     /// Whether the pairing stopped: nothing sent from now on reaches the phone.
@@ -170,7 +228,7 @@ impl Reply {
     }
 }
 
-/// The frames waiting to be posted, in order.
+/// The frames waiting to be posted to one relay, in order.
 #[derive(Default)]
 struct Outbox {
     queue: Mutex<Queued>,
@@ -230,22 +288,40 @@ impl Outbox {
     }
 }
 
+/// One relay of a pairing: its room there, and what waits to be posted to it.
+struct Via {
+    url: String,
+    client: Client,
+    outbox: Outbox,
+}
+
+/// How many `ask`s of a pairing keep their last frame, to send again to a phone that changed relays before it came.
+const FINISHED_KEPT: usize = 16;
+
 /// One pairing at work.
 struct Pairing {
     secret: String,
     keys: Keys,
-    client: Client,
     phone: Phone,
     /// The phone's id once it said hello.
     device: Mutex<String>,
-    outbox: Outbox,
+    /// Its relays, each polled by a thread of its own; the first the one it was paired through.
+    vias: Vec<Via>,
+    /// The relay a frame of the phone last came by: where what the computer sends by itself (an `ask`'s events) goes.
+    last: AtomicUsize,
+    /// The ids of its latest requests, and the relay each came by.
+    seen: Mutex<Seen>,
+    /// The last frame of the latest `ask`s, by their ids.
+    finished: Mutex<VecDeque<(String, Frame)>>,
+    /// The posters still at work: the last to end marks the pairing stopped.
+    posting: AtomicUsize,
     stopped: AtomicBool,
     /// Ended from here: nothing more is fetched, and the last frame goes out before the posting stops.
     stopped_fetching: AtomicBool,
     /// The requests being answered now.
     working: AtomicUsize,
     /// When the window was last told the phone asked something.
-    seen: Mutex<Option<Instant>>,
+    told_seen: Mutex<Option<Instant>>,
     shared: Arc<Shared>,
 }
 
@@ -254,53 +330,77 @@ impl Pairing {
         self.shared.heard.try_send(heard).is_ok()
     }
 
-    /// Stop; with a last frame, posted before the poster ends.
+    /// `frame` posted to the relay `via`, after what waits there.
+    fn push(&self, via: usize, frame: Frame, patient: bool) -> bool {
+        let Some(via) = self.vias.get(via).or(self.vias.first()) else { return false };
+        via.outbox.push(frame, patient, &self.stopped)
+    }
+
+    fn finish(&self, ask: &str, frame: Frame) {
+        let mut finished = self.finished.lock().unwrap_or_else(PoisonError::into_inner);
+        finished.retain(|(id, _)| id != ask);
+        if finished.len() >= FINISHED_KEPT { finished.pop_front(); }
+        finished.push_back((ask.to_string(), frame));
+    }
+
+    fn finished(&self, ask: &str) -> Option<Frame> {
+        self.finished.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(id, _)| id == ask).map(|(_, frame)| frame.clone())
+    }
+
+    /// Stop; with a last frame, posted on every relay before its poster ends.
     fn end(&self, last: Option<Frame>) {
         match last {
             Some(frame) => {
-                self.outbox.push(frame, false, &self.stopped);
-                self.outbox.lock().closing = true;
+                for via in &self.vias {
+                    via.outbox.push(frame.clone(), false, &self.stopped);
+                    via.outbox.lock().closing = true;
+                }
                 // The fetching ends now; the posting once the frame is out (or after a while, when it cannot be).
                 self.stopped_fetching.store(true, Ordering::SeqCst);
             }
             None => self.stopped.store(true, Ordering::SeqCst),
         }
-        self.outbox.changed.notify_all();
+        for via in &self.vias { via.outbox.changed.notify_all() }
     }
 
-    /// Wait for what the phone sends, and answer it, until the pairing stops.
-    fn fetching(self: Arc<Self>) {
+    /// The room deleted on every relay: the phone ended the pairing, or never came.
+    fn delete_rooms(&self) {
+        for via in &self.vias { let _ = via.client.delete(); }
+    }
+
+    /// Wait for what the phone sends by the relay `via`, and answer it, until the pairing stops.
+    fn fetching(self: Arc<Self>, via: usize) {
+        let (client, outbox) = (&self.vias[via].client, &self.vias[via].outbox);
         let mut after = 0;
         let mut backoff = Backoff::default();
-        let mut seen = Seen::default();
-        let mut opened = self.client.open().is_ok();
+        let mut opened = client.open().is_ok();
         while !self.stopped.load(Ordering::SeqCst) && !self.stopped_fetching.load(Ordering::SeqCst) {
-            if self.device().is_empty() && self.phone.expired() {
-                let _ = self.client.delete();
+            if via == 0 && self.device().is_empty() && self.phone.expired() {
+                self.delete_rooms();
                 self.end(None);
                 self.tell(Heard::Expired { secret: self.secret.clone() });
                 return;
             }
             if !opened {
-                match self.client.open() {
+                match client.open() {
                     Ok(()) => (opened, after) = (true, 0),
-                    Err(Trouble::Later(wait)) => self.outbox.nap(wait, &self.stopped),
-                    Err(_) => self.outbox.nap(backoff.wait(), &self.stopped),
+                    Err(Trouble::Later(wait)) => outbox.nap(wait, &self.stopped),
+                    Err(_) => outbox.nap(backoff.wait(), &self.stopped),
                 }
                 continue;
             }
-            match self.client.fetch(Side::Desk, after, WAIT) {
+            match client.fetch(Side::Desk, after, WAIT) {
                 Ok(frames) => {
                     backoff.reset();
                     for (seq, sealed) in frames {
                         after = after.max(seq);
                         if self.stopped.load(Ordering::SeqCst) { return }
-                        self.heard(&sealed, &mut seen);
+                        self.heard(via, &sealed);
                     }
                 }
                 Err(Trouble::Gone) => opened = false,
-                Err(Trouble::Later(wait)) => self.outbox.nap(wait, &self.stopped),
-                Err(Trouble::Away(_) | Trouble::Refused(_)) => self.outbox.nap(backoff.wait(), &self.stopped),
+                Err(Trouble::Later(wait)) => outbox.nap(wait, &self.stopped),
+                Err(Trouble::Away(_) | Trouble::Refused(_)) => outbox.nap(backoff.wait(), &self.stopped),
             }
         }
     }
@@ -309,12 +409,14 @@ impl Pairing {
         self.device.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// One frame from the phone.
-    fn heard(self: &Arc<Self>, sealed: &[u8], seen: &mut Seen) {
+    /// One frame from the phone, by the relay `via`.
+    fn heard(self: &Arc<Self>, via: usize, sealed: &[u8]) {
         // A frame that does not open was not sealed by the phone: dropped, never answered.
         let Some(frame) = self.keys.open_frame(Side::Desk, sealed) else { return };
+        // The phone is there now: what the computer sends by itself goes there.
+        self.last.store(via, Ordering::SeqCst);
         if frame.head["note"]["kind"] == "unpaired" {
-            let _ = self.client.delete();
+            self.delete_rooms();
             self.end(None);
             self.tell(Heard::Unpaired { secret: self.secret.clone() });
             return;
@@ -322,13 +424,24 @@ impl Pairing {
         let request = match remote::request(&frame.head) {
             Ok(request) => request,
             Err(answer) => {
-                if let Some(answer) = answer { self.outbox.push(answer, false, &self.stopped); }
+                if let Some(answer) = answer { self.push(via, answer, false); }
                 return;
             }
         };
-        if !seen.first(request.id()) { return }
+        let arrived = self.seen.lock().unwrap_or_else(PoisonError::into_inner).arrived(request.id(), via);
+        match (arrived, &request) {
+            (Arrived::Again, _) => return,
+            // A question is not asked twice: its events go where the phone is now, and when it ended already, its last
+            // frame is sent again there.
+            (Arrived::Moved, Request::Ask(ask)) => {
+                if let Some(last) = self.finished(&ask.id) { self.push(via, last, false); }
+                return;
+            }
+            // Asked again by another relay, a request that reads is answered again on it.
+            _ => {}
+        }
         {
-            let mut told = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut told = self.told_seen.lock().unwrap_or_else(PoisonError::into_inner);
             if told.is_none_or(|at| at.elapsed() >= SEEN_EVERY) {
                 *told = Some(Instant::now());
                 self.tell(Heard::Seen { secret: self.secret.clone() });
@@ -339,21 +452,21 @@ impl Pairing {
                 let id = ask.id.clone();
                 let reply = Reply { re: id.clone(), pairing: self.clone() };
                 // No window takes questions: the engine says so.
-                if !self.tell(Heard::Ask { secret: self.secret.clone(), ask: ask.clone(), reply }) { self.answer_here(Request::Ask(ask)) }
+                if !self.tell(Heard::Ask { secret: self.secret.clone(), ask: ask.clone(), reply }) { self.answer_here(via, Request::Ask(ask)) }
             }
             Request::Stop { id, ask } => {
-                self.outbox.push(remote::ok(&id, json!({})), false, &self.stopped);
-                self.tell(Heard::Stop { secret: self.secret.clone(), ask });
+                self.push(via, remote::ok(&id, json!({})), false);
+                if arrived == Arrived::New { self.tell(Heard::Stop { secret: self.secret.clone(), ask }); }
             }
             request => {
                 if self.working.fetch_add(1, Ordering::SeqCst) >= WORKERS_MOST {
                     self.working.fetch_sub(1, Ordering::SeqCst);
-                    self.outbox.push(remote::error(request.id(), remote::BUSY, "电脑正忙着回答手机之前的请求，请稍后再试。"), false, &self.stopped);
+                    self.push(via, remote::error(request.id(), remote::BUSY, "电脑正忙着回答手机之前的请求，请稍后再试。"), false);
                     return;
                 }
                 let pairing = self.clone();
                 let started = std::thread::Builder::new().name("wisp-remote-answer".into()).spawn(move || {
-                    pairing.answer_here(request);
+                    pairing.answer_here(via, request);
                     pairing.working.fetch_sub(1, Ordering::SeqCst);
                 });
                 if started.is_err() { self.working.fetch_sub(1, Ordering::SeqCst); }
@@ -361,13 +474,14 @@ impl Pairing {
         }
     }
 
-    /// A request answered by the engine, its frames posted as they are made.
-    fn answer_here(&self, request: Request) {
+    /// A request answered by the engine, its frames posted to the relay `via` as they are made.
+    fn answer_here(&self, via: usize, request: Request) {
         let root = self.shared.root.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let near = self.shared.near.read().unwrap_or_else(PoisonError::into_inner).clone();
         let device = self.device();
-        let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
+        let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
         let mut said = None;
-        (self.shared.around)(&mut || said = remote::answer(&request, &desk, &mut |frame| self.outbox.push(frame, true, &self.stopped)));
+        (self.shared.around)(&mut || said = remote::answer(&request, &desk, &mut |frame| self.push(via, frame, true)));
         let Some(phone) = said else { return };
         let first = {
             let mut kept = self.device.lock().unwrap_or_else(PoisonError::into_inner);
@@ -378,47 +492,83 @@ impl Pairing {
         self.tell(Heard::Hello { secret: self.secret.clone(), device: phone, first });
     }
 
-    /// Post what waits, in order, until the pairing stops or closed and all was posted.
-    fn posting(self: Arc<Self>) {
+    /// Post what waits for the relay `via`, in order, until the pairing stops or closed and all was posted. The last
+    /// poster to end marks the pairing stopped.
+    fn posting(self: Arc<Self>, via: usize) {
+        self.post_all(via);
+        if self.posting.fetch_sub(1, Ordering::SeqCst) == 1 { self.stopped.store(true, Ordering::SeqCst) }
+        for via in &self.vias { via.outbox.changed.notify_all() }
+    }
+
+    fn post_all(&self, via: usize) {
+        let Via { client, outbox, .. } = &self.vias[via];
         let mut backoff = Backoff::default();
         // A pairing ended from here gives its last frame this long to go out.
         let mut closing_since: Option<Instant> = None;
-        while let Some(frame) = self.outbox.pop(&self.stopped) {
+        while let Some(frame) = outbox.pop(&self.stopped) {
             let sealed = self.keys.seal_frame(Side::Phone, &frame);
             loop {
                 if self.stopped.load(Ordering::SeqCst) { return }
-                if self.outbox.lock().closing && closing_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(30) { return self.stopped.store(true, Ordering::SeqCst) }
-                match self.client.post(Side::Phone, &sealed) {
+                if outbox.lock().closing && closing_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(30) { return }
+                match client.post(Side::Phone, &sealed) {
                     Ok(_) => {
                         backoff.reset();
                         break;
                     }
                     Err(Trouble::Gone) => {
-                        if self.client.open().is_err() { self.outbox.nap(backoff.wait(), &self.stopped) }
+                        if client.open().is_err() { outbox.nap(backoff.wait(), &self.stopped) }
                     }
-                    Err(Trouble::Later(wait)) => self.outbox.nap(wait, &self.stopped),
-                    Err(Trouble::Away(_)) => self.outbox.nap(backoff.wait(), &self.stopped),
+                    Err(Trouble::Later(wait)) => outbox.nap(wait, &self.stopped),
+                    Err(Trouble::Away(_)) => outbox.nap(backoff.wait(), &self.stopped),
                     // Refused for good (a frame too long): the phone hears nothing of it and asks again in time.
                     Err(Trouble::Refused(_)) => break,
                 }
             }
         }
-        self.stopped.store(true, Ordering::SeqCst);
     }
 }
 
 // ---- the phone's side
 
-/// The phone's end of a pairing, as the tests and `remote_phone` speak it: a request sealed and posted, what comes back
-/// fetched and opened, a part of a file or of an answer put together.
-pub struct PhoneSide {
-    keys: Keys,
+/// How soon the computer's own relay must answer `GET /` for a phone to take it (step 5).
+pub const NEAR_WITHIN: Duration = Duration::from_millis(1500);
+/// How many failures in a row make a phone choose its relay again.
+const FAILURES_MOST: u32 = 2;
+
+/// One relay as the phone reaches it: the room there, and the last frame it read from it.
+struct Way {
+    url: String,
     client: Client,
     after: u64,
+}
+
+impl Way {
+    fn new(url: &str, keys: &Keys) -> Result<Way, String> {
+        Ok(Way { url: url.trim_end_matches('/').to_string(), client: Client::new(url, &keys.room, &keys.token)?, after: 0 })
+    }
+}
+
+/// The phone's end of a pairing, as the tests and `remote_phone` speak it, and the reference of what a client does
+/// (`docs/dev/mobile.md`, "Another client"): a request sealed and posted, what comes back fetched and opened, a part
+/// of a file or of an answer put together. Of the link's relay and the computer's own (`near`) it uses one at a time:
+/// the near one when it answers within `NEAR_WITHIN`, else the far one, chosen again (`choose`) after two failures in
+/// a row; on a change it opens the room there, says `hello` again and sends again what was not answered.
+pub struct PhoneSide {
+    keys: Keys,
+    far: Way,
+    near: Option<Way>,
+    on_near: bool,
+    failures: u32,
+    /// The requests sent and not answered yet, sealed, by their ids.
+    pending: Vec<(String, Vec<u8>)>,
+    /// The phone as its last `hello` said it.
+    device: Option<Device>,
     /// What came for requests not asked about yet.
     waiting: VecDeque<Frame>,
     /// Frames that did not open.
     pub dropped: usize,
+    /// Each change of relay, a line for the person.
+    pub moved: Vec<String>,
 }
 
 /// A file as it came: its bytes from where it was asked from, how long it is, and its hash.
@@ -432,18 +582,68 @@ pub struct Fetched {
 impl PhoneSide {
     pub fn new(link: &Link) -> Result<PhoneSide, String> {
         let keys = link.keys();
-        let client = Client::new(&link.relay, &keys.room, &keys.token)?;
-        Ok(PhoneSide { keys, client, after: 0, waiting: VecDeque::new(), dropped: 0 })
+        let far = Way::new(&link.relay, &keys)?;
+        let near = if link.near.is_empty() { None } else { Some(Way::new(&link.near, &keys)?) };
+        Ok(PhoneSide { keys, far, near, on_near: false, failures: 0, pending: vec![], device: None, waiting: VecDeque::new(), dropped: 0, moved: vec![] })
     }
 
-    /// Open the room (or check the token is its).
+    /// The relay used now.
+    pub fn relay(&self) -> &str {
+        &self.way_ref().url
+    }
+
+    /// The computer's own relay as the phone knows it (from the link, then from each `hello`).
+    pub fn near(&self) -> Option<&str> {
+        self.near.as_ref().map(|way| way.url.as_str())
+    }
+
+    fn way_ref(&self) -> &Way {
+        match &self.near {
+            Some(near) if self.on_near => near,
+            _ => &self.far,
+        }
+    }
+
+    fn way(&mut self) -> &mut Way {
+        match &mut self.near {
+            Some(near) if self.on_near => near,
+            _ => &mut self.far,
+        }
+    }
+
+    /// Choose the relay again: the computer's own when it answers `GET /` within `NEAR_WITHIN`, else the far one. On a
+    /// change the room is opened there, `hello` said again and what was not answered sent again, with its ids (the
+    /// computer passes over what it read already by that relay). Whether it changed.
+    pub fn choose(&mut self) -> bool {
+        self.failures = 0;
+        let near = self.near.as_ref().is_some_and(|near| crate::relay::greet_within(&near.url, NEAR_WITHIN).is_ok());
+        if near == self.on_near { return false }
+        self.on_near = near;
+        self.moved.push(format!("now through {}", self.relay()));
+        let _ = self.way().client.open();
+        if let Some(device) = self.device.clone() {
+            let (_, sealed) = self.seal(json!({"do": "hello", "device": device}));
+            let _ = self.way().client.post(Side::Desk, &sealed);
+        }
+        for (_, sealed) in self.pending.clone() { let _ = self.way().client.post(Side::Desk, &sealed); }
+        true
+    }
+
+    /// One more failure; the second in a row chooses the relay again.
+    fn failed(&mut self) {
+        self.failures += 1;
+        if self.failures >= FAILURES_MOST { self.choose(); }
+    }
+
+    /// Choose the relay, then open the room there (or check the token is its).
     pub fn open(&mut self) -> Result<(), Trouble> {
-        self.client.open()
+        self.choose();
+        self.way().client.open()
     }
 
-    /// How many seconds ago the computer was last seen at the relay (0 while it waits there); `None` never.
+    /// How many seconds ago the computer was last seen at the relay used now (0 while it waits there); `None` never.
     pub fn desk_seen(&self) -> Result<Option<u64>, Trouble> {
-        self.client.seen().map(|(desk, _)| desk)
+        self.way_ref().client.seen().map(|(desk, _)| desk)
     }
 
     /// `head` sealed as a request, with `v` and a new `id`: the id and the sealed bytes, to post (`post`).
@@ -456,35 +656,51 @@ impl PhoneSide {
 
     /// Post a sealed frame to the desk; a room the relay forgot is opened again first.
     pub fn post(&mut self, sealed: &[u8]) -> Result<(), String> {
-        for _ in 0..5 {
-            match self.client.post(Side::Desk, sealed) {
-                Ok(_) => return Ok(()),
+        for _ in 0..6 {
+            match self.way().client.post(Side::Desk, sealed) {
+                Ok(_) => {
+                    self.failures = 0;
+                    return Ok(());
+                }
                 Err(Trouble::Gone) => {
-                    let _ = self.client.open();
-                    self.after = 0;
+                    let way = self.way();
+                    let _ = way.client.open();
+                    way.after = 0;
                 }
                 Err(Trouble::Later(wait)) => std::thread::sleep(wait),
-                Err(Trouble::Away(_)) => std::thread::sleep(Duration::from_millis(500)),
+                Err(Trouble::Away(_)) => {
+                    std::thread::sleep(Duration::from_millis(500));
+                    self.failed();
+                }
                 Err(trouble) => return Err(trouble.to_string()),
             }
         }
         Err("发不出去：中转服务器一直不接。".into())
     }
 
-    /// Send `head` as a request; its id.
+    /// Send `head` as a request; its id. It is sent again where the phone goes until it is answered (`answered`).
     pub fn send(&mut self, head: Value) -> Result<String, String> {
         let (id, sealed) = self.seal(head);
+        self.pending.push((id.clone(), sealed.clone()));
         self.post(&sealed)?;
         Ok(id)
     }
 
+    /// The request `id` was answered: not sent again.
+    fn answered(&mut self, id: &str) {
+        self.pending.retain(|(pending, _)| pending != id);
+    }
+
     /// Fetch once, waiting up to `wait` seconds; what came is kept for `next`.
     fn fetch(&mut self, wait: u64) -> Result<(), String> {
-        match self.client.fetch(Side::Phone, self.after, wait) {
+        let way = self.way();
+        match way.client.fetch(Side::Phone, way.after, wait) {
             Ok(frames) => {
+                self.failures = 0;
                 for (seq, sealed) in frames {
-                    if seq <= self.after { continue }
-                    self.after = seq;
+                    let way = self.way();
+                    if seq <= way.after { continue }
+                    way.after = seq;
                     match self.keys.open_frame(Side::Phone, &sealed) {
                         Some(frame) => self.waiting.push_back(frame),
                         None => self.dropped += 1,
@@ -493,8 +709,9 @@ impl PhoneSide {
                 Ok(())
             }
             Err(Trouble::Gone) => {
-                self.after = 0;
-                self.client.open().map_err(|trouble| trouble.to_string())
+                let way = self.way();
+                way.after = 0;
+                way.client.open().map_err(|trouble| trouble.to_string())
             }
             Err(Trouble::Later(wait)) => {
                 std::thread::sleep(wait);
@@ -502,6 +719,7 @@ impl PhoneSide {
             }
             Err(Trouble::Away(_)) => {
                 std::thread::sleep(Duration::from_millis(500));
+                self.failed();
                 Ok(())
             }
             Err(trouble) => Err(trouble.to_string()),
@@ -523,19 +741,30 @@ impl PhoneSide {
 
     /// The answer to `id` whole: its frame, or the frame its parts make.
     pub fn answer(&mut self, id: &str, within: Duration) -> Result<Frame, String> {
+        let answer = self.answer_whole(id, within);
+        self.answered(id);
+        answer
+    }
+
+    fn answer_whole(&mut self, id: &str, within: Duration) -> Result<Frame, String> {
         let first = self.next(id, within)?;
         if first.head.get("part").is_none() { return Ok(first) }
         let fetched = self.parts(id, first, within)?;
         Frame::from_bytes(&fetched.bytes).ok_or_else(|| "电脑的回答读不出来。".into())
     }
 
-    /// The parts of `id` from `first` on, put together and checked against their hash.
+    /// The parts of `id` from `first` on, put together and checked against their hash. A part sent again (the request
+    /// was sent again by another relay) starts the file anew.
     fn parts(&mut self, id: &str, first: Frame, within: Duration) -> Result<Fetched, String> {
         let mut part = first;
         let mut bytes = vec![];
+        let start = part.head["part"]["from"].as_u64().unwrap_or(0);
         loop {
             if let Some(error) = part.head["error"].as_str() { return Err(error.to_string()) }
             let about = &part.head["part"];
+            let from = about["from"].as_u64().unwrap_or(0);
+            // A part from before what is held: the answer came again from its beginning, by another relay.
+            if from < start + bytes.len() as u64 { bytes.truncate(from.saturating_sub(start) as usize) }
             bytes.extend_from_slice(&part.body);
             if about["last"] == true {
                 let (total, sha256) = (about["total"].as_u64().unwrap_or(0), about["sha256"].as_str().unwrap_or_default().to_string());
@@ -545,10 +774,24 @@ impl PhoneSide {
         }
     }
 
-    /// `hello`: what the computer says of itself.
+    /// `hello`: what the computer says of itself. Its `near` is the computer's own relay as it is now: kept, `null`
+    /// forgetting it; an answer without it (an older computer) leaves what the link said.
     pub fn hello(&mut self, device: &Device) -> Result<Value, String> {
+        self.device = Some(device.clone());
         let id = self.send(json!({"do": "hello", "device": device}))?;
-        ok_of(self.answer(&id, Duration::from_secs(60))?).map(|(ok, _)| ok)
+        let (ok, _) = ok_of(self.answer(&id, Duration::from_secs(60))?)?;
+        match ok.get("near") {
+            Some(Value::String(near)) if self.near().is_none_or(|known| known != near.trim_end_matches('/')) => self.near = Some(Way::new(near, &self.keys)?),
+            Some(Value::Null) if self.near.is_some() => {
+                self.near = None;
+                if self.on_near {
+                    self.on_near = false;
+                    self.moved.push(format!("now through {}", self.relay()));
+                }
+            }
+            _ => {}
+        }
+        Ok(ok)
     }
 
     /// A tool's result, and the picture it carried.
@@ -560,15 +803,23 @@ impl PhoneSide {
     /// A file of a paper from byte `from`, its hash that of the whole file.
     pub fn file(&mut self, library: &str, paper: &str, file: &str, from: u64) -> Result<Fetched, String> {
         let id = self.send(json!({"do": "file", "library": library, "paper": paper, "file": file, "from": from}))?;
-        let first = self.next(&id, Duration::from_secs(120))?;
-        self.parts(&id, first, Duration::from_secs(120))
+        let fetched = self.next(&id, Duration::from_secs(120)).and_then(|first| self.parts(&id, first, Duration::from_secs(120)));
+        self.answered(&id);
+        fetched
     }
 
     /// Ask the assistant; each event is handed to `heard` as it comes, until `done` or `failed`, which is given back.
     pub fn ask(&mut self, library: &str, paper: Option<&str>, text: &str, heard: &mut dyn FnMut(&Value)) -> Result<Value, String> {
         let id = self.send(json!({"do": "ask", "library": library, "paper": paper, "conversation": null, "text": text}))?;
+        let ended = self.events(&id, heard);
+        self.answered(&id);
+        ended
+    }
+
+    /// The events of the `ask` `id` handed to `heard`, until `done` or `failed`, which is given back.
+    pub fn events(&mut self, id: &str, heard: &mut dyn FnMut(&Value)) -> Result<Value, String> {
         loop {
-            let frame = self.next(&id, Duration::from_secs(300))?;
+            let frame = self.next(id, Duration::from_secs(300))?;
             if let Some(error) = frame.head["error"].as_str() { return Err(error.to_string()) }
             let event = &frame.head["event"];
             heard(event);

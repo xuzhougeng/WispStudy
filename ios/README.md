@@ -33,7 +33,7 @@ shorter pauses.
 
 `scripts/try-relay.sh` builds `remote_desk` (a computer without a window, `crates/net/examples/remote_desk.rs`),
 seeds a scratch data folder, runs it with a relay of its own on `127.0.0.1:4879`, builds the app, opens it in a
-booted simulator and hands it the pairing link. A relay over plain `http` is taken by debug builds only, for this.
+booted simulator and hands it the pairing link. A relay over plain `http` is taken only on the local network (a private address or a `.local` name), and on this Mac in a debug build, for this.
 
 ## Where things are
 
