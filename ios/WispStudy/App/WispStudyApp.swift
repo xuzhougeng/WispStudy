@@ -172,6 +172,7 @@ final class AppModel {
         switch PairingLink.parse(url.absoluteString) {
         case .success(let link): offeredLink = link
         case .failure(.notALink): break
+        case .failure(.badRelay): notice = String(localized: "链接里的中转服务器用不了：要用 https，只有同一个网络里的电脑可以用 http。")
         case .failure: notice = String(localized: "这个配对链接不完整，请在电脑上重新生成。")
         }
     }

@@ -33,7 +33,7 @@ shorter pauses.
 
 `scripts/try-relay.sh` builds `remote_desk` (a computer without a window, `crates/net/examples/remote_desk.rs`),
 seeds a scratch data folder, runs it with a relay of its own on `127.0.0.1:4879`, builds the app, opens it in a
-booted simulator and hands it the pairing link. A relay over plain `http` is taken only on the local network (a private address or a `.local` name), and on this Mac in a debug build, for this.
+booted simulator and hands it the pairing link. A relay over plain `http` is taken only on the local network (a private address or a `.local` name), and on this Mac in a debug build, for this. A Release build refuses `http://127.0.0.1`: to try one, run the relays on the Mac's LAN address.
 
 ## Where things are
 
@@ -46,7 +46,9 @@ booted simulator and hands it the pairing link. A relay over plain `http` is tak
 | `WispStudy/Web` | The page an answer is drawn in: markdown-it and KaTeX, vendored (`Web/VENDOR.md`) |
 | `Demo/` | `make.sh`, which makes `Demo/fixtures` from the `seed` example through the real `wisp` tools; the sample article and the record of it (`Demo/LICENSES.md`) |
 | `scripts/strings.py` | After a build, lists the texts the String Catalog has no English for |
+| `scripts/archive.sh` | Release archived and exported for App Store Connect (`WISP_IOS_TEAM`, `--upload`, `--unsigned`) |
 | `REVIEW.md` | What App Review is told |
+| `TESTFLIGHT.md` | The owner's steps to TestFlight, and what testers and Beta App Review are told |
 
 Texts are written in Chinese in the code, as the desktop's are, and translated in `WispStudy/Localizable.xcstrings`
 (the source language is `zh-Hans`). After adding one, build and run `python3 scripts/strings.py`.

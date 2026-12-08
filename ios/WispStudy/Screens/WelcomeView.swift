@@ -123,7 +123,7 @@ enum PairingProblem {
         switch problem {
         case .notALink: "这不是 Wisp Study 的配对链接。"
         case .badSecret: "链接里的密钥不完整，请重新复制。"
-        case .badRelay: "链接里的中转服务器地址不对。"
+        case .badRelay: "链接里的中转服务器用不了：要用 https，只有同一个网络里的电脑可以用 http。"
         }
     }
 }
