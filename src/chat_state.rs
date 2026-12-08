@@ -273,6 +273,11 @@ pub struct Chat {
     pub(crate) protocol: Option<Protocol>,
     /// The papers the conversation was begun about, each handed over whole: the works a sentence cites (引文核查).
     pub(crate) whole: Vec<String>,
+    /// What the conversation is about when it was not read off the window: a question from a phone names the paper or
+    /// the whole library (`remote.rs`), whatever the list's filter or the selection is. None: read off the window.
+    pub(crate) given: Option<ai::Scope>,
+    /// A phone's question it answers, mirrored to the phone as it goes (`remote::Asked`); kept once it ended, to say so.
+    pub(crate) phone: Option<crate::remote::Asked>,
     /// Requests made for the question being answered.
     pub steps: usize,
     /// What the model was given, built with the first question.
@@ -555,6 +560,8 @@ impl Chat {
             retracted: None,
             drawn_width: 0.,
             key: CHAT_KEYS.fetch_add(1, Ordering::Relaxed),
+            given: None,
+            phone: None,
             offer: None,
             remembered: vec![],
             remembered_open: false,
@@ -757,6 +764,8 @@ impl Chat {
         self.effort = None;
         self.about = None;
         self.whole.clear();
+        self.given = None;
+        self.phone = None;
         self.input.update(cx, |input, cx| {
             input.choosing = false;
             input.set_text("", cx);

@@ -3,7 +3,7 @@
 //! compacting a conversation that has outgrown the model's window, and keeping it (`save_chat`). A
 //! conversation set aside while it answers goes on through `in_chat`.
 
-use crate::app::{Cmd, Pick, ScopeDo, Talk, Workspace};
+use crate::app::{Cmd, Library, Pick, ScopeDo, Talk, Workspace};
 use crate::chat_state::{Chat, ChatImage, ChatItem, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
 use crate::i18n::t;
 use crate::input::InputEvent;
@@ -131,7 +131,7 @@ const MAX_CHAT_STEPS: usize = 24;
 const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
 /// The tools that write a new file outside the library, a Word file cited anew and slides: where the file goes is asked in a save dialog (`place_outputs`).
-const PLACED: [&str; 2] = ["restyle_docx", SLIDES];
+pub(crate) const PLACED: [&str; 2] = ["restyle_docx", SLIDES];
 const SLIDES: &str = "make_slides";
 /// What a call hears of a tool the conversation was given that is no longer there to call (`ai::Table`).
 const GONE: &str = "这个工具现在用不了：它所在的连接器已经关闭或断开，或者技能都已关闭。请照实告诉用户，这次对话里不要再调用它。";
@@ -162,13 +162,17 @@ impl Workspace {
             // Kept as it went (`save_chat`): 历史 has it, and lists it anew if it is open.
             if lib.chat(talk).history.is_some() { lib.chat_mut(talk).history = lib.list_history(talk).ok() }
             let said = match (talk, aside.about.as_deref().and_then(|about| lib.paper(about))) {
+                // Asked from a phone: nobody here set it aside.
+                _ if aside.phone.is_some() => t("手机上问的问题答完了，在「历史」里可以找到").to_string(),
                 // A paper's, left for another: it is on show again, as it ended, when that paper is (`back_to_paper_talk`).
                 (Talk::Paper, Some(paper)) => tf!("「{}」的对话答完了，回到这篇就能看到", "The conversation about “{}” has finished; open that paper to see it", ui::one_line(&paper.title)),
                 (Talk::Paper, None) => t("那几篇文献的对话答完了，再把它们并排就能看到").to_string(),
                 _ => t("放到后台的那段对话答完了，在「历史」里可以找到").to_string(),
             };
+            // A phone's in a library off screen: `in_library` says that its assistant answered.
+            let quiet = aside.phone.is_some() && self.away;
             if talk == Talk::Paper { lib.keep_left(aside) }
-            self.say(said, cx);
+            if !quiet { self.say(said, cx) }
         }
         cx.notify();
         Some(result)
@@ -784,7 +788,9 @@ impl Workspace {
         let asked = if question.is_empty() && !asked_again && !chat.quotes.is_empty() { t("这段原文说了什么？在这篇文献里起什么作用？") } else { question.as_str() };
         // The language the answer is to be in, by the person's words: everything else the model reads is in Chinese.
         let reply = ai::reply_language(asked, &names.iter().map(String::as_str).collect::<Vec<_>>(), crate::i18n::is_english());
-        let prompt = match ai::read_input(asked, &self.settings.commands, &skills, &tools) {
+        // A phone's question is a question, whatever it begins with: a command is for the box at the desk.
+        let read = if chat.phone.is_some() { Ok(ai::Input::Ask(asked.trim().to_string())) } else { ai::read_input(asked, &self.settings.commands, &skills, &tools) };
+        let prompt = match read {
             // The box is there without a model when a connector's tool can be called by name: anything else is said to need one.
             Ok(ai::Input::Ask(_)) if profile.missing().is_some() => {
                 chat.error = t("提问需要一个模型服务，在设置 › AI 里配置。没有模型时，可以输入 / 加连接器工具的名字，直接调用它。").into();
@@ -831,6 +837,8 @@ impl Workspace {
         let replay = chat.ctx.is_none() || chat.protocol != Some(profile.protocol);
         if chat.ctx.is_none() {
             let scope = match (talk, about.as_slice()) {
+                // Given (a phone's question): not read off the list or the selection.
+                _ if chat.given.is_some() => chat.given.clone().unwrap_or(Scope::Library),
                 (Talk::Paper, []) => return false,
                 (Talk::Paper, [one]) => Scope::Paper(one.clone()),
                 // Several papers side by side are read together (#194).
@@ -851,7 +859,8 @@ impl Workspace {
             let papers: Vec<&Paper> = match &scope {
                 Scope::Paper(_) | Scope::Papers(_) | Scope::Cited(_) => lib.papers.iter().collect(),
                 // The assistant that writes draws on the whole library, whatever the list shows; so does a conversation not yet made a library, which has no list.
-                Scope::Library if talk == Talk::Write || draft => lib.papers.iter().collect(),
+                // So does the whole library given to a phone's question.
+                Scope::Library if talk == Talk::Write || draft || chat.given.is_some() => lib.papers.iter().collect(),
                 // As `Library::scope_papers`, field by field: the conversation is held meanwhile.
                 Scope::Library if !lib.asked.is_empty() => lib.papers.iter().filter(|p| lib.asked.contains(&p.id)).collect(),
                 Scope::Library => lib.shown.iter().map(|&i| &lib.papers[i]).filter(|p| lib.scope_hits.as_ref().is_none_or(|hits| hits.contains(&p.id))).collect(),
@@ -909,7 +918,7 @@ impl Workspace {
             // What the model is given is new from its first word: the tools are those on offer now, and none of before.
             chat.table.clear();
             // The panel over the conversation lists what was handed over from here on: all of it, not what its search had narrowed the list to.
-            chat.narrowed = if talk == Talk::Library { lib.scope_hits.take() } else { None };
+            chat.narrowed = if talk == Talk::Library && chat.given.is_none() { lib.scope_hits.take() } else { None };
             if chat.narrowed.is_some() {
                 lib.scope_words.clear();
                 lib.scope_find.update(cx, |input, cx| input.set_text("", cx));
@@ -1047,7 +1056,8 @@ impl Workspace {
         chat.cue = chat.ctx.as_ref().is_some_and(|ctx| !ctx.memory.is_empty()) && wisp_core::memory::cue(&question);
         chat.quiet = false;
         // Kept with the question, so the conversation taken up later asks what was asked now, whatever the command says by then.
-        let sent = if prompt == question { String::new() } else { prompt };
+        // A phone's question that begins with `/` is kept as it was asked, or it would be read as a command when taken up again.
+        let sent = if prompt == question && !(chat.phone.is_some() && question.starts_with('/')) { String::new() } else { prompt };
         chat.messages.push(ChatItem::User { text: question, images, prompt: sent, files });
         chat.steps = 0;
         (chat.no_summary, chat.squeezed, chat.overflow, chat.spent) = (false, false, None, None);
@@ -1447,6 +1457,8 @@ impl Workspace {
                         if let Some(calls) = calls { this.run_tools(talk, calls, cx) }
                         if anew { this.ask_anew(talk, cx) }
                         if ended || (again && !this.chat_step(talk, cx)) { this.save_chat(talk, cx) }
+                        // A phone that asked is told what came, before a question that waited here is asked.
+                        this.phone_follow(talk, false, cx);
                         if ended { this.read_balance(talk, cx) }
                         // The answer ended by itself: the first question that waited is asked. After an error they wait on, for
                         // the person to send or take back: the next request would likely fail as this one did.
@@ -1562,6 +1574,8 @@ impl Workspace {
             prepared.push(PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm, line, details, outside: None });
         }
         chat.scroll.scroll_to_bottom();
+        // A phone's question has nobody to say yes: what would ask is refused by itself (`remote::NOT_FROM_PHONE`).
+        crate::remote::phone_tools(chat, &mut prepared, first);
         if prepared.iter().any(|call| chat.permissions.asks(call)) {
             // A manuscript's inline approval only shows the rewrite. A mixed request needs the chat card.
             if prepared.iter().filter(|call| call.confirm).count() != 1 { proposal = None }
@@ -1741,6 +1755,7 @@ impl Workspace {
                         chat.running.clear();
                         chat.live.clear();
                         if !this.next_step(talk, cx) { this.save_chat(talk, cx) }
+                        this.phone_follow(talk, false, cx);
                     }
                 });
                 if let Err(err) = reloaded { this.fail(format!("{err:#}"), cx) }
@@ -1811,6 +1826,7 @@ impl Workspace {
                 }
                 chat.end_run();
                 this.save_chat(talk, cx);
+                this.phone_follow(talk, false, cx);
             })))
             .ok();
         })
@@ -1881,6 +1897,7 @@ impl Workspace {
         chat.note = t("已停止。").into();
         chat.end_run();
         self.save_chat(talk, cx);
+        self.phone_follow(talk, true, cx);
         cx.notify();
     }
 
@@ -1996,6 +2013,8 @@ impl Workspace {
             }
         }
         if manual || !self.chat_step(talk, cx) { self.save_chat(talk, cx) }
+        // A step that could not be taken after the summary ended the answer.
+        self.phone_follow(talk, false, cx);
         // A question sent while the summary was written was waiting for it.
         if manual { self.send_queued(talk, cx); }
         cx.notify();
@@ -2154,38 +2173,8 @@ impl Workspace {
     fn show_conversation(&mut self, talk: Talk, conversation: Conversation, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         if talk == Talk::Library { lib.scope_reset(cx) }
-        let chat = chat_of!(lib, talk);
-        chat.reset(cx);
-        let lib_dir = lib.info.dir.clone();
-        for item in conversation.transcript.items {
-            chat.messages.push(match item {
-                ai::Said::User { text, images, prompt, files } => {
-                    // A picture that cannot be read back is left out; the question stays.
-                    let pictures = kept_pictures(&lib.store, &conversation.id, images, &mut chat.stored_images);
-                    // Pre-load pasted text files once on opening the conversation so rendering never reads disk.
-                    for entry in &files {
-                        if !wisp_core::pasted::is_pasted_file(entry) || chat.pasted_cache.contains_key(entry) { continue }
-                        let cached = match wisp_core::pasted::read_stored(&lib_dir, entry) {
-                            Ok(body) => {
-                                let stats = wisp_core::pasted::stats(&body);
-                                PastedContent { text: body, chars: stats.chars, lines: stats.lines, missing: false }
-                            }
-                            Err(_) => PastedContent { text: String::new(), chars: 0, lines: 0, missing: true },
-                        };
-                        chat.pasted_cache.insert(entry.clone(), cached);
-                    }
-                    ChatItem::User { text, images: pictures, prompt, files }
-                }
-                ai::Said::Answer { text } => ChatItem::Answer(text),
-                ai::Said::Tool { call, result, failed, images, input, output } => ChatItem::Tool { call, result: Some((result, failed)), images: kept_pictures(&lib.store, &conversation.id, images, &mut chat.stored_images), input, output },
-            });
-        }
-        chat.known = conversation.transcript.sources;
-        chat.compacted = conversation.transcript.compacted.filter(|compacted| compacted.at <= chat.messages.len());
-        (chat.id, chat.created_at) = (conversation.id, conversation.created_at);
-        chat.kept = true;
-        chat.scroll = ScrollHandle::new();
-        chat.scroll.scroll_to_bottom();
+        chat_of!(lib, talk).reset(cx);
+        fill_conversation(lib, talk, conversation);
         cx.notify();
     }
 
@@ -2278,6 +2267,42 @@ fn kept_args(args: &Result<Value, String>) -> String {
 /// window's stays free while a PDF's text is extracted).
 /// What a connector's tool says of how far it has come goes to `live`, with the call's id. `asking` is the conversation's id.
 #[allow(clippy::too_many_arguments)]
+/// A conversation as it was kept, put into `talk`'s place of `lib`, which is empty: what was said, and the labels its
+/// answers use. The window's own state (the panel over the library's conversation) is the caller's.
+pub(crate) fn fill_conversation(lib: &mut Library, talk: Talk, conversation: Conversation) {
+    let chat = chat_of!(lib, talk);
+    let lib_dir = lib.info.dir.clone();
+    for item in conversation.transcript.items {
+        chat.messages.push(match item {
+            ai::Said::User { text, images, prompt, files } => {
+                // A picture that cannot be read back is left out; the question stays.
+                let pictures = kept_pictures(&lib.store, &conversation.id, images, &mut chat.stored_images);
+                // Pre-load pasted text files once on opening the conversation so rendering never reads disk.
+                for entry in &files {
+                    if !wisp_core::pasted::is_pasted_file(entry) || chat.pasted_cache.contains_key(entry) { continue }
+                    let cached = match wisp_core::pasted::read_stored(&lib_dir, entry) {
+                        Ok(body) => {
+                            let stats = wisp_core::pasted::stats(&body);
+                            PastedContent { text: body, chars: stats.chars, lines: stats.lines, missing: false }
+                        }
+                        Err(_) => PastedContent { text: String::new(), chars: 0, lines: 0, missing: true },
+                    };
+                    chat.pasted_cache.insert(entry.clone(), cached);
+                }
+                ChatItem::User { text, images: pictures, prompt, files }
+            }
+            ai::Said::Answer { text } => ChatItem::Answer(text),
+            ai::Said::Tool { call, result, failed, images, input, output } => ChatItem::Tool { call, result: Some((result, failed)), images: kept_pictures(&lib.store, &conversation.id, images, &mut chat.stored_images), input, output },
+        });
+    }
+    chat.known = conversation.transcript.sources;
+    chat.compacted = conversation.transcript.compacted.filter(|compacted| compacted.at <= chat.messages.len());
+    (chat.id, chat.created_at) = (conversation.id, conversation.created_at);
+    chat.kept = true;
+    chat.scroll = ScrollHandle::new();
+    chat.scroll.scroll_to_bottom();
+}
+
 fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>) -> Ran {
     let ran = |id: String, output: String, failed: bool, shown: String| Ran { id, output, failed, shown, pictures: vec![] };
     if call.confirm && !allowed {
