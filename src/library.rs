@@ -677,6 +677,17 @@ impl Workspace {
             .on_click(self.on(Cmd::ShowFetch, cx)).into_any_element())
     }
 
+    /// The library's texts being sorted again or read (`Library::text_work`): how far, and nothing to open. One file
+    /// alone is said under the list and has no bar here.
+    fn render_text_work(&self) -> Option<AnyElement> {
+        let (work, done, total) = self.lib.as_ref()?.text_work().filter(|(_, _, total)| *total > 1)?;
+        let label = match work {
+            crate::paper_files::TextWork::Sorting => t("重新分节"),
+            crate::paper_files::TextWork::Reading => t("读取全文文字"),
+        };
+        Some(ui::progress_note("text-work", label, done, total, &[(done, t("已完成"), Theme::success())]).into_any_element())
+    }
+
     fn render_sidebar(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // While writing, the tags and counts are of no use: the manuscript's outline takes their place.
         if self.outline_shown() { return self.render_outline(width, cx) }
@@ -787,6 +798,7 @@ impl Workspace {
             .children(self.render_fetching(cx))
             .children(self.render_completing(cx))
             .children(self.render_extract_progress(cx))
+            .children(self.render_text_work())
             // What the libraries left at work go on with, after this library's own.
             .children(self.render_elsewhere(cx))
             .child(
@@ -1140,8 +1152,11 @@ impl Workspace {
             tf!("已选 {marked} 篇 · 右键批量操作 · Esc 取消", "{marked} selected · Right-click for batch actions · Esc to cancel")
         } else if let Some(run) = lib.import.as_ref().filter(|run| run.running()) {
             if run.ids == 0 { tf!("正在导入 PDF，已完成 {} / {}", "Importing PDFs, {} / {} complete", run.rows.len(), run.total) } else { tf!("正在导入，已完成 {} / {}", "Importing, {} / {} complete", run.rows.len(), run.total) }
-        } else if !lib.extracting.is_empty() {
-            tf!("正在提取 {} 篇全文的文字，用于提问…", "Extracting full text from {} papers for chat…", lib.extracting.len())
+        } else if let Some((work, done, total)) = lib.text_work() {
+            match work {
+                crate::paper_files::TextWork::Sorting => tf!("正在按新的规则整理全文 {done} / {total}，可以照常使用", "Sorting full texts by the new rules, {done} / {total}; the library can be used meanwhile"),
+                crate::paper_files::TextWork::Reading => tf!("正在读取全文的文字 {done} / {total}，用于提问…", "Reading full texts for chat, {done} / {total}…"),
+            }
         } else {
             tf!("↑↓ 切换文献 · Shift / {} 点选多篇 · 右键更多操作 · {} 搜索", "↑↓ Switch paper · Shift / {} to select multiple · Right-click for more · {} Search", if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" }, crate::shortcuts::pretty(&crate::shortcuts::key_of("search", &self.settings.shortcuts)))
         };

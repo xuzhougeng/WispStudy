@@ -485,6 +485,8 @@ pub struct Library {
     pub detail_scroll: ScrollHandle,
     /// Files whose text is being extracted.
     pub extracting: HashSet<String>,
+    /// How the reading of those texts stands, and when the library is next read again for it (`paper_files.rs`).
+    pub texts: crate::paper_files::Reading,
     /// PDFs being made smaller (`Cmd::CompressFile`).
     pub shrinking: HashSet<String>,
     /// PDFs made smaller before (`Store::shrunk_files`), and those found in this window to get no smaller:
@@ -1520,6 +1522,7 @@ impl Workspace {
             table_scroll: UniformListScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
             extracting: HashSet::new(),
+            texts: Default::default(),
             shrinking: HashSet::new(),
             shrunk: HashSet::new(),
             no_smaller: HashSet::new(),

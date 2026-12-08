@@ -1816,6 +1816,8 @@
   "图片库": "Figures",
   "输入命令，或搜索文献的题目、作者、标签…": "Type a command, or search papers by title, author, tag…",
   "没有匹配的命令或文献": "No matching commands or papers",
+  "输入命令，或搜索所有文献库里的文献…": "Type a command, or search papers in every library…",
+  "正在读取各文献库的文献…": "Reading the papers of every library…",
   "分节写作": "Writing",
   "写作要求已记下，还没有确认。": "The writing requirements are recorded and not confirmed yet.",
   "这条回答可以作为写作要求吗？还要调整就接着说，助手会给出新的一份。": "Use this answer as the writing requirements? To change something, say so below and the assistant will give a new version.",
@@ -3742,5 +3744,7 @@
   "点一条回到它所在的文献库，在那里查看和修改": "Click a note to go to the library it is in, where it is read and changed",
   "所有文献库的笔记": "Notes of all libraries",
   "查看这篇的笔记": "Show this paper's notes",
-  "这篇文献的笔记、批注、高亮和下划线，列在一起": "This paper's notes, comments, highlights and underlines, in one list"
+  "这篇文献的笔记、批注、高亮和下划线，列在一起": "This paper's notes, comments, highlights and underlines, in one list",
+  "重新分节": "Re-sorting full texts",
+  "读取全文文字": "Reading full texts"
 }

@@ -1995,7 +1995,7 @@ fn extract_missing(store: &mut Store, paper_id: Option<&str>) -> Result<()> {
     // Most calls find everything read and sorted: one look says so, without going through the files.
     if !store.structure_wanted(paper_id.unwrap_or(""))? { return Ok(()) }
     // First, since it may leave a file to be read again.
-    store.restructure_outdated()?;
+    store.catch_up_texts(|_, _| {})?;
     let files = match paper_id {
         Some(id) => store.paper_files(id)?,
         None => store.list_files()?,

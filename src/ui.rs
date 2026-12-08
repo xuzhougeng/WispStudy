@@ -67,13 +67,22 @@ pub fn progress_bar(total: usize, segments: &[ProgressSegment]) -> Div {
 
 /// A run's line in the sidebar. Its mark is the turning one: twelve pixels beside small text are not room for a face.
 pub fn progress_entry(id: &'static str, label: &'static str, done: usize, total: usize, running: bool, segments: &[ProgressSegment]) -> Stateful<Div> {
+    progress_line(id, label, done, total, running, true, segments).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+}
+
+/// The same line for work that has no page or dialog of its own to open (a library's texts being read): it says
+/// how far the work is and is no button, so it has no arrow and does not answer the pointer.
+pub fn progress_note(id: &'static str, label: &'static str, done: usize, total: usize, segments: &[ProgressSegment]) -> Stateful<Div> {
+    progress_line(id, label, done, total, true, false, segments)
+}
+
+fn progress_line(id: &'static str, label: &'static str, done: usize, total: usize, running: bool, opens: bool, segments: &[ProgressSegment]) -> Stateful<Div> {
     div().id(id).flex().flex_none().flex_col().gap(px(7.)).px(px(8.)).py(px(10.)).rounded(px(6.))
-        .cursor_pointer().hover(|s| s.bg(Theme::hover()))
         .child(div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).line_height(text_px(17.))
             .when(running, |d| d.child(spinner((id, 0_usize), 12., theme::accent_of("blue").strong())))
             .child(div().flex_1().min_w_0().truncate().text_color(Theme::text_secondary()).child(label))
             .child(div().flex_none().text_color(Theme::text_tertiary()).child(if running && total == 0 { t("准备中").into() } else { format!("{done}/{total}") }))
-            .child(icon("chevron-right", 12., Theme::text_tertiary())))
+            .when(opens, |d| d.child(icon("chevron-right", 12., Theme::text_tertiary()))))
         .child(progress_bar(total, segments))
 }
 

@@ -2,15 +2,83 @@
 //! a PDF made smaller, saved with its marks written in, read again, and the full texts that gave no text read
 //! anew (`extract_missing`).
 
-use crate::app::{Choose, Pick, Workspace};
+use crate::app::{Choose, Library, Pick, Workspace};
 use crate::i18n::t;
 use gpui::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use wisp_core::model::*;
 use wisp_core::fulltext;
+use wisp_core::store::Store;
 
 /// Full texts read again at the same time (`extract_missing`), at most one per core.
 const READ_WORKERS: usize = 4;
+
+/// The least time between two readings of the library while its texts are being read (`Workspace::text_read`).
+const READ_AGAIN: Duration = Duration::from_secs(1);
+
+/// How the reading of a library's texts stands (`Workspace::extract_missing`). Reading a file, sorting its text into
+/// parts and writing both are a worker's, on a connection of its own; the window's thread only hears that a file is
+/// done, and reads the library again once for those that finish close together.
+#[derive(Default)]
+pub struct Reading {
+    /// The library is being asked which of its files are yet to be read.
+    looking: bool,
+    /// Asked once more meanwhile (a file came in after the look began): it is looked at again when this look ends.
+    again: bool,
+    /// Texts were kept since the library was last read again, and a reading of it is on its way.
+    due: bool,
+    /// How long reading the library again took the last time. The next one waits ten times that, so that a large
+    /// library whose texts are being read does not keep the window's thread at reading it.
+    took: Duration,
+    /// How far the look is with sorting again the texts older rules sorted (done, of how many), written by the
+    /// connection that does it; none when no look is under way.
+    sorting: Option<Arc<(AtomicUsize, AtomicUsize)>>,
+    /// How many files were given to the workers since none was being read: `Library::extracting` is those of them
+    /// still to do.
+    queued: usize,
+}
+
+/// How often the window looks at how far the sorting is (`Reading::sorting`).
+const SORTING_SEEN: Duration = Duration::from_millis(250);
+
+/// What a library's texts are having done to them, for the sidebar and the line under the list to say.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextWork {
+    /// Sorted again into parts, by the rules of this build.
+    Sorting,
+    /// Read off their files.
+    Reading,
+}
+
+impl Library {
+    /// What is being done to the library's texts and how far it is (done, of how many), while it takes long enough
+    /// to be worth saying: sorting again, then reading the files not read yet.
+    pub(crate) fn text_work(&self) -> Option<(TextWork, usize, usize)> {
+        if let Some((done, total)) = self.texts.sorting.as_ref().map(|told| (told.0.load(Ordering::Relaxed), told.1.load(Ordering::Relaxed))).filter(|(_, total)| *total > 0) {
+            return Some((TextWork::Sorting, done, total));
+        }
+        let left = self.extracting.len();
+        // A file read again by hand is in `extracting` without having been queued.
+        let total = self.texts.queued.max(left);
+        (left > 0).then_some((TextWork::Reading, total - left, total))
+    }
+}
+
+/// One file read and its text kept, sorted into parts, through the worker's own connection, opened where the worker
+/// works and carried from one file to the next; none when the library cannot be opened.
+fn read_and_keep(dir: &Path, store: Option<Store>, id: &str, path: &Path) -> Option<Store> {
+    let mut store = match store {
+        Some(store) => store,
+        None => Store::open(dir).ok()?,
+    };
+    // What an earlier build kept of a file that cannot be read now stays (`fulltext::reread`).
+    let pages = fulltext::reread(path, store.fulltext_pages(id).ok().flatten());
+    let _ = store.save_fulltext_pages(id, &pages);
+    Some(store)
+}
 
 impl Workspace {
     /// Files picked for a paper: as `kind` (`fulltext` or `supplement`), or, without one, the first PDF its main text
@@ -185,18 +253,24 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(file) = lib.files.iter().find(|f| f.id == id) else { return };
         if !lib.extracting.insert(id.clone()) { return }
-        let (library, path) = (lib.info.id.clone(), lib.store.file_path(file));
+        let (library, dir, path) = (lib.info.id.clone(), lib.info.dir.clone(), lib.store.file_path(file));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let pages = cx.background_executor().spawn(async move { fulltext::file_pages(&path) }).await;
+            // Read, sorted into parts and written where it is read: none of it is the window's thread's work.
+            let file = id.clone();
+            let (pages, kept) = cx.background_executor().spawn(async move {
+                let pages = fulltext::file_pages(&path);
+                let kept = Store::open(&dir).and_then(|mut store| store.save_fulltext_pages(&file, &pages));
+                (pages.map(|pages| pages.len()), kept)
+            }).await;
             this.update(cx, |this, cx| {
                 let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return };
                 lib.extracting.remove(&id);
                 let said = match &pages {
-                    Ok(pages) => Ok(tf!("读出了 {} 页文字，现在可以用于提问。", "Read {} pages of text, now available for chat.", pages.len())),
+                    Ok(pages) => Ok(tf!("读出了 {} 页文字，现在可以用于提问。", "Read {} pages of text, now available for chat.", pages)),
                     Err(reason) => Err(tf!("还是没有读出文字：{}", "Still no readable text: {}", crate::i18n::text_failure(reason))),
                 };
-                let kept = lib.store.save_fulltext_pages(&id, &pages).and_then(|()| lib.reload());
+                let kept = kept.and_then(|()| lib.reload());
                 lib.texts_changed();
                 match (kept, said) {
                     (Err(err), _) => this.fail(format!("{err:#}"), cx),
@@ -212,47 +286,156 @@ impl Workspace {
 
     /// Read the text of the stored full texts that have not been read and
     /// sorted into parts yet, a few side by side: new files, and those an
-    /// earlier build read without telling headings from paragraphs.
+    /// earlier build read without telling headings from paragraphs. First the
+    /// texts sorted by older rules are sorted again (`Store::catch_up_texts`).
+    /// All of it is done off the window's thread, on connections of its own:
+    /// it takes as long as the library holds texts, and a library is opened
+    /// with it.
     pub fn extract_missing(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
-        let _ = lib.store.restructure_outdated();
-        let mut todo = vec![];
-        for file in &lib.files {
-            if lib.extracting.contains(&file.id) { continue }
-            // A PDF attachment is read once, for the paper's conversation; a main text also whenever it is to be sorted again.
-            let unread = file.kind != "fulltext" && file.format == "pdf" && matches!(lib.store.fulltext_pages(&file.id), Ok(None));
-            if (file.kind == "fulltext" && matches!(lib.store.needs_structure(&file.id), Ok(true))) || unread {
-                todo.push((file.id.clone(), lib.store.file_path(file), lib.store.fulltext_pages(&file.id).ok().flatten()));
-            }
+        // One look at a time: a file that came in meanwhile is found by the look after this one.
+        if std::mem::replace(&mut lib.texts.looking, true) {
+            lib.texts.again = true;
+            return;
         }
+        let (library, dir) = (lib.info.id.clone(), lib.info.dir.clone());
+        let told = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+        lib.texts.sorting = Some(told.clone());
+        // How far the sorting is is looked at a few times a second while it goes on, and drawn when it moved. A look
+        // that finds nothing to sort is over before the first of these.
+        let watched = library.clone();
+        cx.spawn(async move |this, cx| {
+            let mut seen = 0;
+            loop {
+                cx.background_executor().timer(SORTING_SEEN).await;
+                let going = this.update(cx, |this, cx| {
+                    let Some(told) = this.reading_library(&watched).and_then(|lib| lib.texts.sorting.clone()) else { return false };
+                    let done = told.0.load(Ordering::Relaxed);
+                    if std::mem::replace(&mut seen, done) != done { cx.notify() }
+                    true
+                });
+                if !matches!(going, Ok(true)) { break }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let root = dir.clone();
+            let looked = cx.background_executor().spawn(async move {
+                let mut store = Store::open(&root)?;
+                // First, since it may leave a file to be read again.
+                let sorted = store.catch_up_texts(|done, total| {
+                    told.1.store(total, Ordering::Relaxed);
+                    told.0.store(done, Ordering::Relaxed);
+                })?;
+                let unread: Vec<(String, PathBuf)> = store.unread_files()?.iter().map(|file| (file.id.clone(), store.file_path(file))).collect();
+                anyhow::Ok((sorted, unread))
+            }).await;
+            this.update(cx, |this, cx| {
+                let on_show = this.lib.as_ref().is_some_and(|lib| lib.info.id == library);
+                let Some(lib) = this.reading_library(&library) else { return };
+                lib.texts.looking = false;
+                lib.texts.sorting = None;
+                cx.notify();
+                let again = std::mem::take(&mut lib.texts.again);
+                let Ok((sorted, unread)) = looked else { return };
+                let todo: Vec<(String, PathBuf)> = unread.into_iter().filter(|(id, _)| lib.extracting.insert(id.clone())).collect();
+                lib.texts.queued += todo.len();
+                // Texts sorted again are other sentences for 写作, and other counts beside its papers.
+                if on_show && sorted > 0 { this.texts_kept(cx) }
+                this.read_texts(library, dir, todo, cx);
+                if on_show && again { this.extract_missing(cx) }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The files of `todo` read a few side by side, each worker with a connection of its own (`read_and_keep`).
+    fn read_texts(&mut self, library: String, dir: PathBuf, mut todo: Vec<(String, PathBuf)>, cx: &mut Context<Self>) {
         if todo.is_empty() { return }
-        lib.extracting.extend(todo.iter().map(|(id, ..)| id.clone()));
-        let library = lib.info.id.clone();
         todo.reverse();
-        let queue = std::rc::Rc::new(std::cell::RefCell::new(todo));
         // Reading is the processor's work: one file per core, up to a few.
-        let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, READ_WORKERS).min(queue.borrow().len());
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, READ_WORKERS).min(todo.len());
+        let queue = std::rc::Rc::new(std::cell::RefCell::new(todo));
         for _ in 0..workers {
-            let (queue, library) = (queue.clone(), library.clone());
+            let (queue, library, dir) = (queue.clone(), library.clone(), dir.clone());
             cx.spawn(async move |this, cx| {
+                let mut store = None;
                 loop {
-                    let Some((id, path, known)) = queue.borrow_mut().pop() else { break };
-                    let pages = cx.background_executor().spawn(async move { fulltext::reread(&path, known) }).await;
-                    let same = this.update(cx, |this, cx| {
-                        let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return false };
-                        lib.extracting.remove(&id);
-                        let _ = lib.store.save_fulltext_pages(&id, &pages);
-                        // Whether a text came of it shows in the list.
-                        let _ = lib.reload();
-                        // The candidates on show were found without this paper.
-                        if lib.extracting.is_empty() { this.write_texts_changed(cx) }
-                        cx.notify();
-                        true
-                    });
-                    if !matches!(same, Ok(true)) { break }
+                    let Some((id, path)) = queue.borrow_mut().pop() else { break };
+                    let (root, file) = (dir.clone(), id.clone());
+                    store = cx.background_executor().spawn(async move { read_and_keep(&root, store, &file, &path) }).await;
+                    let going = this.update(cx, |this, cx| this.text_read(&library, &id, cx));
+                    if !matches!(going, Ok(true)) { break }
+                    // The library cannot be opened: the files that wait are not being read after all.
+                    if store.is_none() {
+                        let left: Vec<String> = queue.borrow_mut().drain(..).map(|(id, _)| id).collect();
+                        this.update(cx, |this, cx| {
+                            if let Some(lib) = this.reading_library(&library) {
+                                for id in &left { lib.extracting.remove(id); }
+                                if lib.extracting.is_empty() { lib.texts.queued = 0 }
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                        break;
+                    }
                 }
             })
             .detach();
         }
+    }
+
+    /// The library `id` where its texts are being read: on show, or at work off screen (`parked`), where the
+    /// reading goes on as the work that keeps it there does.
+    fn reading_library(&mut self, id: &str) -> Option<&mut Library> {
+        if self.lib.as_ref().is_some_and(|lib| lib.info.id == id) { return self.lib.as_mut() }
+        self.parked.iter_mut().find(|lib| lib.info.id == id)
+    }
+
+    /// A worker read a file and kept its text. The library is read again for it, which takes as long as the library
+    /// is large: at once when that was the last file, else once for all that finish before `Reading::took` times ten
+    /// is over. False once the library is neither on show nor at work off screen: the reading stops.
+    fn text_read(&mut self, library: &str, id: &str, cx: &mut Context<Self>) -> bool {
+        let on_show = self.lib.as_ref().is_some_and(|lib| lib.info.id == library);
+        let Some(lib) = self.reading_library(library) else { return false };
+        lib.extracting.remove(id);
+        if lib.extracting.is_empty() { lib.texts.queued = 0 }
+        cx.notify();
+        // One off screen is read again as it is taken up (`open_library`).
+        if !on_show { return true }
+        if lib.extracting.is_empty() {
+            self.texts_kept(cx);
+        } else if !std::mem::replace(&mut lib.texts.due, true) {
+            let (wait, library) = (lib.texts.took.saturating_mul(10).max(READ_AGAIN), library.to_string());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |this, cx| {
+                    if this.lib.as_ref().is_some_and(|lib| lib.info.id == library && lib.texts.due) {
+                        this.texts_kept(cx);
+                    } else if let Some(lib) = this.reading_library(&library) {
+                        // Left meanwhile: taken up again, it is read again then.
+                        lib.texts.due = false;
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        true
+    }
+
+    /// The library on show read again after workers kept texts in it, and how long that took.
+    fn texts_kept(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        lib.texts.due = false;
+        let began = std::time::Instant::now();
+        // Whether a text came of a file shows in the list.
+        let _ = lib.reload();
+        lib.texts.took = began.elapsed();
+        // The candidates on show were found without these papers.
+        if lib.extracting.is_empty() { self.write_texts_changed(cx) }
+        cx.notify();
     }
 }
