@@ -130,6 +130,7 @@ mod theme;
 mod tour;
 mod tutorial;
 mod collected;
+mod notebook;
 mod written;
 mod talks;
 mod tag_form;

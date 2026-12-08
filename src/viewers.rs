@@ -860,6 +860,8 @@ impl Workspace {
             Ok(annotations) => {
                 lib.mark_history.entry(resource.to_string()).or_default().record(wisp_core::annotation::Change::between(&before, &annotations));
                 for pdf in views { pdf.update(cx, |pdf, cx| pdf.annotations_saved(annotations.clone(), cx)) }
+                // 笔记 lists the marks of every file: read again, so its page and its counts say this one.
+                if let Err(error) = lib.notebook_read() { self.fail(format!("{error:#}"), cx) }
                 self.say(t("PDF 标注已保存"), cx);
             }
             Err(error) => self.fail(format!("{error:#}"), cx),
@@ -880,6 +882,7 @@ impl Workspace {
             Ok((Some(change), annotations)) => {
                 let views: Vec<Entity<PdfView>> = lib.pdf.iter().chain(lib.beside.as_ref().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|w| &w.view)).filter(|other| other.read(cx).resource_id() == resource).cloned().collect();
                 for pdf in views { pdf.update(cx, |pdf, cx| pdf.annotations_saved(annotations.clone(), cx)) }
+                if let Err(error) = lib.notebook_read() { self.fail(format!("{error:#}"), cx) }
                 if let Some((page, rect)) = change.place(back) { view.update(cx, |pdf, cx| pdf.reveal(page, rect, cx)) }
                 self.say(if back { t("已撤销标注改动") } else { t("已重做标注改动") }, cx);
             }

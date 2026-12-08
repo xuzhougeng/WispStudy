@@ -138,6 +138,9 @@ pub enum Cmd {
     Tutorial(crate::tutorial::Do),
     /// 收藏 of every library: the star beside the book, and the page it opens (`collected.rs`).
     Collected(crate::collected::Do),
+    /// 笔记: a library's notes as one list, the notebook on the home page that lists every library's, and the way
+    /// from a paper to its notes (`notebook.rs`).
+    Notebook(crate::notebook::Do),
     /// 写作 from the home page: the pen beside the star, the manuscripts it lists, and binding one to a library (`written.rs`).
     Written(crate::written::Do),
     /// PDF 模式 from the home page: files put together, their pages taken out of, turned, moved and saved (`pdf_mode.rs`).
@@ -993,6 +996,8 @@ impl Workspace {
                 self.libraries = libraries::list(&self.root);
                 // Back on 收藏 of every library, when the library was gone to from it: what it holds may have changed there.
                 self.collected_read(cx);
+                // And on 笔记 of every library: a note may have been written, changed or removed there.
+                self.notebooks_read(cx);
                 // And on 写作's list of every manuscript: what was written there is said by its row.
                 self.written_read(cx);
                 // And on 所有对话: a conversation gone to from it may have been spoken in since.
@@ -1081,6 +1086,7 @@ impl Workspace {
             Cmd::Bell(what) => self.bell_do(what, window, cx),
             Cmd::Tutorial(what) => self.tutorial_do(what, window, cx),
             Cmd::Collected(what) => self.collected_do(what, window, cx),
+            Cmd::Notebook(what) => self.notebook_do(what, window, cx),
             Cmd::Written(what) => self.written_do(what, window, cx),
             Cmd::PdfMode(what) => self.pdf_mode_do(what, window, cx),
             Cmd::BecomeDefaultReader => self.become_default_reader(cx),
@@ -2865,6 +2871,9 @@ impl Workspace {
         } else if self.collected.is_some() && self.lib.is_none() {
             // 收藏 of every library: its search first, then the page.
             self.collected_up(window, cx);
+        } else if self.notebooks.is_some() && self.lib.is_none() {
+            // 笔记 of every library: its search first, then the page.
+            self.notebooks_up(window, cx);
         } else if self.written.is_some() && self.lib.is_none() {
             // 写作's list of every manuscript: its search first, then the page.
             self.written_up(window, cx);
@@ -2973,6 +2982,7 @@ impl Workspace {
             "ask" if !in_settings && self.lib.is_none() => Cmd::Draft(crate::draft::Do::Begin),
             // 收藏 of every library has a search of its own.
             "search" if !in_settings && self.lib.is_none() && self.collected.is_some() && self.tutorials.is_none() && !self.home.open => return self.collected_search(window, cx),
+            "search" if !in_settings && self.lib.is_none() && self.notebooks.is_some() && self.tutorials.is_none() && !self.home.open => return self.notebook_search(window, cx),
             "search" if !in_settings && self.lib.is_none() && self.written.is_some() && self.tutorials.is_none() && !self.home.open => return self.written_search(window, cx),
             // So has 所有对话.
             "search" if !in_settings && self.lib.is_none() && self.home.talks.every.is_some() && self.tutorials.is_none() && !self.home.open => {
@@ -3002,6 +3012,8 @@ impl Workspace {
             "search" | "add" | "paste" | "import-pdf" | "ask" | "sidebar" | "write-find" | "write-figures" | "write-mode" if self.in_draft() => return,
             // On the writing page the words are looked for in the manuscript, not among the papers.
             "search" if self.lib.as_ref().is_some_and(|l| l.page == Page::Write && !l.reading) => return self.seek_open(window, cx),
+            // On 笔记 with no paper beside it, among the notes.
+            "search" if self.lib.as_ref().is_some_and(|l| l.page == Page::Notes && !l.reading) => return self.notebook_search(window, cx),
             "search" => {
                 if let Some(lib) = self.lib.as_mut() { lib.reading = false }
                 self.turn_page(Page::Papers, None, window, cx);

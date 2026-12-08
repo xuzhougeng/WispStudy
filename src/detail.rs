@@ -586,11 +586,22 @@ impl Workspace {
             .gap(px(4.))
             .child(fold_caption("fold-abstract", t("摘要"), Fold::Abstract, &abstract_state, self, cx))
             .child(ui::ghost_button("translate", None, Some(if translating { t("显示原文").into() } else { t("显示译文").into() })).h(text_px(22.)).text_size(text_px(12.)).when(translating, |d| d.text_color(Theme::accent())).on_click(self.on(Cmd::ToggleTranslation, cx)));
+        // How many notes the paper has, its own among them, when some are marks on its PDFs.
+        let marked = lib.notebook.noted.get(&id).copied().filter(|n| *n > usize::from(!notes_text.trim().is_empty()));
+        let noted_here = lib.page == crate::app::Page::Notes && lib.notebook.paper.as_deref() == Some(id.as_str());
         let notes_head = div()
             .flex()
             .items_center()
             .gap(px(4.))
             .child(fold_caption("fold-notes", t("我的笔记"), Fold::Notes, &notes_state, self, cx))
+            // From the paper to everything written and marked in it (`notebook.rs`): once its PDFs carry marks to read, and
+            // not where the list beside it is already kept to this paper.
+            .when_some(marked.filter(|_| !noted_here), |d, n| d.child(
+                ui::ghost_button("paper-notebook", Some("notebook-text"), Some(tf!("全部笔记 {n}", "All notes {n}").into()))
+                    .h(text_px(22.)).px(px(6.)).text_size(text_px(12.))
+                    .tooltip(ui::tip(t("这篇文献的笔记、批注、高亮和下划线，列在一起")))
+                    .on_click(self.on(Cmd::Notebook(crate::notebook::Do::Of(Some(id.clone()))), cx)),
+            ))
             .when_some(lib.note_links.get(&id).cloned(), |d, url| d.child(
                 ui::ghost_button("note-link", Some("link"), Some("Notion".into()))
                     .h(text_px(22.)).px(px(6.)).text_size(text_px(12.))

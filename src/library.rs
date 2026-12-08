@@ -584,6 +584,7 @@ impl Workspace {
             Page::Methods => self.render_excerpts(wisp_core::excerpt::METHOD, window, cx),
             Page::Intros => self.render_excerpts(wisp_core::excerpt::INTRO, window, cx),
             Page::Extract => self.render_extract(cx),
+            Page::Notes => self.render_notebook(main_width, window, cx),
         };
         let shown = sidebar_width > 0.;
         // The sidebar's right edge: drag it for a wider or narrower sidebar, click it twice to put the sidebar away.
@@ -649,7 +650,7 @@ impl Workspace {
     pub(crate) fn corner_buttons(&self, roomy: bool, asking: bool, cx: &mut Context<Self>) -> Div {
         // A conversation not yet made a library is one level under the home page: no sidebar to bring back, one way back.
         let draft = self.in_draft();
-        let (id, label, cmd) = if draft { ("back-home", if self.written.is_some() { t("写作") } else if self.home.talks.every.is_some() { t("所有对话") } else { t("首页") }, Cmd::GoHome) } else if self.written.is_some() && self.outline_shown() { ("back-home", t("写作"), Cmd::GoHome) } else if self.outline_shown() { ("back-library", t("文献库"), Cmd::LeaveWrite) } else if asking { ("back-library", t("文献库"), Cmd::LeaveAsk) } else if self.home.talks.every.is_some() { ("back-home", t("所有对话"), Cmd::GoHome) } else if self.collected.is_some() { ("back-home", t("收藏"), Cmd::GoHome) } else { ("back-home", t("所有文献库"), Cmd::GoHome) };
+        let (id, label, cmd) = if draft { ("back-home", if self.written.is_some() { t("写作") } else if self.home.talks.every.is_some() { t("所有对话") } else { t("首页") }, Cmd::GoHome) } else if self.written.is_some() && self.outline_shown() { ("back-home", t("写作"), Cmd::GoHome) } else if self.outline_shown() { ("back-library", t("文献库"), Cmd::LeaveWrite) } else if asking { ("back-library", t("文献库"), Cmd::LeaveAsk) } else if self.home.talks.every.is_some() { ("back-home", t("所有对话"), Cmd::GoHome) } else if self.collected.is_some() { ("back-home", t("收藏"), Cmd::GoHome) } else if self.notebooks.is_some() { ("back-home", crate::notebook::title(), Cmd::GoHome) } else { ("back-home", t("所有文献库"), Cmd::GoHome) };
         // An id of each state: the tooltip under the pointer is made anew after the click, saying what the next click does.
         let hidden = if asking { self.settings.ask_list_hidden } else { self.settings.sidebar_hidden };
         let key = crate::shortcuts::pretty(&crate::shortcuts::key_of("sidebar", &self.settings.shortcuts));
@@ -714,6 +715,10 @@ impl Workspace {
                 nav(id, icon, t(label), Some(lib.counts.view(view) + collected).filter(|n| *n > 0), active, Cmd::SetView(view), self, cx).into_any_element()
             })
             .collect();
+        // 笔记 (`notebook.rs`) after 收藏: what was kept of the papers, then what was written and marked in them. It is no
+        // view of the list, so the list's filters do not narrow its number.
+        let starred = VIEWS.iter().position(|(.., view)| *view == View::Starred).map_or(view_rows.len(), |at| at + 1);
+        view_rows.insert(starred, nav("page-notes", "notebook-text", crate::notebook::title(), Some(lib.notebook.entries.len()).filter(|n| *n > 0), lib.page == Page::Notes, Cmd::SetPage(Page::Notes), self, cx).into_any_element());
         // 播客: the playlist of the podcasts kept in the library, once there is one; lit while one plays.
         let podcasts = crate::app::podcast_list(lib).len();
         if podcasts > 0 {

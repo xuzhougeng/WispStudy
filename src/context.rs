@@ -206,6 +206,8 @@ impl Workspace {
                 items.push(item(t("查看信息"), Cmd::OpenPaper(id.clone(), Tab::Info)));
                 items.push(item(t("就这篇提问"), Cmd::OpenPaper(id.clone(), Tab::Ask)));
                 items.push(item(t("从这篇出发探索…"), Cmd::Explore(crate::explore::Do::Start(vec![id.clone()]))));
+                // From the paper to what was written and marked in it (`notebook.rs`), once there is something.
+                if let Some(n) = lib.notebook.noted.get(id) { items.push(MenuItem { label: t("查看这篇的笔记").into(), checked: false, note: Some(n.to_string().into()), cmd: Cmd::Notebook(crate::notebook::Do::Of(Some(id.clone()))) }) }
                 // Beside another paper on show: this one in a pane of its own, to read the two side by side (#194).
                 if lib.pins.iter().any(|pin| &pin.paper == id) {
                     items.push(item(t("关掉旁边这一栏"), Cmd::ClosePane(id.clone())));

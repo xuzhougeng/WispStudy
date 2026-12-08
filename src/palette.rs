@@ -119,6 +119,7 @@ impl Workspace {
                 ("image", "图片库", "", Cmd::SetPage(Page::Figures)),
                 ("flask-conical", "方法库", "", Cmd::SetPage(Page::Methods)),
                 ("quote", "导言库", "", Cmd::SetPage(Page::Intros)),
+                ("notebook-text", "笔记", "", Cmd::SetPage(Page::Notes)),
                 ("bin", "回收站", "", Cmd::SetPage(Page::Trash)),
                 ("plus", "通过 DOI / PMID / 网址添加…", "add", Cmd::AddById),
                 ("plus", "导入 PDF 文件…", "import-pdf", Cmd::ImportPdfs),
@@ -147,6 +148,7 @@ impl Workspace {
             fixed.push(("library", "导入文献库", "", Cmd::ImportLibrary));
             fixed.push(("folder-open", "加入共享文件夹", "", Cmd::ShareJoin));
             fixed.push(("star", "所有文献库的收藏", "", Cmd::Collected(crate::collected::Do::Open)));
+            fixed.push(("notebook-text", "所有文献库的笔记", "", Cmd::Notebook(crate::notebook::Do::Open)));
             fixed.push(("pen-line", "写作：所有稿件", "", Cmd::Written(crate::written::Do::Open)));
             fixed.push(("files", "PDF：合并、拆分、删页、压缩", "", Cmd::PdfMode(crate::pdf_mode::Do::Open)));
             fixed.push(("message-square", "助手：所有对话", "", Cmd::Talks(crate::talks::Do::Open)));
