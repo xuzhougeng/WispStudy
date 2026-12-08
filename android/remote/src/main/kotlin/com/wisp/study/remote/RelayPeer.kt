@@ -118,6 +118,8 @@ class RelayPeer(
     /** The requests sent and not answered yet, sealed, by their ids: sent again on a change of relay. */
     private val pending = LinkedHashMap<String, ByteArray>()
     @Volatile private var saidHello = false
+    /** The relay taken last that has not yet been told what it must carry ([announce]). */
+    @Volatile private var owed: Way? = null
     private val waiting = HashMap<String, Channel<Frame>>()
     private var poll: Job? = null
     private var look: Job? = null
@@ -266,17 +268,28 @@ class RelayPeer(
         }
         way = next
         routeState.value = Route(next === near, next.url)
+        owed = next
         try {
-            next.open()
-            if (saidHello) next.client.post(Side.DESK, seal(mapOf("do" to "hello", "device" to device), randomHex()))
-            for (sealed in synchronized(lock) { pending.values.toList() }) next.client.post(Side.DESK, sealed)
+            announce(next)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Sent as well as it could be; what was not is sent again by the next change, or times out.
+            // The network is often changing under it: the poll says it again by this relay until it goes through.
         }
         restartPoll()
         true
+    }
+
+    /**
+     * Tells a relay just taken what the computer must hear by it: the room opened, `hello` said again, the requests not
+     * answered sent again. Owed until it went through whole, which a change of network often keeps from the first try.
+     */
+    private suspend fun announce(to: Way) {
+        if (owed !== to) return
+        to.open()
+        if (saidHello) to.client.post(Side.DESK, seal(mapOf("do" to "hello", "device" to device), randomHex()))
+        for (sealed in synchronized(lock) { pending.values.toList() }) to.client.post(Side.DESK, sealed)
+        if (owed === to) owed = null
     }
 
     /** One more failure to reach the relay; the second in a row chooses again. Whether the relay changed. */
@@ -400,6 +413,7 @@ class RelayPeer(
             try {
                 if (!chosen) { choose(); way = this.way }
                 if (!way.opened) way.open()
+                announce(way)
                 val frames = way.client.receive(Side.PHONE, synchronized(lock) { way.after })
                 backoff.reset()
                 failures.set(0)

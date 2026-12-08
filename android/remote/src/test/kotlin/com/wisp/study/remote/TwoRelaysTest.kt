@@ -219,6 +219,24 @@ class TwoRelaysTest {
     }
 
     @Test
+    fun whatTheNewRelayMustCarryIsSentUntilItGoesThrough() = test {
+        val peer = peer()
+        peer.hello()
+        val asking = peer.ask(Question("L-1", null, null, "细胞有几类？"))
+        val events = async { asking.events.toList() }
+        eventually("the ask reached the near relay") { desk.asks.containsKey(asking.id) }
+        desk.event(asking.id, jsonOf("kind" to "started", "conversation" to "C-1", "model" to "m"))
+        // Off Wi-Fi the network is changing under the phone: its first posts by the far relay are lost on the way.
+        far.failPosts = 3
+        onWifi = false
+        peer.networkChanged()
+        eventually("the ask sent again by the far relay") { far.got(asking.id) }
+        assertEquals(Way.FAR, desk.last)
+        desk.event(asking.id, jsonOf("kind" to "done", "conversation" to "C-1", "stopped" to false, "shown" to "九类细胞"))
+        assertEquals("九类细胞", (events.await().last() as AskEvent.Done).shown)
+    }
+
+    @Test
     fun anAskThatEndedWhileTheRelayChangedEndsByItsLastFrameAlone() = test {
         val peer = peer()
         peer.hello()
