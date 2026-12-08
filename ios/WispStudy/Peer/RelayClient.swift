@@ -8,7 +8,7 @@ struct RelayClient: Sendable {
         case gone
         /// 401: another token holds the room.
         case unauthorized
-        /// 429: too much is waiting, or too many rooms were opened; try again after this many seconds.
+        /// 429 or 503: too much is waiting, too many rooms were opened or the relay is full; try again after this many seconds.
         case busy(retryAfter: Double)
         /// 413: a frame above `FRAME_MOST`.
         case tooLarge
@@ -63,7 +63,7 @@ struct RelayClient: Sendable {
         case 401: throw Failure.unauthorized
         case 413: throw Failure.tooLarge
         case 426: throw Failure.otherVersion(String(data: data, encoding: .utf8) ?? "")
-        case 429:
+        case 429, 503:
             let after = (try? JSON(data: data))?["retryAfter"].double ?? (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 5
             throw Failure.busy(retryAfter: after)
         default: throw Failure.unexpected(status)

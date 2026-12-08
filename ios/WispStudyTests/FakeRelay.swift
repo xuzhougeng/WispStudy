@@ -12,7 +12,8 @@ final class FakeRelay: @unchecked Sendable {
     struct Room {
         var token: String
         var queues: [String: [(seq: UInt64, bytes: Data)]] = ["desk": [], "phone": []]
-        var next: [String: UInt64] = ["desk": 1, "phone": 1]
+        /// As the relay numbers them: the second the room was opened times 2^20, plus 1 (`SEQ_BITS`), never small.
+        var next: [String: UInt64] = { let first = (UInt64(Date().timeIntervalSince1970) << 20) + 1; return ["desk": first, "phone": first] }()
         var seen: [String: Date] = [:]
     }
 
@@ -29,6 +30,8 @@ final class FakeRelay: @unchecked Sendable {
     var repeatNext = false
     /// How many `POST`s fail on the network before one goes through.
     var failPosts = 0
+    /// So many of the next requests are answered 503 with `retryAfter`, as a full relay answers.
+    var busyNext = 0
     /// The frames the desk saw, as their heads.
     private(set) var asked: [JSON] = []
     private var delivered: [(seq: UInt64, bytes: Data)] = []
@@ -67,6 +70,9 @@ final class FakeRelay: @unchecked Sendable {
         // Only this relay's room is logged: a peer of an earlier test may still be polling its own.
         if parts.contains(keys.room) { lock.withLock { log.append("\(method) /\(parts.joined(separator: "/"))") } }
         guard request.value(forHTTPHeaderField: "Wisp-Relay") == "1" else { return (426, Data("Wisp-Relay 1 only".utf8)) }
+        if parts.contains(keys.room), lock.withLock({ () -> Bool in if busyNext > 0 { busyNext -= 1; return true }; return false }) {
+            return (503, Data("{\"error\":\"中转服务器正忙，请稍后再试。\",\"retryAfter\":0}".utf8))
+        }
         let token = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "") ?? ""
         let roomIndex = parts.firstIndex(of: "rooms").map { $0 + 1 } ?? parts.count
         guard roomIndex < parts.count else { return (404, Data()) }

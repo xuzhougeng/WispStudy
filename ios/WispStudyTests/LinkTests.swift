@@ -4,11 +4,21 @@ import XCTest
 final class LinkTests: XCTestCase {
     func testAPairingLinkIsRead() throws {
         let secret = Data((0..<32).map { UInt8($0) })
-        let link = "wisp-study://pair?relay=https%3A%2F%2Frelay.example.org%2Fwisp&secret=\(Base64URL.encode(secret))&name=%E5%8A%9E%E5%85%AC%E5%AE%A4%E7%9A%84+Mac"
+        let link = "wisp-study://pair?relay=https%3A%2F%2Frelay.example.org%2Fwisp&secret=\(Base64URL.encode(secret))&name=%E5%8A%9E%E5%85%AC%E5%AE%A4%E7%9A%84%20Mac"
         let pairing = try PairingLink.parse(link).get()
         XCTAssertEqual(pairing.relay.absoluteString, "https://relay.example.org/wisp")
         XCTAssertEqual(pairing.secret, secret)
         XCTAssertEqual(pairing.name, "办公室的 Mac")
+    }
+
+    /// As the computer writes one (`remote::Link::url`): all but `A-Za-z0-9-._~` percent-encoded, an `http` relay
+    /// on this computer allowed in a debug build; a bare `+` is itself.
+    func testAPairingLinkAsTheComputerWritesIt() throws {
+        let secret = Base64URL.encode(Data(repeating: 9, count: 32))
+        let pairing = try PairingLink.parse("wisp-study://pair?relay=http%3A%2F%2F127.0.0.1%3A4879&secret=\(secret)&name=C%2B%2B%20%E4%B9%A6%E6%88%BF").get()
+        XCTAssertEqual(pairing.relay.absoluteString, "http://127.0.0.1:4879")
+        XCTAssertEqual(pairing.name, "C++ 书房")
+        XCTAssertEqual(try PairingLink.parse("wisp-study://pair?relay=https%3A%2F%2Fr.org&secret=\(secret)&name=a+b").get().name, "a+b")
     }
 
     func testABadPairingLinkSaysWhy() {

@@ -18,7 +18,7 @@ struct OpenLink: Hashable, Sendable {
     }
 
     init?(_ address: String) {
-        guard let query = schemeQuery(address, host: "open") else { return nil }
+        guard let query = schemeQuery(address, host: "open", plusIsSpace: true) else { return nil }
         library = query["library"] ?? ""
         paper = query["paper"] ?? ""
         page = Int(query["page"]?.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
@@ -57,7 +57,7 @@ struct PairingLink: Equatable, Sendable {
 
     static func parse(_ text: String) -> Result<PairingLink, Problem> {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let query = schemeQuery(trimmed, host: "pair") else { return .failure(.notALink) }
+        guard let query = schemeQuery(trimmed, host: "pair", plusIsSpace: false) else { return .failure(.notALink) }
         guard let secret = query["secret"].flatMap(Base64URL.decode), secret.count == 32 else { return .failure(.badSecret) }
         guard let relay = query["relay"].flatMap(URL.init(string:)), let scheme = relay.scheme?.lowercased(), relay.host != nil else { return .failure(.badRelay) }
         #if DEBUG
@@ -69,8 +69,10 @@ struct PairingLink: Equatable, Sendable {
     }
 }
 
-/// The query of `wisp-study://<host>?…` as names and values, or nil for another address.
-private func schemeQuery(_ address: String, host: String) -> [String: String]? {
+/// The query of `wisp-study://<host>?…` as names and values, or nil for another address. An `open` link's `+` is
+/// a space, as the desktop's `openlink::decode` reads it; a pairing link's is itself (docs/dev/mobile.md, "Pairing
+/// and keys"). Neither side writes a bare `+`.
+private func schemeQuery(_ address: String, host: String, plusIsSpace: Bool) -> [String: String]? {
     let prefix = "wisp-study:"
     guard address.count > prefix.count, address.prefix(prefix.count).lowercased() == prefix else { return nil }
     var rest = Substring(address.dropFirst(prefix.count))
@@ -82,7 +84,7 @@ private func schemeQuery(_ address: String, host: String) -> [String: String]? {
         let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
         let key = String(parts[0])
         let raw = parts.count > 1 ? String(parts[1]) : ""
-        guard let value = raw.replacingOccurrences(of: "+", with: " ").removingPercentEncoding else { continue }
+        guard let value = (plusIsSpace ? raw.replacingOccurrences(of: "+", with: " ") : raw).removingPercentEncoding else { continue }
         values[key] = value
     }
     return values

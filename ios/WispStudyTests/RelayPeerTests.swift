@@ -143,7 +143,14 @@ final class RelayPeerTests: XCTestCase {
         XCTAssertEqual(answer.json["tool"].text, "again")
     }
 
-    func testARestartedRelayIsOpenedAgainAndCountsFromOne() async throws {
+    func testABusyRelayIsTriedAgainAfterWhatItSays() async throws {
+        let peer = try peer()
+        relay.busyNext = 2
+        let answer = try await peer.call("busy", [:])
+        XCTAssertEqual(answer.json["tool"].text, "busy")
+    }
+
+    func testARestartedRelayIsOpenedAgainAndReadFromZero() async throws {
         let peer = try peer()
         _ = try await peer.call("before", [:])
         relay.restart()
@@ -152,7 +159,8 @@ final class RelayPeerTests: XCTestCase {
         XCTAssertEqual(answer.json["tool"].text, "after")
         XCTAssertTrue(relay.roomExists())
         XCTAssertGreaterThanOrEqual(relay.requests.filter { $0.hasPrefix("PUT") }.count, 2)
-        // Received from 0 again: the new room's first frame has seq 1.
+        // Read from 0 again: the room opened anew in the same second numbers its frames as the old one did, so an
+        // `after` kept from before would have acknowledged them unread.
         XCTAssertTrue(relay.requests.contains { $0.hasPrefix("GET") }, "\(relay.requests)")
     }
 
