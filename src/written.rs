@@ -77,7 +77,7 @@ impl Workspace {
                 // One page over the home page at a time.
                 if self.collected.is_some() { self.run(Cmd::Collected(crate::collected::Do::Close), window, cx) }
                 if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
-                self.home.talks.every = None;
+                (self.home.talks.every, self.notebooks) = (None, None);
                 if self.written.is_none() {
                     let search = cx.new(|cx| TextInput::new("搜索题目和正文…", cx));
                     let typed = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {

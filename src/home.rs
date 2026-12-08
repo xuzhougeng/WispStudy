@@ -31,6 +31,9 @@ impl Render for Workspace {
         } else if self.collected.is_some() {
             // 收藏 of every library (`collected.rs`): under whatever was opened from it.
             self.render_collected(window, cx)
+        } else if self.notebooks.is_some() {
+            // 笔记 of every library (`notebook.rs`): under whatever was opened from it.
+            self.render_notebooks(window, cx)
         } else if self.written.is_some() {
             // 写作's list of every manuscript (`written.rs`): under whatever was opened from it.
             self.render_written(window, cx)
@@ -528,6 +531,8 @@ impl Workspace {
                                     .child(ui::ghost_button("home-tutorials", Some("book-open"), None).tooltip(ui::tip(t("教程"))).on_click(self.on(Cmd::Tutorial(crate::tutorial::Do::Open), cx)))
                                     // 收藏 of every library together (`collected.rs`): the star after the book, the last of the three that open something to read.
                                     .child(ui::ghost_button("home-collected", Some("star"), None).tooltip(ui::tip(t("所有文献库的收藏"))).on_click(self.on(Cmd::Collected(crate::collected::Do::Open), cx)))
+                                    // 笔记 of every library together (`notebook.rs`): what was written down and marked while reading, after what was kept.
+                                    .child(ui::ghost_button("home-notebook", Some("notebook-text"), None).tooltip(ui::tip(t("所有文献库的笔记"))).on_click(self.on(Cmd::Notebook(crate::notebook::Do::Open), cx)))
                                     // 写作 (`written.rs`): every manuscript, in a library or in none, and where a new one begins without a library. 
                                     .child(ui::ghost_button("home-written", Some("pen-line"), None).tooltip(ui::tip(t("写作"))).on_click(self.on(Cmd::Written(crate::written::Do::Open), cx)))
                                     // PDF 模式 (`pdf_mode.rs`): PDFs joined, taken apart, pages taken out and turned. The last of those that open something.

@@ -160,6 +160,8 @@ When a question does span several libraries, give it to the assistant on the hom
 
 What you have kept is one click away too: the star at the top right of the home page lists the starred papers, figures, methods and introductions of every library together, each saying which library it is in. It is a list to look through and go from: a click opens that library at that item, and each library's own Favorites still shows only its own.
 
+So is what you wrote down while reading: each library's Notes lists the papers' notes and the comments, highlights and underlines on their PDFs as one list. A click opens the paper beside it at that place, a paper leads back to all of its notes, and the notebook after the star on the home page lists the notes of every library.
+
 Writing need not wait for a tidy library either: the pen beside the star lists every manuscript, and New manuscript starts one right away, with no library chosen. Have the assistant look things up as you write, then bind the manuscript to a library you already have (the manuscript, its conversations and the papers gathered go into it, and every paper of that library can be cited), or make a new library of what was gathered; an article that cites nothing can stay in no library.
 
 ### Will a large library burn tokens and give worse answers? How should I set up my libraries?

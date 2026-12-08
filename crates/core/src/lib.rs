@@ -139,6 +139,7 @@ pub mod mermaid;
 pub mod mindmap;
 pub mod offer;
 pub mod model;
+pub mod notebook;
 pub mod notes;
 pub mod ocr;
 pub mod oauth;

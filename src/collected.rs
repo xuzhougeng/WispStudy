@@ -101,7 +101,7 @@ impl Workspace {
                 self.bell.open = false;
                 // One page over the home page at a time.
                 if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
-                self.home.talks.every = None;
+                (self.home.talks.every, self.notebooks) = (None, None);
                 if self.collected.is_none() {
                     let search = cx.new(|cx| TextInput::new("搜索题目、作者、图注、原文、标签、备注…", cx));
                     let typed = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {

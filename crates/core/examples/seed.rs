@@ -74,10 +74,20 @@ fn main() -> anyhow::Result<()> {
             store.update_pdf_annotation_note(&file.id, &highlight.id, "回头核对这一句和方法部分是否一致")?;
             store.add_pdf_shape(id, &file.id, 1, Kind::Note, [72., 90., 72., 90.], "这一页的数据要和图 2 对照")?;
             store.add_pdf_text(id, &file.id, pages.len(), [72., 72., 300., 110.], "比较两种激素的作用", &TextStyle::default())?;
+            // And an underline, so that 笔记 has one of every kind: the next long sentence of the page.
+            let next = wisp_core::fulltext::file_pages(&pdf).ok().and_then(|pages| pages.first()?.split(". ").map(str::trim).filter(|s| s.len() >= 40).nth(1).map(String::from));
+            if let Some((range, _)) = next.and_then(|next| wisp_core::fulltext::find_quote(&glyphs, &[], &next)) {
+                let stretch = &pages[0][range];
+                store.add_pdf_annotation(id, &file.id, 1, Kind::Underline, &wisp_core::pdftext::marks_text(stretch), &wisp_core::pdftext::mark_boxes(stretch))?;
+            }
         }
     }
     if let Some(id) = &first {
-        for path in &supplements { store.import_file(id, path, "supplement")?; }
+        for (n, path) in supplements.iter().enumerate() {
+            let file = store.import_file(id, path, "supplement")?;
+            // A sticky note in the first attachment: 笔记 says which file a note is in (`S1`).
+            if n == 0 { store.add_pdf_shape(id, &file.id, 1, Kind::Note, [72., 120., 72., 120.], "补充表里的样本量偏小，引用时要说明")?; }
+        }
     }
 
     seed_conversation(&mut store, "", &[
@@ -107,6 +117,13 @@ fn main() -> anyhow::Result<()> {
         let paper = store.add_paper(record(title)).or_else(|_| store.add_paper(record(stem)))?;
         let file = store.import_file(&paper.id, path, "fulltext")?;
         store.save_fulltext_pages(&file.id, &pages)?;
+        // The first of them is noted too, so 笔记 of every library has two libraries to list.
+        if index == 0 {
+            let mut noted = store.get_paper(&paper.id)?;
+            noted.notes = "ABA 处理后的时间点要和我们的实验对齐。".into();
+            store.save_paper(&mut noted)?;
+            store.add_pdf_shape(&paper.id, &file.id, 1, Kind::Note, [72., 90., 72., 90.], "这个结论只在离体叶片上验证过")?;
+        }
     }
     // With PDFs of its own the library needs no sample record (one of them may be this very paper).
     if more.is_empty() { store.add_paper(Paper { title: "A single-cell RNA sequencing profiles the developmental landscape of Arabidopsis root".into(), authors: "Zhang, Tian-Qi; Xu, Zhou-Geng; Shang, Guan-Dong; Wang, Jia-Wei".into(), year: Some(2019), journal: "Molecular Plant".into(), doi: "10.1016/j.molp.2019.04.004".into(), ..Default::default() })?; }

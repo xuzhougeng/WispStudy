@@ -310,7 +310,7 @@ impl Workspace {
     }
 
     /// Open the place a hit names: the PDF at its page with the sentence or the mark lit, or the record and its notes.
-    fn go_to_hit(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_hit(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
         let id = hit.paper_id.clone();
         // The file is a PDF of the paper's; the main text is named by none, as a citation names it.

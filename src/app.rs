@@ -70,6 +70,8 @@ pub enum Page {
     Intros,
     /// 提取: what the assistant proposes for the custom fields, looked over and written together (`src/extract.rs`).
     Extract,
+    /// 笔记: the papers' own notes and the marks on their PDFs as one list (`src/notebook.rs`).
+    Notes,
 }
 
 impl Page {
@@ -87,12 +89,13 @@ impl Page {
             Page::Methods => "methods",
             Page::Intros => "intros",
             Page::Extract => "extract",
+            Page::Notes => "notes",
         }
     }
 
     /// The page of that word; the papers for any other.
     pub fn from_key(key: &str) -> Page {
-        [Page::Ask, Page::Trash, Page::Screen, Page::Guide, Page::Sources, Page::Write, Page::Figures, Page::Methods, Page::Intros, Page::Extract].into_iter().find(|page| page.key() == key).unwrap_or(Page::Papers)
+        [Page::Ask, Page::Trash, Page::Screen, Page::Guide, Page::Sources, Page::Write, Page::Figures, Page::Methods, Page::Intros, Page::Extract, Page::Notes].into_iter().find(|page| page.key() == key).unwrap_or(Page::Papers)
     }
 }
 
@@ -567,6 +570,8 @@ pub struct Library {
     pub gallery: crate::figures::Gallery,
     /// 方法库 and 导言库: the passages kept from the library's papers, and the methods' links to figures.
     pub excerpts: crate::excerpts::Excerpts,
+    /// 笔记: the papers' own notes and the marks on their PDFs, as one list (`notebook.rs`).
+    pub notebook: crate::notebook::Notebook,
     /// The conversations a question may name with @ (`mention.rs`): those some 历史 of the library lists that have a
     /// question, the latest first. Read by `read_past`, never from render.
     pub past: Vec<ConversationInfo>,
@@ -611,6 +616,8 @@ pub struct Workspace {
     pub(crate) tutorials: Option<crate::tutorial::Tutorials>,
     /// 收藏 of every library, while it is open over the home page and under a library gone to from it (`collected.rs`).
     pub(crate) collected: Option<crate::collected::Collected>,
+    /// 笔记 of every library, the same (`notebook.rs`).
+    pub(crate) notebooks: Option<crate::notebook::Notebooks>,
     /// 写作 from the home page: the manuscripts of every library and of none, while the page is open over the home
     /// page and under whatever was gone to from it (`written.rs`).
     pub(crate) written: Option<crate::written::Written>,
@@ -1000,6 +1007,7 @@ impl Library {
         self.gallery.items = self.store.list_figures()?;
         self.excerpts.items = self.store.list_excerpts(None)?;
         self.excerpts.links = self.store.excerpt_links()?;
+        self.notebook_read()?;
         // A paper moved to the trash takes its conversations out of what a question may name.
         self.read_past();
         self.extract.proposals = wisp_core::extract::Proposals::new(self.store.list_proposals()?);
@@ -1071,7 +1079,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, mcp: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1414,6 +1422,7 @@ impl Workspace {
         let glossary = crate::glossary::Glossary::new(&mut subscriptions, window, cx);
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);
         let excerpts = crate::excerpts::Excerpts::new(&mut subscriptions, cx);
+        let notebook = crate::notebook::Notebook::new(&mut subscriptions, cx);
         let write_figures = crate::write_figures::Shelf::new(&mut subscriptions, cx);
         let explore_side = crate::explore_detail::Side::new(&mut subscriptions, window, cx);
         // The sort kept with the library may name a partition the 分区 column no longer shows (the setting was changed while
@@ -1560,6 +1569,7 @@ impl Workspace {
             glossary,
             gallery,
             excerpts,
+            notebook,
             past: vec![],
             write_figures,
             extract: crate::extract::Extract::new(),
