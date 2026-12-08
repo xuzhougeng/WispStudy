@@ -1,0 +1,26 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "CFBundleDisplayName": {
+      "shouldTranslate": false
+    },
+    "NSCameraUsageDescription": {
+      "comment": "Why the camera is asked for",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The camera is used only to read the pairing QR code shown on the computer; nothing it sees is kept or sent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相机只用来读电脑上显示的配对二维码，画面不保存、不发送。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

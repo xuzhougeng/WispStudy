@@ -1,0 +1,63 @@
+import XCTest
+@testable import WispStudy
+
+final class LinkTests: XCTestCase {
+    func testAPairingLinkIsRead() throws {
+        let secret = Data((0..<32).map { UInt8($0) })
+        let link = "wisp-study://pair?relay=https%3A%2F%2Frelay.example.org%2Fwisp&secret=\(Base64URL.encode(secret))&name=%E5%8A%9E%E5%85%AC%E5%AE%A4%E7%9A%84+Mac"
+        let pairing = try PairingLink.parse(link).get()
+        XCTAssertEqual(pairing.relay.absoluteString, "https://relay.example.org/wisp")
+        XCTAssertEqual(pairing.secret, secret)
+        XCTAssertEqual(pairing.name, "办公室的 Mac")
+    }
+
+    func testABadPairingLinkSaysWhy() {
+        XCTAssertEqual(PairingLink.parse("https://example.org").failure, .notALink)
+        XCTAssertEqual(PairingLink.parse("wisp-study://open?library=L&paper=P").failure, .notALink)
+        XCTAssertEqual(PairingLink.parse("wisp-study://pair?relay=https%3A%2F%2Fr.org&secret=AAEC").failure, .badSecret)
+        let secret = Base64URL.encode(Data(repeating: 7, count: 32))
+        XCTAssertEqual(PairingLink.parse("wisp-study://pair?relay=ftp%3A%2F%2Fr.org&secret=\(secret)").failure, .badRelay)
+        XCTAssertEqual(PairingLink.parse("wisp-study://pair?secret=\(secret)").failure, .badRelay)
+    }
+
+    func testAnOpenLinkIsReadAsTheDesktopReadsIt() throws {
+        let link = try XCTUnwrap(OpenLink("wisp-study://open?library=%E6%A0%B9+%E5%B0%96&paper=P-2&page=5&file=R-9&quote=nine+groups%20of%20cells"))
+        XCTAssertEqual(link.library, "根 尖")
+        XCTAssertEqual(link.paper, "P-2")
+        XCTAssertEqual(link.page, 5)
+        XCTAssertEqual(link.file, "R-9")
+        XCTAssertEqual(link.quote, "nine groups of cells")
+        XCTAssertNil(OpenLink("wisp-study://open?paper=P"))
+        XCTAssertNil(OpenLink("wisp-study://open?library=L"))
+        XCTAssertNotNil(OpenLink("WISP-STUDY://open?library=L&figure=F"))
+    }
+
+    func testAnOpenLinkGoesThereAndBack() throws {
+        let link = OpenLink(library: "L-1", paper: "P-2", page: 3, file: "R-4", quote: "a + b = c, 50% & more")
+        XCTAssertEqual(OpenLink(link.address), link)
+    }
+
+    func testBase64URLWithoutPadding() {
+        XCTAssertEqual(Base64URL.encode(Data([0xfb, 0xff])), "-_8")
+        XCTAssertEqual(Base64URL.decode("-_8"), Data([0xfb, 0xff]))
+        XCTAssertNil(Base64URL.decode("+/8"), "plain base64 is not base64url")
+    }
+
+    func testRelayFramesAreReadAndATruncatedOneIsNot() throws {
+        var data = Data()
+        for (seq, body) in [(UInt64(1), Data("ab".utf8)), (UInt64(2), Data())] {
+            withUnsafeBytes(of: seq.bigEndian) { data.append(contentsOf: $0) }
+            withUnsafeBytes(of: UInt32(body.count).bigEndian) { data.append(contentsOf: $0) }
+            data.append(body)
+        }
+        let frames = try XCTUnwrap(relayFrames(data))
+        XCTAssertEqual(frames.map(\.seq), [1, 2])
+        XCTAssertEqual(frames[0].bytes, Data("ab".utf8))
+        XCTAssertNil(relayFrames(data.dropLast(1)), "a frame that ends early")
+        XCTAssertNil(relayFrames(Data([0, 0, 0])))
+    }
+}
+
+extension Result {
+    var failure: Failure? { if case .failure(let f) = self { f } else { nil } }
+}

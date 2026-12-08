@@ -1,0 +1,46 @@
+{
+ "id": "C-1796731397631-b99c11c62c631ecd",
+ "title": "这篇文章用的是什么测序方法？",
+ "library": {
+  "id": "L-1796731396681-1cab5927f9dd8a00",
+  "name": "植物根尖单细胞"
+ },
+ "about": {
+  "kind": "paper",
+  "papers": [
+   {
+    "paperId": "P-1796731397621-1046ce0ade71c115",
+    "title": "Cell Identity Along a Model Root Tip: A Sample Single-Cell Atlas"
+   }
+  ]
+ },
+ "createdAt": "2026-12-08T12:03:17.631Z",
+ "updatedAt": "2026-12-08T12:03:17.631Z",
+ "questions": 2,
+ "messages": [
+  {
+   "role": "user",
+   "text": "这篇文章用的是什么测序方法？",
+   "question": 1
+  },
+  {
+   "role": "assistant",
+   "text": "用的是基于液滴的单细胞转录组测序：每个样本大约一万个原生质体建库，每个细胞测约五万条读段（第 2 页，2.1 节）。",
+   "question": 1,
+   "shown": "用的是基于液滴的单细胞转录组测序：每个样本大约一万个原生质体建库，每个细胞测约五万条读段（第 2 页，2.1 节）。"
+  },
+  {
+   "role": "user",
+   "text": "原生质体的酶解时间为什么要控制？",
+   "question": 2
+  },
+  {
+   "role": "assistant",
+   "text": "文中说酶解时间长了活细胞的比例会下降，所以控制在 90 分钟；对酶解有反应的基因也在聚类前去掉了，免得它们自成一类。",
+   "question": 2,
+   "shown": "文中说酶解时间长了活细胞的比例会下降，所以控制在 90 分钟；对酶解有反应的基因也在聚类前去掉了，免得它们自成一类。"
+  }
+ ],
+ "sources": [],
+ "omitted": []
+}

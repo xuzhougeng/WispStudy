@@ -1,0 +1,298 @@
+import Foundation
+
+/// The demo (演示): the same screens over the libraries of the `seed` example, as the real tools
+/// answered for them (`ios/Demo/make.sh` keeps those answers in the bundle), and a scripted
+/// assistant. Nothing goes over the network, so a review never depends on a server.
+final class DemoPeer: Peer, @unchecked Sendable {
+    let isDemo = true
+    let fixtures: DemoFixtures
+    /// How long the demo pauses between the steps of an answer; 0 in tests.
+    let pace: Double
+    /// Conversations asked in this demo, so that 历史 shows them. Guarded by `lock`.
+    private var asked: [DemoConversation] = []
+    private var stopped: Set<String> = []
+    private let lock = NSLock()
+
+    init(fixtures: DemoFixtures = .bundled, pace: Double = 1) {
+        self.fixtures = fixtures
+        self.pace = pace
+    }
+
+    func hello() async throws -> Hello {
+        try await pause(0.25)
+        return Hello(["name": .string(String(localized: "演示电脑")), "app": "demo", "contract": 1, "libraries": fixtures.answer("list_libraries", [:])?["libraries"] ?? []])
+    }
+
+    func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer {
+        try await pause(0.2)
+        var args = args
+        if let library = args["library"]?.string { args["library"] = .string(fixtures.libraryId(library) ?? library) }
+        switch tool {
+        case "list_papers": return CallAnswer(json: fixtures.papers(args))
+        case "list_note_sources": return CallAnswer(json: withAsked(fixtures.answer(tool, args) ?? ["conversations": [], "saved": []], args))
+        case "read_conversation":
+            if let id = args["id"]?.string, let own = lock.withLock({ asked.first { $0.id == id } }) { return CallAnswer(json: own.json(libraryName: fixtures.libraryName(own.library))) }
+        case "search_conversations": return CallAnswer(json: searchConversations(args))
+        case "search_fulltext": return CallAnswer(json: fixtures.searchFulltext(args))
+        default: break
+        }
+        guard let answer = fixtures.answer(tool, args) else {
+            throw PeerError(code: .notFound, message: String(localized: "演示里没有这一项。"))
+        }
+        return CallAnswer(json: answer)
+    }
+
+    func file(library: String, paper: String, file: String, from: Int) -> AsyncThrowingStream<FilePart, Error> {
+        let data = fixtures.file(file)
+        let pace = self.pace
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                guard let data else {
+                    continuation.finish(throwing: PeerError(code: .notFound, message: String(localized: "演示里没有这个文件。")))
+                    return
+                }
+                let hash = sha256Hex(data)
+                // Parts of 32 KB with a pause, so that the progress is seen as it is with a computer.
+                var at = min(max(from, 0), data.count)
+                repeat {
+                    let size = min(32 * 1024, data.count - at)
+                    let last = at + size >= data.count
+                    if pace > 0 { try? await Task.sleep(for: .milliseconds(Int(90 * pace))) }
+                    if Task.isCancelled { return }
+                    continuation.yield(FilePart(from: at, size: size, total: data.count, sha256: hash, last: last, bytes: data.subdata(in: at..<at + size)))
+                    at += size
+                } while at < data.count
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func ask(_ question: Question) -> Asking {
+        let id = randomHex()
+        let script = DemoScript(fixtures: fixtures)
+        let reply = script.reply(to: question)
+        let pace = self.pace
+        let (events, continuation) = AsyncStream<AskEvent>.makeStream()
+        let task = Task {
+            let conversation = question.conversation ?? "C-demo-\(randomHex(bytes: 6))"
+            continuation.yield(.started(conversation: conversation, model: "demo"))
+            var shown = ""
+            func wait(_ seconds: Double) async { if pace > 0 { try? await Task.sleep(for: .milliseconds(Int(seconds * 1000 * pace))) } }
+            for tool in reply.tools {
+                await wait(0.3)
+                continuation.yield(.tool(call: tool.call, name: tool.name, title: tool.title, state: .running))
+                await wait(0.7)
+                continuation.yield(.tool(call: tool.call, name: tool.name, title: tool.title, state: tool.state))
+            }
+            // The answer comes in pieces of a few characters, never cut inside a link: what was sent
+            // is the beginning of what is sent next, as `remote::shown` promises.
+            for piece in DemoScript.pieces(reply.text) {
+                if self.lock.withLock({ self.stopped.contains(id) }) || Task.isCancelled {
+                    continuation.yield(.done(conversation: conversation, stopped: true, shown: shown))
+                    self.remember(question, conversation: conversation, answer: shown, tools: reply.tools)
+                    continuation.finish()
+                    return
+                }
+                await wait(0.035)
+                shown += piece
+                continuation.yield(.text(piece))
+            }
+            await wait(0.1)
+            self.remember(question, conversation: conversation, answer: shown, tools: reply.tools)
+            continuation.yield(.done(conversation: conversation, stopped: false, shown: shown))
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return Asking(id: id, events: events)
+    }
+
+    func stop(ask: String) async {
+        lock.withLock { _ = stopped.insert(ask) }
+    }
+
+    func presence() -> AsyncStream<Presence> {
+        AsyncStream { continuation in
+            continuation.yield(.here)
+        }
+    }
+
+    func unpair() async {}
+
+    private func pause(_ seconds: Double) async throws {
+        if pace > 0 { try await Task.sleep(for: .milliseconds(Int(seconds * 1000 * pace))) }
+    }
+
+    private func remember(_ question: Question, conversation: String, answer: String, tools: [DemoScript.Tool]) {
+        lock.withLock {
+            if let i = asked.firstIndex(where: { $0.id == conversation }) {
+                asked[i].said.append((question.text, answer, tools))
+            } else {
+                asked.insert(DemoConversation(id: conversation, library: question.library, paper: question.paper, said: [(question.text, answer, tools)]), at: 0)
+            }
+        }
+    }
+
+    /// The conversations asked in this demo first, as `list_note_sources` lists them.
+    private func withAsked(_ answer: JSON, _ args: [String: JSON]) -> JSON {
+        let library = args["library"]?.string ?? ""
+        let paper = args["paperId"]?.string ?? ""
+        let own = lock.withLock { asked.filter { $0.library == library && ($0.paper ?? "") == paper } }
+        guard !own.isEmpty else { return answer }
+        var object = answer.object
+        object["conversations"] = .array(own.map(\.source) + answer["conversations"].array)
+        return .object(object)
+    }
+
+    private func searchConversations(_ args: [String: JSON]) -> JSON {
+        let library = args["library"]?.string ?? ""
+        let query = args["query"]?.string ?? ""
+        let words = query.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
+        var found: [JSON] = []
+        let own = lock.withLock { asked.filter { $0.library == library } }
+        let all = own.map { $0.json(libraryName: fixtures.libraryName(library)) } + fixtures.conversations(library)
+        for conversation in all {
+            let messages = conversation["messages"].array
+            let whole = messages.map { $0["text"].text.lowercased() }.joined(separator: "\n")
+            guard !words.isEmpty, words.allSatisfy({ whole.contains($0) }) else { continue }
+            let hit = messages.first { m in words.contains { m["text"].text.lowercased().contains($0) } }
+            found.append([
+                "id": conversation["id"], "title": conversation["title"], "updatedAt": conversation["updatedAt"],
+                "about": .string(conversation["about"]["kind"].text == "paper" ? "文献的对话" : "文献库的对话"),
+                "questions": conversation["questions"], "question": hit?["question"] ?? 1,
+                "said": .string(hit?["role"].text == "user" ? "问题" : "回答"), "excerpt": .string(String(hit?["text"].text.prefix(160) ?? "")),
+            ])
+        }
+        return ["query": .string(query), "total": .number(Double(found.count)), "conversations": .array(Array(found.prefix(8)))]
+    }
+}
+
+/// A conversation asked in the demo, kept while the app runs.
+struct DemoConversation: Sendable {
+    var id: String
+    var library: String
+    var paper: String?
+    var said: [(question: String, answer: String, tools: [DemoScript.Tool])]
+    let createdAt = ISO8601DateFormatter().string(from: Date())
+
+    var source: JSON {
+        ["id": .string(id), "title": .string(said.first?.question ?? ""), "questions": .array(said.enumerated().map { ["number": .number(Double($0.offset + 1)), "text": .string($0.element.question), "images": 0] })]
+    }
+
+    func json(libraryName: String) -> JSON {
+        var messages: [JSON] = []
+        for (n, turn) in said.enumerated() {
+            let question = JSON.number(Double(n + 1))
+            messages.append(["role": "user", "text": .string(turn.question), "question": question])
+            for tool in turn.tools { messages.append(["role": "tool", "name": .string(tool.name), "title": .string(tool.title), "question": question]) }
+            messages.append(["role": "assistant", "text": .string(turn.answer), "shown": .string(turn.answer), "question": question])
+        }
+        return [
+            "id": .string(id), "title": .string(said.first?.question ?? ""),
+            "library": ["id": .string(library), "name": .string(libraryName)],
+            "about": paper.map { ["kind": "paper", "paperId": .string($0)] } ?? ["kind": "library"],
+            "createdAt": .string(createdAt), "updatedAt": .string(createdAt),
+            "questions": .number(Double(said.count)), "messages": .array(messages), "sources": [], "omitted": [],
+        ]
+    }
+}
+
+/// The answers `make.sh` kept, with the arguments each was given.
+struct DemoFixtures: Sendable {
+    struct Call: Sendable { var tool: String; var args: [String: JSON]; var answer: JSON }
+    let calls: [Call]
+    let folder: URL
+
+    static let bundled: DemoFixtures = {
+        let folder = Bundle.main.url(forResource: "fixtures", withExtension: nil) ?? Bundle.main.bundleURL.appendingPathComponent("fixtures")
+        return DemoFixtures(folder: folder)
+    }()
+
+    init(folder: URL) {
+        self.folder = folder
+        var calls: [Call] = []
+        if let data = try? Data(contentsOf: folder.appendingPathComponent("calls.json")), let index = try? JSON(data: data) {
+            for entry in index["calls"].array {
+                guard let file = entry["file"].string, let data = try? Data(contentsOf: folder.appendingPathComponent(file)), let answer = try? JSON(data: data) else { continue }
+                calls.append(Call(tool: entry["tool"].text, args: entry["args"].object, answer: answer))
+            }
+        }
+        self.calls = calls
+    }
+
+    /// Arguments that only say how much to give, not what: a fixture answers whatever they are.
+    private static let measures: Set<String> = ["limit", "offset", "maxChars", "pages", "page", "questions", "from"]
+
+    /// The kept answer whose arguments are those of the request (measures aside).
+    func answer(_ tool: String, _ args: [String: JSON]) -> JSON? {
+        calls.first { call in
+            call.tool == tool && call.args.allSatisfy { key, value in Self.measures.contains(key) || args[key] == value }
+                && args.allSatisfy { key, _ in Self.measures.contains(key) || call.args[key] != nil || key == "query" }
+        }?.answer
+    }
+
+    var libraries: [JSON] { answer("list_libraries", [:])?["libraries"].array ?? [] }
+
+    func libraryId(_ idOrName: String) -> String? {
+        libraries.first { $0["id"].text == idOrName || $0["name"].text == idOrName }?["id"].string
+    }
+
+    func libraryName(_ id: String) -> String { libraries.first { $0["id"].text == id }?["name"].text ?? id }
+
+    /// `list_papers`, its search done here over the kept list: every word in the title, the authors, the journal, the tags or the DOI.
+    func papers(_ args: [String: JSON]) -> JSON {
+        var plain = args
+        plain["query"] = nil
+        guard var answer = self.answer("list_papers", plain)?.object else {
+            return ["papers": [], "total": 0, "offset": 0]
+        }
+        let query = args["query"]?.string ?? ""
+        let words = query.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
+        if !words.isEmpty {
+            let papers = (answer["papers"] ?? []).array.filter { paper in
+                let text = [paper["title"].text, paper["authors"].text, paper["journal"].text, paper["doi"].text, paper["year"].int.map(String.init) ?? ""].joined(separator: " ").lowercased() + " " + paper["tags"].array.map(\.text).joined(separator: " ").lowercased()
+                return words.allSatisfy { text.contains($0) }
+            }
+            answer["papers"] = .array(papers)
+            answer["total"] = .number(Double(papers.count))
+        }
+        return .object(answer)
+    }
+
+    /// The conversations kept for a library, as `read_conversation` answered them.
+    func conversations(_ library: String) -> [JSON] {
+        calls.filter { $0.tool == "read_conversation" && $0.args["library"]?.string == library }.map(\.answer)
+    }
+
+    /// `search_fulltext` over the pages `read_fulltext` gave: each page where the phrase is, with a piece around it.
+    func searchFulltext(_ args: [String: JSON]) -> JSON {
+        let query = (args["query"]?.string ?? "").lowercased()
+        var hits: [JSON] = []
+        for call in calls where call.tool == "read_fulltext" && (args["paperId"] == nil || call.args["paperId"] == args["paperId"]) {
+            for page in call.answer["pages"].array {
+                let text = page["text"].text.replacingOccurrences(of: "\n", with: " ")
+                guard !query.isEmpty, let range = text.lowercased().range(of: query) else { continue }
+                let lower = text.index(range.lowerBound, offsetBy: -60, limitedBy: text.startIndex) ?? text.startIndex
+                let upper = text.index(range.upperBound, offsetBy: 60, limitedBy: text.endIndex) ?? text.endIndex
+                hits.append(["paperId": call.answer["paperId"], "title": call.answer["title"], "page": page["page"], "snippet": .string(String(text[lower..<upper]))])
+            }
+        }
+        return ["query": .string(query), "total": .number(Double(hits.count)), "hits": .array(hits)]
+    }
+
+    /// The demo's own paper: the one whose PDF is in the bundle.
+    var demoPaper: (library: String, paper: String, file: String, title: String)? {
+        for call in calls where call.tool == "get_paper" {
+            if let file = call.answer["files"].array.first(where: { self.file($0["id"].text) != nil }) {
+                return (call.args["library"]?.text ?? "", call.answer["id"].text, file["id"].text, call.answer["title"].text)
+            }
+        }
+        return nil
+    }
+
+    /// A file of the demo: the sample article, under the id `get_paper` gave it.
+    func file(_ id: String) -> Data? {
+        let held = calls.contains { $0.tool == "get_paper" && $0.answer["files"].array.contains { $0["id"].text == id && $0["title"].text == "demo-article.pdf" } }
+        return held ? try? Data(contentsOf: folder.appendingPathComponent("demo-article.pdf")) : nil
+    }
+}

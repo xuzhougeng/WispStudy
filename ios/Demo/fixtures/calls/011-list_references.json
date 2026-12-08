@@ -1,0 +1,25 @@
+{
+ "paperId": "P-1796731397621-1046ce0ade71c115",
+ "title": "Cell Identity Along a Model Root Tip: A Sample Single-Cell Atlas",
+ "source": "pdf",
+ "total": 3,
+ "inLibrary": 1,
+ "references": [
+  {
+   "at": 1,
+   "text": "Denyer T, Ma X, Klesen S, et al. Spatiotemporal developmental trajectories in the Arabidopsis root revealed using highthroughput single-cell RNA sequencing. Developmental Cell 48, 840–852 (2019).",
+   "page": 4
+  },
+  {
+   "at": 2,
+   "text": "Traag VA, Waltman L, van Eck NJ. From Louvain to Leiden: guaranteeing well-connected communities. Scientific Reports 9, 5233 (2019).",
+   "page": 4
+  },
+  {
+   "at": 3,
+   "text": "Zhang TQ, Xu ZG, Shang GD, Wang JW. A single-cell RNA sequencing profiles the developmental landscape of Arabidopsis root. Molecular Plant 12, 648–660 (2019).",
+   "page": 4,
+   "paperId": "P-1796731396702-b0e352675aa54440"
+  }
+ ]
+}

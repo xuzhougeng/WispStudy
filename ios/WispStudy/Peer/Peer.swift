@@ -1,0 +1,131 @@
+import Foundation
+
+/// What the app talks to: the computer through the relay (`RelayPeer`), or the demo's library
+/// built into the app (`DemoPeer`). Every screen takes a `Peer`, so the demo is the app itself
+/// with another peer, and the previews and UI tests run on it. docs/dev/mobile.md, "The phone".
+protocol Peer: AnyObject, Sendable {
+    /// True for the demo: the screens show the 演示 banner.
+    var isDemo: Bool { get }
+    /// `hello`: the computer's name, the app's version, the contract and the libraries.
+    func hello() async throws -> Hello
+    /// `call`: one tool of `remote::ALLOWED` with its arguments as the tool's schema names them.
+    func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer
+    /// `file`: a file of a paper in parts, starting at byte `from` (to go on after a break).
+    func file(library: String, paper: String, file: String, from: Int) -> AsyncThrowingStream<FilePart, Error>
+    /// `ask`: a question to the computer's assistant; the events end with `done` or `failed`.
+    func ask(_ question: Question) -> Asking
+    /// `stop`: the `ask` of this id ends with `done` and `stopped: true`.
+    func stop(ask: String) async
+    /// Whether the computer is there, as it changes. The first value is the present state.
+    func presence() -> AsyncStream<Presence>
+    /// Ends the pairing: tells the relay the room is gone and forgets the secret. A no-op for the demo.
+    func unpair() async
+}
+
+struct Hello: Sendable, Equatable {
+    var name: String
+    var app: String
+    var contract: Int
+    var libraries: JSON
+
+    init(_ ok: JSON) {
+        name = ok["name"].text
+        app = ok["app"].text
+        contract = ok["contract"].int ?? 0
+        libraries = ok["libraries"]
+    }
+}
+
+/// What a `call` answered: the tool's JSON, and a picture when the tool gave one (`view_page`, `view_figure`),
+/// which travels as the frame's body.
+struct CallAnswer: Sendable {
+    var json: JSON
+    var image: Data? = nil
+    var mimeType: String? = nil
+}
+
+/// One part of a file: its place in the whole, the whole's size and hash, and the bytes.
+struct FilePart: Sendable {
+    var from: Int
+    var size: Int
+    var total: Int
+    /// The SHA-256 of the whole file in lowercase hex, when the computer sent it.
+    var sha256: String?
+    var last: Bool
+    var bytes: Data
+}
+
+struct Question: Sendable, Equatable {
+    var library: String
+    /// The paper asked about, or nil for the library's assistant.
+    var paper: String?
+    /// The conversation gone on with, or nil for a new one.
+    var conversation: String?
+    var text: String
+}
+
+/// An `ask` under way: its id (for `stop`) and its events.
+struct Asking: Sendable {
+    var id: String
+    var events: AsyncStream<AskEvent>
+}
+
+enum ToolState: String, Sendable {
+    case running, done, failed, refused
+}
+
+enum AskEvent: Sendable, Equatable {
+    case started(conversation: String, model: String)
+    /// More of the answer as `remote::shown` gives it: what was sent is always the beginning of what is sent next.
+    case text(String)
+    case tool(call: String, name: String, title: String, state: ToolState)
+    case done(conversation: String, stopped: Bool, shown: String)
+    case failed(String)
+}
+
+/// Whether the computer can answer now.
+enum Presence: Sendable, Equatable {
+    /// Not known yet: the first request is on its way.
+    case connecting
+    /// The computer answered lately.
+    case here
+    /// The relay is reachable and the computer has not been seen for a while (asleep, or the app closed).
+    case away
+    /// The relay cannot be reached (no network, or the relay is down).
+    case offline
+    /// The computer ended the pairing.
+    case unpaired
+}
+
+/// An error a screen shows: the computer's sentence when it gave one, or the app's own.
+struct PeerError: Error, Sendable, Equatable, LocalizedError {
+    enum Code: String, Sendable {
+        case refused, notFound = "not_found", busy, tooNew = "too_new", failed
+        /// The computer did not answer in time.
+        case away
+        /// The relay could not be reached.
+        case offline
+        /// The pairing is gone.
+        case unpaired
+        /// The computer speaks a newer protocol than this app.
+        case appTooOld
+        /// The answer could not be read, or a file's hash did not match.
+        case broken
+    }
+    var code: Code
+    var message: String
+
+    var errorDescription: String? { message }
+
+    static func away() -> PeerError { PeerError(code: .away, message: String(localized: "电脑没有回应：它可能睡着了，或者 Wisp Study 没开。")) }
+    static func offline() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上中转服务器，请检查网络。")) }
+    static func unpaired() -> PeerError { PeerError(code: .unpaired, message: String(localized: "和电脑的配对已经取消。")) }
+    static func appTooOld() -> PeerError { PeerError(code: .appTooOld, message: String(localized: "电脑上的 Wisp Study 比这个应用新，请更新应用。")) }
+    static func broken() -> PeerError { PeerError(code: .broken, message: String(localized: "收到的内容读不出来。")) }
+}
+
+/// The 32 lowercase hex digits of 16 random bytes: request ids and the phone's device id.
+func randomHex(bytes count: Int = 16) -> String {
+    var generator = SystemRandomNumberGenerator()
+    return (0..<count).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
+}

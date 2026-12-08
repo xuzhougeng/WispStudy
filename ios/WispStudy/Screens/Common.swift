@@ -1,0 +1,227 @@
+import SwiftUI
+
+enum Palette {
+    static let accent = Color("AccentColor")
+    /// The grey of a question's bubble.
+    static let bubble = Color(uiColor: .secondarySystemFill)
+    static let paper = Color(uiColor: .systemBackground)
+}
+
+private struct PeerKey: EnvironmentKey {
+    static let defaultValue: any Peer = DemoPeer(pace: 0)
+}
+
+extension EnvironmentValues {
+    /// The peer every screen talks to.
+    var peer: any Peer {
+        get { self[PeerKey.self] }
+        set { self[PeerKey.self] = newValue }
+    }
+}
+
+/// Where the shelf's stack can go.
+enum Route: Hashable {
+    case library(id: String, name: String)
+    case paper(library: String, paper: String, title: String)
+    case pdf(PDFTarget)
+    case assistant(library: String, paper: String?, conversation: String?, title: String)
+    case history(library: String, paper: String?, title: String)
+    case conversation(library: String, id: String, paper: String?)
+    case figure(library: String, figure: String)
+}
+
+/// A PDF to open: a file of a paper, at a page, with a quotation to find on it.
+struct PDFTarget: Hashable {
+    var library: String
+    var paper: String
+    var file: String
+    var title: String = ""
+    var page: Int = 0
+    var quote: String = ""
+}
+
+@MainActor
+@Observable
+final class Router {
+    var path: [Route] = []
+
+    /// A citation touched in an answer: the paper's PDF at the page, or the paper when it names no file.
+    func open(_ link: OpenLink) {
+        if !link.figure.isEmpty {
+            path.append(.figure(library: link.library, figure: link.figure))
+        } else if !link.file.isEmpty || link.page > 0 {
+            path.append(.pdf(PDFTarget(library: link.library, paper: link.paper, file: link.file, page: link.page, quote: link.quote)))
+        } else {
+            path.append(.paper(library: link.library, paper: link.paper, title: ""))
+        }
+    }
+}
+
+/// What a screen has from the computer: nothing yet, the answer, or why there is none.
+enum Load<Value> {
+    case loading
+    case loaded(Value)
+    case failed(PeerError)
+
+    var value: Value? { if case .loaded(let v) = self { v } else { nil } }
+}
+
+extension Load {
+    @MainActor static func of(_ work: @MainActor () async throws -> Value) async -> Load<Value> {
+        do { return .loaded(try await work()) } catch let error as PeerError { return .failed(error) } catch is CancellationError { return .loading } catch { return .failed(PeerError(code: .failed, message: error.localizedDescription)) }
+    }
+}
+
+/// The body of a screen that loads: a spinner, the content, or what went wrong with a way to try again.
+struct Loaded<Value, Content: View>: View {
+    let load: Load<Value>
+    let retry: () async -> Void
+    @ViewBuilder let content: (Value) -> Content
+
+    var body: some View {
+        switch load {
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .loaded(let value):
+            content(value)
+        case .failed(let error):
+            FailedView(error: error, retry: retry)
+        }
+    }
+}
+
+struct FailedView: View {
+    let error: PeerError
+    let retry: () async -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: symbol)
+        } description: {
+            Text(verbatim: error.message)
+        } actions: {
+            if error.code != .unpaired && error.code != .appTooOld {
+                Button("再试一次") { Task { await retry() } }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var title: LocalizedStringKey {
+        switch error.code {
+        case .away: "电脑不在"
+        case .offline: "没有网络"
+        case .notFound: "找不到了"
+        case .refused: "电脑没有答应"
+        case .busy: "电脑正忙"
+        case .appTooOld: "需要更新应用"
+        case .unpaired: "已取消配对"
+        default: "没能读到"
+        }
+    }
+
+    private var symbol: String {
+        switch error.code {
+        case .away: "desktopcomputer.trianglebadge.exclamationmark"
+        case .offline: "wifi.slash"
+        case .notFound: "questionmark.folder"
+        case .appTooOld: "arrow.down.app"
+        default: "exclamationmark.triangle"
+        }
+    }
+}
+
+/// A dot and a word for whether the computer is there.
+struct PresenceBadge: View {
+    let presence: Presence
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(verbatim: name.isEmpty ? String(localized: "电脑") : name)
+                .lineLimit(1)
+            Text(word).foregroundStyle(.secondary)
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var color: Color {
+        switch presence {
+        case .here: .green
+        case .connecting: .gray
+        case .away: .orange
+        case .offline, .unpaired: .red
+        }
+    }
+
+    private var word: LocalizedStringKey {
+        switch presence {
+        case .here: "在线"
+        case .connecting: "连接中"
+        case .away: "不在"
+        case .offline: "没有网络"
+        case .unpaired: "已取消配对"
+        }
+    }
+}
+
+/// The 演示 banner over every screen of the demo, with the way out.
+struct DemoBanner: View {
+    let leave: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("演示")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Palette.accent.opacity(0.18)))
+                .foregroundStyle(Palette.accent)
+            Text("文献和回答都是示例，没有连着电脑。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("离开", action: leave)
+                .font(.footnote.weight(.medium))
+                .accessibilityIdentifier("leave-demo")
+        }
+        // The banner stands over every screen: it grows with the text size only so far, and says all of itself.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("demo-banner")
+    }
+}
+
+/// The labels of stored values, as the desktop shows them (model.rs).
+enum Labels {
+    static func reading(_ key: String) -> LocalizedStringKey? {
+        switch key { case "unread": "未读"; case "skimmed": "已浏览"; case "read": "已精读"; default: nil }
+    }
+    static func screening(_ key: String) -> LocalizedStringKey? {
+        switch key { case "pending": "待判断"; case "included": "纳入"; case "uncertain", "excluded": "不确定"; case "irrelevant": "排除"; default: nil }
+    }
+    static func publication(_ key: String) -> LocalizedStringKey? {
+        switch key { case "preprint": "预印本"; case "published": "正式发表"; case "unpublished": "未发表"; default: nil }
+    }
+    static func mark(_ kind: String) -> LocalizedStringKey {
+        switch kind { case "highlight": "高亮"; case "underline": "下划线"; case "box": "方框"; case "note": "便签"; case "text": "文本框"; case "cut": "截图"; default: "标注" }
+    }
+    static func markSymbol(_ kind: String) -> String {
+        switch kind { case "highlight": "highlighter"; case "underline": "underline"; case "box": "square.dashed"; case "note": "note.text"; case "text": "character.textbox"; case "cut": "scissors"; default: "pencil.tip" }
+    }
+}
+
+extension String {
+    /// A date of the tools (`2026-12-08T11:59:48.034Z`) as the phone shows it.
+    var shownDate: String {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = parser.date(from: self) ?? ISO8601DateFormatter().date(from: self) else { return self }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
