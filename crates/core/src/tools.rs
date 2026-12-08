@@ -180,7 +180,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "list_pdf_annotations",
             "读取 PDF 标注",
-            "读取用户在 PDF 上保存的下划线、高亮、方框、便签、文本框（text：用户直接写在页面上的一段文字）、截图标记（cut：用户圈出来准备截图的区域，多是图或表）及笔记。quote 是选中的原文（方框、便签、文本框和截图标记为空），note 是用户的笔记、便签内容或文本框里写的字，不是论文结论。返回文献和附件 ID、1-based 页码、boxes（从页面左上角起的 PDF 点坐标 [left, top, right, bottom]：下划线和高亮每行一个，方框、文本框和截图标记是框住的区域，便签是它所在的点）、类型、颜色（color：yellow、green、blue、pink、purple、red、orange，是用户自己的分类；下划线、便签和文本框为空；文本框的填充、边框和文字颜色在 style 的 fill、border、ink 里，none 表示没有）和时间。回收站中的文献不返回。",
+            "读取用户在 PDF 上保存的下划线、高亮、方框、便签、文本框（text：用户直接写在页面上的一段文字）、截图标记（cut：用户圈出来准备截图的区域，多是图或表）及笔记。quote 是选中的原文（方框、便签、文本框和截图标记为空），note 是用户的笔记、便签内容或文本框里写的字，不是论文结论。返回文献和附件 ID、1-based 页码、boxes（从页面左上角起的 PDF 点坐标 [left, top, right, bottom]：下划线和高亮每行一个，方框、文本框和截图标记是框住的区域，便签是它所在的点）、类型、颜色（color：yellow、green、blue、pink、purple、red、orange，是用户自己的分类；下划线、便签和文本框为空；文本框的填充、边框和文字颜色在 style 的 fill、border、ink 里，none 表示没有，字号在 style 的 size 里，单位是磅）和时间。回收站中的文献不返回。",
             json!({
                 "paperId": {"type": "string", "description": "只返回这篇文献的标注。"},
                 "resourceId": {"type": "string", "description": "只返回这个 PDF 附件的标注，附件 ID 见 get_paper 的 files。"},

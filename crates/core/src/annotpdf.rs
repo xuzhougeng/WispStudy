@@ -31,9 +31,8 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat, dictio
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// A text box's words, as the window sets them (`pdf.rs`): their size in points, the room between lines
-/// (times the size), the room inside the box's edge, and the width of its edge.
-const TEXT_PT: f32 = 11.;
+/// A text box's words, as the window sets them (`pdf.rs`): the room between lines (times their size, the box's own,
+/// `TextStyle::size`), the room inside the box's edge, and the width of its edge.
 const TEXT_LEADING: f32 = 1.4;
 const TEXT_PAD: f32 = 4.;
 const TEXT_EDGE: f32 = 0.9;
@@ -217,10 +216,11 @@ fn annotation(doc: &mut Document, shared: &mut Shared, mark: &Annotation, page: 
             let edge = if border.is_some() { TEXT_EDGE } else { 0. };
             let [x0, y0, x1, mut y1] = first;
             let width = (x1 - x0 - 2. * (edge + TEXT_PAD)).max(1.);
-            let lines = wrap(&mark.note, width);
+            let size = style.size;
+            let lines = wrap(&mark.note, width, size);
             // As the window does, the box is never shorter than its words.
-            y1 = y1.max(y0 + lines.len() as f32 * TEXT_PT * TEXT_LEADING + 2. * (edge + TEXT_PAD));
-            dict.set("DA", text(&format!("{} rg /Helv {} Tf", colour(ink), n(TEXT_PT))));
+            y1 = y1.max(y0 + lines.len() as f32 * size * TEXT_LEADING + 2. * (edge + TEXT_PAD));
+            dict.set("DA", text(&format!("{} rg /Helv {} Tf", colour(ink), n(size))));
             if let Some(fill) = fill { dict.set("C", rgb(fill)) }
             dict.set("BS", dictionary! {"Type" => "Border", "W" => Object::Real(edge), "S" => "S"});
             if place.rotate != 0 { dict.set("Rotate", place.rotate) }
@@ -229,14 +229,14 @@ fn annotation(doc: &mut Document, shared: &mut Shared, mark: &Annotation, page: 
             if !lines.is_empty() {
                 resources.set("Font", shared.fonts(doc));
                 let _ = write!(draw, "BT {} rg ", colour(ink));
-                let leading = TEXT_PT * TEXT_LEADING;
+                let leading = size * TEXT_LEADING;
                 for (i, line) in lines.iter().enumerate() {
                     // The baseline where the window's line of this height puts it.
-                    let base = y0 + edge + TEXT_PAD + i as f32 * leading + (leading - TEXT_PT) / 2. + 0.8 * TEXT_PT;
+                    let base = y0 + edge + TEXT_PAD + i as f32 * leading + (leading - size) / 2. + 0.8 * size;
                     let mut x = x0 + edge + TEXT_PAD;
                     for (font, run, wide) in runs(line) {
-                        let _ = write!(draw, "/{} {} Tf 1 0 0 -1 {} {} Tm {} Tj ", font.name(), n(TEXT_PT), n(x), n(base), run);
-                        x += wide * TEXT_PT;
+                        let _ = write!(draw, "/{} {} Tf 1 0 0 -1 {} {} Tm {} Tj ", font.name(), n(size), n(x), n(base), run);
+                        x += wide * size;
                     }
                 }
                 draw.push_str("ET");
@@ -495,10 +495,10 @@ fn word(c: char) -> bool {
     !cjk(c) && !shared(c)
 }
 
-/// The lines a text box's words take in a width of points: its own lines, each broken at the last space that
-/// fits, or after any letter of a script written without spaces, or inside a word longer than the line.
-fn wrap(text: &str, width: f32) -> Vec<String> {
-    let room = width / TEXT_PT;
+/// The lines a text box's words of `size` points take in a width of points: its own lines, each broken at the last
+/// space that fits, or after any letter of a script written without spaces, or inside a word longer than the line.
+fn wrap(text: &str, width: f32, size: f32) -> Vec<String> {
+    let room = width / size;
     let mut lines = vec![];
     for paragraph in text.trim_end().split('\n') {
         let paragraph = paragraph.trim_end_matches('\r');
@@ -769,6 +769,17 @@ mod tests {
         assert_eq!(cjk.get(b"Encoding").unwrap().as_name().unwrap(), b"UniGB-UCS2-H");
         let rect = numbers(&list[4], b"Rect");
         assert!(rect[3] - rect[1] > 40., "{rect:?}");
+        // In its own size: the words larger, on more lines, the box taller still.
+        let mut large = mark(Kind::Text, vec![[100., 400., 280., 440.]], "文本框 with English words that wrap onto another line");
+        large.style = Some(TextStyle::default().sized(20.));
+        let out = marked(&file(&letter(), &Geometry::default(), 0, false), &[large]).unwrap();
+        let (doc, list) = (Document::load_mem(&out.bytes).unwrap(), annots(&out.bytes));
+        let form = doc.get_object(list[0].get(b"AP").unwrap().as_dict().unwrap().get(b"N").unwrap().as_reference().unwrap()).unwrap().as_stream().unwrap().clone();
+        let draw = String::from_utf8_lossy(&form.decompressed_content().unwrap_or(form.content.clone())).to_string();
+        assert!(draw.contains("/STSong 20 Tf") && !draw.contains(" 11 Tf"), "{draw}");
+        assert!(list[0].get(b"DA").unwrap().as_str().unwrap().ends_with(b"/Helv 20 Tf"));
+        let taller = numbers(&list[0], b"Rect");
+        assert!(taller[3] - taller[1] > rect[3] - rect[1] + 30., "{taller:?} {rect:?}");
     }
 
     #[test]
@@ -833,14 +844,15 @@ mod tests {
 
     #[test]
     fn words_wrap_as_a_line_holds_them() {
-        assert_eq!(wrap("", 100.), Vec::<String>::new());
-        assert_eq!(wrap("one\n\ntwo", 100.), ["one", "", "two"]);
-        // 11 pt Chinese letters: 9 to a line of 100 points.
-        assert_eq!(wrap("一二三四五六七八九十", 100.), ["一二三四五六七八九", "十"]);
-        let lines = wrap("Roots grow toward water and away from light", 100.);
-        assert!(lines.len() > 1 && lines.iter().all(|l| l.chars().map(advance).sum::<f32>() * TEXT_PT <= 100.), "{lines:?}");
+        assert_eq!(wrap("", 100., 11.), Vec::<String>::new());
+        assert_eq!(wrap("one\n\ntwo", 100., 11.), ["one", "", "two"]);
+        // 11 pt Chinese letters: 9 to a line of 100 points; at 20 pt, 5.
+        assert_eq!(wrap("一二三四五六七八九十", 100., 11.), ["一二三四五六七八九", "十"]);
+        assert_eq!(wrap("一二三四五六七八九十", 100., 20.), ["一二三四五", "六七八九十"]);
+        let lines = wrap("Roots grow toward water and away from light", 100., 11.);
+        assert!(lines.len() > 1 && lines.iter().all(|l| l.chars().map(advance).sum::<f32>() * 11. <= 100.), "{lines:?}");
         // A Greek word is a word too, broken at its spaces.
-        assert_eq!(wrap("αβγ δεζ", 30.), ["αβγ", "δεζ"]);
+        assert_eq!(wrap("αβγ δεζ", 30., 11.), ["αβγ", "δεζ"]);
     }
 
     /// Each letter goes to a font that draws it everywhere: the CJK font only for that script, since macOS

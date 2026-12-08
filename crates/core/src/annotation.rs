@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS pdf_cuts (
 );
 CREATE INDEX IF NOT EXISTS idx_pdf_cuts_source ON pdf_cuts(resource_id, page);
 -- Text boxes written on a page (`note` is what they say), each with the colours of its fill, its border and its
--- words (keys of `TEXT_FILLS`, `TEXT_BORDERS`, `TEXT_INKS`). A table of their own for the same reason as
+-- words (keys of `TEXT_FILLS`, `TEXT_BORDERS`, `TEXT_INKS`), and the size of its words in points (`size`, added by
+-- `add_columns`: 0 for a box of a build before it, read as `TEXT_SIZE`). A table of their own for the same reason as
 -- `pdf_cuts`; a build from before them does not know it and leaves it be.
 CREATE TABLE IF NOT EXISTS pdf_texts (
     id TEXT PRIMARY KEY NOT NULL,
@@ -125,6 +126,39 @@ pub const TEXT_FILLS: &[&str] = &["none", "white", "yellow", "green", "blue", "p
 pub const TEXT_BORDERS: &[&str] = &["none", "black", "gray", "yellow", "green", "blue", "pink", "purple", "red", "orange"];
 pub const TEXT_INKS: &[&str] = &["black", "gray", "red", "orange", "green", "blue", "purple"];
 
+/// The size of a text box's words in points (字号, #612): the first box's, and that of a box kept before it could be set.
+pub const TEXT_SIZE: f32 = 11.;
+/// The smallest and the largest size a text box's words can take; a size is kept to the half point, as 10.5 (五号) is one.
+pub const TEXT_SIZE_RANGE: (f32, f32) = (6., 72.);
+/// The sizes offered to choose from, smallest first; any other in the range can be typed.
+pub const TEXT_SIZES: &[f32] = &[8., 9., 10., 10.5, 11., 12., 14., 16., 18., 20., 24., 28., 36.];
+
+/// A size of a text box's words as kept: to the nearest half point, `None` outside `TEXT_SIZE_RANGE`.
+pub fn text_size(size: f32) -> Option<f32> {
+    let size = (size * 2.).round() / 2.;
+    (size.is_finite() && size >= TEXT_SIZE_RANGE.0 && size <= TEXT_SIZE_RANGE.1).then_some(size)
+}
+
+/// The next size of `TEXT_SIZES` above `size` (`larger`) or below it, as a slide's 增大字号 / 减小字号 take it; past
+/// the last, the end of the range.
+pub fn text_size_step(size: f32, larger: bool) -> f32 {
+    let next = if larger { TEXT_SIZES.iter().copied().find(|&s| s > size) } else { TEXT_SIZES.iter().rev().copied().find(|&s| s < size) };
+    next.unwrap_or(if larger { TEXT_SIZE_RANGE.1.max(size) } else { TEXT_SIZE_RANGE.0.min(size) })
+}
+
+/// A size as said in the menu: `10.5`, `11`.
+pub fn text_size_label(size: f32) -> String {
+    if size.fract() == 0. { format!("{size:.0}") } else { format!("{size:.1}") }
+}
+
+/// A size typed into 字号's field: a number, in full-width digits as an input method may give them, with 磅 or pt
+/// after it or not. `None` when no number is there; one out of the range is the caller's to bring into it (`TextStyle::sized`).
+pub fn parse_text_size(typed: &str) -> Option<f32> {
+    let half = |c: char| match c { '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c), '．' => '.', c => c };
+    let number: String = typed.trim().chars().map(half).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    number.parse::<f32>().ok().filter(|n| n.is_finite() && *n > 0.)
+}
+
 /// One of the three colours of a text box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextPart {
@@ -142,19 +176,26 @@ impl TextPart {
     }
 }
 
-/// The colours of a text box: what it is filled with, its border and its words.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The colours of a text box: what it is filled with, its border and its words; and how large its words are.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TextStyle {
     pub fill: String,
     pub border: String,
     pub ink: String,
+    /// In points, the page's own, so the words grow and shrink with the page (`TEXT_SIZE` until another is chosen).
+    #[serde(default = "first_size")]
+    pub size: f32,
+}
+
+fn first_size() -> f32 {
+    TEXT_SIZE
 }
 
 impl Default for TextStyle {
     /// What the first text box of a file is drawn in: a pale yellow card with a yellow edge and black words,
     /// told apart from the page's own text at a glance.
     fn default() -> Self {
-        TextStyle { fill: "yellow".into(), border: "yellow".into(), ink: "black".into() }
+        TextStyle { fill: "yellow".into(), border: "yellow".into(), ink: "black".into(), size: TEXT_SIZE }
     }
 }
 
@@ -170,17 +211,25 @@ impl TextStyle {
         style
     }
 
-    /// As kept: a key this build does not know (one of a later build, a blank) reads as the default's.
-    fn read(fill: String, border: String, ink: String) -> TextStyle {
+    /// The same with its words in another size, kept to the half point and within `TEXT_SIZE_RANGE`.
+    pub fn sized(&self, size: f32) -> TextStyle {
+        let size = if size.is_finite() { text_size(size.clamp(TEXT_SIZE_RANGE.0, TEXT_SIZE_RANGE.1)).unwrap_or(self.size) } else { self.size };
+        TextStyle { size, ..self.clone() }
+    }
+
+    /// As kept: a key this build does not know (one of a later build, a blank) reads as the default's, and so does a
+    /// size out of the range (0, that of a box kept before sizes were).
+    fn read(fill: String, border: String, ink: String, size: f64) -> TextStyle {
         let base = TextStyle::default();
         let known = |part: TextPart, key: String| if part.keys().contains(&key.as_str()) { key } else { base.get(part).to_string() };
-        TextStyle { fill: known(TextPart::Fill, fill), border: known(TextPart::Border, border), ink: known(TextPart::Ink, ink) }
+        TextStyle { fill: known(TextPart::Fill, fill), border: known(TextPart::Border, border), ink: known(TextPart::Ink, ink), size: text_size(size as f32).unwrap_or(TEXT_SIZE) }
     }
 
     fn check(&self) -> Result<()> {
         for part in TextPart::ALL {
             if !part.keys().contains(&self.get(part)) { bail!("不支持的文本框颜色：{}", self.get(part)) }
         }
+        if text_size(self.size) != Some(self.size) { bail!("文本框的字号要在 {} 到 {} 磅之间。", TEXT_SIZE_RANGE.0, TEXT_SIZE_RANGE.1) }
         Ok(())
     }
 }
@@ -215,14 +264,14 @@ impl Store {
     /// library; trashed papers retain their marks but are not exposed here.
     pub fn pdf_annotations(&self, paper: &str, resource: &str) -> Result<Vec<Annotation>> {
         let mut stmt = self.db.prepare(
-            "SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, fill, border, ink FROM (
-               SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, '' AS fill, '' AS border, '' AS ink FROM pdf_annotations
+            "SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, fill, border, ink, size FROM (
+               SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, '' AS fill, '' AS border, '' AS ink, 0.0 AS size FROM pdf_annotations
                UNION ALL
-               SELECT id, paper_id, resource_id, page, kind, '', '[' || rect_json || ']', note, created_at, updated_at, color, '', '', '' FROM pdf_shapes
+               SELECT id, paper_id, resource_id, page, kind, '', '[' || rect_json || ']', note, created_at, updated_at, color, '', '', '', 0.0 FROM pdf_shapes
                UNION ALL
-               SELECT id, paper_id, resource_id, page, 'cut', '', '[' || rect_json || ']', note, created_at, updated_at, '', '', '', '' FROM pdf_cuts
+               SELECT id, paper_id, resource_id, page, 'cut', '', '[' || rect_json || ']', note, created_at, updated_at, '', '', '', '', 0.0 FROM pdf_cuts
                UNION ALL
-               SELECT id, paper_id, resource_id, page, 'text', '', '[' || rect_json || ']', note, created_at, updated_at, '', fill, border, ink FROM pdf_texts)
+               SELECT id, paper_id, resource_id, page, 'text', '', '[' || rect_json || ']', note, created_at, updated_at, '', fill, border, ink, size FROM pdf_texts)
              WHERE (?1 = '' OR paper_id = ?1) AND (?2 = '' OR resource_id = ?2)
              AND paper_id NOT IN (SELECT paper_id FROM trashed_papers)
              ORDER BY paper_id, resource_id, page, created_at, id",
@@ -239,7 +288,7 @@ impl Store {
                 Kind::Highlight => COLORS[0].into(),
                 Kind::Box => BOX_COLOR.into(),
             };
-            let style = (kind == Kind::Text).then(|| Ok::<_, rusqlite::Error>(TextStyle::read(r.get(11)?, r.get(12)?, r.get(13)?))).transpose()?;
+            let style = (kind == Kind::Text).then(|| Ok::<_, rusqlite::Error>(TextStyle::read(r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?))).transpose()?;
             Ok(Annotation {
                 id: r.get(0)?, paper_id: r.get(1)?, resource_id: r.get(2)?, page: r.get::<_, i64>(3)? as usize, kind,
                 quote: r.get(5)?, boxes: serde_json::from_str(&boxes).map_err(|e| invalid(6, e))?,
@@ -318,16 +367,16 @@ impl Store {
         let now = now_iso();
         let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Text, quote: String::new(), boxes: vec![rect], note: text.into(), color: String::new(), style: Some(style.clone()), created_at: now.clone(), updated_at: now };
         self.db.execute(
-            "INSERT INTO pdf_texts (id, paper_id, resource_id, page, rect_json, note, fill, border, ink, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
-            params![shape.id, paper, resource, page as i64, serde_json::to_string(&rect)?, text, style.fill, style.border, style.ink, shape.created_at],
+            "INSERT INTO pdf_texts (id, paper_id, resource_id, page, rect_json, note, fill, border, ink, size, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+            params![shape.id, paper, resource, page as i64, serde_json::to_string(&rect)?, text, style.fill, style.border, style.ink, style.size as f64, shape.created_at],
         )?;
         Ok(shape)
     }
 
-    /// A text box takes other colours; its text and place stay as they were.
+    /// A text box takes other colours or another size of its words; its text and place stay as they were.
     pub fn restyle_pdf_text(&mut self, resource: &str, id: &str, style: &TextStyle) -> Result<()> {
         style.check()?;
-        if self.db.execute("UPDATE pdf_texts SET fill = ?1, border = ?2, ink = ?3, updated_at = ?4 WHERE id = ?5 AND resource_id = ?6", params![style.fill, style.border, style.ink, now_iso(), id, resource])? == 0 { bail!("这个文本框不存在。") }
+        if self.db.execute("UPDATE pdf_texts SET fill = ?1, border = ?2, ink = ?3, size = ?4, updated_at = ?5 WHERE id = ?6 AND resource_id = ?7", params![style.fill, style.border, style.ink, style.size as f64, now_iso(), id, resource])? == 0 { bail!("这个文本框不存在。") }
         Ok(())
     }
 
@@ -404,8 +453,8 @@ impl Store {
             Kind::Text => {
                 let style = mark.style.clone().unwrap_or_default();
                 self.db.execute(
-                    "INSERT OR REPLACE INTO pdf_texts (id, paper_id, resource_id, page, rect_json, note, fill, border, ink, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                    params![id, paper, resource, page, rect, note, style.fill, style.border, style.ink, made, changed],
+                    "INSERT OR REPLACE INTO pdf_texts (id, paper_id, resource_id, page, rect_json, note, fill, border, ink, size, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    params![id, paper, resource, page, rect, note, style.fill, style.border, style.ink, style.size as f64, made, changed],
                 )?
             }
             _ => self.db.execute(
@@ -703,7 +752,7 @@ mod tests {
         let all = store.pdf_annotations(&paper.id, &file.id).unwrap();
         let kept = all.iter().find(|a| a.id == text.id).unwrap();
         assert_eq!((kept.page, kept.boxes[0], kept.note.as_str()), (2, [110., 130., 330., 260.], "PIN proteins"));
-        assert_eq!(kept.style, Some(TextStyle { fill: "white".into(), border: "none".into(), ink: "blue".into() }));
+        assert_eq!(kept.style, Some(TextStyle { fill: "white".into(), border: "none".into(), ink: "blue".into(), size: TEXT_SIZE }));
         assert_eq!((all.iter().find(|a| a.id == frame.id).unwrap().style.clone(), all.len()), (None, 2));
         // Read as an agent reads it: the kind and the colours are said, and only a text box has `style`.
         let json = serde_json::to_value(kept).unwrap();
@@ -805,6 +854,72 @@ mod tests {
         store.remove_file(&file.id).unwrap();
         assert!(store.step_pdf_marks(&file.id, &mut history, true).is_err());
         assert!(store.pdf_annotations("", "").unwrap().is_empty());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_text_box_keeps_the_size_of_its_words() {
+        // Kept to the half point and within the range; a step goes to the size offered next, then to the range's end.
+        assert_eq!((text_size(10.4), text_size(10.6), text_size(5.7), text_size(72.), text_size(f32::NAN)), (Some(10.5), Some(10.5), None, Some(72.), None));
+        assert_eq!((text_size_step(11., true), text_size_step(11., false), text_size_step(13., true), text_size_step(13., false)), (12., 10.5, 14., 12.));
+        assert_eq!((text_size_step(36., true), text_size_step(40., true), text_size_step(8., false), text_size_step(6., false)), (72., 72., 6., 6.));
+        assert_eq!((text_size_label(10.5), text_size_label(11.), text_size_label(TEXT_SIZE_RANGE.1)), ("10.5".to_string(), "11".to_string(), "72".to_string()));
+        assert_eq!([" 14 ", "10.5磅", "12pt", "１６", "9．5", "", "大", "0", "-3"].map(parse_text_size), [Some(14.), Some(10.5), Some(12.), Some(16.), Some(9.5), None, None, None, None]);
+        let style = TextStyle::default();
+        assert_eq!((style.size, style.sized(15.3).size, style.sized(200.).size, style.sized(1.).size, style.sized(f32::INFINITY).size), (TEXT_SIZE, 15.5, 72., 6., TEXT_SIZE));
+        let root = std::env::temp_dir().join(new_id("wisp-annotation-text-size"));
+        let source = root.join("source.pdf");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&source, b"%PDF-1.4 test source").unwrap();
+        let mut store = Store::open(&root).unwrap();
+        let paper = store.add_paper(Paper { title: "Roots".into(), ..Default::default() }).unwrap();
+        let file = store.import_file(&paper.id, &source, "fulltext").unwrap();
+        let text = store.add_pdf_text(&paper.id, &file.id, 1, [10., 10., 200., 60.], "Auxin", &style.sized(18.)).unwrap();
+        assert_eq!(text.style.as_ref().unwrap().size, 18.);
+        // A size out of the range, or not to the half point, is not kept; another is, and its colours stay.
+        assert!(store.add_pdf_text(&paper.id, &file.id, 1, [10., 10., 200., 60.], "x", &TextStyle { size: 100., ..style.clone() }).is_err());
+        assert!(store.restyle_pdf_text(&file.id, &text.id, &TextStyle { size: 10.3, ..style.clone() }).is_err());
+        let mut history = History::default();
+        let before = store.pdf_annotations("", &file.id).unwrap();
+        store.restyle_pdf_text(&file.id, &text.id, &style.with(TextPart::Ink, "red").sized(10.5)).unwrap();
+        let after = store.pdf_annotations("", &file.id).unwrap();
+        history.record(Change::between(&before, &after));
+        drop(store);
+        let mut store = Store::open(&root).unwrap();
+        let kept = |store: &Store| store.pdf_annotations("", &file.id).unwrap()[0].style.clone().unwrap();
+        assert_eq!((kept(&store).size, kept(&store).ink.as_str()), (10.5, "red"));
+        // Read as an agent reads it, and taken back as one change.
+        assert_eq!(serde_json::to_value(&store.pdf_annotations("", &file.id).unwrap()[0]).unwrap()["style"]["size"].as_f64(), Some(10.5));
+        store.step_pdf_marks(&file.id, &mut history, true).unwrap();
+        assert_eq!(kept(&store).size, 18.);
+        // A box of a build before sizes (0), or one of a size a later build allows, is drawn in the first box's.
+        store.db.execute("UPDATE pdf_texts SET size = 0", []).unwrap();
+        assert_eq!(kept(&store).size, TEXT_SIZE);
+        store.db.execute("UPDATE pdf_texts SET size = 400", []).unwrap();
+        assert_eq!(kept(&store).size, TEXT_SIZE);
+        // A style kept as JSON before sizes reads with the first size.
+        assert_eq!(serde_json::from_str::<TextStyle>(r#"{"fill":"none","border":"black","ink":"blue"}"#).unwrap().size, TEXT_SIZE);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_library_whose_text_boxes_had_no_size_gains_the_column() {
+        let root = std::env::temp_dir().join(new_id("wisp-annotation-text-size-old"));
+        let source = root.join("source.pdf");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&source, b"%PDF-1.4 test source").unwrap();
+        let mut store = Store::open(&root).unwrap();
+        let paper = store.add_paper(Paper { title: "Roots".into(), ..Default::default() }).unwrap();
+        let file = store.import_file(&paper.id, &source, "fulltext").unwrap();
+        let text = store.add_pdf_text(&paper.id, &file.id, 1, [10., 10., 200., 60.], "Auxin", &TextStyle::default()).unwrap();
+        store.db.execute_batch("ALTER TABLE pdf_texts DROP COLUMN size").unwrap();
+        drop(store);
+        let mut store = Store::open(&root).unwrap();
+        assert_eq!(store.pdf_annotations("", &file.id).unwrap()[0].style.as_ref().unwrap().size, TEXT_SIZE);
+        store.restyle_pdf_text(&file.id, &text.id, &TextStyle::default().sized(24.)).unwrap();
+        assert_eq!(store.pdf_annotations("", &file.id).unwrap()[0].style.as_ref().unwrap().size, 24.);
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
