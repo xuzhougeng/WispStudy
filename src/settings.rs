@@ -54,17 +54,16 @@ pub enum SettingsPage {
     /// 新手引导: the tour begun again, its steps to read, the tutorials (`tour.rs`).
     Guide,
     About,
-    /// 手机: the phones paired with this computer (`remote.rs`); listed only when `remote::offered`.
+    /// 手机: the phones paired with this computer (`remote.rs`).
     Phone,
 }
 
 impl SettingsPage {
     pub(crate) const ALL: [SettingsPage; 12] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Memory, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Phone, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
 
-    /// The pages listed, in their order: 手机 only once a relay is there to pair through (`remote::offered`).
+    /// The pages listed, in their order: all of them.
     pub(crate) fn shown() -> impl Iterator<Item = SettingsPage> {
-        let phone = crate::remote::offered();
-        SettingsPage::ALL.into_iter().filter(move |page| *page != SettingsPage::Phone || phone)
+        SettingsPage::ALL.into_iter()
     }
 
     /// Its name as given to `t`.
