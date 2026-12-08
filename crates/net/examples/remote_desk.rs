@@ -1,0 +1,96 @@
+//! A computer without a window, for a phone to pair with (`docs/dev/mobile.md`): it answers `hello`, `call` and `file`
+//! out of the data folder of `WISP_STUDY_HOME` as the app will, and with `--mock-ask` plays a question as a fixed answer
+//! with a tool and two citations (`wisp_net::remote::play_mock`). Without `--relay` it runs a relay of its own on
+//! `127.0.0.1:4879`, which the iOS Simulator reaches as the Mac's.
+//!
+//!     WISP_STUDY_HOME=/tmp/wisp-demo cargo run -p wisp_core --example seed -- /tmp/wisp-demo
+//!     WISP_STUDY_HOME=/tmp/wisp-demo cargo run -p wisp_net --example remote_desk -- --mock-ask
+//!
+//! The pairing link is printed alone on the first line of standard output; what happens goes to standard error. The
+//! pairing is kept in that folder's settings (`Settings::phones`), so the phone stays paired from one run to the next;
+//! `--new` makes another link. Options: `--relay <url>`, `--port <n>` (of its own relay), `--name <the computer's>`.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use wisp_core::remote::{Link, Phone};
+use wisp_core::settings::{Settings, default_root, settings_file};
+use wisp_net::remote::{Config, Desk, Heard};
+
+fn flag(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|at| args.get(at + 1).cloned())
+}
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mock = args.iter().any(|a| a == "--mock-ask");
+    let name = flag(&args, "--name").unwrap_or_else(|| "remote_desk".into());
+    let file = settings_file();
+    let mut settings = Settings::load(&file).map_err(|e| format!("{e:#}"))?;
+    wisp_net::set_proxy(&settings.global_proxy());
+    let root = settings.data_root(&default_root());
+
+    // The relay: the one named, else one of its own, kept for as long as this runs.
+    let (relay, _own) = match flag(&args, "--relay") {
+        Some(url) => (url, None),
+        None => {
+            let port = flag(&args, "--port").unwrap_or_else(|| "4879".into());
+            let own = wisp_net::relay::start(&format!("127.0.0.1:{port}"), Arc::new(|method: &str, path: &str, status: u16| eprintln!("relay: {method} {path} {status}")))?;
+            (format!("http://127.0.0.1:{port}"), Some(own))
+        }
+    };
+
+    // The pairing kept from an earlier run through this relay, else a new one.
+    settings.phones.retain(|phone| !phone.expired());
+    let kept = settings.phones.iter().rev().find(|phone| phone.relay == relay).cloned();
+    let phone = match kept.filter(|_| !args.iter().any(|a| a == "--new")) {
+        Some(phone) => phone,
+        None => {
+            let phone = Phone::waiting(&Link::new(&relay, &name)?);
+            settings.phones.push(phone.clone());
+            settings.save(&file).map_err(|e| format!("{e:#}"))?;
+            phone
+        }
+    };
+    let secret: [u8; 32] = wisp_core::imagegen::unbase64(&phone.secret).and_then(|bytes| bytes.try_into().ok()).ok_or("the pairing's secret cannot be read")?;
+    println!("{}", Link { relay: relay.clone(), secret, name: name.clone() }.url());
+    eprintln!("data folder {}, relay {relay}{}", root.display(), if phone.device.is_empty() { ", waiting for a phone's hello".to_string() } else { format!(", paired with {}", phone.name) });
+
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name, app: env!("CARGO_PKG_VERSION").into(), around: Arc::new(|work| work()) });
+    desk.pair(&phone)?;
+    let stops: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
+    while let Ok(heard) = hear.recv_blocking() {
+        match heard {
+            Heard::Hello { secret, device, first } => {
+                eprintln!("hello from {} ({}, app {}){}", device.name, device.id, device.app, if first { ", paired" } else { "" });
+                if let Some(kept) = settings.phones.iter_mut().find(|p| p.secret == secret) {
+                    (kept.device, kept.name, kept.seen_at) = (device.id, device.name, wisp_core::time::now_iso());
+                    let _ = settings.save(&file);
+                }
+            }
+            Heard::Seen { .. } => {}
+            Heard::Ask { ask, reply, .. } => {
+                eprintln!("ask {}: {}", ask.id, ask.text);
+                if !mock {
+                    reply.error(wisp_core::remote::REFUSED, "remote_desk 不回答问题：用 --mock-ask 让它演示一个回答。");
+                    continue;
+                }
+                let stop = Arc::new(AtomicBool::new(false));
+                stops.lock().unwrap_or_else(|p| p.into_inner()).insert(ask.id.clone(), stop.clone());
+                let root = root.clone();
+                std::thread::spawn(move || wisp_net::remote::play_mock(&root, &ask, &reply, &stop));
+            }
+            Heard::Stop { ask, .. } => {
+                eprintln!("stop {ask}");
+                if let Some(stop) = stops.lock().unwrap_or_else(|p| p.into_inner()).get(&ask) { stop.store(true, Ordering::SeqCst) }
+            }
+            Heard::Unpaired { secret } | Heard::Expired { secret } => {
+                eprintln!("the pairing ended");
+                settings.phones.retain(|p| p.secret != secret);
+                let _ = settings.save(&file);
+                break;
+            }
+        }
+    }
+    Ok(())
+}

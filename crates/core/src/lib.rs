@@ -55,6 +55,8 @@
 //! - `openlink` `wisp-study://` links an agent outside writes beside what it cites, which open the window at that paper and page
 //! - `share`    共享文件夹: a library kept in step through a shared folder, each device appending its own change records there
 //! - `serve`    `wisp serve`: a group's own server, tokens and roles, one order of the change records, who writes in which section
+//! - `relay`    `wisp relay`: the mailbox between a phone and a computer, rooms of sealed frames in memory
+//! - `remote`   手机: a pairing's keys, sealing and opening frames, the link a phone pairs by, and what the desk answers a phone
 //! - `settings` settings.json, and where it and the libraries live
 //! - `storage`  存储空间: what each library takes on the disk, and what in it takes the space
 //! - `tools`    what an agent can do with a library: the one table behind the command line, MCP and the assistant
@@ -160,6 +162,8 @@ pub mod plugin;
 pub mod provider;
 pub mod quoting;
 pub mod referee;
+pub mod relay;
+pub mod remote;
 pub mod reflist;
 pub mod restyle;
 pub mod retraction;
