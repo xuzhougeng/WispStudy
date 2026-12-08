@@ -726,6 +726,14 @@ pub struct ScreeningRound {
     pub counts: [usize; 4],
 }
 
+/// How many sentences each part of each text has (`Store::structures`), read again with everything else after every
+/// change to a library: with `COUNTED_INDEX` it reads the index alone, without it every sentence of the library.
+const COUNTED: &str = "SELECT resource_id, section, count(*) FROM sentences GROUP BY resource_id, section";
+
+/// The index `COUNTED` reads. Not in `SCHEMA`: a library an earlier build wrote would have it made as it opens, on
+/// the window's thread, over every sentence it holds. `Store::catch_up_texts` makes it, off that thread.
+const COUNTED_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_sentences_counted ON sentences(resource_id, section)";
+
 impl Store {
     /// Open (creating it when new) the library in `root`.
     pub fn open(root: &Path) -> Result<Store> {
@@ -743,6 +751,10 @@ impl Store {
         db.pragma_update(None, "foreign_keys", "ON")?;
         // WAL keeps a crash from losing the library; ignored for in-memory databases.
         let _ = db.pragma_update(None, "journal_mode", "WAL");
+        // A library is written by several connections at once (the window's, those its background work opens, `wisp`).
+        // A transaction that reads before it writes and finds another's commit in between fails at once, whatever the
+        // busy timeout; one that takes the write lock as it begins waits its turn instead.
+        db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         check_schema_version(version, SCHEMA_VERSION)?;
         db.execute_batch(SCHEMA)?;
@@ -2113,11 +2125,17 @@ impl Store {
     /// numbers is left to be read again from its file instead. Returns how
     /// many were redone.
     pub fn restructure_outdated(&mut self) -> Result<usize> {
+        self.sort_outdated(&mut |_, _| {})
+    }
+
+    /// `restructure_outdated`, telling after each text how many are done and how many there are.
+    fn sort_outdated(&mut self, each: &mut dyn FnMut(usize, usize)) -> Result<usize> {
         let outdated: Vec<String> = {
             let mut stmt = self.db.prepare("SELECT resource_id FROM structures WHERE method = 'rules' AND version < ?1")?;
             stmt.query_map([crate::structure::VERSION], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?
         };
-        for id in &outdated {
+        for (done, id) in outdated.iter().enumerate() {
+            each(done, outdated.len());
             let text_by: String = self.db.query_row("SELECT text_by FROM structures WHERE resource_id = ?1", [id], |r| r.get(0))?;
             let pages = self.fulltext_pages(id)?;
             // A manuscript's line numbers kept as text by an earlier reader: its file is to be read again (`needs_structure`).
@@ -2129,6 +2147,25 @@ impl Store {
             if let Some(pages) = pages { self.save_pages(id, &pages, &text_by)? }
         }
         Ok(outdated.len())
+    }
+
+    /// What a library is brought up to date with at a cost that grows with the full texts it holds, so that a window
+    /// does it off its own thread (`Workspace::extract_missing`): the index `structures` counts a text's sentences
+    /// by, and the texts sorted by older rules sorted again (`restructure_outdated`). How many were; `each` hears
+    /// before each of them how many are done and how many there are, for the window to say how far it is.
+    pub fn catch_up_texts(&mut self, mut each: impl FnMut(usize, usize)) -> Result<usize> {
+        self.db.execute_batch(COUNTED_INDEX)?;
+        self.sort_outdated(&mut each)
+    }
+
+    /// The files whose text is yet to be read, in the order of `list_files`: a full text not sorted into parts yet
+    /// (`needs_structure`), and a PDF attachment never read, which is read once for its paper's conversation.
+    pub fn unread_files(&self) -> Result<Vec<PaperFile>> {
+        self.read_files(
+            "WHERE (resource_type = 'fulltext' AND NOT EXISTS (SELECT 1 FROM structures s WHERE s.resource_id = resources.id)) \
+             OR (resource_type <> 'fulltext' AND format = 'pdf' AND NOT EXISTS (SELECT 1 FROM fulltext_text t WHERE t.resource_id = resources.id))",
+            [],
+        )
     }
 
     /// How each full text outside the trash was sorted, by file id.
@@ -2146,7 +2183,7 @@ impl Store {
                 StructureInfo { paper_id: row.get(1)?, method: row.get(2)?, author: row.get(3)?, text_by: row.get(4)?, open: count(5)?, paragraphs: count(6)?, language: row.get(7)?, pages_read: count(8)?, page_count: count(9)?, counts: BTreeMap::new() },
             );
         }
-        let mut stmt = self.db.prepare("SELECT resource_id, section, count(*) FROM sentences GROUP BY resource_id, section")?;
+        let mut stmt = self.db.prepare(COUNTED)?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             if let Some(info) = out.get_mut(&row.get::<_, String>(0)?) { info.counts.insert(row.get(1)?, row.get::<_, i64>(2)? as usize); }
@@ -2861,6 +2898,78 @@ mod tests {
         assert!(!store.needs_structure(&numbered.id).unwrap() && !store.structure_wanted(&p.id).unwrap());
         assert_eq!(store.fulltext_pages(&numbered.id).unwrap().unwrap().unwrap()[0], "Roots grow down into the soil and branch as they meet water there (a.txt).");
         assert_eq!(store.restructure_outdated().unwrap(), 0);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_files_yet_to_be_read_are_listed() {
+        let dir = temp_dir("unread");
+        let mut store = Store::init(dir.clone(), Connection::open_in_memory().unwrap()).unwrap();
+        let p = store.add_paper(paper("Root branching in salt", "")).unwrap();
+        let mut file = |name: &str, kind: &str| {
+            let source = dir.join(name);
+            std::fs::write(&source, name).unwrap();
+            store.import_file(&p.id, &source, kind).unwrap()
+        };
+        // A full text and a PDF beside it are read; a table beside it is not, whatever was read of it.
+        let (main, beside, table) = (file("a.txt", "fulltext"), file("s1.pdf", "supplement"), file("s2.csv", "supplement"));
+        let unread = |store: &Store| store.unread_files().unwrap().into_iter().map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!(unread(&store), [main.id.as_str(), beside.id.as_str()]);
+        assert!(!unread(&store).contains(&table.id));
+        // A text that gave nothing was read all the same: it is not asked for again with every look.
+        store.save_fulltext_pages(&main.id, &Err("没有可提取的文字".into())).unwrap();
+        assert_eq!(unread(&store), [beside.id.as_str()]);
+        store.save_fulltext_pages(&beside.id, &Ok(vec!["Table S1".into()])).unwrap();
+        assert!(unread(&store).is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn sentences_are_counted_from_their_index() {
+        let dir = temp_dir("counted");
+        let mut store = Store::init(dir.clone(), Connection::open_in_memory().unwrap()).unwrap();
+        let p = store.add_paper(paper("Root branching in salt", "")).unwrap();
+        let source = dir.join("a.txt");
+        std::fs::write(&source, "x").unwrap();
+        let file = store.import_file(&p.id, &source, "fulltext").unwrap();
+        let body = "Roots grow down into the soil and branch as they meet water there. Salinity constrains the growth of lateral roots in most species.";
+        store.save_fulltext_pages(&file.id, &Ok(vec![format!("Introduction\n\n{body}\n\nMethods\n\n{body}\n\nResults\n\n{body}")])).unwrap();
+        let plan = |store: &Store| store.db.prepare(&format!("EXPLAIN QUERY PLAN {COUNTED}")).unwrap().query_map([], |r| r.get::<_, String>(3)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap().join("; ");
+        // A library as an earlier build left it: every sentence is read to count them.
+        assert!(!plan(&store).contains("COVERING INDEX"), "{}", plan(&store));
+        let before = store.structures().unwrap()[&file.id].counts.clone();
+        assert_eq!(store.catch_up_texts(|_, _| {}).unwrap(), 0);
+        assert!(plan(&store).contains("COVERING INDEX idx_sentences_counted"), "{}", plan(&store));
+        assert!(!before.is_empty() && store.structures().unwrap()[&file.id].counts == before);
+        // A text sorted by older rules is sorted again, and how far that is is told as it goes.
+        store.db.execute("UPDATE structures SET version = 0", []).unwrap();
+        let mut told = vec![];
+        assert_eq!(store.catch_up_texts(|done, total| told.push((done, total))).unwrap(), 1);
+        assert_eq!(told, [(0, 1)]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_write_waits_for_another_connections_instead_of_failing() {
+        // The window writes while what it does in the background writes through connections of its own.
+        let dir = temp_dir("two-writers");
+        let mut store = Store::open(&dir).unwrap();
+        let mut p = store.add_paper(paper("Root branching in salt", "10.1000/roots.1")).unwrap();
+        let source = dir.join("a.txt");
+        std::fs::write(&source, "x").unwrap();
+        let file = store.import_file(&p.id, &source, "fulltext").unwrap();
+        let (root, id) = (dir.clone(), file.id.clone());
+        let other = std::thread::spawn(move || {
+            let mut store = Store::open(&root).unwrap();
+            let page = "Roots grow down into the soil and branch as they meet water there. ".repeat(40);
+            (0..150).map(|_| store.save_fulltext_pages(&id, &Ok(vec![page.clone()])).map_err(|e| format!("{e:#}"))).collect::<std::result::Result<Vec<()>, String>>()
+        });
+        // `save_paper` looks the identifiers up before it writes: the other's commit in between is what failed it.
+        for round in 0..150 {
+            p.notes = format!("round {round}");
+            store.save_paper(&mut p).unwrap();
+        }
+        other.join().unwrap().unwrap();
         std::fs::remove_dir_all(dir).ok();
     }
 
