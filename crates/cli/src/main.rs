@@ -12,7 +12,7 @@ fn overview() -> String {
     let mut out = String::from(
         "wisp：在命令行里使用 Wisp Study 的文献库，输出为 JSON。\n\n\
 用法：wisp [--data-dir 文件夹] <命令> [参数]\n\n\
-命令：\n  version              应用版本和对外约定的版本（JSON）\n  tools                列出全部工具及其参数\n  mcp                  在标准输入输出上提供 MCP 服务，供 AI 客户端连接\n  serve                把一个文献库作为小组的服务器：--library 文献库 --bind 0.0.0.0:4877\n  serve-token          给成员发令牌：--name 名字 --role owner|writer|reader；--revoke 名字 收回\n  connect              把这里的一个文献库连到小组的服务器：--url 地址 --token 令牌 [--library 文献库]\n  sync-server          和服务器同步一次 [--library 文献库]\n  <工具> --help        查看一个工具的参数\n\n工具：\n",
+命令：\n  version              应用版本和对外约定的版本（JSON）\n  tools                列出全部工具及其参数\n  mcp                  在标准输入输出上提供 MCP 服务，供 AI 客户端连接\n  serve                把一个文献库作为小组的服务器：--library 文献库 --bind 0.0.0.0:4877\n  serve-token          给成员发令牌：--name 名字 --role owner|writer|reader；--revoke 名字 收回\n  connect              把这里的一个文献库连到小组的服务器：--url 地址 --token 令牌 [--library 文献库]\n  sync-server          和服务器同步一次 [--library 文献库]\n  relay                手机和电脑之间的中转服务器：--bind 127.0.0.1:4879\n  <工具> --help        查看一个工具的参数\n\n工具：\n",
     );
     for tool in tools::catalog() {
         out.push_str(&format!("  {:<20} {}\n", tool.name, tool.description.split('。').next().unwrap_or("")));
@@ -109,6 +109,17 @@ fn serve_group(root: &Path, words: &[String]) -> Result<String, String> {
     Ok(String::new())
 }
 
+/// `wisp relay`: carry sealed frames between phones and computers until the process is stopped. It needs no data
+/// folder and keeps nothing on disk.
+fn relay(words: &[String]) -> Result<String, String> {
+    let address = flag(words, "--bind").unwrap_or_else(|| "127.0.0.1:4879".into());
+    let (listener, at) = wisp_net::relay::bind(&address)?;
+    eprintln!("中转服务器在 http://{at} 上（手机连接协议第 {} 版），什么都不写到磁盘上。放在 nginx 或 Caddy 后面提供 HTTPS；Ctrl+C 停止。", wisp_core::relay::VERSION);
+    // Each request in a line: no token, no body, the room cut to its first digits.
+    wisp_net::relay::listen(listener, std::sync::Arc::new(wisp_core::relay::Relay::new()), std::sync::Arc::new(|method: &str, path: &str, status: u16| eprintln!("{} {method} {path} {status}", wisp_core::time::now_iso())));
+    Ok(String::new())
+}
+
 /// What one invocation prints. `mcp` is not handled here: it does not end.
 fn run(root: &Path, words: &[String]) -> Result<String, String> {
     let Some(command) = words.first() else { return Ok(overview()) };
@@ -159,6 +170,14 @@ fn serve(root: &Path, server: &mcp::Server, input: impl BufRead, mut output: imp
 
 fn main() {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
+    // The relay reads no settings and no data folder, and writes nothing: it runs on a server, where neither is.
+    if words.first().map(String::as_str) == Some("relay") {
+        if let Err(error) = relay(&words) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // The proxy chosen in the app's settings holds here too; a settings file that cannot be read is reported by `data_root`.
     if let Ok(mut settings) = Settings::load(&settings_file()) {
         wisp_net::set_proxy(&settings.global_proxy());

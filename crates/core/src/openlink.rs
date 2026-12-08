@@ -59,7 +59,7 @@ pub fn parse(address: &str) -> Option<Target> {
 }
 
 /// `%XX` and `+` undone; `None` when what comes out is not UTF-8.
-fn decode(value: &str) -> Option<String> {
+pub(crate) fn decode(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

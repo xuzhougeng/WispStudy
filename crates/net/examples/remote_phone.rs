@@ -1,0 +1,73 @@
+//! A phone in a terminal (`docs/dev/mobile.md`): it pairs by a link (`remote_desk` prints one), then reads one command a
+//! line from standard input and prints what came back:
+//!
+//!     cargo run -p wisp_net --example remote_phone -- '<pairing link>'
+//!     hello
+//!     call list_papers {"library": "大语言模型", "limit": 2}
+//!     file <library> <paper> <file id> [from] [where to write it]
+//!     ask <library> <question>
+//!     seen
+//!     unpair
+//!
+//! The phone's id is `remote_phone` unless `--device <id>` gives another.
+
+use serde_json::Value;
+use std::io::BufRead;
+use wisp_core::remote::{Device, Link};
+use wisp_net::remote::PhoneSide;
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let link = args.iter().find(|a| a.starts_with(wisp_core::remote::PAIR_LINK)).ok_or("usage: remote_phone '<pairing link>' [--device <id>]")?;
+    let device_id = args.iter().position(|a| a == "--device").and_then(|at| args.get(at + 1).cloned()).unwrap_or_else(|| "remote_phone".into());
+    let link = Link::parse(link)?;
+    eprintln!("pairing with {} through {}", link.name, link.relay);
+    let mut phone = PhoneSide::new(&link)?;
+    phone.open().map_err(|trouble| trouble.to_string())?;
+    let device = Device { id: device_id, name: "remote_phone".into(), app: env!("CARGO_PKG_VERSION").into() };
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') { continue }
+        println!("> {line}");
+        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let said = match command {
+            "hello" => phone.hello(&device).map(|ok| pretty(&ok)),
+            "call" => {
+                let (tool, args) = rest.split_once(' ').unwrap_or((rest, "{}"));
+                match serde_json::from_str::<Value>(args) {
+                    Ok(args) => phone.call(tool, args).map(|(ok, picture)| if picture.is_empty() { pretty(&ok) } else { format!("{}\n(a picture of {} bytes)", pretty(&ok), picture.len()) }),
+                    Err(e) => Err(format!("the arguments are not JSON: {e}")),
+                }
+            }
+            "file" => {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                let from = words.get(3).and_then(|w| w.parse().ok()).unwrap_or(0);
+                match words[..] {
+                    [library, paper, file, ..] => phone.file(library, paper, file, from).and_then(|fetched| {
+                        let whole = if from == 0 { (wisp_core::update::sha256(&fetched.bytes) == fetched.sha256).to_string() } else { "not checked: asked from the middle".into() };
+                        if let Some(path) = words.get(4) { std::fs::write(path, &fetched.bytes).map_err(|e| e.to_string())? }
+                        Ok(format!("{} of {} bytes from {from}, sha256 {}, whole file's hash matches: {whole}", fetched.bytes.len(), fetched.total, fetched.sha256))
+                    }),
+                    _ => Err("file <library> <paper> <file id> [from] [path]".into()),
+                }
+            }
+            "ask" => {
+                let (library, text) = rest.split_once(' ').unwrap_or((rest, ""));
+                phone.ask(library, None, text, &mut |event| println!("  event {event}")).map(|done| format!("ended: stopped {}", done["stopped"]))
+            }
+            "seen" => phone.desk_seen().map(|seen| seen.map_or("the computer was never seen".into(), |secs| format!("the computer was seen {secs} s ago"))).map_err(|trouble| trouble.to_string()),
+            "unpair" => phone.unpair().map(|()| "unpaired".into()),
+            other => Err(format!("unknown command {other}")),
+        };
+        match said {
+            Ok(text) => println!("{text}"),
+            Err(error) => println!("error: {error}"),
+        }
+    }
+    Ok(())
+}
+
+fn pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_default()
+}

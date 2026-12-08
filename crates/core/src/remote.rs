@@ -1,0 +1,794 @@
+//! 手机: what the computer (the desk) does for a paired phone, without a socket (`docs/dev/mobile.md`). A pairing is
+//! 32 random bytes shown once as a link (`Link`); everything else comes from them by HKDF-SHA256 (`Keys`): the room on
+//! the relay, the token both sides show it, and a key for each way. A frame is a head of JSON and a body of bytes
+//! (`Frame`), sealed with ChaCha20-Poly1305 as CryptoKit seals it, so the relay (`relay`) carries what it cannot read.
+//!
+//! What a phone may ask is answered here (`answer`): `hello`, the tools of `ALLOWED` (which read, never write), and a
+//! file of a paper in parts. A question to the assistant (`ask`) is the window's: the link in `wisp_net::remote` hands
+//! it over. An answer of the assistant cites by labels the phone is not taught; `shown` rewrites them as links.
+
+use crate::ai::{self, Source};
+use crate::relay::Side;
+use crate::sources::{Download, Fetch};
+use crate::store::Store;
+use crate::tools::{self, Reach};
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+/// The relay a new pairing goes through unless the person set another (设置 › 手机 › 中转服务器). The owner sets the
+/// real address once a relay runs there; `.invalid` is a name that is never anyone's.
+pub const RELAY: &str = "https://relay.example.invalid";
+/// The salt of every derivation (HKDF-SHA256), in ASCII.
+pub const SALT: &[u8] = b"wisp-study-remote-v1";
+/// The version of a frame's head (`"v"`); one above it is answered `too_new`. Within it the protocol only grows.
+pub const V: u64 = 1;
+/// The most bytes of a file one part carries; an answer whose frame is longer comes in parts of this size too.
+pub const PART_MOST: usize = 256 << 10;
+/// How many ids of a pairing's requests are kept to pass a repeated one over.
+pub const IDS_KEPT: usize = 256;
+/// How long a pairing waits for its phone's first `hello`, in seconds.
+pub const PAIRING_SECS: i64 = 600;
+/// The longest id a request may have, in bytes; the phone's are 32 hex digits.
+const ID_MOST: usize = 64;
+/// The link a phone pairs by.
+pub const PAIR_LINK: &str = "wisp-study://pair";
+
+/// The codes of an error answer, beside its sentence.
+pub const REFUSED: &str = "refused";
+pub const NOT_FOUND: &str = "not_found";
+pub const BUSY: &str = "busy";
+pub const TOO_NEW: &str = "too_new";
+pub const FAILED: &str = "failed";
+
+/// The tools a phone may call: they read and show, none writes and none waits for a yes (`ToolDef::writes`,
+/// `ToolDef::confirm`; held against both by a test).
+pub const ALLOWED: [&str; 14] = ["list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations"];
+
+// ---- keys and sealing
+
+/// What a pairing's secret gives (HKDF-SHA256, salt `SALT`, an `info` each).
+#[derive(Clone, PartialEq)]
+pub struct Keys {
+    /// `room`: 16 bytes as 32 lowercase hex digits, the room's id on the relay.
+    pub room: String,
+    /// `relay-token`: 32 bytes as base64url without padding, what both sides show the relay.
+    pub token: String,
+    /// `to-desk`: the key of frames the phone sends.
+    to_desk: [u8; 32],
+    /// `to-phone`: the key of frames the computer sends.
+    to_phone: [u8; 32],
+}
+
+impl std::fmt::Debug for Keys {
+    /// The room only: a key or a token in a log would be the pairing given away.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Keys").field("room", &self.room).finish_non_exhaustive()
+    }
+}
+
+impl Keys {
+    pub fn of(secret: &[u8; 32]) -> Keys {
+        let derived = hkdf::Hkdf::<Sha256>::new(Some(SALT), secret);
+        let take = |info: &str, out: &mut [u8]| derived.expand(info.as_bytes(), out).expect("HKDF gives up to 8160 bytes");
+        let (mut room, mut token, mut to_desk, mut to_phone) = ([0u8; 16], [0u8; 32], [0u8; 32], [0u8; 32]);
+        take("room", &mut room);
+        take("relay-token", &mut token);
+        take("to-desk", &mut to_desk);
+        take("to-phone", &mut to_phone);
+        Keys { room: crate::serve::hex(&room), token: crate::oauth::base64url(&token), to_desk, to_phone }
+    }
+
+    fn key(&self, to: Side) -> &[u8; 32] {
+        match to {
+            Side::Desk => &self.to_desk,
+            Side::Phone => &self.to_phone,
+        }
+    }
+
+    /// The associated data of a frame for `to`: `<room>:<to>`, so a frame is not opened in another room or the other way.
+    fn bound(&self, to: Side) -> Vec<u8> {
+        format!("{}:{}", self.room, to.name()).into_bytes()
+    }
+
+    /// `plain` sealed for `to` with a nonce of the operating system's randomness: the nonce, the ciphertext, the tag.
+    pub fn seal(&self, to: Side, plain: &[u8]) -> Vec<u8> {
+        let mut nonce = [0u8; 12];
+        // Without randomness nothing can be sealed safely; a nonce used twice would give the key away.
+        getrandom::fill(&mut nonce).expect("the operating system gives random bytes");
+        self.seal_with(to, &nonce, plain)
+    }
+
+    /// `seal` with a nonce given: for the test vectors. A nonce is never given twice under one key.
+    pub fn seal_with(&self, to: Side, nonce: &[u8; 12], plain: &[u8]) -> Vec<u8> {
+        let cipher = ChaCha20Poly1305::new(self.key(to).into());
+        let sealed = cipher.encrypt(Nonce::from_slice(nonce), Payload { msg: plain, aad: &self.bound(to) }).expect("ChaCha20-Poly1305 seals any length a frame has");
+        [nonce.as_slice(), &sealed].concat()
+    }
+
+    /// What was sealed for `to`; `None` for bytes that are not a frame sealed with this key for that side.
+    pub fn open(&self, to: Side, sealed: &[u8]) -> Option<Vec<u8>> {
+        if sealed.len() < 12 + 16 { return None }
+        let (nonce, rest) = sealed.split_at(12);
+        ChaCha20Poly1305::new(self.key(to).into()).decrypt(Nonce::from_slice(nonce), Payload { msg: rest, aad: &self.bound(to) }).ok()
+    }
+
+    pub fn seal_frame(&self, to: Side, frame: &Frame) -> Vec<u8> {
+        self.seal(to, &frame.to_bytes())
+    }
+
+    pub fn open_frame(&self, to: Side, sealed: &[u8]) -> Option<Frame> {
+        Frame::from_bytes(&self.open(to, sealed)?)
+    }
+}
+
+/// 32 random bytes, a new pairing's secret.
+pub fn new_secret() -> Result<[u8; 32], String> {
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).map_err(|e| format!("无法生成随机数：{e}"))?;
+    Ok(secret)
+}
+
+/// A request's id: 32 random hex digits.
+pub fn new_id() -> String {
+    let mut random = [0u8; 16];
+    let _ = getrandom::fill(&mut random);
+    crate::serve::hex(&random)
+}
+
+// ---- frames
+
+/// A frame opened: its head and its body (empty but for a part of a file or a picture).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub head: Value,
+    pub body: Vec<u8>,
+}
+
+impl Frame {
+    pub fn new(head: Value) -> Frame {
+        Frame { head, body: vec![] }
+    }
+
+    /// A `u32` (big-endian) length of the head, the head as UTF-8 JSON, the body.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let head = self.head.to_string().into_bytes();
+        let mut out = Vec::with_capacity(4 + head.len() + self.body.len());
+        out.extend_from_slice(&(head.len() as u32).to_be_bytes());
+        out.extend_from_slice(&head);
+        out.extend_from_slice(&self.body);
+        out
+    }
+
+    /// `None` for bytes that are not a frame: too short for the length they give, or a head that is not a JSON object.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Frame> {
+        let (length, rest) = bytes.split_first_chunk::<4>()?;
+        let length = u32::from_be_bytes(*length) as usize;
+        if rest.len() < length { return None }
+        let head: Value = serde_json::from_slice(&rest[..length]).ok()?;
+        head.is_object().then(|| Frame { head, body: rest[length..].to_vec() })
+    }
+}
+
+/// An error answer to the request `re`: a sentence for the person and its code.
+pub fn error(re: &str, code: &str, sentence: &str) -> Frame {
+    Frame::new(json!({"v": V, "re": re, "error": sentence, "code": code}))
+}
+
+/// The answer `ok` to the request `re`.
+pub fn ok(re: &str, value: Value) -> Frame {
+    Frame::new(json!({"v": V, "re": re, "ok": value}))
+}
+
+/// An event of the `ask` `re` (`docs/dev/mobile.md`, "Events of an `ask`").
+pub fn event(re: &str, event: Value) -> Frame {
+    Frame::new(json!({"v": V, "re": re, "event": event}))
+}
+
+/// What the computer says by itself before it deletes the room: the pairing is over.
+pub fn unpaired() -> Frame {
+    Frame::new(json!({"v": V, "note": {"kind": "unpaired"}}))
+}
+
+// ---- the link a phone pairs by
+
+/// A pairing as its QR code holds it.
+#[derive(Clone, PartialEq)]
+pub struct Link {
+    /// The relay, an `https` address (`http` for one on this computer, in tests).
+    pub relay: String,
+    pub secret: [u8; 32],
+    /// The computer's name, as the phone will call it.
+    pub name: String,
+}
+
+impl std::fmt::Debug for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Link").field("relay", &self.relay).field("name", &self.name).finish_non_exhaustive()
+    }
+}
+
+impl Link {
+    /// A new pairing through `relay` of the computer `name`.
+    pub fn new(relay: &str, name: &str) -> Result<Link, String> {
+        Ok(Link { relay: relay.trim().trim_end_matches('/').to_string(), secret: new_secret()?, name: name.trim().to_string() })
+    }
+
+    /// `wisp-study://pair?relay=…&secret=…&name=…`.
+    pub fn url(&self) -> String {
+        format!("{PAIR_LINK}?relay={}&secret={}&name={}", component(&self.relay), crate::oauth::base64url(&self.secret), component(&self.name))
+    }
+
+    /// A link read back; the error is a sentence for the person who pasted it.
+    pub fn parse(text: &str) -> Result<Link, String> {
+        let text = text.trim();
+        let query = text.strip_prefix(PAIR_LINK).and_then(|rest| rest.strip_prefix('?')).ok_or("这不是 Wisp Study 的配对链接。")?;
+        let (mut relay, mut secret, mut name) = (None, None, String::new());
+        for pair in query.split('&') {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let value = crate::openlink::decode(value).ok_or("配对链接读不出来。")?;
+            match key {
+                "relay" => relay = Some(value),
+                "secret" => secret = crate::imagegen::unbase64(&value),
+                "name" => name = value,
+                _ => {}
+            }
+        }
+        let relay = relay.filter(|relay| relay.starts_with("https://") || relay.starts_with("http://")).ok_or("配对链接里没有中转服务器的地址。")?;
+        let secret: [u8; 32] = secret.and_then(|bytes| bytes.try_into().ok()).ok_or("配对链接里的密钥不完整。")?;
+        Ok(Link { relay: relay.trim_end_matches('/').to_string(), secret, name })
+    }
+
+    pub fn keys(&self) -> Keys {
+        Keys::of(&self.secret)
+    }
+}
+
+/// Percent-encoded as a link's query value: everything but letters, digits and `-._~`.
+fn component(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { out.push(b as char) } else { out.push_str(&format!("%{b:02X}")) }
+    }
+    out
+}
+
+// ---- a paired phone, as the settings keep it
+
+/// A phone paired with this computer (`Settings::phones`): the secret beside the model keys, in plain text as they are.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Phone {
+    /// The phone's own id, from its first `hello`; empty while the pairing waits for it. No other is answered after.
+    pub device: String,
+    /// The phone's name, from its `hello`.
+    pub name: String,
+    /// The secret, base64url without padding.
+    pub secret: String,
+    /// The relay it was paired through: a pairing goes on through it whatever the setting says later.
+    pub relay: String,
+    pub paired_at: String,
+    /// When it last asked anything.
+    pub seen_at: String,
+}
+
+impl std::fmt::Debug for Phone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Phone").field("device", &self.device).field("name", &self.name).field("relay", &self.relay).field("paired_at", &self.paired_at).field("seen_at", &self.seen_at).finish_non_exhaustive()
+    }
+}
+
+impl Phone {
+    /// The pairing a link offers, waiting for its phone.
+    pub fn waiting(link: &Link) -> Phone {
+        Phone { secret: crate::oauth::base64url(&link.secret), relay: link.relay.clone(), paired_at: crate::time::now_iso(), ..Default::default() }
+    }
+
+    pub fn keys(&self) -> Option<Keys> {
+        let secret: [u8; 32] = crate::imagegen::unbase64(&self.secret)?.try_into().ok()?;
+        Some(Keys::of(&secret))
+    }
+
+    /// Whether the pairing waited longer than `PAIRING_SECS` for a phone that never said hello: it is let go.
+    pub fn expired(&self) -> bool {
+        if !self.device.is_empty() { return false }
+        chrono::DateTime::parse_from_rfc3339(&self.paired_at).is_ok_and(|at| (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds() > PAIRING_SECS)
+    }
+}
+
+// ---- what a phone asks
+
+/// The phone that says hello.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    /// The app's version on the phone.
+    pub app: String,
+}
+
+/// A question to the window's assistant, which the window answers in events (`event`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub id: String,
+    pub library: String,
+    /// The paper asked about; `None` for the library's assistant.
+    pub paper: Option<String>,
+    /// The conversation gone on with; `None` for a new one.
+    pub conversation: Option<String>,
+    pub text: String,
+}
+
+/// A request read from its head.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+    Hello { id: String, device: Device },
+    Call { id: String, tool: String, args: Value },
+    File { id: String, library: String, paper: String, file: String, from: u64 },
+    Ask(Ask),
+    Stop { id: String, ask: String },
+}
+
+impl Request {
+    pub fn id(&self) -> &str {
+        match self {
+            Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } => id,
+            Request::Ask(ask) => &ask.id,
+        }
+    }
+}
+
+/// The request a frame's head holds. `Err(Some(answer))` for one that names itself and cannot be answered (a newer
+/// version, an unknown `do`), `Err(None)` for one without an id, which nothing can answer.
+pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
+    let id = head["id"].as_str().filter(|id| !id.is_empty() && id.len() <= ID_MOST).ok_or(None)?.to_string();
+    let words = |key: &str| head[key].as_str().unwrap_or_default().to_string();
+    let named = |key: &str| head[key].as_str().filter(|value| !value.is_empty()).map(String::from);
+    match head["v"].as_u64() {
+        Some(V) => {}
+        Some(_) => return Err(Some(error(&id, TOO_NEW, "手机上的应用比这台电脑上的 Wisp Study 新：请把电脑上的 Wisp Study 升级到最新版本。"))),
+        None => return Err(Some(error(&id, REFUSED, "请求读不出来。"))),
+    }
+    Ok(match head["do"].as_str().unwrap_or_default() {
+        "hello" => Request::Hello { id, device: serde_json::from_value(head["device"].clone()).unwrap_or_default() },
+        "call" => Request::Call { id, tool: words("tool"), args: if head["args"].is_object() { head["args"].clone() } else { json!({}) } },
+        "file" => Request::File { library: words("library"), paper: words("paper"), file: words("file"), from: head["from"].as_u64().unwrap_or(0), id },
+        "ask" => Request::Ask(Ask { library: words("library"), paper: named("paper"), conversation: named("conversation"), text: words("text"), id }),
+        "stop" => Request::Stop { ask: words("ask"), id },
+        other => return Err(Some(error(&id, REFUSED, &format!("这台电脑上的 Wisp Study 不认识请求「{other}」：请把它升级到最新版本。")))),
+    })
+}
+
+/// The ids of a pairing's latest requests (`IDS_KEPT`): the relay hands a frame over again when the answer to a fetch
+/// was lost, and a request is answered once.
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    order: VecDeque<String>,
+    ids: HashSet<String>,
+}
+
+impl Seen {
+    /// Whether `id` is new; it is kept from now on.
+    pub fn first(&mut self, id: &str) -> bool {
+        if self.ids.contains(id) { return false }
+        if self.order.len() >= IDS_KEPT && let Some(oldest) = self.order.pop_front() { self.ids.remove(&oldest); }
+        self.order.push_back(id.to_string());
+        self.ids.insert(id.to_string());
+        true
+    }
+}
+
+/// What a request is answered with on this computer.
+pub struct Desk<'a> {
+    /// The data folder.
+    pub root: &'a Path,
+    /// The computer's name, as `hello` gives it.
+    pub name: &'a str,
+    /// The app's version.
+    pub app: &'a str,
+    /// The phone's id from its first `hello`; empty until then.
+    pub device: &'a str,
+    pub fetch: Fetch<'a>,
+    pub download: Download<'a>,
+    pub reach: Reach<'a>,
+}
+
+/// Answer a phone's `hello`, `call` or `file`: each frame is handed to `send` as it is made, and a `false` from it (the
+/// relay could not be reached) ends the answer. An `ask` and a `stop` are the window's and answered here only as
+/// refused. The phone that said hello is given back, its `device` to be kept when it was the first.
+pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> bool) -> Option<Device> {
+    match request {
+        Request::Hello { id, device } => {
+            if device.id.is_empty() {
+                send(error(id, REFUSED, "手机没有说它是哪一台。"));
+                return None;
+            }
+            if !desk.device.is_empty() && desk.device != device.id {
+                send(error(id, REFUSED, "这次配对属于另一台手机：请在电脑上的「设置 › 手机」里重新配对。"));
+                return None;
+            }
+            let libraries = tools::call(desk.root, "list_libraries", &json!({}), desk.fetch, desk.download).map(|listed| listed["libraries"].clone()).unwrap_or_else(|_| json!([]));
+            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries})));
+            Some(device.clone())
+        }
+        Request::Call { id, tool, args } => {
+            if !ALLOWED.contains(&tool.as_str()) {
+                send(error(id, REFUSED, &format!("手机上不能用「{tool}」：手机只能查看文献库，不能改动它。")));
+                return None;
+            }
+            let frame = match tools::call_with(desk.root, tool, args, desk.fetch, desk.download, desk.reach) {
+                Ok(value) => answered(id, tool, value, desk.root),
+                Err(sentence) => error(id, if sentence.contains("没有") || sentence.contains("不存在") { NOT_FOUND } else { FAILED }, &sentence),
+            };
+            whole_or_parts(id, frame, send);
+            None
+        }
+        Request::File { id, library, paper, file, from } => {
+            if let Err((code, sentence)) = file_parts(desk.root, id, library, paper, file, *from, send) { send(error(id, code, &sentence)); }
+            None
+        }
+        Request::Ask(ask) => {
+            send(error(&ask.id, REFUSED, "这台电脑上的 Wisp Study 还不能回答从手机提的问题。"));
+            None
+        }
+        Request::Stop { id, .. } => {
+            send(ok(id, json!({})));
+            None
+        }
+    }
+}
+
+/// A tool's result as the phone is answered: a picture (`tools::IMAGE`) taken out of the JSON and sent as the body, and
+/// of `read_conversation` every answer of the assistant as the phone draws it (`shown`).
+fn answered(id: &str, tool: &str, mut value: Value, root: &Path) -> Frame {
+    let picture = value.as_object_mut().and_then(|object| object.remove(tools::IMAGE));
+    if tool == "read_conversation" { add_shown(&mut value, root) }
+    let mut frame = ok(id, value);
+    if let Some(picture) = picture && let Some(bytes) = picture["data"].as_str().and_then(crate::imagegen::unbase64) {
+        frame.head["image"] = json!({"mimeType": picture["mimeType"]});
+        frame.body = bytes;
+    }
+    frame
+}
+
+/// `shown` beside the text of every answer of a conversation read (`talks::read`).
+fn add_shown(value: &mut Value, root: &Path) {
+    let library = value["library"]["id"].as_str().unwrap_or_default().to_string();
+    let sources: Vec<Source> = serde_json::from_value(value["sources"].clone()).unwrap_or_default();
+    let attachments = Attachments::new(root);
+    let Some(messages) = value["messages"].as_array_mut() else { return };
+    for message in messages.iter_mut().filter(|message| message["role"] == "assistant") {
+        let text = message["text"].as_str().unwrap_or_default().to_string();
+        message["shown"] = json!(shown(&text, &sources, &library, &|library, paper, n| attachments.nth(library, paper, n)));
+    }
+}
+
+/// A frame sent whole when it fits in a part, else in parts of its own bytes, as a file is (`file_parts`): the phone
+/// puts them together and reads the frame they make.
+fn whole_or_parts(id: &str, frame: Frame, send: &mut dyn FnMut(Frame) -> bool) {
+    let bytes = frame.to_bytes();
+    if bytes.len() <= PART_MOST {
+        send(frame);
+        return;
+    }
+    let (total, sha256) = (bytes.len() as u64, crate::update::sha256(&bytes));
+    for (n, chunk) in bytes.chunks(PART_MOST).enumerate() {
+        let from = (n * PART_MOST) as u64;
+        let last = from + chunk.len() as u64 == total;
+        if !send(part(id, from, chunk.to_vec(), total, &sha256, last)) { return }
+    }
+}
+
+fn part(id: &str, from: u64, bytes: Vec<u8>, total: u64, sha256: &str, last: bool) -> Frame {
+    Frame { head: json!({"v": V, "re": id, "part": {"from": from, "size": bytes.len(), "total": total, "sha256": sha256, "last": last}}), body: bytes }
+}
+
+/// A file of a paper sent in parts from `from`, each with the hash of the whole file.
+fn file_parts(root: &Path, id: &str, library: &str, paper: &str, file: &str, from: u64, send: &mut dyn FnMut(Frame) -> bool) -> Result<(), (&'static str, String)> {
+    let info = tools::find_library(root, library).map_err(|sentence| (NOT_FOUND, sentence))?;
+    let store = Store::open(&info.dir).map_err(|e| (FAILED, format!("{e:#}")))?;
+    let found = store.paper_files(paper).map_err(|e| (FAILED, format!("{e:#}")))?.into_iter().find(|f| f.id == file).ok_or((NOT_FOUND, "这篇文献没有这个文件：它可能已经被移除了。".to_string()))?;
+    let path = store.file_path(&found);
+    let unreadable = |e: std::io::Error| (NOT_FOUND, format!("文件「{}」读不出来：{e}", found.title));
+    let mut reading = std::fs::File::open(&path).map_err(unreadable)?;
+    let mut hasher = Sha256::new();
+    let total = std::io::copy(&mut reading, &mut hasher).map_err(unreadable)?;
+    let sha256 = crate::serve::hex(&hasher.finalize());
+    if from > total { return Err((FAILED, format!("文件只有 {total} 字节，没有从第 {from} 字节起的部分。"))) }
+    reading.seek(SeekFrom::Start(from)).map_err(unreadable)?;
+    let mut at = from;
+    loop {
+        let mut bytes = vec![0; PART_MOST.min((total - at) as usize)];
+        reading.read_exact(&mut bytes).map_err(unreadable)?;
+        let last = at + bytes.len() as u64 >= total;
+        let size = bytes.len() as u64;
+        if !send(part(id, at, bytes, total, &sha256, last)) || last { return Ok(()) }
+        at += size;
+    }
+}
+
+/// The attachments of papers, by the number an answer gives them (`S2`), read from their libraries as asked.
+struct Attachments<'a> {
+    root: &'a Path,
+    stores: RefCell<HashMap<String, Option<Store>>>,
+}
+
+impl<'a> Attachments<'a> {
+    fn new(root: &'a Path) -> Attachments<'a> {
+        Attachments { root, stores: RefCell::default() }
+    }
+
+    /// The id of the `n`-th (from 1) PDF attachment of `paper` in `library`, counted as the window counts them.
+    fn nth(&self, library: &str, paper: &str, n: usize) -> Option<String> {
+        let mut stores = self.stores.borrow_mut();
+        let store = stores.entry(library.to_string()).or_insert_with(|| tools::find_library(self.root, library).ok().and_then(|info| Store::open(&info.dir).ok())).as_ref()?;
+        store.paper_files(paper).ok()?.into_iter().filter(|f| f.kind != "fulltext" && f.format == "pdf").nth(n.checked_sub(1)?).map(|f| f.id)
+    }
+}
+
+// ---- an answer as the phone draws it
+
+/// The id of a paper's `n`-th attachment (from 1), given the library's id and the paper's: what `S2` of a citation is.
+pub type Attachment<'a> = &'a dyn Fn(&str, &str, usize) -> Option<String>;
+
+/// `text`, an answer of the assistant, with each citation's label (`[P3 p.5 "…"]`, `ai::citation_spans`) written as a
+/// Markdown link that opens the paper at the page: `[P3 p.5 “…”](wisp-study://open?library=…&paper=…&page=5&quote=…)`,
+/// its words what the window writes on the citation's row under an answer (the label, the library of a paper read in
+/// another, the attachment, the page, the quoted sentence). `library` is the conversation's; a label `sources` does not
+/// name is left as it was written.
+pub fn shown(text: &str, sources: &[Source], library: &str, attachment: Attachment) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut at = 0;
+    for (range, cited) in ai::citation_spans(text) {
+        let links: Option<Vec<String>> = cited.iter().map(|citation| sources.iter().find(|s| s.label == citation.label).map(|source| link(citation, source, library, attachment))).collect();
+        let Some(links) = links else { continue };
+        out.push_str(&text[at..range.start]);
+        out.push_str(&links.join(", "));
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// One citation as a Markdown link.
+fn link(citation: &ai::Citation, source: &Source, library: &str, attachment: Attachment) -> String {
+    let library = if source.library.is_empty() { library } else { &source.library };
+    let mut words = source.label.clone();
+    if !source.library_name.is_empty() { words.push_str(&format!("（{}）", source.library_name)) }
+    if let Some(n) = citation.file { words.push_str(&format!(" S{n}")) }
+    if let Some(page) = citation.page { words.push_str(&format!(" p.{page}")) }
+    if !citation.quote.is_empty() { words.push_str(&format!(" “{}”", citation.quote)) }
+    let mut address = crate::openlink::paper(library, &source.paper_id, citation.page);
+    if let Some(file) = citation.file.and_then(|n| attachment(library, &source.paper_id, n)) { address.push_str(&format!("&file={}", component(&file))) }
+    if !citation.quote.is_empty() { address.push_str(&format!("&quote={}", component(&citation.quote))) }
+    format!("[{}]({address})", escaped(&words))
+}
+
+/// Text that stays text in a Markdown link's words: what would end them or set them as something else is escaped.
+fn escaped(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    for c in words.chars() {
+        if matches!(c, '\\' | '[' | ']' | '*' | '_' | '`' | '<' | '>' | '$' | '~') { out.push('\\') }
+        out.push(c);
+    }
+    out
+}
+
+/// How much of a text still being written will not change as it goes on: up to the first `[` that does not open
+/// brackets read for good. A pair of brackets is read for good once it is closed, unless what it holds before the
+/// closing bracket has a quotation mark (`[P3 "a" b]` may yet be `[P3 "a" b] c"]`, one citation that quotes).
+pub fn settled(text: &str) -> usize {
+    let mut at = 0;
+    for (range, head, _) in ai::bracketed(text) {
+        if let Some(open) = text[at..range.start].find('[') { return at + open }
+        if head.contains(['"', '“', '「']) { return range.start }
+        at = range.end;
+    }
+    text[at..].find('[').map_or(text.len(), |open| at + open)
+}
+
+/// The part of an answer still being written that `shown` gives for good: what was sent of it is always the beginning
+/// of what is sent next, and of what `shown` gives of the whole.
+pub fn shown_so_far(text: &str, sources: &[Source], library: &str, attachment: Attachment) -> String {
+    shown(&text[..settled(text)], sources, library, attachment)
+}
+
+/// An answer sent as it is written: what was sent so far, and what to send next.
+#[derive(Clone, Debug, Default)]
+pub struct Showing {
+    sent: usize,
+}
+
+impl Showing {
+    /// What of `text` (the answer so far) is to be sent now, as `text` events' `add`: empty when nothing new is settled.
+    pub fn more(&mut self, text: &str, sources: &[Source], library: &str, attachment: Attachment) -> String {
+        let now = shown_so_far(text, sources, library, attachment);
+        let added = now.get(self.sent..).unwrap_or_default().to_string();
+        self.sent = self.sent.max(now.len());
+        added
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn the_vectors_hold() {
+        let vectors: Value = serde_json::from_str(include_str!("../data/remote_vectors.json")).unwrap();
+        assert_eq!(vectors["salt"].as_str().unwrap().as_bytes(), SALT);
+        let cases = vectors["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 2);
+        for case in cases {
+            let secret: [u8; 32] = hex(case["secretHex"].as_str().unwrap()).try_into().unwrap();
+            assert_eq!(crate::imagegen::unbase64(case["secret"].as_str().unwrap()).unwrap(), secret);
+            let keys = Keys::of(&secret);
+            assert_eq!(keys.room, case["room"].as_str().unwrap());
+            assert_eq!(keys.token, case["relayToken"].as_str().unwrap());
+            assert_eq!(keys.to_desk.to_vec(), hex(case["keyToDesk"].as_str().unwrap()));
+            assert_eq!(keys.to_phone.to_vec(), hex(case["keyToPhone"].as_str().unwrap()));
+            for frame in case["frames"].as_array().unwrap() {
+                let to = if frame["to"] == "desk" { Side::Desk } else { Side::Phone };
+                let (plain, sealed) = (hex(frame["plain"].as_str().unwrap()), hex(frame["sealed"].as_str().unwrap()));
+                let nonce: [u8; 12] = hex(frame["nonce"].as_str().unwrap()).try_into().unwrap();
+                assert_eq!(keys.seal_with(to, &nonce, &plain), sealed);
+                assert_eq!(keys.open(to, &sealed).unwrap(), plain);
+                // Not for the other side, nor once a byte changed.
+                assert!(keys.open(to.other(), &sealed).is_none());
+                let mut bent = sealed.clone();
+                bent[20] ^= 1;
+                assert!(keys.open(to, &bent).is_none());
+                let opened = keys.open_frame(to, &sealed).unwrap();
+                assert_eq!(opened.head, serde_json::from_str::<Value>(frame["head"].as_str().unwrap()).unwrap());
+                assert_eq!(opened.body, hex(frame["body"].as_str().unwrap()));
+                // What this side writes of the frame is the frame again.
+                assert_eq!(Frame::from_bytes(&opened.to_bytes()).unwrap(), opened);
+            }
+        }
+        // Sealed with a nonce of its own each time.
+        let keys = Keys::of(&[7; 32]);
+        let (one, two) = (keys.seal(Side::Desk, b"x"), keys.seal(Side::Desk, b"x"));
+        assert_ne!(one, two);
+        assert_eq!(keys.open(Side::Desk, &two).unwrap(), b"x");
+        assert!(!format!("{keys:?}").contains(&keys.token));
+    }
+
+    #[test]
+    fn a_frame_that_is_not_one_is_none() {
+        assert!(Frame::from_bytes(&[0, 0]).is_none());
+        assert!(Frame::from_bytes(&[0, 0, 0, 9, b'{', b'}']).is_none());
+        assert!(Frame::from_bytes(&[0, 0, 0, 2, b'[', b']']).is_none());
+        assert_eq!(Frame::from_bytes(&[0, 0, 0, 2, b'{', b'}', 1, 2]).unwrap(), Frame { head: json!({}), body: vec![1, 2] });
+    }
+
+    #[test]
+    fn a_link_is_read_back() {
+        let link = Link::new("https://relay.example.invalid/", "Zhou 的 MacBook & 办公室").unwrap();
+        let url = link.url();
+        assert!(url.starts_with("wisp-study://pair?relay=https%3A%2F%2Frelay.example.invalid&secret="));
+        assert!(!url.contains(' ') && !url.contains('+'));
+        let read = Link::parse(&url).unwrap();
+        assert_eq!(read, link);
+        assert_eq!(read.keys(), link.keys());
+        // The vectors' secret as a link carries it.
+        let given = Link::parse("wisp-study://pair?relay=https%3A%2F%2Fr.example&secret=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&name=Desk").unwrap();
+        assert_eq!(given.keys().room, "2352596c5409e811f36b67fe5b41b6c7");
+        for bad in ["https://example.com", "wisp-study://pair?relay=https%3A%2F%2Fr&secret=AAEC", "wisp-study://pair?secret=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "wisp-study://pair?relay=ftp%3A%2F%2Fr&secret=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"] {
+            assert!(Link::parse(bad).is_err(), "{bad}");
+        }
+        assert!(!format!("{link:?}").contains(&crate::oauth::base64url(&link.secret)));
+    }
+
+    #[test]
+    fn a_phone_is_kept_and_let_go() {
+        let link = Link::new("https://r.example", "Desk").unwrap();
+        let mut phone = Phone::waiting(&link);
+        assert_eq!(phone.keys().unwrap(), link.keys());
+        assert!(!phone.expired());
+        phone.paired_at = "2020-01-01T00:00:00.000Z".into();
+        assert!(phone.expired());
+        phone.device = "D".into();
+        assert!(!phone.expired());
+        // Settings written before phones were paired read as none.
+        let settings: crate::settings::Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.phones.is_empty());
+        let kept = serde_json::to_value(&phone).unwrap();
+        assert_eq!(serde_json::from_value::<Phone>(kept).unwrap(), phone);
+    }
+
+    #[test]
+    fn the_phone_may_only_read() {
+        let catalog = tools::catalog();
+        for name in ALLOWED {
+            let tool = catalog.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name} is a tool"));
+            assert!(!tool.writes && !tool.confirm, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_id_is_seen() {
+        let mut seen = Seen::default();
+        assert!(seen.first("a"));
+        assert!(!seen.first("a"));
+        for n in 0..IDS_KEPT { seen.first(&n.to_string()); }
+        // Kept no longer than `IDS_KEPT` requests.
+        assert!(seen.first("a"));
+        assert!(!seen.first(&(IDS_KEPT - 1).to_string()));
+    }
+
+    #[test]
+    fn a_request_is_read() {
+        let hello = request(&json!({"v": 1, "id": "a1", "do": "hello", "device": {"id": "D", "name": "iPhone", "app": "1.0"}})).unwrap();
+        assert_eq!(hello, Request::Hello { id: "a1".into(), device: Device { id: "D".into(), name: "iPhone".into(), app: "1.0".into() } });
+        let ask = request(&json!({"v": 1, "id": "a2", "do": "ask", "library": "L", "paper": null, "conversation": "", "text": "Why?", "more": 1})).unwrap();
+        assert_eq!(ask, Request::Ask(Ask { id: "a2".into(), library: "L".into(), paper: None, conversation: None, text: "Why?".into() }));
+        assert_eq!(request(&json!({"v": 1, "do": "hello"})).unwrap_err(), None);
+        let newer = request(&json!({"v": 2, "id": "a3", "do": "hello"})).unwrap_err().unwrap();
+        assert_eq!(newer.head["code"], TOO_NEW);
+        let unknown = request(&json!({"v": 1, "id": "a4", "do": "star"})).unwrap_err().unwrap();
+        assert_eq!((unknown.head["re"].as_str(), unknown.head["code"].as_str()), (Some("a4"), Some(REFUSED)));
+    }
+
+    fn sources() -> Vec<Source> {
+        vec![
+            Source { label: "P1".into(), paper_id: "P-a".into(), title: "A".into(), ..Default::default() },
+            Source { label: "P2".into(), paper_id: "P-b".into(), title: "B".into(), library: "L-other".into(), library_name: "根".into() },
+        ]
+    }
+
+    fn no_attachment(_: &str, _: &str, _: usize) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn a_label_becomes_a_link() {
+        let text = "Roots sense water [P1 p.5 \"the root *bends*\"], as [P2, P1] and [P1 S2 p.3] say; [P9] is unknown and [1] is no label.";
+        let shown = shown(text, &sources(), "L-1", &|_, paper, n| (paper == "P-a" && n == 2).then(|| "R-2".to_string()));
+        assert_eq!(shown, "Roots sense water [P1 p.5 “the root \\*bends\\*”](wisp-study://open?library=L-1&paper=P-a&page=5&quote=the%20root%20%2Abends%2A), as [P2（根）](wisp-study://open?library=L-other&paper=P-b), [P1](wisp-study://open?library=L-1&paper=P-a) and [P1 S2 p.3](wisp-study://open?library=L-1&paper=P-a&page=3&file=R-2) say; [P9] is unknown and [1] is no label.");
+        // Every link is one the window opens.
+        for address in shown.split("](").skip(1).map(|rest| &rest[..rest.find(')').unwrap()]) {
+            let target = crate::openlink::parse(address).unwrap();
+            assert!(target.paper.starts_with("P-"));
+        }
+    }
+
+    #[test]
+    fn what_was_sent_is_the_beginning_of_what_comes() {
+        let texts = [
+            "Roots sense water [P1 p.5 \"the root bends\"], and [P2] agrees.",
+            "One [P1 \"a\" b] then more \"c\"] and [P2 p.2].",
+            "Nested [a [P1] b] and [P2 \"x [y] z\"] end [P1",
+            "中文的回答 [P1 p.3 “根向水生长”]。还有 [P2、P1]。",
+            "A [link](https://example.com) and [ ] boxes [P1].",
+        ];
+        for text in texts {
+            let whole = shown(text, &sources(), "L", &no_attachment);
+            let ends: Vec<usize> = (0..=text.len()).filter(|at| text.is_char_boundary(*at)).collect();
+            let mut showing = Showing::default();
+            let mut sent = String::new();
+            let mut before = String::new();
+            for &end in &ends {
+                let so_far = shown_so_far(&text[..end], &sources(), "L", &no_attachment);
+                assert!(so_far.starts_with(&before), "{text:?} at {end}: {before:?} then {so_far:?}");
+                assert!(whole.starts_with(&so_far), "{text:?} at {end}: {so_far:?} against {whole:?}");
+                sent.push_str(&showing.more(&text[..end], &sources(), "L", &no_attachment));
+                assert_eq!(sent, so_far);
+                before = so_far;
+            }
+        }
+        // A label cut short is held back, not sent as another.
+        assert_eq!(shown_so_far("see [P1", &sources(), "L", &no_attachment), "see ");
+        assert_eq!(settled("plain text"), 10);
+    }
+}

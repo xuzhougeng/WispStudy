@@ -1,0 +1,399 @@
+//! `wisp relay`'s listener (`wisp_core::relay`), and the way to a relay that a computer and a phone both take
+//! (`Client`). One thread a connection and a request a connection, read as `serve` reads one: the head first, bounded,
+//! and a body only once the engine let it in. A `GET` that waits for a frame keeps its thread while it waits, so the
+//! connections are bounded by `relay::CONNECTIONS_MOST`, above the `GET`s that may wait.
+//!
+//! Behind nginx or Caddy for TLS, the address a room is counted against is the one in `X-Real-IP`, read only from a
+//! proxy on this computer.
+
+use crate::serve::{Bounds, LINE_MOST, Timed, allowance, header, line, linger, read_body};
+use std::io::{BufReader, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use wisp_core::relay::{self, Relay, Request, Side, VERSION, VERSION_HEADER};
+use wisp_core::serve::Response;
+
+/// Told of each request: its method, its path with the room cut short (`relay::logged_path`), its status.
+pub type Heard = Arc<dyn Fn(&str, &str, u16) + Send + Sync>;
+
+/// Bind `address` (`127.0.0.1:4879`, `0.0.0.0:4879`) and say where it listens.
+pub fn bind(address: &str) -> Result<(TcpListener, SocketAddr), String> {
+    crate::serve::bind(address)
+}
+
+/// Answer requests on `listener` until the process ends.
+pub fn listen(listener: TcpListener, relay: Arc<Relay>, heard: Heard) {
+    let stopped = Arc::new(AtomicBool::new(false));
+    serve_until(listener, relay, heard, &stopped)
+}
+
+fn serve_until(listener: TcpListener, relay: Arc<Relay>, heard: Heard, stopped: &AtomicBool) {
+    let alive = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming() {
+        if stopped.load(Ordering::SeqCst) { return }
+        let Ok(stream) = stream else {
+            // Out of files, most likely: not asked again at once, over and over.
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        let place = Place(alive.clone());
+        // Past the bound a connection is closed unread.
+        if alive.fetch_add(1, Ordering::SeqCst) >= relay::CONNECTIONS_MOST { continue }
+        let (relay, heard) = (relay.clone(), heard.clone());
+        let _ = std::thread::Builder::new().name("wisp-relay".into()).spawn(move || {
+            let _place = place;
+            one(stream, &relay, &*heard);
+        });
+    }
+}
+
+/// A connection's place among `CONNECTIONS_MOST`, given back when its thread ends, however it does.
+struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A relay on this computer that stops when dropped: what the tests and the examples run.
+pub struct Running {
+    at: SocketAddr,
+    relay: Arc<Relay>,
+    stopped: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// A relay listening on `address` (`127.0.0.1:0` for any free port), its requests told to `heard`.
+pub fn start(address: &str, heard: Heard) -> Result<Running, String> {
+    let (listener, at) = bind(address)?;
+    let (relay, stopped) = (Arc::new(Relay::new()), Arc::new(AtomicBool::new(false)));
+    let thread = std::thread::Builder::new().name("wisp-relay-listen".into()).spawn({
+        let (relay, stopped) = (relay.clone(), stopped.clone());
+        move || serve_until(listener, relay, heard, &stopped)
+    }).map_err(|e| e.to_string())?;
+    Ok(Running { at, relay, stopped, thread: Some(thread) })
+}
+
+impl Running {
+    pub fn url(&self) -> String {
+        format!("http://{}", self.at)
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.at
+    }
+}
+
+impl Drop for Running {
+    /// Nothing more is taken, and every room is gone, as when the process ends: a `GET` waiting is answered 404.
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.relay.close();
+        let woken = TcpStream::connect_timeout(&self.at, Duration::from_secs(1)).is_ok();
+        if woken && let Some(thread) = self.thread.take() { let _ = thread.join(); }
+    }
+}
+
+/// One connection: its head, its body if it is let in, the answer (perhaps after a wait), and the connection closed.
+fn one(stream: TcpStream, relay: &Relay, heard: &dyn Fn(&str, &str, u16)) {
+    let bounds = Bounds::default();
+    let peer = stream.peer_addr().ok();
+    let mut reader = BufReader::new(Timed { stream, idle: bounds.head, until: Instant::now() + bounds.head, gone: Arc::default() });
+    let mut whole = false;
+    let (method, path, response) = match read_head(&mut reader, peer) {
+        Err(refused) => (String::new(), String::new(), refused),
+        Ok((mut request, length, asks)) => {
+            let response = match relay.admit(&request, length) {
+                Err(refused) => refused,
+                Ok(()) => {
+                    let timed = reader.get_mut();
+                    (timed.idle, timed.until) = (bounds.idle, Instant::now() + allowance(bounds, length));
+                    match read_body(&mut reader, length, asks) {
+                        Ok(body) => {
+                            (whole, request.body) = (true, body);
+                            relay.handle(&request)
+                        }
+                        Err(refused) => refused,
+                    }
+                }
+            };
+            (request.method, request.path, response)
+        }
+    };
+    if !method.is_empty() { heard(&method, &relay::logged_path(&path), response.status) }
+    let mut timed = reader.into_inner();
+    (timed.idle, timed.until) = (bounds.idle, Instant::now() + allowance(bounds, response.body.len()));
+    let _ = write_response(&mut timed, &response);
+    if !whole { linger(&mut timed) }
+}
+
+/// The request without its body, how long its body says it is, and whether its client waits to hear it may send it.
+fn read_head(reader: &mut BufReader<Timed>, peer: Option<SocketAddr>) -> Result<(Request, usize, bool), Response> {
+    let first = line(reader, LINE_MOST).ok().flatten().ok_or_else(|| said(400, "请求读不出来。"))?;
+    let mut parts = first.split_whitespace();
+    let (method, target) = (parts.next().unwrap_or_default().to_string(), parts.next().unwrap_or_default().to_string());
+    if method.is_empty() || !target.starts_with('/') { return Err(said(400, "请求读不出来。")) }
+    let (path, query) = target.split_once('?').map_or((target.clone(), String::new()), |(p, q)| (p.to_string(), q.to_string()));
+    let mut request = Request { method, path, query, address: peer.map(|peer| peer.ip().to_string()).unwrap_or_default(), ..Default::default() };
+    let behind_proxy = peer.is_some_and(|peer| peer.ip().is_loopback());
+    let version_header = VERSION_HEADER.to_ascii_lowercase();
+    let (mut length, mut asks, mut seen) = (0usize, false, 0);
+    let mut given: Vec<String> = vec![];
+    while let Some((name, value)) = header(reader, &mut seen)? {
+        if ["content-length", "authorization", "transfer-encoding", version_header.as_str()].contains(&name.as_str()) {
+            if given.contains(&name) { return Err(said(400, &format!("请求里的 {name} 给了两次。"))) }
+            given.push(name.clone());
+        }
+        match name.as_str() {
+            "content-length" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => length = value.parse().map_err(|_| said(413, "请求太大。"))?,
+            "content-length" => return Err(said(400, "请求的长度读不出来。")),
+            "transfer-encoding" => return Err(said(501, "中转服务器不收分块传送（Transfer-Encoding）的请求：请给出 Content-Length。")),
+            "authorization" => request.token = value.split_once(' ').filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map_or("", |(_, token)| token).trim().to_string(),
+            "expect" => asks = value.eq_ignore_ascii_case("100-continue"),
+            "x-real-ip" if behind_proxy && !value.is_empty() => request.address = value,
+            name if name == version_header => request.version = Some(value),
+            _ => {}
+        }
+    }
+    Ok((request, length, asks))
+}
+
+fn said(status: u16, sentence: &str) -> Response {
+    Response { status, content_type: "application/json; charset=utf-8", body: serde_json::json!({ "error": sentence }).to_string().into_bytes() }
+}
+
+fn write_response(stream: &mut impl Write, response: &Response) -> std::io::Result<()> {
+    let reason = match response.status { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 426 => "Upgrade Required", 429 => "Too Many Requests", 431 => "Request Header Fields Too Large", 501 => "Not Implemented", 503 => "Service Unavailable", _ => "Error" };
+    let mut head = format!("HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\n{VERSION_HEADER}: {VERSION}\r\nConnection: close\r\n", response.status, response.body.len());
+    if !response.body.is_empty() { head += &format!("Content-Type: {}\r\n", response.content_type) }
+    if let Some(wait) = retry_after(response.status, &response.body) { head += &format!("Retry-After: {wait}\r\n") }
+    stream.write_all(format!("{head}\r\n").as_bytes())?;
+    stream.write_all(&response.body)?;
+    stream.flush()
+}
+
+/// The seconds a refusal for lack of room says to wait.
+fn retry_after(status: u16, body: &[u8]) -> Option<u64> {
+    if status != 429 && status != 503 { return None }
+    serde_json::from_slice::<serde_json::Value>(body).ok()?["retryAfter"].as_u64()
+}
+
+// ---- the way to a relay
+
+/// Why a request to the relay was not answered as asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Trouble {
+    /// The room is not there (404): the relay was restarted, or the pairing ended. Opened again, it goes on.
+    Gone,
+    /// Refused for lack of room (429, 503): asked again after this long.
+    Later(Duration),
+    /// Refused for good (a token not the room's, another version, a frame too long): the relay's sentence.
+    Refused(String),
+    /// Not reached, or no answer: asked again after a while (`Backoff`).
+    Away(String),
+}
+
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Trouble::Gone => write!(f, "中转服务器上没有这个房间。"),
+            Trouble::Later(wait) => write!(f, "中转服务器正忙，{} 秒后再试。", wait.as_secs()),
+            Trouble::Refused(said) => write!(f, "{said}"),
+            Trouble::Away(why) => write!(f, "连不上中转服务器：{why}"),
+        }
+    }
+}
+
+/// One room of a relay, as either side reaches it: the relay's address, the room and its token. Through the proxy the
+/// app's settings name (`set_proxy`), as every request of the app goes.
+#[derive(Clone)]
+pub struct Client {
+    base: String,
+    room: String,
+    token: String,
+    agent: ureq::Agent,
+}
+
+impl Client {
+    pub fn new(relay: &str, room: &str, token: &str) -> Result<Client, String> {
+        // A fetch waits up to `WAIT_MOST` for its answer; the most a frame or an answer carries goes across in far less.
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_global(Some(Duration::from_secs(relay::WAIT_MOST + 60)))
+            .user_agent(crate::USER_AGENT)
+            .proxy(crate::proxy_for("")?)
+            .build()
+            .into();
+        Ok(Client { base: relay.trim().trim_end_matches('/').to_string(), room: room.to_string(), token: token.to_string(), agent })
+    }
+
+    fn url(&self, side: Option<Side>) -> String {
+        match side {
+            Some(side) => format!("{}/v1/rooms/{}/{}", self.base, self.room, side.name()),
+            None => format!("{}/v1/rooms/{}", self.base, self.room),
+        }
+    }
+
+    /// The status and body of an answer, a status that is not a success read as trouble.
+    fn read(&self, answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(u16, Vec<u8>), Trouble> {
+        let mut response = answer.map_err(|e| Trouble::Away(e.to_string()))?;
+        let status = response.status().as_u16();
+        let header_wait = response.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+        let body = response.body_mut().with_config().limit((relay::ANSWER_MOST + relay::FRAME_MOST) as u64).read_to_vec().map_err(|e| Trouble::Away(e.to_string()))?;
+        match status {
+            200..=299 => Ok((status, body)),
+            404 => Err(Trouble::Gone),
+            429 | 503 => Err(Trouble::Later(Duration::from_secs(retry_after(status, &body).or(header_wait).unwrap_or(relay::RETRY_SECS)))),
+            // What a proxy in front says when the relay behind it is down.
+            502 | 504 => Err(Trouble::Away(format!("HTTP {status}"))),
+            _ => {
+                let said = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v["error"].as_str().map(String::from));
+                Err(Trouble::Refused(said.unwrap_or_else(|| format!("中转服务器答 HTTP {status}。"))))
+            }
+        }
+    }
+
+    /// Open the room, or check that the token is its.
+    pub fn open(&self) -> Result<(), Trouble> {
+        let answer = self.agent.put(self.url(None)).header("Authorization", format!("Bearer {}", self.token)).header(VERSION_HEADER, VERSION.to_string()).send_empty();
+        self.read(answer).map(|_| ())
+    }
+
+    /// One sealed frame for `to`; its sequence number.
+    pub fn post(&self, to: Side, sealed: &[u8]) -> Result<u64, Trouble> {
+        let answer = self.agent.post(self.url(Some(to))).header("Authorization", format!("Bearer {}", self.token)).header(VERSION_HEADER, VERSION.to_string()).header("Content-Type", "application/octet-stream").send(sealed);
+        let (_, body) = self.read(answer)?;
+        Ok(serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v["seq"].as_u64()).unwrap_or(0))
+    }
+
+    /// The frames for `side` after `after`, waiting up to `wait` seconds for one; none when none came.
+    pub fn fetch(&self, side: Side, after: u64, wait: u64) -> Result<Vec<(u64, Vec<u8>)>, Trouble> {
+        let answer = self.agent.get(format!("{}?after={after}&wait={wait}", self.url(Some(side)))).header("Authorization", format!("Bearer {}", self.token)).header(VERSION_HEADER, VERSION.to_string()).call();
+        let (status, body) = self.read(answer)?;
+        if status == 204 { return Ok(vec![]) }
+        relay::frames(&body).ok_or_else(|| Trouble::Away("中转服务器的回答读不出来。".into()))
+    }
+
+    /// How many seconds ago each side was seen: the desk's, the phone's.
+    pub fn seen(&self) -> Result<(Option<u64>, Option<u64>), Trouble> {
+        let answer = self.agent.get(self.url(None)).header("Authorization", format!("Bearer {}", self.token)).header(VERSION_HEADER, VERSION.to_string()).call();
+        let (_, body) = self.read(answer)?;
+        let seen: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        Ok((seen["desk"].as_u64(), seen["phone"].as_u64()))
+    }
+
+    /// The room and what waits in it, gone.
+    pub fn delete(&self) -> Result<(), Trouble> {
+        let answer = self.agent.delete(self.url(None)).header("Authorization", format!("Bearer {}", self.token)).header(VERSION_HEADER, VERSION.to_string()).call();
+        match self.read(answer) {
+            Ok(_) | Err(Trouble::Gone) => Ok(()),
+            Err(trouble) => Err(trouble),
+        }
+    }
+}
+
+/// How long to wait before asking a relay that was not there again: 1 s, doubling to a minute.
+#[derive(Clone, Debug)]
+pub struct Backoff(Duration);
+
+impl Default for Backoff {
+    fn default() -> Backoff {
+        Backoff(Duration::from_secs(1))
+    }
+}
+
+impl Backoff {
+    pub const FIRST: Duration = Duration::from_secs(1);
+    pub const MOST: Duration = Duration::from_secs(60);
+
+    /// The wait now, the next one twice as long.
+    pub fn wait(&mut self) -> Duration {
+        let now = self.0;
+        self.0 = (self.0 * 2).min(Backoff::MOST);
+        now
+    }
+
+    /// Reached again: the next wait is the first.
+    pub fn reset(&mut self) {
+        self.0 = Backoff::FIRST;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::sync::Mutex;
+
+    const ROOM: &str = "c0f8f4254a33d9dc063213430bb29ff7";
+
+    fn running() -> (Running, Arc<Mutex<Vec<String>>>) {
+        let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = heard.clone();
+        let relay = start("127.0.0.1:0", Arc::new(move |method: &str, path: &str, status: u16| log.lock().unwrap().push(format!("{method} {path} {status}")))).unwrap();
+        (relay, heard)
+    }
+
+    #[test]
+    fn two_sides_pass_frames_over_http() {
+        let (relay, heard) = running();
+        let (desk, phone) = (Client::new(&relay.url(), ROOM, "secret-token").unwrap(), Client::new(&relay.url(), ROOM, "secret-token").unwrap());
+        assert_eq!(phone.fetch(Side::Phone, 0, 0), Err(Trouble::Gone));
+        desk.open().unwrap();
+        phone.open().unwrap();
+        // The desk waits; the phone's frame ends the wait.
+        let waiting = std::thread::spawn(move || desk.fetch(Side::Desk, 0, 10));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(phone.seen().unwrap().0, Some(0));
+        let seq = phone.post(Side::Desk, b"sealed").unwrap();
+        let got = waiting.join().unwrap().unwrap();
+        assert_eq!(got, vec![(seq, b"sealed".to_vec())]);
+        // Another token is refused with the relay's sentence; a frame too long before it is sent whole.
+        let stranger = Client::new(&relay.url(), ROOM, "another").unwrap();
+        assert!(matches!(stranger.open(), Err(Trouble::Refused(said)) if said.contains("令牌")));
+        assert!(matches!(phone.post(Side::Desk, &vec![0; relay::FRAME_MOST + 1]), Err(Trouble::Refused(_)) | Err(Trouble::Away(_))));
+        phone.delete().unwrap();
+        assert_eq!(phone.fetch(Side::Phone, 0, 0), Err(Trouble::Gone));
+        // The log has no token and no whole room.
+        let heard = heard.lock().unwrap().join("\n");
+        assert!(heard.contains("POST /v1/rooms/c0f8f4…/desk 200"), "{heard}");
+        assert!(!heard.contains("secret-token") && !heard.contains(ROOM));
+    }
+
+    #[test]
+    fn a_request_of_another_version_is_told_so() {
+        let (relay, _) = running();
+        let mut stream = TcpStream::connect(relay.address()).unwrap();
+        stream.write_all(format!("PUT /v1/rooms/{ROOM} HTTP/1.1\r\nAuthorization: Bearer t\r\nWisp-Relay: 2\r\n\r\n").as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 426") && answer.contains("Wisp-Relay: 1"), "{answer}");
+    }
+
+    #[test]
+    fn a_wait_ends_when_the_relay_stops() {
+        let (relay, _) = running();
+        let desk = Client::new(&relay.url(), ROOM, "t").unwrap();
+        desk.open().unwrap();
+        let started = Instant::now();
+        let waiting = std::thread::spawn(move || desk.fetch(Side::Desk, 0, 20));
+        std::thread::sleep(Duration::from_millis(300));
+        drop(relay);
+        assert_eq!(waiting.join().unwrap(), Err(Trouble::Gone));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn backoff_doubles_to_a_minute() {
+        let mut backoff = Backoff::default();
+        let waits: Vec<u64> = (0..8).map(|_| backoff.wait().as_secs()).collect();
+        assert_eq!(waits, vec![1, 2, 4, 8, 16, 32, 60, 60]);
+        backoff.reset();
+        assert_eq!(backoff.wait(), Backoff::FIRST);
+    }
+}

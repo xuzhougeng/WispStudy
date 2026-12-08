@@ -36,6 +36,7 @@ cargo clippy --all-targets              # expected to be warning-free
 | Running, scripting and looking at the app | `docs/dev/debugging.md` |
 | CI, signing, releases, `site/` | `docs/dev/release-and-site.md` |
 | What each step of the roadmap built and left out | `docs/dev/roadmap.md` |
+| 手机: the iOS app (`ios/`), the relay between a phone and a computer (`wisp relay`), pairing and what a paired phone may ask of the libraries and the assistant (`remote`) | `docs/dev/mobile.md` |
 | Vendored patches | `vendor/PATCHES.md` |
 
 User-facing docs (Chinese) are `docs/FEATURES.md`, `TUTORIAL.md`, `CLI.md`, `DATA.md`, `DEVELOPMENT.md`, `ZOTERO.md`, `PLUGINS.md` (what a plugin is given and answers, which only grows too), and `EXTENSIONS.md`, the contract an extension may count on (only grows within one `extension::CONTRACT`). The README comes in two: `README.md` is English (what GitHub shows) and `README.zh-CN.md` is the same page in Chinese; a change to one goes into the other.
