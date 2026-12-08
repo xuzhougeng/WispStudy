@@ -439,6 +439,16 @@
         }
       }
     },
+    "好": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
     "完成": {
       "localizations": {
         "en": {
@@ -1021,6 +1031,16 @@
         }
       }
     },
+    "电脑上的这篇文献没有附 PDF，翻不到引用的那一页。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The paper on the computer has no PDF attached, so the cited page can't be opened."
+          }
+        }
+      }
+    },
     "电脑上还没有文献库": {
       "localizations": {
         "en": {
@@ -1107,6 +1127,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Try the Demo"
+          }
+        }
+      }
+    },
+    "看这篇文献": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the paper"
           }
         }
       }
@@ -1287,6 +1317,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This device has no camera Wisp Study may use. Use “Paste a Pairing Link” instead."
+          }
+        }
+      }
+    },
+    "这篇文献没有 PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This paper has no PDF"
           }
         }
       }

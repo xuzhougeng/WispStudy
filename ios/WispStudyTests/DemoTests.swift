@@ -106,4 +106,33 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(turns.count, read["questions"].int)
         XCTAssertTrue(read["messages"].array.filter { $0["role"].text == "assistant" }.allSatisfy { $0["shown"].string != nil })
     }
+
+    /// A citation that names a page and no file opens the paper's first PDF, and one into a paper with no PDF
+    /// is said where it was touched: nothing is put on the stack.
+    @MainActor
+    func testACitationWithNoFileIsAnsweredBeforeLeavingTheAnswer() async throws {
+        let paper = try XCTUnwrap(fixtures.demoPaper)
+        let router = Router(peer: DemoPeer(pace: 0))
+        await router.openFirstPDF(OpenLink(library: paper.library, paper: paper.paper, page: 2, quote: "x"))
+        XCTAssertEqual(router.path, [.pdf(PDFTarget(library: paper.library, paper: paper.paper, file: paper.file, title: paper.title, page: 2, quote: "x"))])
+        XCTAssertNil(router.withoutPDF)
+
+        let bare = try XCTUnwrap(fixtures.calls.first { $0.tool == "get_paper" && !$0.answer["files"].array.contains { $0["format"].text == "pdf" } })
+        let link = OpenLink(library: bare.args["library"]?.text ?? "", paper: bare.args["id"]?.text ?? "", page: 3)
+        let empty = Router(peer: DemoPeer(pace: 0))
+        await empty.openFirstPDF(link)
+        XCTAssertEqual(empty.path, [])
+        XCTAssertEqual(empty.withoutPDF, link)
+    }
+
+    /// 再试一次 only where asking again can bring another answer.
+    func testOnlyAFailureThatCanPassIsOfferedAgain() {
+        XCTAssertTrue(PeerError.away().mayPass)
+        XCTAssertTrue(PeerError.offline().mayPass)
+        XCTAssertTrue(PeerError(code: .busy, message: "").mayPass)
+        XCTAssertFalse(PeerError(code: .notFound, message: "这篇文献没有 PDF。").mayPass)
+        XCTAssertFalse(PeerError(code: .refused, message: "").mayPass)
+        XCTAssertFalse(PeerError.unpaired().mayPass)
+        XCTAssertFalse(PeerError.appTooOld().mayPass)
+    }
 }

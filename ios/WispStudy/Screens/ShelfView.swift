@@ -4,11 +4,11 @@ import SwiftUI
 struct ShelfView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.peer) private var peer
-    @State private var load: Load<[JSON]> = .loading
     @State private var settings = false
 
     var body: some View {
-        Loaded(load: load, retry: reload) { libraries in
+        Loaded(load: model.greeting, retry: model.sayHello) { hello in
+            let libraries = hello.libraries.array
             if libraries.isEmpty {
                 ContentUnavailableView("电脑上还没有文献库", systemImage: "books.vertical", description: Text("在电脑上的 Wisp Study 里建一个文献库，这里就会出现。"))
             } else {
@@ -34,7 +34,7 @@ struct ShelfView: View {
                 .listStyle(.insetGrouped)
             }
         }
-        .refreshable { await reload() }
+        .refreshable { await model.sayHello() }
         .navigationTitle("文献库")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -44,20 +44,6 @@ struct ShelfView: View {
             }
         }
         .sheet(isPresented: $settings) { SettingsView() }
-        .task { await reload() }
-    }
-
-    private func reload() async {
-        let fresh = await Load.of { try await peer.hello() }
-        switch fresh {
-        case .loaded(let hello):
-            model.hello = hello
-            load = .loaded(hello.libraries.array)
-        case .failed(let error):
-            // What the computer said last stays on show when it is away now.
-            if let shown = load.value, error.code == .away || error.code == .offline { load = .loaded(shown) } else { load = .failed(error) }
-        case .loading: break
-        }
     }
 }
 

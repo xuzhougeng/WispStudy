@@ -29,7 +29,7 @@ final class RelayPeer: Peer, @unchecked Sendable {
         }()
         let client = RelayClient(base: pairing.relay, room: keys.room, token: keys.relayToken, session: session)
         let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-        link = Link(client: client, keys: keys, device: ["id": .string(deviceId), "name": .string(deviceName ?? "iPhone"), "app": .string(app)], watchNetwork: watchNetwork)
+        link = Link(client: client, keys: keys, device: ["id": .string(deviceId), "name": .string(deviceName ?? "iPhone"), "app": .string(app), "platform": "ios"], watchNetwork: watchNetwork)
     }
 
     deinit {

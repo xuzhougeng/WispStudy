@@ -44,16 +44,45 @@ struct PDFTarget: Hashable {
 @Observable
 final class Router {
     var path: [Route] = []
+    /// A citation into a paper the computer holds no PDF of: said where it was touched, not on a page of its own.
+    var withoutPDF: OpenLink?
+    @ObservationIgnored private let peer: (any Peer)?
+    @ObservationIgnored private var resolving = false
 
-    /// A citation touched in an answer: the paper's PDF at the page, or the paper when it names no file.
+    init(peer: (any Peer)? = nil) {
+        self.peer = peer
+    }
+
+    /// A citation touched in an answer: the paper's PDF at the page, or the paper when it names no page.
     func open(_ link: OpenLink) {
         if !link.figure.isEmpty {
             path.append(.figure(library: link.library, figure: link.figure))
-        } else if !link.file.isEmpty || link.page > 0 {
+        } else if !link.file.isEmpty {
             path.append(.pdf(PDFTarget(library: link.library, paper: link.paper, file: link.file, page: link.page, quote: link.quote)))
+        } else if link.page > 0 {
+            Task { await openFirstPDF(link) }
         } else {
             path.append(.paper(library: link.library, paper: link.paper, title: ""))
         }
+    }
+
+    /// A citation that names a page and no file: the paper's first PDF, asked for before leaving the answer,
+    /// so a paper with none is said where the citation was touched. When the asking fails the PDF's screen
+    /// tries again and says why.
+    func openFirstPDF(_ link: OpenLink) async {
+        guard !resolving else { return }
+        resolving = true
+        defer { resolving = false }
+        var target = PDFTarget(library: link.library, paper: link.paper, file: "", page: link.page, quote: link.quote)
+        if let peer, let record = try? await peer.call("get_paper", ["library": .string(link.library), "id": .string(link.paper)]).json {
+            guard let pdf = record["files"].array.first(where: { $0["format"].text == "pdf" }) else {
+                withoutPDF = link
+                return
+            }
+            target.file = pdf["id"].text
+            target.title = record["title"].text
+        }
+        path.append(.pdf(target))
     }
 }
 
@@ -100,7 +129,7 @@ struct FailedView: View {
         } description: {
             Text(verbatim: error.message)
         } actions: {
-            if error.code != .unpaired && error.code != .appTooOld {
+            if error.mayPass {
                 Button("再试一次") { Task { await retry() } }
                     .buttonStyle(.bordered)
             }

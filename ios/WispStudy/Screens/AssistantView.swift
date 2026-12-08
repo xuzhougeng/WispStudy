@@ -34,6 +34,8 @@ struct AssistantView: View {
     @State private var outside: URL?
     @State private var earlier: Load<[Turn]>?
     @FocusState private var focused: Bool
+    /// Counts the questions sent, so the list goes to the newest once the keyboard has gone down.
+    @State private var sent = 0
 
     init(library: String, paper: String?, conversation: String?, title: String) {
         self.library = library
@@ -64,8 +66,13 @@ struct AssistantView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
-            .onChange(of: turns.last?.answer) { scroller.scrollTo("end", anchor: .bottom) }
-            .onChange(of: turns.count) { withAnimation { scroller.scrollTo("end", anchor: .bottom) } }
+            // The newest turn is kept above the composer: when it is added (a question sent), as it grows (tool
+            // lines, then the answer) and when the keyboard comes up over the list. A scroll asked for in the same
+            // update as the row it goes to finds the lazy stack without it, so it waits for the next layout.
+            .onChange(of: turns.count) { toEnd(scroller, animated: true) }
+            .onChange(of: turns.last) { toEnd(scroller, animated: false) }
+            .onChange(of: focused) { if focused { toEnd(scroller, animated: true, after: .milliseconds(300)) } }
+            .onChange(of: sent) { toEnd(scroller, animated: true, after: .milliseconds(400)) }
         }
         .safeAreaInset(edge: .bottom) {
             Composer(text: $text, focused: $focused, answering: asking != nil, away: model.presence == .away && !peer.isDemo, send: { ask(text) }, stop: stop)
@@ -106,10 +113,21 @@ struct AssistantView: View {
         if let old = earlier?.value { turns = old }
     }
 
+    private func toEnd(_ scroller: ScrollViewProxy, animated: Bool, after delay: Duration = .milliseconds(30)) {
+        Task { @MainActor in
+            try? await Task.sleep(for: delay)
+            if animated { withAnimation { scroller.scrollTo("end", anchor: .bottom) } } else { scroller.scrollTo("end", anchor: .bottom) }
+        }
+    }
+
     private func ask(_ question: String) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, asking == nil else { return }
         text = ""
+        // As in the chats of the system's apps for an assistant: the keyboard goes once the question is sent,
+        // so the answer has the screen.
+        focused = false
+        sent += 1
         turns.append(Turn(question: question))
         let index = turns.count - 1
         let asking = peer.ask(Question(library: library, paper: paper, conversation: conversation, text: question))

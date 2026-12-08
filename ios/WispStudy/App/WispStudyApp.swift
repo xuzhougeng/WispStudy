@@ -27,8 +27,12 @@ final class AppModel {
     private(set) var mode: Mode = .welcome
     private(set) var peer: (any Peer)?
     private(set) var pairing: Pairing?
-    /// The computer's name and libraries, from its `hello`.
-    var hello: Hello?
+    /// The computer's name and libraries, from its `hello`: said once per connection (a launch, a pairing),
+    /// and again only when the person asks (the shelf pulled, 再试一次). What it said last stays while the
+    /// computer or the relay is away.
+    private(set) var greeting: Load<Hello> = .loading
+    var hello: Hello? { greeting.value }
+    private var greetingTask: Task<Void, Never>?
     var presence: Presence = .connecting
     /// A pairing link opened from outside (a QR code read by the Camera app, a tapped link) waiting for a yes.
     var offeredLink: PairingLink?
@@ -76,7 +80,7 @@ final class AppModel {
     private func start(_ peer: any Peer, mode: Mode) {
         self.peer = peer
         self.mode = mode
-        hello = nil
+        greeting = .loading
         presence = .connecting
         presenceTask = Task { [weak self] in
             for await presence in peer.presence() {
@@ -88,21 +92,33 @@ final class AppModel {
         Task { await self.sayHello() }
     }
 
-    /// Asks the computer for its name and libraries; called again when the shelf is pulled.
+    /// Asks the computer for its name and libraries. A `hello` already on its way is waited for, not sent again.
     func sayHello() async {
+        if let greetingTask { return await greetingTask.value }
         guard let peer else { return }
-        do {
-            let hello = try await peer.hello()
-            guard self.peer === peer else { return }
-            self.hello = hello
+        let task = Task { await self.greet(peer) }
+        greetingTask = task
+        await task.value
+        greetingTask = nil
+    }
+
+    private func greet(_ peer: any Peer) async {
+        let fresh = await Load.of { try await peer.hello() }
+        guard self.peer === peer else { return }
+        switch fresh {
+        case .loaded(let hello):
+            greeting = .loaded(hello)
             if mode == .paired, var pairing, !hello.name.isEmpty, pairing.name != hello.name {
                 pairing.name = hello.name
                 self.pairing = pairing
                 Keychain.pairing = pairing
             }
-        } catch let error as PeerError where error.code == .unpaired {
+        case .failed(let error) where error.code == .unpaired:
             ended()
-        } catch {}
+        case .failed(let error):
+            if greeting.value == nil || !(error.code == .away || error.code == .offline) { greeting = .failed(error) }
+        case .loading: break
+        }
     }
 
     /// The computer ended the pairing: the secret is forgotten and the welcome screen says so.
@@ -118,7 +134,9 @@ final class AppModel {
         presenceTask?.cancel()
         presenceTask = nil
         peer = nil
-        hello = nil
+        greetingTask?.cancel()
+        greetingTask = nil
+        greeting = .loading
     }
 
     /// A `wisp-study://` address opened from outside: a pairing link is offered, an open link is ignored

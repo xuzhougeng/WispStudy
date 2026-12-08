@@ -29,7 +29,12 @@ struct RootView: View {
 struct ShellView: View {
     let peer: any Peer
     @Environment(AppModel.self) private var model
-    @State private var router = Router()
+    @State private var router: Router
+
+    init(peer: any Peer) {
+        self.peer = peer
+        _router = State(initialValue: Router(peer: peer))
+    }
 
     var body: some View {
         // The banner stands above the stack, so the stack's bar and its buttons are laid out under it.
@@ -39,6 +44,12 @@ struct ShellView: View {
         }
         .environment(\.peer, peer)
         .environment(router)
+        .alert("这篇文献没有 PDF", isPresented: Binding { router.withoutPDF != nil } set: { if !$0 { router.withoutPDF = nil } }, presenting: router.withoutPDF) { link in
+            Button("看这篇文献") { router.path.append(.paper(library: link.library, paper: link.paper, title: "")) }
+            Button("好", role: .cancel) {}
+        } message: { _ in
+            Text("电脑上的这篇文献没有附 PDF，翻不到引用的那一页。")
+        }
     }
 
     private var stack: some View {

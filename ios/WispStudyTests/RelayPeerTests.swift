@@ -91,6 +91,8 @@ final class RelayPeerTests: XCTestCase {
         XCTAssertEqual(head["do"].text, "hello")
         XCTAssertEqual(head["id"].text.count, 32)
         XCTAssertEqual(head["device"]["id"].text, String(repeating: "a", count: 32))
+        XCTAssertEqual(head["device"]["name"].text, "Test")
+        XCTAssertEqual(head["device"]["platform"].text, "ios")
         XCTAssertFalse(relay.badWait, "every GET waits 25 seconds")
     }
 
