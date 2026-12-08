@@ -566,6 +566,12 @@ pub enum Cmd {
     MentionSection(String, String),
     /// A figure's mention clicked in a sent question (its token's value): the figure in the paper's PDF.
     MentionFigure(String),
+    /// An earlier conversation's mention clicked in a sent question (its id): that conversation, in its own place.
+    MentionTalk(String),
+    /// 在助手里引用 on a conversation of 历史 (its id): its token in 助手's box.
+    QuoteTalk(String),
+    /// 在助手里接着聊 on a paper's conversation of 历史 (its id): gone on with in 助手 as a new conversation, the paper's kept.
+    CarryTalk(String),
     /// A figure's number clicked in an answer: the paper by its label there, the attachment its citation names, the figure.
     AnswerFigure(Talk, String, Option<usize>, wisp_core::figref::Key),
     /// Choose pictures to go with the next question.
@@ -2226,6 +2232,7 @@ impl Workspace {
             Cmd::RemoveChat(paper, id) => {
                 if let Some(lib) = self.lib.as_mut() {
                     let result = lib.store.remove_conversation(&id).and_then(|()| lib.list_history(paper));
+                    lib.read_past();
                     // The conversation in hand, once removed, would only be saved again with the next answer;
                     // the papers it was kept to go with it, as for any new conversation.
                     // Removed from 全部对话, it may be in the other place's hands.
@@ -2257,6 +2264,9 @@ impl Workspace {
             Cmd::MentionTag(tag) => self.mention_tag(tag, window, cx),
             Cmd::MentionSection(manuscript, section) => self.mention_section(manuscript, section, window, cx),
             Cmd::MentionFigure(value) => self.mention_figure(value, window, cx),
+            Cmd::MentionTalk(id) => self.mention_talk(id, window, cx),
+            Cmd::QuoteTalk(id) => self.quote_talk(&id, window, cx),
+            Cmd::CarryTalk(id) => self.carry_talk(&id, window, cx),
             Cmd::AnswerFigure(talk, label, file, key) => self.answer_figure(talk, label, file, key, window, cx),
             Cmd::PickSlash(place, at) => {
                 self.pick_slash(place, at, cx);

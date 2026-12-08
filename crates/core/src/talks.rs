@@ -324,6 +324,18 @@ fn about(store: &Store, kept: &str) -> Result<Value> {
     Ok(json!({"kind": "paper", "papers": papers}))
 }
 
+/// What was said as its questions: each with what came after it, until the next. Counted by the questions, as
+/// `notes::sources` does: something said before the first is the first's.
+fn turns_of(items: &[Said]) -> Vec<Vec<&Said>> {
+    let mut turns: Vec<Vec<&Said>> = vec![];
+    for item in items {
+        let begun = turns.last().is_some_and(|turn| turn.iter().any(|said| matches!(said, Said::User { .. })));
+        if turns.is_empty() || (begun && matches!(item, Said::User { .. })) { turns.push(vec![]) }
+        if let Some(turn) = turns.last_mut() { turn.push(item) }
+    }
+    turns
+}
+
 /// The conversation `id` of the library `info` as it was said: the questions `wanted` (one-based, as
 /// `notes::sources` counts them; none is all of them) with their answers, at most `most` characters of them. What does
 /// not fit is named in `omitted`, never left out in silence: of a conversation asked for whole the latest questions are
@@ -335,14 +347,7 @@ pub fn read(store: &Store, info: &LibraryInfo, id: &str, wanted: &[usize], most:
     };
     let transcript = &conversation.transcript;
     if transcript.items.is_empty() && listed.questions > 0 { bail!("这次对话的内容读不出来，可能是更新版本的 Wisp Study 保存的。") }
-    // A question and what came after it, until the next.
-    let mut turns: Vec<Vec<&Said>> = vec![];
-    for item in &transcript.items {
-        // Counted by the questions, as `notes::sources` does: something said before the first is the first's.
-        let begun = turns.last().is_some_and(|turn| turn.iter().any(|said| matches!(said, Said::User { .. })));
-        if turns.is_empty() || (begun && matches!(item, Said::User { .. })) { turns.push(vec![]) }
-        if let Some(turn) = turns.last_mut() { turn.push(item) }
-    }
+    let turns = turns_of(&transcript.items);
     let count = turns.len();
     if let Some(out) = wanted.iter().find(|n| **n == 0 || **n > count) { bail!("这次对话有 {count} 个问题，没有第 {out} 个。") }
     let asked: Vec<usize> = (1..=count).filter(|n| wanted.is_empty() || wanted.contains(n)).collect();
@@ -387,6 +392,133 @@ pub fn read(store: &Store, info: &LibraryInfo, id: &str, wanted: &[usize], most:
     if cut > 0 { notes.push(format!("文字截去了末尾共 {cut} 字（见各条的 cutChars）；调大 maxChars（最大 {READ_MAX}）可以读全。")) }
     if !notes.is_empty() { out["note"] = json!(notes.concat()) }
     Ok(out)
+}
+
+// ---- an earlier conversation named in a question
+
+/// How much of an earlier conversation a question that names it carries (`quoted`), in characters of what was asked
+/// and answered: one conversation's at most, and all those of one question together. What a question carries stays in
+/// its conversation and is sent again with every request after it, so this is well under what a tool reads at once
+/// (`WINDOW_READ`, whose result `compact` may cut later, as it never cuts a question): the questions are all there to
+/// see what was talked about, the answers by their beginnings, and the rest is read with `read_conversation`, a
+/// question at a time.
+pub const QUOTED_CHARS: usize = 3_000;
+pub const QUOTED_ALL: usize = 6_000;
+/// The conversations of one question that are given with what they said; one named after these is named only, with
+/// the tool that reads it.
+pub const QUOTED_MOST: usize = 8;
+/// How much of a question is given of a conversation too long to give whole, and of one with many questions.
+const QUOTED_QUESTION: usize = 200;
+const QUOTED_QUESTION_SHORT: usize = 80;
+/// The least of an answer worth giving: with less room than this for each, the latest answers have it and the earlier
+/// ones are left to the tool.
+const QUOTED_ANSWER: usize = 160;
+
+/// The room the conversation named `at`-th (from 0) of `named` in one question has: they share `QUOTED_ALL`, none
+/// more than `QUOTED_CHARS`, and those after `QUOTED_MOST` have none.
+pub fn quoted_room(named: usize, at: usize) -> usize {
+    if at >= QUOTED_MOST { return 0 }
+    (QUOTED_ALL / named.clamp(1, QUOTED_MOST)).min(QUOTED_CHARS)
+}
+
+/// The first `chars` characters of `text`, ending before a word or a citation's brackets it would cut in two: a label
+/// cut short would read as another paper's (`[P12 p.5 "…` as `[P1`).
+fn head(text: &str, chars: usize) -> &str {
+    let Some((end, _)) = text.char_indices().nth(chars) else { return text };
+    let mut kept = &text[..end];
+    if text[end..].starts_with(|c: char| c.is_ascii_alphanumeric()) { kept = kept.trim_end_matches(|c: char| c.is_ascii_alphanumeric()) }
+    if let Some(open) = kept.rfind('[') && !kept[open..].contains(']') && kept.len() - open <= 400 { kept = &kept[..open] }
+    kept.trim_end()
+}
+
+/// What of each question and its answer (`said`, in the order asked) goes into `room` characters. All of it when it
+/// fits. Else the questions come first, each by its beginning (shorter ones when there are many; the latest that fit
+/// when even those do not), since they say what was talked about and are what `read_conversation` is asked for by;
+/// what room they leave is shared among the answers, a short answer leaving its share to the longer ones, and with too
+/// little for each (`QUOTED_ANSWER`) the latest answers have it: a conversation ends where it got to.
+fn fit(said: &[(String, String)], room: usize) -> Vec<mention::TalkTurn> {
+    let long = |text: &str| text.chars().count();
+    let turn = |n: usize, question: &str, answer: &str| mention::TalkTurn { number: n + 1, question: question.to_string(), question_left: long(&said[n].0) - long(question), answer: answer.to_string(), answer_left: long(&said[n].1) - long(answer) };
+    if said.iter().map(|(question, answer)| long(question) + long(answer)).sum::<usize>() <= room { return said.iter().enumerate().map(|(n, (question, answer))| turn(n, question, answer)).collect() }
+    let asked = |most: usize| -> Vec<&str> { said.iter().map(|(question, _)| head(question, most)).collect() };
+    let mut questions = asked(QUOTED_QUESTION);
+    if questions.iter().map(|question| long(question)).sum::<usize>() > room * 3 / 5 { questions = asked(QUOTED_QUESTION_SHORT) }
+    // The latest questions that fit; the last one always.
+    let (mut first, mut used) = (said.len().saturating_sub(1), 0);
+    for (n, question) in questions.iter().enumerate().rev() {
+        if n + 1 < said.len() && used + long(question) > room { break }
+        used += long(question);
+        first = n;
+    }
+    let listed = said.len() - first;
+    let left = room.saturating_sub(used);
+    // The answers given: all of those listed, or the latest as many as have `QUOTED_ANSWER` each.
+    let given = if listed > 0 && left / listed >= QUOTED_ANSWER { listed } else { left / QUOTED_ANSWER };
+    let mut order: Vec<usize> = (said.len() - given.min(listed)..said.len()).collect();
+    order.sort_by_key(|&n| long(&said[n].1));
+    let mut most = vec![0; said.len()];
+    let mut left = left;
+    for (done, &n) in order.iter().enumerate() {
+        most[n] = long(&said[n].1).min(left / (order.len() - done));
+        left -= most[n];
+    }
+    (first..said.len()).map(|n| turn(n, questions[n], head(&said[n].1, most[n]))).collect()
+}
+
+/// The conversation `id` of `info` (opened as `store`) as a question of another conversation names it with @
+/// (`mention::CONVERSATION`): what it is, and of what was asked and answered in it at most `room` characters (`fit`;
+/// none with no room, which names it and leaves all of it to `read_conversation`). The lines of its tools are left
+/// out. Its labels are written as the asking conversation's, the papers they name joining `sources` (`relabel`; `own`
+/// is that conversation's library). None when no 历史 of the window lists it any more (removed, or its paper in the
+/// trash): its token then stays the words it is.
+pub fn quoted(store: &Store, info: &LibraryInfo, id: &str, room: usize, own: &str, sources: &mut Vec<Source>) -> Result<Option<mention::TalkSeen>> {
+    let listed = if info.draft { store.conversation_info(id)? } else { store.shown_conversation(id)? };
+    let (Some(listed), Some(conversation)) = (listed, store.conversation(id)?) else { return Ok(None) };
+    let transcript = &conversation.transcript;
+    let said: Vec<(String, String)> = turns_of(&transcript.items)
+        .into_iter()
+        .map(|turn| {
+            let question = turn.iter().find_map(|said| match said { Said::User { text, .. } => Some(mention::readable(text.trim())), _ => None }).unwrap_or_default();
+            // An answer given in pieces around its tools is one answer.
+            let answer: Vec<&str> = turn.iter().filter_map(|said| match said { Said::Answer { text } if !text.trim().is_empty() => Some(text.trim()), _ => None }).collect();
+            (question, answer.join("\n\n"))
+        })
+        .collect();
+    let turns = if room == 0 { vec![] } else { fit(&said, room) };
+    let mut value = json!({"title": listed.title, "messages": turns.iter().flat_map(|turn| [json!({"text": turn.question}), json!({"text": turn.answer})]).collect::<Vec<_>>(), "sources": []});
+    relabel(&mut value, &transcript.sources, (&info.id, &info.name), own, sources);
+    let text = |n: usize| value["messages"][n]["text"].as_str().unwrap_or_default().to_string();
+    let turns = turns.into_iter().enumerate().map(|(n, turn)| mention::TalkTurn { question: text(2 * n), answer: text(2 * n + 1), ..turn }).collect();
+    let cited = value["sources"].as_array().into_iter().flatten().filter_map(|row| Some((row["label"].as_str()?.to_string(), row["title"].as_str()?.to_string()))).collect();
+    let labelled = (info.id == own).then_some(sources.as_slice());
+    Ok(Some(mention::TalkSeen {
+        id: conversation.id.clone(),
+        title: mention::readable(value["title"].as_str().unwrap_or_default()),
+        about: about_said(&about(store, &conversation.paper_id)?, labelled),
+        day: crate::time::date_text(&conversation.updated_at),
+        questions: said.len().max(listed.questions),
+        turns,
+        cited,
+    }))
+}
+
+// ---- a paper's conversation gone on with in the library's
+
+/// What the first question still sent of a paper's conversation says once that conversation is gone on with in the
+/// library's (在助手里接着聊): which paper(s) it was with, each by its title and, where the conversation cites it, its
+/// label (`papers`: label, empty without one, and title). 「这篇文献」 in what was said then means them, and nothing
+/// else says so where the library's assistant reads the whole library.
+pub fn carried_note(papers: &[(String, String)]) -> String {
+    let named: Vec<String> = papers.iter().map(|(label, title)| {
+        let title = mention::cut(title, 120);
+        if label.is_empty() { format!("《{title}》") } else { format!("[{label}]《{title}》") }
+    }).collect();
+    let (with, meant) = match named.len() {
+        0 => return String::new(),
+        1 => (format!("文献{}", named[0]), "「这篇文献」「本文」「它」"),
+        _ => (format!("{}这几篇文献（对读）", named.join("、")), "「这几篇」「它们」"),
+    };
+    format!("【说明】下面这段对话原先是在{with}的提问里进行的：其中说的{meant}指的就是它，当时读的也是它的全文。现在转到文献库的助手里接着进行，范围是整个文献库；要再看它的全文，用工具去读。")
 }
 
 // ---- looking back from a conversation of the window
@@ -938,5 +1070,107 @@ mod tests {
         assert!(read(&store, &info, &writing, &[], READ_CHARS).unwrap_err().to_string().contains("读不出来"));
         assert!(read(&store, &info, "C-none", &[], READ_CHARS).unwrap_err().to_string().contains("没有这次对话"));
         std::fs::remove_dir_all(info.dir).ok();
+    }
+
+    #[test]
+    fn a_short_conversation_named_in_a_question_is_given_whole() {
+        let info = library("quoted", false);
+        let mut store = Store::in_memory(&info.dir).unwrap();
+        let root = store.add_paper(Paper { title: "Root hairs".into(), ..Default::default() }).unwrap();
+        let leaf = store.add_paper(Paper { title: "Leaves".into(), ..Default::default() }).unwrap();
+        let id = kept(
+            &mut store,
+            &root.id,
+            vec![
+                asked("它讲了什么？"),
+                Said::Answer { text: "先查一下。".into() },
+                Said::Tool { call: "阅读全文：P1".into(), result: "读了 2 页".into(), failed: false, images: vec![], input: String::new(), output: String::new() },
+                Said::Answer { text: "根毛会伸长 [P1 p.5 \"They elongate.\"]。".into() },
+                asked("和 [@Li2019] 比呢？"),
+                Said::Answer { text: "叶片不同，见 P2。".into() },
+            ],
+            vec![source("P1", &root.id, "Root hairs"), source("P2", &leaf.id, "Leaves")],
+        );
+        // Here the leaves' paper is P1 already, and the root hairs' not known.
+        let mut here = vec![source("P1", &leaf.id, "Leaves")];
+        let seen = quoted(&store, &info, &id, QUOTED_CHARS, &info.id, &mut here).unwrap().unwrap();
+        assert!(seen.whole());
+        assert_eq!((seen.id.as_str(), seen.title.as_str(), seen.questions), (id.as_str(), "它讲了什么？", 2));
+        // The pieces of an answer are one answer, the tool's line is left out, and the labels are this conversation's.
+        assert_eq!(seen.turns[0], mention::TalkTurn { number: 1, question: "它讲了什么？".into(), question_left: 0, answer: "先查一下。\n\n根毛会伸长 [P2 p.5 \"They elongate.\"]。".into(), answer_left: 0 });
+        assert_eq!((seen.turns[1].question.as_str(), seen.turns[1].answer.as_str()), ("和 @Li2019 比呢？", "叶片不同，见 P1。"));
+        assert_eq!(seen.cited, vec![("P2".to_string(), "Root hairs".to_string()), ("P1".to_string(), "Leaves".to_string())]);
+        assert_eq!(here.last().unwrap(), &source("P2", &root.id, "Root hairs"));
+        // What it was about is said with the label the paper has here.
+        assert_eq!(seen.about, "关于文献《Root hairs》[P2]");
+        let note = mention::note(&[mention::Thing::Talk(seen.clone())]);
+        assert!(note.contains(&format!("以前的对话「它讲了什么？」（ID {id}，关于文献《Root hairs》[P2]")) && note.contains("共 2 问）：下面是它的全部问答。"), "{note}");
+        assert!(note.contains("第 2 问：和 @Li2019 比呢？\n答：叶片不同，见 P1。\n>>>") && note.contains("[P2] Root hairs；[P1] Leaves") && !note.contains("read_conversation"), "{note}");
+        assert_eq!(mention::resolve("接着 [@conversation:C-1] 说", |_| Some(mention::Thing::Talk(seen.clone())), false).0, "接着 以前的对话「它讲了什么？」 说");
+        // With no room it is named only; one that no 历史 lists is not found.
+        let named = quoted(&store, &info, &id, 0, &info.id, &mut here).unwrap().unwrap();
+        assert!(named.turns.is_empty() && mention::note(&[mention::Thing::Talk(named)]).contains(&format!("用 read_conversation 读（id 填 {id}）")));
+        store.trash_paper(&root.id).unwrap();
+        assert!(quoted(&store, &info, &id, QUOTED_CHARS, &info.id, &mut here).unwrap().is_none());
+        assert!(quoted(&store, &info, "C-none", QUOTED_CHARS, &info.id, &mut here).unwrap().is_none());
+        std::fs::remove_dir_all(info.dir).ok();
+    }
+
+    #[test]
+    fn a_long_conversation_named_in_a_question_keeps_to_its_room() {
+        let info = library("fitted", false);
+        let mut store = Store::in_memory(&info.dir).unwrap();
+        // Twelve questions, each answered at length: some 24,000 characters in all.
+        let mut items = vec![];
+        for n in 1..=12 {
+            items.push(asked(&format!("第{n}个问题：{}", "问".repeat(30))));
+            items.push(Said::Answer { text: format!("回答{n}。{}", "答".repeat(if n == 3 { 40 } else { 2_000 })) });
+        }
+        let id = kept(&mut store, "", items, vec![]);
+        let mut here = vec![];
+        let seen = quoted(&store, &info, &id, QUOTED_CHARS, &info.id, &mut here).unwrap().unwrap();
+        assert!(!seen.whole() && seen.given() <= QUOTED_CHARS && seen.given() > QUOTED_CHARS * 9 / 10, "{}", seen.given());
+        // Every question is there whole, every answer by its beginning with what is left of it; a short answer is whole
+        // and leaves its share to the others.
+        assert_eq!(seen.turns.len(), 12);
+        assert!(seen.turns.iter().all(|turn| turn.question_left == 0 && turn.answer.starts_with(&format!("回答{}。", turn.number))));
+        assert_eq!(seen.turns[2].answer_left, 0);
+        assert!(seen.turns[0].answer.chars().count() > QUOTED_ANSWER && seen.turns[0].answer_left + seen.turns[0].answer.chars().count() == 2_004);
+        let note = mention::note(&[mention::Thing::Talk(seen)]);
+        assert!(note.contains("下面只是摘录") && note.contains("（后面还有") && note.contains(&format!("用 read_conversation 读（id 填 {id}，questions 填")), "{note}");
+        // With little room the questions stay and the latest answers have what is left.
+        let seen = quoted(&store, &info, &id, 1_000, &info.id, &mut here).unwrap().unwrap();
+        assert!(seen.given() <= 1_000 && seen.turns.len() == 12);
+        assert!(seen.turns[0].answer.is_empty() && seen.turns[0].answer_left == 2_004 && seen.turns[11].answer.chars().count() >= QUOTED_ANSWER);
+        assert!(mention::note(&[mention::Thing::Talk(seen)]).contains("答：（2004 字，没有摘录）"));
+        // With less than the questions take, the earliest are left out and said to be.
+        let seen = quoted(&store, &info, &id, 200, &info.id, &mut here).unwrap().unwrap();
+        assert!(seen.given() <= 200 && seen.turns.len() < 12 && seen.turns.last().unwrap().number == 12);
+        assert!(mention::note(&[mention::Thing::Talk(seen.clone())]).contains(&format!("（更早的 {} 问没有列出。）", 12 - seen.turns.len())));
+        // The conversations of one question share what one question may carry, and those past the most have none.
+        assert_eq!((quoted_room(1, 0), quoted_room(2, 1), quoted_room(4, 3), quoted_room(20, 7), quoted_room(20, 8)), (3_000, 3_000, 1_500, 750, 0));
+        std::fs::remove_dir_all(info.dir).ok();
+    }
+
+    #[test]
+    fn a_conversation_carried_over_says_which_paper_it_was_with() {
+        let one = carried_note(&[("P1".into(), "Root  hairs".into())]);
+        assert!(one.contains("在文献[P1]《Root hairs》的提问里进行的") && one.contains("「这篇文献」"), "{one}");
+        // One the conversation never cited has no label to go by; several were read side by side.
+        let several = carried_note(&[(String::new(), "Root hairs".into()), ("P2".into(), "Leaves".into())]);
+        assert!(several.contains("在《Root hairs》、[P2]《Leaves》这几篇文献（对读）的提问里") && several.contains("「这几篇」"), "{several}");
+        assert_eq!(carried_note(&[]), "");
+    }
+
+    #[test]
+    fn a_cut_never_ends_inside_a_label() {
+        assert_eq!(head("见 [P12 p.5 \"x\"] 和别的", 5), "见");
+        assert_eq!(head("根毛 P12 很长", 5), "根毛");
+        assert_eq!(head("根毛 [P1] 很长", 7), "根毛 [P1]");
+        assert_eq!(head("短", 5), "短");
+        // What is given cites no paper it did not: the label cut off names none here.
+        let said = vec![("问".to_string(), format!("{}[P12 p.5]{}", "答".repeat(295), "完".repeat(4_000)))];
+        let turns = fit(&said, 300);
+        assert_eq!((turns[0].answer.chars().count(), turns[0].answer_left), (295, 4_009));
     }
 }

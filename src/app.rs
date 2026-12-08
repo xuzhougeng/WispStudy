@@ -565,6 +565,9 @@ pub struct Library {
     pub gallery: crate::figures::Gallery,
     /// 方法库 and 导言库: the passages kept from the library's papers, and the methods' links to figures.
     pub excerpts: crate::excerpts::Excerpts,
+    /// The conversations a question may name with @ (`mention.rs`): those some 历史 of the library lists that have a
+    /// question, the latest first. Read by `read_past`, never from render.
+    pub past: Vec<ConversationInfo>,
     /// 写作's 资料库, and the pictures the manuscript on show draws (`write_figures.rs`).
     pub write_figures: crate::write_figures::Shelf,
     /// 提取: the assistant's proposals for the custom fields, its run over the papers, and their confirmation.
@@ -775,6 +778,12 @@ impl Library {
     pub fn list_history(&self, talk: Talk) -> anyhow::Result<Vec<ConversationInfo>> {
         if self.history_all && self.history_spans(talk) { return self.store.list_all_conversations() }
         self.store.list_conversations(&self.talk_about(talk).unwrap_or_default())
+    }
+
+    /// Read the conversations a question may name with @ again: after the library was read, and after one was kept,
+    /// renamed or removed. A conversation not yet made a library names none: it is one conversation to the person.
+    pub fn read_past(&mut self) {
+        self.past = if self.info.draft { vec![] } else { self.store.list_shown_conversations().unwrap_or_default().into_iter().filter(|kept| kept.questions > 0).collect() };
     }
 
     pub fn paper(&self, id: &str) -> Option<&Paper> {
@@ -989,6 +998,8 @@ impl Library {
         self.gallery.items = self.store.list_figures()?;
         self.excerpts.items = self.store.list_excerpts(None)?;
         self.excerpts.links = self.store.excerpt_links()?;
+        // A paper moved to the trash takes its conversations out of what a question may name.
+        self.read_past();
         self.extract.proposals = wisp_core::extract::Proposals::new(self.store.list_proposals()?);
         self.extract_settle();
         // Filters on a field that no longer exists would hide everything.
@@ -1546,6 +1557,7 @@ impl Workspace {
             glossary,
             gallery,
             excerpts,
+            past: vec![],
             write_figures,
             extract: crate::extract::Extract::new(),
             aside: vec![],

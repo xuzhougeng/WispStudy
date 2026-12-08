@@ -352,6 +352,10 @@ impl Workspace {
             }
             MenuKind::Conversation(paper, id) => {
                 items.push(item(t("接着问下去"), Cmd::OpenChat(*paper, id.clone())));
+                // A paper's conversation (or several papers'): gone on with in 助手 as a new one, the paper's own kept (`carry_talk`).
+                if lib.past.iter().any(|kept| kept.id == *id && !kept.paper_id.is_empty() && !lib.writing.manuscripts.iter().any(|m| m.id == kept.paper_id)) { items.push(item(t("在助手里接着聊"), Cmd::CarryTalk(id.clone()))) }
+                // Named in 助手's next question, which then carries what was said in it (`mention.rs`); not the one 助手 is in.
+                if lib.library_chat.id != *id && lib.past.iter().any(|kept| kept.id == *id) { items.push(item(t("在助手里引用"), Cmd::QuoteTalk(id.clone()))) }
                 items.push(item(t("重命名…"), Cmd::AskRenameChat(*paper, id.clone())));
                 breaks.push(items.len());
                 items.push(item(t("删除这次对话…"), Cmd::AskRemoveChat(*paper, id.clone())));

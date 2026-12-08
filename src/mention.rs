@@ -16,6 +16,12 @@
 //! cut out of the page (`question_figures`), a click on it going to the figure in the PDF. The figures are read off
 //! the main thread when they are first wanted (`want_figures`), or taken from the viewer once it read them.
 //!
+//! In every conversation of a library `@` also names an earlier conversation of that library (`[@conversation:<id>]`:
+//! the library's, a paper's, a manuscript's; not the one being asked in), drawn as `对话·标题`, a click on it taking
+//! that conversation up where it is. The question then carries what it asked and the start of what was answered,
+//! within a bound (`wisp_core::talks::quoted`), and the model reads on with `read_conversation`: a conversation named
+//! is not put whole into every request after. 在助手里引用 on a row of 历史 puts the token in 助手's box (`quote_talk`).
+//!
 //! What a box is offered is worked out when its text changes (`mention_typed`, against what is in memory: the papers,
 //! `Library::tags`, `Writing::manuscripts`) and kept in its `Mentions`; drawing only reads it. Which places offer what
 //! is `Workspace::offers`. A paper can also be dragged into the library's conversation once its first question was
@@ -33,8 +39,9 @@ use std::sync::Arc;
 use wisp_core::figref;
 use wisp_core::manuscript::{Manuscript, Section};
 use wisp_core::excerpt::{Excerpt, INTRO, METHOD};
-use wisp_core::mention::{self, Candidate, EXCERPT, FIGURE, FigureCandidate, LIBRARY, Named, OFFERED, SECTION, TAG};
+use wisp_core::mention::{self, CONVERSATION, Candidate, EXCERPT, FIGURE, FigureCandidate, LIBRARY, Named, OFFERED, SECTION, TAG, TalkCandidate};
 use wisp_core::model::Paper;
+use wisp_core::store::ConversationInfo;
 
 /// The box a mention is typed in: a conversation's, or the home page's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +60,8 @@ pub enum Kind {
     Section,
     Method,
     Intro,
+    /// An earlier conversation of the library.
+    Talk,
 }
 
 impl Kind {
@@ -66,6 +75,7 @@ impl Kind {
             Kind::Section => "稿件",
             Kind::Method => "方法",
             Kind::Intro => "导言",
+            Kind::Talk => "对话",
         }
     }
 
@@ -79,6 +89,7 @@ impl Kind {
             // As 收藏 shows the two pages.
             Kind::Method => "flask-conical",
             Kind::Intro => "quote",
+            Kind::Talk => "message-square",
         }
     }
 }
@@ -93,6 +104,8 @@ pub struct Offers {
     pub figures: bool,
     /// The methods and introductions of the library (方法库, 导言库).
     pub excerpts: bool,
+    /// The earlier conversations of the library (`Library::past`).
+    pub talks: bool,
 }
 
 /// A row of the popup: what it names, the token taking it writes, its title and what stands at its right.
@@ -190,6 +203,8 @@ enum Target {
     Figure(String),
     /// A method or an introduction, by its id.
     Excerpt(String),
+    /// An earlier conversation, by its id.
+    Talk(String),
 }
 
 impl Workspace {
@@ -218,12 +233,13 @@ impl Workspace {
     /// What a place can name besides papers: the libraries on the shelf in the home page's assistant (its box and a
     /// conversation not yet made a library); the library's tags in its conversation; the sections of the manuscript
     /// a conversation is about (`mention_manuscript`); the methods and introductions in the library's conversation and
-    /// in the one that writes (what a methods section or an introduction is written after).
+    /// in the one that writes (what a methods section or an introduction is written after); the library's earlier
+    /// conversations in each of its three (a conversation not yet made a library has none to name).
     pub(crate) fn offers(&self, place: Place) -> Offers {
         let draft = self.lib.as_ref().is_some_and(|lib| lib.info.draft);
         match place {
             Place::Home => Offers { libraries: true, ..Default::default() },
-            Place::Chat(talk) => Offers { libraries: talk == Talk::Library && draft, tags: talk == Talk::Library, sections: self.mention_manuscript(place).is_some(), figures: talk == Talk::Paper, excerpts: talk != Talk::Paper },
+            Place::Chat(talk) => Offers { libraries: talk == Talk::Library && draft, tags: talk == Talk::Library, sections: self.mention_manuscript(place).is_some(), figures: talk == Talk::Paper, excerpts: talk != Talk::Paper, talks: !draft },
         }
     }
 
@@ -331,11 +347,13 @@ impl Workspace {
             };
             let figures: Vec<(u8, Hit)> = if offers.figures { self.figure_hits(alone, query) } else { vec![] };
             let (methods, intros) = if offers.excerpts { (excerpt_hits(lib, METHOD, alone, query), excerpt_hits(lib, INTRO, alone, query)) } else { (vec![], vec![]) };
+            let talks = if offers.talks { talk_hits(lib, talk, alone, query) } else { vec![] };
             // Where a manuscript is written its sections come first, then what it is written after; where a paper is read, its figures.
+            // The earlier conversations last: what is named most is named first.
             match talk {
-                Talk::Write => lists.extend([(Kind::Section, sections), (Kind::Method, methods), (Kind::Intro, intros), (Kind::Paper, papers)]),
-                Talk::Paper => lists.extend([(Kind::Figure, figures), (Kind::Paper, papers)]),
-                Talk::Library => lists.extend([(Kind::Paper, papers), (Kind::Tag, tags), (Kind::Section, sections), (Kind::Method, methods), (Kind::Intro, intros)]),
+                Talk::Write => lists.extend([(Kind::Section, sections), (Kind::Method, methods), (Kind::Intro, intros), (Kind::Paper, papers), (Kind::Talk, talks)]),
+                Talk::Paper => lists.extend([(Kind::Figure, figures), (Kind::Paper, papers), (Kind::Talk, talks)]),
+                Talk::Library => lists.extend([(Kind::Paper, papers), (Kind::Tag, tags), (Kind::Section, sections), (Kind::Method, methods), (Kind::Intro, intros), (Kind::Talk, talks)]),
             }
         }
         lists.retain(|(_, rows)| !rows.is_empty());
@@ -343,7 +361,7 @@ impl Workspace {
             let given = mention::share(&lists.iter().map(|(_, rows)| rows.len()).collect::<Vec<_>>(), OFFERED);
             return lists.into_iter().zip(given).flat_map(|((_, rows), n)| rows.into_iter().take(n).map(|(_, hit)| hit)).collect();
         }
-        // The best eight of all, by rank and then figures, papers, tags, sections, methods, introductions; shown kind by kind.
+        // The best eight of all, by rank and then figures, papers, tags, sections, methods, introductions, conversations; shown kind by kind.
         let mut all: Vec<(u8, Kind, usize, Hit)> = lists.into_iter().flat_map(|(kind, rows)| rows.into_iter().enumerate().map(move |(n, (rank, hit))| (rank, kind, n, hit))).collect();
         all.sort_by_key(|(rank, kind, n, _)| (*rank, *kind, *n));
         all.truncate(OFFERED);
@@ -701,6 +719,45 @@ impl Workspace {
         self.run(Cmd::SetPage(Page::Ask), window, cx);
     }
 
+    /// 在助手里引用 on a conversation of 历史: 助手, with the conversation's token and a space at its box's caret, one
+    /// step of Undo, the box given the keyboard as the page is drawn. The question then carries what `@` naming it does.
+    pub(crate) fn quote_talk(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        if lib.library_chat.id == id { return self.say(t("这就是助手里正在进行的对话，不用引用。"), cx) }
+        if !lib.past.iter().any(|kept| kept.id == id) { return self.say(t("这次对话还没有可以引用的内容。"), cx) }
+        self.mention_in(Talk::Library, &mention::token(CONVERSATION, id), cx);
+        let Some(lib) = self.lib.as_mut() else { return };
+        // Out of 历史, back to the conversation the box asks in.
+        lib.chat_mut(Talk::Library).history = None;
+        lib.focus_box = Some(Talk::Library);
+        // Asked about, a paper has the window: out of that first, so the library's page is on show.
+        if self.asking(window) { self.run(Cmd::LeaveAsk, window, cx) }
+        self.run(Cmd::SetPage(Page::Ask), window, cx);
+    }
+
+    /// A conversation's mention clicked in a sent question: that conversation taken up in its own place, as a row of
+    /// 全部对话 takes it up (the library's on 助手, a paper's beside that paper). One that writes a manuscript, or is with
+    /// several papers side by side, is in the 历史 of that place, and is said to be; one removed since is said so.
+    pub(crate) fn mention_talk(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let Some(about) = lib.past.iter().find(|kept| kept.id == id).map(|kept| kept.paper_id.clone()) else { return self.say(t("这次对话已经不在历史里了。"), cx) };
+        if about.is_empty() {
+            if self.asking(window) { self.run(Cmd::LeaveAsk, window, cx) }
+            self.run(Cmd::SetPage(Page::Ask), window, cx);
+            if self.lib.as_ref().is_some_and(|lib| lib.library_chat.id != id) { self.run(Cmd::OpenChat(Talk::Library, id), window, cx) }
+        } else if lib.papers.iter().any(|paper| paper.id == about) {
+            if lib.page != Page::Papers { self.run(Cmd::SetPage(Page::Papers), window, cx) }
+            self.run(Cmd::Select(about), window, cx);
+            self.run(Cmd::SetTab(Tab::Ask), window, cx);
+            if self.lib.as_ref().is_some_and(|lib| lib.paper_chat.id != id) { self.run(Cmd::OpenChat(Talk::Paper, id), window, cx) }
+        } else if let Some(manuscript) = lib.writing.manuscripts.iter().find(|m| m.id == about) {
+            self.say(tf!("这是写稿件「{}」时的对话，在写作里这份稿件的历史中。", "This conversation wrote the manuscript “{}”: it is in that manuscript's history, in Write.", crate::i18n::manuscript_title(manuscript)), cx);
+        } else {
+            self.say(t("这是几篇文献对读时的对话，在这几篇文献的历史里。"), cx);
+        }
+        cx.notify();
+    }
+
     /// A token and a space put at a conversation's caret, in place of what is selected there, apart from a word before it.
     fn mention_in(&mut self, talk: Talk, token: &str, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
@@ -753,7 +810,8 @@ impl Workspace {
                     lib.tags.iter().any(|(known, _)| *known == name).then(|| (token.range.clone(), format!("#{name}"), (!lib.info.draft).then(|| Target::Tag(name.clone()))))
                 }
                 // A figure is drawn as the paper writes its number; while the paper's figures are still read, as its number reads.
-                Named::Other { kind: FIGURE, value } if offers.figures => {
+                // Away from the paper's conversation (one gone on with in 助手, `carry_talk`) it still reads so, and leads to its paper.
+                Named::Other { kind: FIGURE, value } if matches!(place, Place::Chat(_)) => {
                     let lib = lib?;
                     let value = mention::decode(value);
                     let named = mention::figure_named(&value)?;
@@ -762,11 +820,18 @@ impl Workspace {
                         Some(figures) => figures.iter().find(|figure| figure.file == named.file && figure.place.shown.key == named.key)?.label(),
                         None => lib.files.iter().any(|file| file.id == named.file).then(|| mention::key_written(named.key))?,
                     };
-                    Some((token.range.clone(), label, Some(Target::Figure(value))))
+                    Some((token.range.clone(), label, Some(if offers.figures { Target::Figure(value) } else { Target::Paper(named.paper) })))
                 }
                 Named::Other { kind: EXCERPT, value } if offers.excerpts => {
                     let excerpt = lib?.excerpts.excerpt(value)?;
                     Some((token.range.clone(), mention::excerpt_label(excerpt, english), Some(Target::Excerpt(excerpt.id.clone()))))
+                }
+                // An earlier conversation, by its title as 历史 lists it; never the one the box asks in.
+                Named::Other { kind: CONVERSATION, value } if offers.talks => {
+                    let lib = lib?;
+                    let Place::Chat(talk) = place else { return None };
+                    let kept = lib.past.iter().find(|kept| kept.id == value && kept.id != lib.chat(talk).id)?;
+                    Some((token.range.clone(), mention::talk_label(&kept.title, english), Some(Target::Talk(kept.id.clone()))))
                 }
                 // A section of any of the library's manuscripts: the one on show may have changed since it was named.
                 Named::Other { kind: SECTION, value } => {
@@ -831,6 +896,7 @@ impl Workspace {
                 Target::Figure(value) => Cmd::MentionFigure(value),
                 // Its dialog, over the conversation, as a click on its row on 方法 / 导言 opens it.
                 Target::Excerpt(id) => Cmd::Excerpt(crate::excerpts::Do::Open(id)),
+                Target::Talk(id) => Cmd::MentionTalk(id),
             });
             marks.push((from..shown.len(), go));
             at = range.end;
@@ -917,6 +983,38 @@ fn excerpt_hits(lib: &crate::app::Library, kind: &str, alone: bool, query: &str)
         .map(|(rank, excerpt)| {
             let title = if excerpt.headline().is_empty() { t(if kind == METHOD { "未命名的方法" } else { "未命名的导言" }).to_string() } else { ui::one_line(excerpt.headline()) };
             (rank, Hit { kind: shown, token: mention::token(EXCERPT, &excerpt.id), title, side: mention::excerpt_side(excerpt, lib.paper(&excerpt.paper_id), english) })
+        })
+        .collect()
+}
+
+/// Whose a conversation is, for the right of its row and to find it by: 助手 for the library's, the paper's short name,
+/// the manuscript's title, or how many papers were read side by side.
+fn talk_whose(lib: &crate::app::Library, kept: &ConversationInfo, english: bool) -> String {
+    if kept.paper_id.is_empty() { return t("助手").to_string() }
+    if let Some(paper) = lib.paper(&kept.paper_id) { return mention::short_name(paper, english) }
+    if let Some(manuscript) = lib.writing.manuscripts.iter().find(|m| m.id == kept.paper_id) { return mention::cut(crate::i18n::manuscript_title(manuscript), 16) }
+    let papers = kept.paper_id.split('+').count();
+    if papers > 1 { tf!("{} 篇对读", "{} papers side by side", papers) } else { String::new() }
+}
+
+/// The rows of the library's earlier conversations (`Library::past`), but for the one `talk`'s box asks in: `@` alone
+/// the latest first; a query by the title, the title of the paper or manuscript it was about, or the kind itself
+/// (`对话`, `chat`: all of them, the latest first; `mention::matching_talks`). At the right whose it is and when it
+/// was last spoken in.
+fn talk_hits(lib: &crate::app::Library, talk: Talk, alone: bool, query: &str) -> Vec<(u8, Hit)> {
+    let english = crate::i18n::is_english();
+    let own = lib.chat(talk).id.as_str();
+    let kept: Vec<&ConversationInfo> = lib.past.iter().filter(|kept| kept.id != own).collect();
+    let titles: Vec<String> = kept.iter().map(|kept| mention::readable(&kept.title)).collect();
+    // What it was about, by its whole title where it has one: a paper's is in the row the history read.
+    let about: Vec<String> = kept.iter().map(|kept| if kept.about.is_empty() { talk_whose(lib, kept, english) } else { kept.about.clone() }).collect();
+    let found: Vec<(u8, usize)> = if alone { (0..kept.len().min(OFFERED)).map(|n| (0, n)).collect() } else { mention::matching_talks(query, titles.iter().zip(&about).map(|(title, about)| TalkCandidate { title, about }), OFFERED) };
+    found
+        .into_iter()
+        .map(|(rank, n)| {
+            let (whose, when) = (talk_whose(lib, kept[n], english), wisp_core::time::short_time(&kept[n].updated_at));
+            let side = if whose.is_empty() { when } else { format!("{whose} · {when}") };
+            (rank, Hit { kind: Kind::Talk, token: mention::token(CONVERSATION, &kept[n].id), title: ui::one_line(&titles[n]), side })
         })
         .collect()
 }

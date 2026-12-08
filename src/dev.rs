@@ -1907,6 +1907,12 @@ impl Workspace {
                     self.chat_input(Talk::Library, InputEvent::Changed, cx);
                     None
                 }
+                // `mention:<n>` takes the n-th row of the list an `@` typed in the library's question box is offered (`type:@对话`),
+                // as a click on it does; `quotetalk:<n>` is 在助手里引用 on the n-th of the library's conversations, the latest first,
+                // `carrytalk:<n>` 在助手里接着聊 on it (a paper's).
+                "mention" => Some(Cmd::PickMention(crate::mention::Place::Chat(Talk::Library), arg.parse().unwrap_or(0))),
+                "quotetalk" => self.lib.as_ref().and_then(|lib| lib.past.get(arg.parse::<usize>().unwrap_or(0))).map(|kept| Cmd::QuoteTalk(kept.id.clone())),
+                "carrytalk" => self.lib.as_ref().and_then(|lib| lib.past.get(arg.parse::<usize>().unwrap_or(0))).map(|kept| Cmd::CarryTalk(kept.id.clone())),
                 // `paste:<file>` pastes the file's text into the library's question box, as ⌘V / Ctrl+V does with it on the
                 // clipboard: a very long one becomes a pending text file (`TextInput::paste_text`).
                 "paste" => {
