@@ -1813,11 +1813,23 @@ impl Workspace {
                     _ => crate::library_find::Do::Query(arg.to_string()),
                 })),
                 // 参考文献 of the paper on show (the tab itself is `tab:references`): `refs:go;<n>` the n-th entry in the
-                // PDF, `refs:add;<n>` its 「+」 (or the paper it is), `refs:ask` Crossref's list.
+                // PDF, `refs:add;<n>` its 「+」 (or the paper it is), `refs:ask` Crossref's list. Its face 被引: `refs:cited`
+                // and `refs:list` switch to it and back, `refs:citing` asks the indexes (it sends the paper's DOI),
+                // `refs:more` the next page, `refs:newest` / `refs:most` the order, `refs:take;<n>` the n-th work's 「+」, `refs:library` 把这些建成文献库.
                 "refs" => Some(Cmd::References(match arg.split_once(';') {
                     Some(("go", n)) => crate::references::Do::Go(n.parse().unwrap_or(0)),
+                    Some(("take", n)) => crate::references::Do::CitingAdd(n.parse().unwrap_or(0)),
                     Some((_, n)) => crate::references::Do::Add(n.parse().unwrap_or(0)),
-                    None => crate::references::Do::Ask,
+                    None => match arg {
+                        "cited" => crate::references::Do::Show(true),
+                        "list" => crate::references::Do::Show(false),
+                        "citing" => crate::references::Do::Citing,
+                        "more" => crate::references::Do::CitingMore,
+                        "newest" => crate::references::Do::CitingOrder(wisp_core::citedby::Order::Newest),
+                        "most" => crate::references::Do::CitingOrder(wisp_core::citedby::Order::Cited),
+                        "library" => crate::references::Do::CitingLibrary,
+                        _ => crate::references::Do::Ask,
+                    },
                 })),
                 // Ask the library a question (no commas in it: they separate the steps).
                 "ask" => {

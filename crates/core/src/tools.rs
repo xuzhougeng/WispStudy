@@ -13,7 +13,7 @@ mod outside;
 pub use look::IMAGE;
 mod web;
 
-pub use web::{add_reference, printed_references};
+pub use web::{add_reference, citing_library, printed_references};
 
 use crate::complete;
 use crate::extract::{self, Proposal};
@@ -50,7 +50,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 39] = ["check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
+const WRITING: [&str; 40] = ["create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -60,7 +60,7 @@ const WRITING: [&str; 39] = ["check_retractions", "share_folder", "sync_shared_f
 /// lose most of its words is asked about (`compose::Replacing::drops`). So are the two that write a version of a
 /// manuscript (`facing::WRITES`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 29] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const CONFIRMING: [&str; 30] = ["create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -102,6 +102,20 @@ pub fn catalog() -> Vec<ToolDef> {
             }, "required": ["query"], "additionalProperties": false}),
             writes: false,
             confirm: false,
+        },
+        ToolDef {
+            name: "create_citing_library",
+            title: "用被引建文献库",
+            description: "把引用一篇文献的文献建成一个新文献库：按 list_citing 的办法依次问 OpenAlex、Europe PMC、Semantic Scholar，取被引最多（或最新）的 limit 篇，连同这篇文献本身放进新库的文献列表（不进筛选），新库里的引文图就画出谁引用了它。只有题录（题目、作者、期刊、年份、DOI 或 PMID），没有摘要和 PDF；之后可以在新库里补全题录、查找全文。返回新库的 id。会把这篇文献的 DOI 或 PMID 发给这几家；原来的文献库不变。",
+            input_schema: json!({"type": "object", "properties": {
+                "library": {"type": "string", "description": "这篇文献所在的文献库（ID 或名称）；只有一个文献库时可省略。"},
+                "paperId": {"type": "string", "description": "被引的文献 ID。"},
+                "order": {"type": "string", "enum": crate::citedby::Order::KEYS, "description": "cited：取被引最多的（默认）；newest：取最新的。只有 OpenAlex 能排序。"},
+                "limit": {"type": "integer", "description": "最多取多少篇，默认 100，最多 1000。"},
+                "name": {"type": "string", "description": "新文献库的名称；省略时是「引用：」加这篇文献的题目。"},
+            }, "required": ["paperId"], "additionalProperties": false}),
+            writes: true,
+            confirm: true,
         },
         ToolDef {
             name: "create_library",
@@ -452,6 +466,19 @@ pub fn catalog() -> Vec<ToolDef> {
                 "query": {"type": "string", "description": "只取原文里含有这些词的，几个词用空格分开，都要有，不分大小写。"},
                 "from": {"type": "integer", "description": "从第几条列起，默认 1。"},
                 "limit": {"type": "integer", "description": "最多列多少条，默认 50，最多 200；填 0 只给数量。"},
+            }),
+            &["paperId"],
+        ),
+        scoped(
+            "list_citing",
+            "一篇文献的被引",
+            "查一篇文献被引用了多少次、被哪些文献引用。依次问 OpenAlex、Europe PMC（只收生命科学）、Semantic Scholar，第一个答得上的给出结果：source 是哪一个，notAnswered 是前面没答上的原因。几家的次数不同，说次数时要说出自哪里。citedBy 是被引次数，citing 逐篇给出引用它的文献（题目、作者、期刊、年份、DOI 或 PMID、它自己的被引次数），文献库里已有的带 paperId。order 为 cited 时被引最多的在前（默认），newest 时最新的在前，只有 OpenAlex 能排序（结果里 order 为 source 时是按那一家自己的顺序）。一次一页，next 是下一页的 page，翻页时把 source 一并填上。只问次数时 limit 填 0。会把文献的 DOI 或 PMID 发给这几家。不改动文献库；要收进其中几篇，用它们的 DOI 调用 add_paper。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "order": {"type": "string", "enum": crate::citedby::Order::KEYS, "description": "cited：被引最多的在前（默认）；newest：最新的在前。"},
+                "source": {"type": "string", "enum": crate::citedby::Source::KEYS, "description": "只问这一家；省略时依次问，直到有一家答上。翻页时填上一页结果里的 source。"},
+                "page": {"type": "integer", "description": "第几页，从 1 起，默认 1。"},
+                "limit": {"type": "integer", "description": "每页多少篇，默认 20，最多 200；填 0 只给被引次数。"},
             }),
             &["paperId"],
         ),
@@ -946,7 +973,7 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name));
+    tools.retain(|t| !["list_libraries", "create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
         looking_back(tool);
@@ -1013,7 +1040,7 @@ pub const ACROSS: [&str; 13] = ["library_status", "list_papers", "get_paper", "s
 /// `library` on the tools of `ACROSS`, with which it reads the libraries on the shelf without changing them.
 pub fn draft_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
-    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name));
+    tools.retain(|t| !["create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name));
     for tool in &mut tools {
         looking_back(tool);
         let Some(properties) = tool.input_schema["properties"].as_object_mut() else { continue };
@@ -1044,7 +1071,7 @@ pub const GROUPS: [Group; 7] = [
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "把一篇文献的笔记和问答整理成 Markdown，导出到本地或保存到 Notion", tools: &["list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "resolve_note_save"] },
-    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
+    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
     Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
 ];
 
@@ -1220,7 +1247,9 @@ pub fn describe_call(name: &str, args: &Value) -> String {
     let (mut words, mut numbers) = (vec![], vec![]);
     for (key, value) in args.as_object().into_iter().flatten().filter(|(key, _)| key.as_str() != "library") {
         match (key.as_str(), value) {
-            ("page", Value::Number(n)) => numbers.push((key, format!("第 {n} 页起"))),
+            ("source", Value::String(source)) if name == "list_citing" && crate::citedby::Source::from_key(source).is_some() => words.push((key, crate::citedby::Source::from_key(source).map_or("", |source| source.name()).into())),
+            ("order", Value::String(order)) if name == "list_citing" => words.push((key, if order.trim() == "newest" { "最新的在前" } else { "被引最多的在前" }.into())),
+            ("page", Value::Number(n)) => numbers.push((key, if name == "list_citing" { format!("第 {n} 页") } else { format!("第 {n} 页起") })),
             ("from", Value::Number(n)) if matches!(name, "read_table" | "read_text_file" | "search_text_file") => numbers.push((key, format!("第 {n} 行起"))),
             ("from", Value::Number(n)) if name == "read_fulltext_section" => numbers.push((key, format!("第 {n} 段起"))),
             ("section", Value::String(part)) if name == "read_fulltext_section" && one_of(&crate::structure::READ, part.trim()) => words.push((key, label(&crate::structure::READ, part.trim()).to_string())),
@@ -1238,7 +1267,7 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             ("paragraph", Value::Number(n)) if name == "write_translation" => numbers.push((key, if n.as_u64() == Some(0) { "节名".to_string() } else { format!("第 {n} 段") })),
             ("text", Value::String(text)) if name == "write_translation" => numbers.push((key, format!("译文 {}", crate::manuscript::length_said(text)))),
             (_, Value::String(text)) if !text.trim().is_empty() => words.push((key, text.split_whitespace().collect::<Vec<_>>().join(" "))),
-            ("limit", Value::Number(n)) if name == "list_references" && n.as_u64() == Some(0) => numbers.push((key, "数量".into())),
+            ("limit", Value::Number(n)) if matches!(name, "list_references" | "list_citing") && n.as_u64() == Some(0) => numbers.push((key, "数量".into())),
             (_, Value::Number(n)) => numbers.push((key, format!("{key} {n}"))),
             ("numbers", Value::Array(items)) if name == "list_references" => numbers.push((key, format!("[{}]", items.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")))),
             ("changes", Value::Array(items)) => numbers.push((key, format!("{} 篇", items.len()))),
@@ -1372,6 +1401,7 @@ pub fn call(root: &Path, name: &str, args: &Value, fetch: Fetch, download: Downl
 pub fn call_with(root: &Path, name: &str, args: &Value, fetch: Fetch, download: Download, reach: Reach) -> Result<Value, String> {
     let args = &fitted(name, args)?;
     if name == "create_library" { return local::create_library(root, args).map_err(|e| format!("{e:#}")) }
+    if name == "create_citing_library" { return web::create_citing_library(root, args, fetch).map_err(|e| format!("{e:#}")) }
     if name == "import_library" { return local::import_library(root, args).map_err(|e| format!("{e:#}")) }
     if name == "list_zotero_libraries" { return local::zotero_libraries(args).map_err(|e| format!("{e:#}")) }
     if name == "sync_searches" { return sync_searches(root, args, fetch, crate::time::now_millis()).map_err(|e| format!("{e:#}")) }
@@ -1535,6 +1565,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "import_zotero" => local::import_zotero(store, args),
         "list_zotero_libraries" => local::zotero_libraries(args),
         "list_references" => web::list_references(store, args, fetch),
+        "list_citing" => web::list_citing(store, args, fetch),
         "find_pdf" => find_pdf(store, args, fetch, download),
         "compress_pdf" => compress_pdf(store, args),
         "import_url" => web::import_url(store, args, fetch, download),
@@ -4286,7 +4317,7 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len() - LOOK.len());
+        assert_eq!(inside.len(), catalog().len() - 5 - WINDOW_HAS.len() - OUTSIDE.len() - LOOK.len());
         assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
     }
 
@@ -4685,6 +4716,72 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn who_cites_a_paper_is_asked_of_openalex_and_known_in_the_library() {
+        let (root, id) = sample();
+        let asked = std::cell::RefCell::new(vec![]);
+        let openalex = |url: &str| {
+            asked.borrow_mut().push(url.to_string());
+            if url.starts_with("https://api.openalex.org/works/doi:10.1000/root?") { return Ok(json!({"id": "https://openalex.org/W7", "cited_by_count": 3}).to_string()) }
+            assert!(url.contains("filter=cites:W7"), "{url}");
+            Ok(json!({"meta": {"count": 3}, "results": [
+                {"doi": "https://doi.org/10.2000/new", "display_name": "A new root atlas", "publication_year": 2025, "cited_by_count": 4, "authorships": [{"author": {"display_name": "Chen Yu"}}], "primary_location": {"source": {"display_name": "Plant Cell"}}},
+                {"doi": "https://doi.org/10.1000/ROOT", "display_name": "Root stem cell niche", "publication_year": 2021, "cited_by_count": 9, "authorships": []},
+            ]}).to_string())
+        };
+        let ask = |args: Value| super::call(&root, "list_citing", &args, &openalex, &no_download);
+        let found = ask(json!({"paperId": id, "limit": 2})).unwrap();
+        assert_eq!((found["citedBy"].as_u64(), found["listed"].as_u64(), found["inLibrary"].as_u64(), found["next"].as_u64()), (Some(3), Some(3), Some(1), Some(2)));
+        assert_eq!(found["citing"][0]["authors"], "Chen Yu");
+        assert_eq!((found["source"].as_str(), found["order"].as_str(), found.get("notAnswered")), (Some("openalex"), Some("cited"), None));
+        assert_eq!((found["citing"][0]["journal"].as_str(), found["citing"][0]["paperId"].as_str()), (Some("Plant Cell"), None));
+        assert_eq!(found["citing"][1]["paperId"].as_str(), Some(id.as_str()));
+        assert!(asked.borrow()[1].contains("sort=cited_by_count:desc&per-page=2&page=1"));
+        // Only the count: OpenAlex is asked once.
+        asked.borrow_mut().clear();
+        let count = ask(json!({"paperId": id, "limit": 0, "order": "newest"})).unwrap();
+        assert_eq!((count["citedBy"].as_u64(), count.get("citing"), asked.borrow().len()), (Some(3), None, 1));
+        assert!(ask(json!({"paperId": id, "order": "oldest"})).unwrap_err().contains("cited 或 newest"));
+        assert!(ask(json!({"paperId": id, "source": "scholar"})).unwrap_err().contains("openalex、europepmc、semanticscholar"));
+        assert_eq!(describe_call("list_citing", &json!({"source": "europepmc"})), "一篇文献的被引：Europe PMC");
+        assert_eq!(describe_call("list_citing", &json!({"order": "newest", "page": 2})), "一篇文献的被引：最新的在前 · 第 2 页");
+        // A paper with neither DOI nor PMID is not asked about.
+        let leaf = Store::open(&find_library(&root, "").unwrap().dir).unwrap().list_papers().unwrap().into_iter().find(|paper| paper.title == "Leaf development").unwrap().id;
+        assert!(ask(json!({"paperId": leaf})).unwrap_err().contains("没有 DOI 或 PMID"));
+    }
+
+    #[test]
+    fn the_works_citing_a_paper_are_made_a_library_of_their_own() {
+        let (root, id) = sample();
+        let pages = std::cell::RefCell::new(vec![]);
+        let openalex = |url: &str| {
+            if url.contains("/works/doi:") { return Ok(json!({"id": "https://openalex.org/W7", "cited_by_count": 5}).to_string()) }
+            let page: usize = url.split("&page=").nth(1).and_then(|rest| rest.split('&').next()?.parse().ok()).unwrap();
+            pages.borrow_mut().push(page);
+            let work = |n: usize| json!({"doi": format!("https://doi.org/10.2000/{n}"), "display_name": format!("Citing work number {n}"), "publication_year": 2024, "cited_by_count": n, "authorships": [{"author": {"display_name": "Chen Yu"}}]});
+            // Two a page; the last work has no title.
+            let results = match page { 1 => vec![work(1), work(2)], 2 => vec![work(3), json!({"display_name": null})], _ => vec![] };
+            Ok(json!({"meta": {"count": 4}, "results": results}).to_string())
+        };
+        let made = super::call(&root, "create_citing_library", &json!({"library": "根", "paperId": id, "limit": 2, "name": "谁引了根"}), &openalex, &no_download).unwrap();
+        assert_eq!((made["name"].as_str(), made["papers"].as_u64(), made["citing"].as_u64(), made["citedBy"].as_u64()), (Some("谁引了根"), Some(3), Some(2), Some(5)));
+        assert_eq!(*pages.borrow(), [1]);
+        let library = libraries::list(&root).into_iter().find(|library| library.name == "谁引了根").unwrap();
+        let papers = Store::open(&library.dir).unwrap().list_papers().unwrap();
+        let mut titles: Vec<&str> = papers.iter().map(|paper| paper.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Citing work number 1", "Citing work number 2", "Root stem cell niche"]);
+        // The cited paper came without what it has in its own library.
+        let copy = papers.iter().find(|paper| paper.doi == "10.1000/root").unwrap();
+        assert!(copy.tags.is_empty() && copy.fields.is_empty());
+        // More than a page: pages are asked until the limit or the end; a work without a title is not taken.
+        pages.borrow_mut().clear();
+        let more = super::call(&root, "create_citing_library", &json!({"library": "根", "paperId": id, "limit": 10}), &openalex, &no_download).unwrap();
+        assert_eq!((more["name"].as_str(), more["citing"].as_u64(), more["untitled"].as_u64()), (Some("引用：Root stem cell niche"), Some(3), Some(1)));
+        assert_eq!(*pages.borrow(), [1, 2]);
+        assert!(library_catalog().iter().chain(draft_catalog().iter()).all(|tool| tool.name != "create_citing_library"));
+    }
+
+    #[test]
     fn a_paper_is_read_without_its_references_and_those_are_asked_for() {
         let (root, id) = sample();
         let mut store = Store::open(&find_library(&root, "").unwrap().dir).unwrap();
@@ -4764,7 +4861,7 @@ pub(crate) mod tests {
             assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name), "{name}");
         }
         // The window's assistant is given exactly the table it had before these came.
-        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len() - LOOK.len());
+        assert_eq!(draft_catalog().len(), catalog().len() - 4 - OUTSIDE.len() - LOOK.len());
     }
 
     #[test]

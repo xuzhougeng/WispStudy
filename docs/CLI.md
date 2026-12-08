@@ -88,6 +88,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `add_paper` | 按 DOI / PMID 建一条文献，可带页面上的题录（`--title`、`--authors`、`--journal`、`--year`、`--abstract`、`--url`）：联网查到的优先，页面题录只填空白，离线时用页面题录；已有时原样返回，回收站里的只报告；新条目直接进文献列表（会改动文献库） |
 | `add_files` | 把本机的一个或多个文件挂到一篇文献上：`--paper-id`，`--files` 是 JSON 数组（`path`、`kind`，可选 `name`、`note`、`url`、`source`），一次写完；同内容的文件跳过，所有 PDF 抽逐页文字，不改变筛选状态（会改动文献库） |
 | `list_pdf_annotations` | 只读查询 PDF 下划线、高亮、方框、便签、截图标记（`cut`）及笔记；可按 `--paper-id`、`--resource-id`、`--page`、`--kind`、`--query` 筛选，用 `--limit`、`--offset` 分页。返回 `quote`（原文）、`note`（用户笔记）、1-based 页码、页面左上角起的点坐标 `boxes`、附件 ID 和时间；`get_paper` 的 `pdfAnnotationCount` 给出总数。内置助手与只读 MCP 也可使用 |
+| `create_citing_library` | 把引用一篇文献的文献建成新文献库（`--library`、`--paperId`）：按 `list_citing` 的办法取 `--limit` 篇（默认 100，最多 1000，`--order cited|newest`），连同这篇文献本身放进新库的文献列表，只有题录。`--name` 省略时是「引用：题目」。返回新库 ID；原来的文献库不变 |
 | `create_library` | 新建文献库；`--name` 必填，`--topic`、`--color` 可选（`blue`、`green` 等自带的颜色，或 `#RRGGBB`），返回新库 ID（会创建文件和数据库） |
 | `export_library` | 把整个文献库导出为 `.wispstudy` 文件，`--path` 必填，已有文件不覆盖；`--attachments false` 不带 PDF 等附件 |
 | `import_library` | 把另一个 Wisp Study 导出的 `.wispstudy` 文件（或改名前的 `.wisppaper` 文件）导入为新文献库，`--path` 必填（会创建文件和数据库） |
@@ -109,6 +110,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `read_table` | 读一个表格文件里的行：文献的表格附件（副表、补充表格，`--resourceId`，ID 见 `get_paper` 的 `files`）或本机文件（`--path`）；`.xlsx`（`--sheet` 按名称或序号选表）、`.csv`、`.tsv`。`--find FLC` 只取含这个词的行，`--columns '["Gene","padj"]'` 只取这几列（列名或字母），`--from` / `--rows` 翻页（默认 50 行，最多 500）。返回 `sheets`、`rowCount`、猜出的表头 `header`、`rows`，没读完时有 `next`。只读 |
 | `find_citations` | 为一段文字逐句找出库里可能支持它的文献和它自己最贴近的一句原文（按词语找出的候选；文字和文献语言不同时用 `queries` 给各句配检索词） |
 | `list_references` | 查一篇文献引用了多少篇、引用了哪些（`--paperId`）：`total` 是条数，`inLibrary` 是其中文献库里已有的。`--numbers` 只取这几个编号（正文里的 [12] 是哪一篇），`--query` 只取含这些词的（作者、期刊、年份），`--limit 0` 只给数量；都不给时按它自己的顺序列，`--from` 和 `--limit` 分批，一次默认 50 条、最多 200 条。先从已保存的全文里逐条切分（`source` 是 `pdf`，每条带原文、编号和所在页），没有全文或认不出时改用出版商登记在 Crossref 的那一份（`crossref`，会发送这篇文献的 DOI）。文献库里已有的带 `paperId`，`notRead` 是没能切分出来的编号 |
+| `list_citing` | 查一篇文献被引用了多少次、被哪些文献引用（`--paperId`）。依次问 OpenAlex、Europe PMC、Semantic Scholar，第一个答得上的给出结果：`source` 是哪一家，`notAnswered` 是前面没答上的原因；`--source openalex|europepmc|semanticscholar` 只问一家。`citedBy` 是被引次数，`citing` 逐篇给出题目、作者、期刊、年份、DOI / PMID 和它自己的被引次数，文献库里已有的带 `paperId`。`--order cited`（被引最多在前，默认）或 `newest`，只有 OpenAlex 能排序；`--page` / `--limit` 翻页（默认 20 篇、最多 200），翻页时带上 `--source`；`--limit 0` 只给次数。会把 DOI 或 PMID 发给这几家。只读 |
 | `find_passages` | 在一篇文献里找出最贴近给定句子的原文：稿件里引用它的那句话依据的是哪一句（摘要和全文里的句子，全文里的带页码；语言不同时用 `queries` 给出检索词） |
 | `find_sentences` | 写作参考：库里各篇文献在同一部分（摘要、导言、方法、结果、讨论）的句子；给 `--query` 时按相近程度排，不给时返回各篇这一部分的开头 |
 | `search_online` | 在 PubMed、Europe PMC、Crossref 或 arXiv 试运行一个检索式，不写入；标出每条结果是否已在库中 |
