@@ -45,6 +45,7 @@ mod cite_check;
 mod cite_graph;
 mod cite_note;
 mod cite_styles;
+mod citing;
 mod comments;
 mod compare;
 mod context;

@@ -1241,4 +1241,25 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
         assert_eq!(by_pmid.doi, "10.1038/s41586-020-2649-2");
         assert!(lookup_paper(&Identifier::Doi("10.9999/definitely-not-a-real-doi-000".into())).is_err());
     }
+
+    /// Asks every citation index who cites the NumPy paper: `cargo test -- --ignored lookup_citing`. Semantic Scholar
+    /// refuses many requests without a key (HTTP 429, which `get_text` waits on and then says), and that is said, not failed on.
+    #[test]
+    #[ignore]
+    fn lookup_citing_in_every_index() {
+        use wisp_core::citedby::{Order, Source};
+        let paper = wisp_core::model::Paper { doi: "10.1038/s41586-020-2649-2".into(), ..Default::default() };
+        for source in Source::ALL {
+            let answered = source.work(&paper, &get_text).and_then(|work| Ok((source.citing(&work, Order::Cited, 1, 5, &get_text)?, work)));
+            match answered {
+                Ok((page, work)) => {
+                    eprintln!("{}: {} cited, {} listed, first: {:?}", source.name(), work.cited, page.total, page.citing.first().map(|c| c.text()));
+                    assert!(work.cited > 1000 && page.total > 1000 && page.citing.len() == 5, "{}", source.name());
+                    assert!(page.citing.iter().all(|c| !c.title.is_empty()));
+                }
+                Err(error) if source == Source::SemanticScholar && (error.contains("限制了请求频率") || error.contains("Too Many")) => eprintln!("{error}"),
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
 }
