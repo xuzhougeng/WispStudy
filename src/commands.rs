@@ -281,6 +281,8 @@ pub enum Cmd {
     Custom(crate::custom::Do),
     /// 设置 › 通用 › MCP 服务 (`mcp_server.rs`).
     Mcp(crate::mcp_server::Do),
+    /// 设置 › 手机 (`remote.rs`).
+    Phone(crate::remote::Do),
     RemoveCommand(usize),
     // Collect
     AddById,
@@ -1324,6 +1326,7 @@ impl Workspace {
             Cmd::AddCommand => self.add_command(cx),
             Cmd::Custom(what) => self.run_custom(what, window, cx),
             Cmd::Mcp(what) => self.run_mcp(what, cx),
+            Cmd::Phone(what) => self.run_phones(what, window, cx),
             Cmd::SelectCommand(index) => self.select_command(index, cx),
             Cmd::AskRemoveCommand(index) => {
                 let Some(command) = self.settings.commands.get(index) else { return };

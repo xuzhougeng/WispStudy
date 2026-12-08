@@ -295,6 +295,9 @@ impl Theme {
         }
     }
     /// The off state of a switch and the groove of a segmented control.
+    /// A QR code's modules and its ground: dark on light in either appearance, since that is what a scanner reads.
+    pub fn code_ink() -> Hsla { c(0x1F2329) }
+    pub fn code_ground() -> Hsla { c(0xFFFFFF) }
     pub fn groove() -> Hsla { if dark() { hsla(0., 0., 1., 0.12) } else { hsla(0., 0., 0., 0.07) } }
     /// The chosen segment of a segmented control, lighter than its groove.
     pub fn segment() -> Hsla { pick(0xFFFFFF, 0x5A5C63) }

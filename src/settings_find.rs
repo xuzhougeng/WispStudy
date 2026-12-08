@@ -85,7 +85,7 @@ const fn ai(label: &'static str, tab: AiTab, words: &'static str) -> Entry {
     Entry { label, context: None, page: SettingsPage::Ai, within: Within::Ai(tab), words }
 }
 
-use SettingsPage::{About, Appearance, Customize, General, Guide, Network, Storage, Writing};
+use SettingsPage::{About, Appearance, Customize, General, Guide, Network, Phone, Storage, Writing};
 
 /// The settings that can be found, page by page, each by the name its row shows. A row that is added to a page is
 /// added here, or it cannot be found (`every_entry_names_a_row`).
@@ -139,6 +139,9 @@ const ROWS: &[Entry] = &[
     on("连接测试", Network, "test connection reach 测试 连接"),
     on("联系邮箱", Network, "email contact PubMed Crossref 邮箱"),
     on("文献数据库", Network, "NCBI API key PubMed Europe PMC 数据库"),
+    on("手机连接", Phone, "phone iPhone Android mobile 手机 移动 远程 remote"),
+    on("中转服务器", Phone, "relay server wisp relay 中转 服务器"),
+    on("配对新手机", Phone, "pair pairing QR code 二维码 扫码 配对 iPhone Android"),
     on("已移除的文献库", Storage, "removed restore delete 恢复 删除 回收 移除"),
     on("开始引导", Guide, "tour onboarding getting started 新手 引导 上手 入门"),
     on("图文教程", Guide, "tutorial guide 教程 帮助 help"),
@@ -150,10 +153,12 @@ const ROWS: &[Entry] = &[
 
 /// Everything that can be found: the pages, the rows of `ROWS`, every shortcut and every task of AI.
 pub fn entries() -> Vec<Entry> {
-    let pages = SettingsPage::ALL.into_iter().map(Entry::of_page);
+    let pages = SettingsPage::shown().map(Entry::of_page);
     let shortcuts = SHORTCUTS.iter().map(|shortcut| Entry { label: shortcut.label, context: None, page: SettingsPage::Shortcuts, within: Within::Page, words: "shortcut key 快捷键 按键" });
     let tasks = Task::ALL.into_iter().map(|task| Entry { label: task.label(), context: None, page: SettingsPage::Ai, within: Within::Ai(AiTab::Tasks), words: "task model 任务 模型" });
-    pages.chain(ROWS.iter().copied()).chain(tasks).chain(shortcuts).collect()
+    // The rows of a page not listed are not found either.
+    let rows = ROWS.iter().copied().filter(|entry| SettingsPage::shown().any(|page| page == entry.page));
+    pages.chain(rows).chain(tasks).chain(shortcuts).collect()
 }
 
 /// What holds every word typed, whatever the case and the language: those found by their name first, then those
@@ -355,7 +360,7 @@ mod tests {
 
     /// The files the pages of 设置 are drawn by.
     /// And the manifest of the plugin the app brings: its row in 插件 is named by it.
-    const PAGES: [&str; 10] = [include_str!("../crates/core/plugins/execute_code/plugin.json"), include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("plugins.rs"), include_str!("plugin_runtime.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
+    const PAGES: [&str; 11] = [include_str!("../crates/core/plugins/execute_code/plugin.json"), include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("remote.rs"), include_str!("plugins.rs"), include_str!("plugin_runtime.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
 
     #[test]
     fn every_entry_names_a_row() {

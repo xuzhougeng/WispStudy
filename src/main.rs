@@ -110,6 +110,7 @@ mod player;
 mod read_aloud;
 mod reader;
 mod reflect;
+mod remote;
 mod retractions;
 mod revise;
 mod rows;

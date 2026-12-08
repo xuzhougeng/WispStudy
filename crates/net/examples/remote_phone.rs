@@ -8,8 +8,10 @@
 //!     ask <library> <question>
 //!     seen
 //!     unpair
+//!     next [seconds]     (the next frame of any kind, a note of the computer's among them)
 //!
-//! The phone's id is `remote_phone` unless `--device <id>` gives another.
+//! The phone's id is `remote_phone` unless `--device <id>` gives another; `--platform <word>` is what its hello says it
+//! is (`ios`, `android`, anything else to see it passed over), nothing unless given.
 
 use serde_json::Value;
 use std::io::BufRead;
@@ -18,13 +20,14 @@ use wisp_net::remote::PhoneSide;
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let link = args.iter().find(|a| a.starts_with(wisp_core::remote::PAIR_LINK)).ok_or("usage: remote_phone '<pairing link>' [--device <id>]")?;
-    let device_id = args.iter().position(|a| a == "--device").and_then(|at| args.get(at + 1).cloned()).unwrap_or_else(|| "remote_phone".into());
+    let link = args.iter().find(|a| a.starts_with(wisp_core::remote::PAIR_LINK)).ok_or("usage: remote_phone '<pairing link>' [--device <id>] [--platform <word>]")?;
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|at| args.get(at + 1).cloned());
+    let device_id = flag("--device").unwrap_or_else(|| "remote_phone".into());
     let link = Link::parse(link)?;
     eprintln!("pairing with {} through {}", link.name, link.relay);
     let mut phone = PhoneSide::new(&link)?;
     phone.open().map_err(|trouble| trouble.to_string())?;
-    let device = Device { id: device_id, name: "remote_phone".into(), app: env!("CARGO_PKG_VERSION").into() };
+    let device = Device { id: device_id, name: "remote_phone".into(), app: env!("CARGO_PKG_VERSION").into(), platform: flag("--platform").unwrap_or_default() };
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| e.to_string())?;
         let line = line.trim();
@@ -58,6 +61,8 @@ fn main() -> Result<(), String> {
             }
             "seen" => phone.desk_seen().map(|seen| seen.map_or("the computer was never seen".into(), |secs| format!("the computer was seen {secs} s ago"))).map_err(|trouble| trouble.to_string()),
             "unpair" => phone.unpair().map(|()| "unpaired".into()),
+            // Whatever comes next, answer or not: the note the computer posts when it ends the pairing.
+            "next" => phone.next("", std::time::Duration::from_secs(rest.trim().parse().unwrap_or(30))).map(|frame| pretty(&frame.head)),
             other => Err(format!("unknown command {other}")),
         };
         match said {

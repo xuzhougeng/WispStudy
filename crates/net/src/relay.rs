@@ -297,6 +297,19 @@ impl Client {
     }
 }
 
+/// Whether a relay of Wisp Study answers at `relay` (`GET /`, which needs no room and no token), the way every request
+/// of the app goes (through the proxy of the settings). The error is a sentence for the person: not reached, or
+/// something else answered there.
+pub fn greet(relay: &str) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_connect(Some(Duration::from_secs(10))).timeout_global(Some(Duration::from_secs(20))).user_agent(crate::USER_AGENT).proxy(crate::proxy_for("")?).build().into();
+    let base = relay.trim().trim_end_matches('/');
+    let mut response = agent.get(format!("{base}/")).call().map_err(crate::network_error)?;
+    let status = response.status().as_u16();
+    let said: serde_json::Value = response.body_mut().with_config().limit(64 << 10).read_json().unwrap_or_default();
+    if status == 200 && said["relay"] == "wisp-study" { return Ok(()) }
+    Err(format!("那里答话的不是 Wisp Study 的中转服务器，答的是 HTTP {status}。"))
+}
+
 /// How long to wait before asking a relay that was not there again: 1 s, doubling to a minute.
 #[derive(Clone, Debug)]
 pub struct Backoff(Duration);
@@ -386,6 +399,15 @@ mod tests {
         drop(relay);
         assert_eq!(waiting.join().unwrap(), Err(Trouble::Gone));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_relay_is_greeted_and_a_gone_one_said_to_be() {
+        let (relay, _) = running();
+        let url = relay.url();
+        assert_eq!(greet(&format!("{url}/")), Ok(()));
+        drop(relay);
+        assert!(greet(&url).is_err_and(|why| why.starts_with("网络请求失败")));
     }
 
     #[test]

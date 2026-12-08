@@ -54,10 +54,18 @@ pub enum SettingsPage {
     /// 新手引导: the tour begun again, its steps to read, the tutorials (`tour.rs`).
     Guide,
     About,
+    /// 手机: the phones paired with this computer (`remote.rs`); listed only when `remote::offered`.
+    Phone,
 }
 
 impl SettingsPage {
-    pub(crate) const ALL: [SettingsPage; 11] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Memory, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
+    pub(crate) const ALL: [SettingsPage; 12] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Memory, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Phone, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
+
+    /// The pages listed, in their order: 手机 only once a relay is there to pair through (`remote::offered`).
+    pub(crate) fn shown() -> impl Iterator<Item = SettingsPage> {
+        let phone = crate::remote::offered();
+        SettingsPage::ALL.into_iter().filter(move |page| *page != SettingsPage::Phone || phone)
+    }
 
     /// Its name as given to `t`.
     pub(crate) fn key(self) -> &'static str {
@@ -73,6 +81,7 @@ impl SettingsPage {
             SettingsPage::Storage => "存储空间",
             SettingsPage::Guide => "新手引导",
             SettingsPage::About => "关于",
+            SettingsPage::Phone => "手机",
         }
     }
 
@@ -93,6 +102,7 @@ impl SettingsPage {
             SettingsPage::Storage => "hard-drive",
             SettingsPage::Guide => "compass",
             SettingsPage::About => "info",
+            SettingsPage::Phone => "smartphone",
         }
     }
 }
@@ -693,6 +703,7 @@ impl Workspace {
         self.ask_bridge(cx);
         // 新手引导 found: the note in the corner that says where it is has done its work for this version (tour.rs).
         if page == SettingsPage::Guide { self.guide_hint_seen(cx) }
+        if page == SettingsPage::Phone { self.phones_page_opened(window, cx) }
         window.focus(&self.focus);
         cx.notify();
     }
@@ -857,6 +868,7 @@ impl Workspace {
         self.settings.data_dir = if root == default { String::new() } else { root.to_string_lossy().to_string() };
         self.root = root;
         self.mcp.follow(&self.root);
+        self.phones.follow(&self.root);
         // The open library belongs to the old folder, and those answering off screen.
         self.lib = None;
         self.parked.clear();
@@ -1446,6 +1458,7 @@ impl Workspace {
         if self.settings.proxy.is_empty() { self.settings.proxy_off = false }
         wisp_net::set_proxy(&self.settings.global_proxy());
         self.save_settings(cx);
+        self.phones_proxy_changed(cx);
     }
 
     /// 网络's switch: the address stays, and requests go as if none were set, or take it again.
@@ -1454,6 +1467,7 @@ impl Workspace {
         if let Some(view) = self.settings_view.as_mut() { (view.reach, view.reach_asked) = (None, view.reach_asked + 1) }
         wisp_net::set_proxy(&self.settings.global_proxy());
         self.save_settings(cx);
+        self.phones_proxy_changed(cx);
         cx.notify();
     }
 
@@ -1584,7 +1598,7 @@ impl Workspace {
         };
         // While something is typed in the search, what it found stands in place of the pages (settings_find.rs).
         let found = self.find_list(cx);
-        let pages: Vec<AnyElement> = if found.is_some() { vec![] } else { SettingsPage::ALL.into_iter().map(|p| nav(p.icon(), p.icon(), p.title(), p == page, Cmd::OpenSettings(p), self, cx).into_any_element()).collect() };
+        let pages: Vec<AnyElement> = if found.is_some() { vec![] } else { SettingsPage::shown().map(|p| nav(p.icon(), p.icon(), p.title(), p == page, Cmd::OpenSettings(p), self, cx).into_any_element()).collect() };
         let find = self.find_box(window, cx);
         let sidebar = div()
             .flex()
@@ -1619,6 +1633,7 @@ impl Workspace {
             SettingsPage::Memory => self.memory_page(window, cx),
             SettingsPage::Customize => self.customize_page(window, cx),
             SettingsPage::Network => self.network_page(window, cx),
+            SettingsPage::Phone => self.phone_page(window, cx),
             SettingsPage::Storage => self.storage_page(cx),
             SettingsPage::Guide => self.guide_page(cx),
             SettingsPage::About => self.about_page(&mut |line| div().text_color(Theme::text_secondary()).child(line), cx),

@@ -31,6 +31,8 @@ katex-native = "0.1.1"
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 # 语音输入's microphone capture (`src/voice.rs`).
 cpal = "0.18"
+# 配对新手机's QR code (`src/remote.rs`): the modules only, drawn by the window. MIT OR Apache-2.0.
+qrcode = { version = "0.14", default-features = false }
 
 # 默认 PDF 阅读器 (`src/default_reader.rs`): NSWorkspace and LaunchServices, with the crates `wisp_net` reads pages with.
 [target.'cfg(target_os = "macos")'.dependencies]

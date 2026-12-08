@@ -2006,6 +2006,27 @@ impl Workspace {
                         None
                     }
                 },
+                // 设置 › 手机 (`settings:phone`): `phone:on` and `phone:off` set 手机连接; `phone:relay=<url>` is typed into
+                // 中转服务器; `phone:pair` is 配对新手机, and `phone:pair=<file>` writes its link into that file too, for
+                // `remote_phone`; `phone:unpair=<n>` is 取消配对 of the n-th phone listed (`submit` confirms it).
+                "phone" => {
+                    use crate::remote::Do;
+                    let (what, value) = arg.split_once('=').unwrap_or((arg, ""));
+                    match what {
+                        "on" | "off" => ((what == "on") != self.settings.phone_on).then_some(Cmd::Phone(Do::Toggle)),
+                        "relay" => {
+                            self.dev_phone_relay(value, cx);
+                            None
+                        }
+                        "pair" => {
+                            self.run(Cmd::Phone(Do::Pair), window, cx);
+                            if let Some(link) = self.pairing_link().filter(|_| !value.is_empty()) && let Err(err) = std::fs::write(value, format!("{link}\n")) { self.fail(err.to_string(), cx) }
+                            return;
+                        }
+                        "unpair" => crate::remote::paired(&self.settings.phones).get(value.parse::<usize>().unwrap_or(0)).map(|phone| Cmd::Phone(Do::AskUnpair(phone.secret.clone()))),
+                        _ => None,
+                    }
+                }
                 "settings" => Some(match arg {
                     "ai" | "models" => Cmd::AiTab(AiTab::Models),
                     "tasks" => Cmd::AiTab(AiTab::Tasks),
@@ -2019,6 +2040,7 @@ impl Workspace {
                         "writing" => SettingsPage::Writing,
                         "memory" => SettingsPage::Memory,
                         "network" => SettingsPage::Network,
+                        "phone" => SettingsPage::Phone,
                         "storage" => SettingsPage::Storage,
                         "about" => SettingsPage::About,
                         "guide" => SettingsPage::Guide,

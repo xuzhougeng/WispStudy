@@ -95,7 +95,7 @@ fn a_phone_reads_a_library_through_the_relay() {
     let link = Link::parse(&link.url()).unwrap();
     let mut phone = PhoneSide::new(&link).unwrap();
     phone.open().unwrap();
-    let device = Device { id: "D-phone".into(), name: "iPhone".into(), app: "1.0".into() };
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
     let hello = phone.hello(&device).unwrap();
     assert_eq!(hello["name"], "书房的电脑");
     assert_eq!(hello["contract"], wisp_core::extension::CONTRACT);
