@@ -3704,5 +3704,16 @@
   "没有找到说同一件事或互相矛盾的记忆。": "No memories say the same thing or contradict each other.",
   "留这条": "Keep this one",
   "让助手看一遍开着的记忆，找出说同一件事的和互相矛盾的。每条提议由你接受或不接受；接受之前什么都不改，合掉的移到 removed 文件夹。": "Have the assistant look through the memories that are on and find those that say the same thing or contradict each other. You accept or decline each proposal; nothing changes before you accept, and merged-away memories move to the removed folder.",
-  "都留着": "Keep both"
+  "都留着": "Keep both",
+  "一篇文献的被引": "Works citing a paper",
+  "被引": "Cited by",
+  "最新": "Newest",
+  "查询被引": "Look up citing works",
+  "引用这篇文献的文献": "Works that cite this paper",
+  "这篇文献没有 DOI 或 PMID，没法查被引。可以在「信息」里补上 DOI。": "This paper has no DOI or PMID, so its citations cannot be looked up. Add its DOI under Info.",
+  "查询时会把这篇文献的 DOI 或 PMID 发给 OpenAlex；它答不上时，依次问 Europe PMC 和 Semantic Scholar。": "Looking them up sends this paper's DOI or PMID to OpenAlex; when it cannot answer, Europe PMC and then Semantic Scholar are asked.",
+  "（没有题目）": "(No title)",
+  "新建一个文献库，放进这篇文献和上面列出的引用它的文献（只有题录）。在新库里查找全文后，引文图会画出谁引用了它，点一条线看引用它的原句。原来的文献库不变。": "Make a new library holding this paper and the works listed above that cite it (records only). Once their full texts are found there, the citation graph draws who cites it; click a line to see the sentence that does. This library stays as it is.",
+  "正在建文献库…": "Making the library…",
+  "用被引建文献库": "Make a library of the works citing a paper"
 }

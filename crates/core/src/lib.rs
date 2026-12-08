@@ -50,6 +50,7 @@
 //! - `speech`   朗读: a paper's text in pieces for DeepSeek's speech service, and the sound it sends
 //! - `screening` the person's side of 筛选: the keys, a round of papers one by one, suggestions confirmed together
 //! - `sources`  literature database searches: URLs to ask, records read from the replies
+//! - `citedby`  被引: the works that cite a paper, as OpenAlex counts and lists them
 //! - `openaccess` where a paper's full text can be had for free: addresses to ask, candidates read from the replies
 //! - `openlink` `wisp-study://` links an agent outside writes beside what it cites, which open the window at that paper and page
 //! - `share`    共享文件夹: a library kept in step through a shared folder, each device appending its own change records there
@@ -78,6 +79,7 @@ pub mod changes;
 pub mod cite;
 pub mod citefields;
 pub mod citecheck;
+pub mod citedby;
 pub mod citegraph;
 pub mod citeref;
 pub mod citekeys;

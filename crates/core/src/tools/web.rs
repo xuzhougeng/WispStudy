@@ -279,6 +279,104 @@ fn take_pdf(store: &mut Store, origin: &str, bytes: &[u8], fetch: Fetch, mut row
     Ok(row)
 }
 
+/// `list_citing`: how often a paper is cited and by which works, a page at a time, each work with the paper of the
+/// library it is. The citation indexes are asked in turn (`citedby::cited_by`) unless `source` names one; the result
+/// says which answered, and why those before it did not.
+pub fn list_citing(store: &mut Store, args: &Value, fetch: Fetch) -> Result<Value> {
+    use crate::citedby::{self, Order, Source};
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let order = match args["order"].as_str().map(str::trim).filter(|order| !order.is_empty()) {
+        None => Order::default(),
+        Some(key) => Order::from_key(key).ok_or_else(|| anyhow!("参数 order 应为 cited 或 newest。"))?,
+    };
+    let sources = match args["source"].as_str().map(str::trim).filter(|source| !source.is_empty()) {
+        None => Source::ALL.to_vec(),
+        Some(key) => vec![Source::from_key(key).ok_or_else(|| anyhow!("参数 source 应为 {} 之一。", Source::KEYS.join("、")))?],
+    };
+    let page = number(args, "page", 1, usize::MAX)?.max(1);
+    let limit = number(args, "limit", 20, citedby::MOST)?;
+    let found = citedby::cited_by(&paper, &sources, order, page, limit, fetch).map_err(|error| anyhow!(error))?;
+    let source = found.work.source;
+    let mut out = json!({"paperId": paper.id, "title": paper.title, "source": source.key(), "sourceName": source.name(), "citedBy": found.work.cited});
+    if !found.passed.is_empty() { out["notAnswered"] = json!(found.passed) }
+    let Some(listed) = found.page else { return Ok(out) };
+    if listed.citing.is_empty() && page > 1 { bail!("{} 列出的引用文献只有 {} 篇，没有第 {page} 页。", source.name(), listed.total) }
+    let held = citedby::holding(&listed.citing, &store.list_papers()?);
+    let rows: Vec<Value> = listed.citing.iter().zip(&held).map(|(work, held)| {
+        let mut row = json!({"title": work.title, "authors": work.authors_short(), "citedBy": work.cited});
+        if let Some(year) = work.year { row["year"] = json!(year) }
+        if !work.journal.is_empty() { row["journal"] = json!(work.journal) }
+        if !work.doi.is_empty() { row["doi"] = json!(work.doi) }
+        if !work.pmid.is_empty() { row["pmid"] = json!(work.pmid) }
+        if let Some(id) = held { row["paperId"] = json!(id) }
+        row
+    }).collect();
+    out["order"] = json!(if source.sorts() { order.key() } else { "source" });
+    out["page"] = json!(page);
+    out["listed"] = json!(listed.total);
+    out["inLibrary"] = json!(held.iter().flatten().count());
+    out["citing"] = json!(rows);
+    if page * limit < listed.total as usize { out["next"] = json!(page + 1) }
+    Ok(out)
+}
+
+/// The most works a library of those citing a paper is made of: five pages of OpenAlex's largest.
+pub const CITING_MOST: usize = 1000;
+
+/// A library of the works citing `cited` (those of `works` with a title), and `cited` itself as the index knows it,
+/// so that 引文图 there draws who cites it and, once their PDFs are in, the sentences that do. The works go into its
+/// list as `add_paper` puts a paper there, not into 筛选: the library is made of them on purpose. Nothing is fetched.
+pub fn citing_library(root: &std::path::Path, cited: &Paper, works: &[crate::citedby::Citing], source: crate::citedby::Source, name: &str) -> Result<Value> {
+    let name = if name.trim().is_empty() { crate::citedby::library_name(cited) } else { name.trim().to_string() };
+    let topic = format!("引用「{}」{}的文献，按 {} 的记录。", cited.title, if cited.doi.is_empty() { String::new() } else { format!("（DOI {}）", cited.doi) }, source.name());
+    let info = crate::libraries::create(root, &name, &topic, "blue")?;
+    let mut store = Store::open(&info.dir)?;
+    let mut papers = vec![crate::citedby::cited_copy(cited)];
+    papers.extend(works.iter().filter(|work| !work.title.trim().is_empty()).map(|work| work.paper(source)));
+    let untitled = works.len() + 1 - papers.len();
+    let result = store.import_papers(papers)?;
+    let mut out = json!({"id": info.id, "name": info.name, "directory": info.dir, "source": source.key(), "papers": result.added.len(), "citing": result.added.len().saturating_sub(1), "same": result.skipped.len()});
+    if untitled > 0 { out["untitled"] = json!(untitled) }
+    Ok(out)
+}
+
+/// `create_citing_library`: the works citing a paper of a library, asked of the citation indexes a page at a time up
+/// to `limit`, made a library of their own (`citing_library`).
+pub(super) fn create_citing_library(root: &std::path::Path, args: &Value, fetch: Fetch) -> Result<Value> {
+    use crate::citedby::{self, Order, Source};
+    let info = super::find_library(root, args["library"].as_str().unwrap_or("")).map_err(|error| anyhow!(error))?;
+    let paper = Store::open(&info.dir)?.get_paper(text(args, "paperId")?)?;
+    let order = match args["order"].as_str().map(str::trim).filter(|order| !order.is_empty()) {
+        None => Order::default(),
+        Some(key) => Order::from_key(key).ok_or_else(|| anyhow!("参数 order 应为 cited 或 newest。"))?,
+    };
+    let limit = number(args, "limit", 100, CITING_MOST)?.max(1);
+    let per = limit.min(citedby::MOST);
+    let found = citedby::cited_by(&paper, &Source::ALL, order, 1, per, fetch).map_err(|error| anyhow!(error))?;
+    let work = found.work;
+    let first = found.page.unwrap_or_default();
+    if first.citing.is_empty() { bail!("{} 没有列出引用这篇文献的文献，没有建文献库。", work.source.name()) }
+    let total = first.total as usize;
+    let mut works = first.citing;
+    let mut stopped = None;
+    let mut page = 1;
+    while works.len() < limit.min(total) {
+        page += 1;
+        match work.source.citing(&work, order, page, per, fetch) {
+            Ok(more) if !more.citing.is_empty() => works.extend(more.citing),
+            Ok(_) => break,
+            Err(error) => { stopped = Some(error); break }
+        }
+    }
+    works.truncate(limit);
+    let mut out = citing_library(root, &paper, &works, work.source, args["name"].as_str().unwrap_or(""))?;
+    out["citedBy"] = json!(work.cited);
+    out["order"] = json!(if work.source.sorts() { order.key() } else { "source" });
+    if !found.passed.is_empty() { out["notAnswered"] = json!(found.passed) }
+    if let Some(error) = stopped { out["stopped"] = json!(format!("只取到 {} 篇：{error}", works.len())) }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::libraries;

@@ -6,6 +6,8 @@
 //!
 //! A paper whose file gives no list has the one its publisher handed to Crossref, when the person asks for it: that
 //! sends the paper's DOI.
+//!
+//! The switch at the head's left turns the tab to its other face, 被引: the works that cite the paper (`citing.rs`).
 
 use crate::app::{Cmd, Tab, Workspace};
 use crate::i18n::t;
@@ -35,6 +37,18 @@ pub enum Do {
     Add(usize),
     /// The list as Crossref has it, by the paper's DOI.
     Ask,
+    /// 参考文献 (false) or 被引 (true).
+    Show(bool),
+    /// 被引: the first page of the works citing the paper, asked of the citation indexes.
+    Citing,
+    /// 被引: the next page, of the same index.
+    CitingMore,
+    /// 被引 in another order, asked anew.
+    CitingOrder(wisp_core::citedby::Order),
+    /// 被引: the n-th work, the paper it is when the library has it, else taken in.
+    CitingAdd(usize),
+    /// 被引: the works listed made a library of their own, with the paper they cite.
+    CitingLibrary,
 }
 
 /// The references of the paper on show.
@@ -55,6 +69,9 @@ pub struct References {
     pub stale: bool,
     scroll: ScrollHandle,
     rows: Rows,
+    /// The tab shows 被引, which stays chosen from one paper to the next.
+    pub citing: bool,
+    pub cited_by: crate::citing::CitedBy,
 }
 
 impl Workspace {
@@ -64,7 +81,12 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.tab == Tab::References) else { return };
         let Some(paper) = lib.selected.clone() else { return };
         let references = &mut lib.references;
-        if references.of != paper { *references = References { of: paper.clone(), stale: true, ..Default::default() } }
+        if references.of != paper {
+            let (citing, cited_by) = (references.citing, std::mem::take(&mut references.cited_by));
+            *references = References { of: paper.clone(), stale: true, citing, cited_by, ..Default::default() };
+        }
+        references.cited_by.of(&paper);
+        if references.stale { references.cited_by.rehold(&lib.papers) }
         if !references.stale || references.working { return }
         (references.stale, references.working) = (false, true);
         // What Crossref gave stands; only which of it the library has may be another now.
@@ -115,6 +137,8 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let references = &mut lib.references;
         match what {
+            Do::Show(citing) => references.citing = citing,
+            Do::Citing | Do::CitingMore | Do::CitingOrder(_) | Do::CitingAdd(_) | Do::CitingLibrary => return self.run_citing(what, window, cx),
             Do::Go(at) => {
                 let Some(entry) = references.entries.get(at).filter(|entry| entry.page > 0) else { return };
                 let go = Cmd::GotoFile(references.of.clone(), None, Some(entry.page), entry.text.clone());
@@ -188,16 +212,22 @@ impl Workspace {
     pub(crate) fn render_cited(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let Some(lib) = self.lib.as_ref() else { return div().into_any_element() };
         let references = &lib.references;
+        if references.citing {
+            let said = self.render_citing_said(cx).unwrap_or_else(|| div().into_any_element());
+            let head = self.render_cited_head(16., true, Some(said), cx);
+            return self.render_citing(width, head, cx);
+        }
         if references.entries.is_empty() {
+            let head = self.render_cited_head(16., false, Some(div().into_any_element()), cx);
             if references.working || references.none.is_empty() {
-                return div().flex().size_full().items_center().justify_center().child(ui::spinner("references-reading", 16., Theme::text_tertiary())).into_any_element();
+                return div().flex().flex_col().size_full().child(head).child(div().flex().flex_1().items_center().justify_center().child(ui::spinner("references-reading", 16., Theme::text_tertiary()))).into_any_element();
             }
             let known = lib.selected_paper().is_some_and(|paper| !paper.doi.is_empty());
             let ask = if known { tf!("{}可以改用出版商登记在 Crossref 的那一份，查询时会发送这篇文献的 DOI。", "{} The list its publisher registered with Crossref can be used instead; looking it up sends this paper's DOI.", crate::i18n::phrase(&references.none)) } else { crate::i18n::phrase(&references.none).to_string() };
-            return ui::empty_state("list", t("没有可列出的参考文献"), &ask)
+            let empty = ui::empty_state("list", t("没有可列出的参考文献"), &ask)
                 .when(known, |d| d.child(ui::secondary_button("references-ask", t("从 Crossref 获取")).on_click(self.on(Cmd::References(Do::Ask), cx))))
-                .size_full()
-                .into_any_element();
+                .flex_1();
+            return div().flex().flex_col().size_full().child(head).child(empty).into_any_element();
         }
         // The numbers have a column of their own only where the list has any.
         let numbered = references.entries.iter().any(|entry| entry.number.is_some());
@@ -234,7 +264,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .size_full()
-            .child(self.render_cited_head(edge))
+            .child(self.render_cited_head(edge, false, None, cx))
             .child(
                 div()
                     .relative()
@@ -248,16 +278,13 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The line over the entries: how many, how many of them the library has, and what is not among them.
-    fn render_cited_head(&self, edge: f32) -> AnyElement {
+    /// The line over the entries: the switch between 参考文献 and 被引, then what the face on show says (`said`; the
+    /// list's own count when None): how many, how many of them the library has, and what is not among them.
+    fn render_cited_head(&self, edge: f32, citing: bool, said: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         let Some(lib) = self.lib.as_ref() else { return div().into_any_element() };
         let references = &lib.references;
-        let here = references.held.iter().flatten().count();
-        let missing = reflist::missing(&references.entries);
-        let mut said = vec![tn!("{n} 条", "{n}", references.entries.len(), "reference")];
-        if here > 0 { said.push(tf!("文献库里有 {here} 条", "{here} in this library")) }
-        if references.crossref { said.push(t("来自 Crossref").to_string()) }
-        div()
+        let switch = crate::settings::segmented("references-face", vec![(t("参考文献"), Cmd::References(Do::Show(false))), (t("被引"), Cmd::References(Do::Show(true)))], usize::from(citing), self, cx).text_size(text_px(12.));
+        let head = div()
             .flex()
             .flex_none()
             .items_center()
@@ -268,6 +295,14 @@ impl Workspace {
             .border_color(Theme::line())
             .text_size(text_px(12.))
             .text_color(Theme::text_tertiary())
+            .child(switch);
+        if let Some(said) = said { return head.child(said).into_any_element() }
+        let here = references.held.iter().flatten().count();
+        let missing = reflist::missing(&references.entries);
+        let mut said = vec![tn!("{n} 条", "{n}", references.entries.len(), "reference")];
+        if here > 0 { said.push(tf!("文献库里有 {here} 条", "{here} in this library")) }
+        if references.crossref { said.push(t("来自 Crossref").to_string()) }
+        head
             .child(div().min_w_0().truncate().child(said.join(" · ")))
             .when(!missing.is_empty(), |d| {
                 let mut named = missing.iter().take(NAMED).map(u32::to_string).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
