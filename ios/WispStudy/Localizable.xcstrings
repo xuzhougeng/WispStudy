@@ -1111,6 +1111,16 @@
         }
       }
     },
+    "直接连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct"
+          }
+        }
+      }
+    },
     "相机只用来读配对二维码，画面不保存、不发送。": {
       "localizations": {
         "en": {
@@ -1207,6 +1217,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Included"
+          }
+        }
+      }
+    },
+    "经中转": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Through the relay"
           }
         }
       }
@@ -1377,6 +1397,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can't reach the relay: the phone has no network, or the relay is not running."
+          }
+        }
+      }
+    },
+    "连不上电脑：手机要和电脑在同一个网络里，并且允许 Wisp Study 访问本地网络（iPhone 的 设置 › Wisp Study › 本地网络）。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't reach the computer: the phone must be on the same network as the computer and allowed to reach the local network (Settings › Wisp Study › Local Network on the iPhone)."
+          }
+        }
+      }
+    },
+    "连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection"
           }
         }
       }

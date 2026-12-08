@@ -20,6 +20,12 @@ protocol Peer: AnyObject, Sendable {
     func presence() -> AsyncStream<Presence>
     /// Ends the pairing: tells the relay the room is gone and forgets the secret. A no-op for the demo.
     func unpair() async
+    /// How the computer is reached, as it changes; nothing for the demo.
+    func reach() -> AsyncStream<Reach>
+}
+
+extension Peer {
+    func reach() -> AsyncStream<Reach> { AsyncStream { $0.finish() } }
 }
 
 struct Hello: Sendable, Equatable {
@@ -27,13 +33,37 @@ struct Hello: Sendable, Equatable {
     var app: String
     var contract: Int
     var libraries: JSON
+    /// The computer's own relay on the local network, as this answer said it.
+    var near: NearSaid
 
     init(_ ok: JSON) {
         name = ok["name"].text
         app = ok["app"].text
         contract = ok["contract"].int ?? 0
         libraries = ok["libraries"]
+        near = NearSaid(ok)
     }
+}
+
+/// What a `hello` said of the computer's relay on the local network: nothing (an older computer: what the link said
+/// stays), that it runs none (`null`: forgotten), or where it is.
+enum NearSaid: Sendable, Equatable {
+    case unsaid
+    case none
+    case at(URL)
+
+    init(_ ok: JSON) {
+        guard case .object(let fields) = ok, let value = fields["near"] else { self = .unsaid; return }
+        if value.isNull { self = .none; return }
+        guard let text = value.string, let url = URL(string: text), RelayAddress.usable(url) else { self = .unsaid; return }
+        self = .at(url)
+    }
+}
+
+/// How the computer is reached now: through its own relay on the local network, or through a relay elsewhere.
+enum Reach: Sendable, Equatable {
+    case direct
+    case relayed
 }
 
 /// What a `call` answered: the tool's JSON, and a picture when the tool gave one (`view_page`, `view_figure`),
@@ -128,6 +158,9 @@ struct PeerError: Error, Sendable, Equatable, LocalizedError {
 
     static func away() -> PeerError { PeerError(code: .away, message: String(localized: "电脑没有回应：它可能睡着了，或者 Wisp Study 没开。")) }
     static func offline() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上中转服务器：手机没有网络，或者中转服务器没有开着。")) }
+    /// Offline when the only relay is the computer's own on the local network: the phone may be elsewhere, or not
+    /// allowed to reach the local network (the system asks once; refused, only 设置 turns it on again).
+    static func offlineNear() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上电脑：手机要和电脑在同一个网络里，并且允许 Wisp Study 访问本地网络（iPhone 的 设置 › Wisp Study › 本地网络）。")) }
     static func unpaired() -> PeerError { PeerError(code: .unpaired, message: String(localized: "和电脑的配对已经取消。")) }
     static func appTooOld() -> PeerError { PeerError(code: .appTooOld, message: String(localized: "电脑上的 Wisp Study 比这个应用新，请更新应用。")) }
     static func broken() -> PeerError { PeerError(code: .broken, message: String(localized: "收到的内容读不出来。")) }

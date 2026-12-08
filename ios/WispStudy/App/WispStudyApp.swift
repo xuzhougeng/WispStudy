@@ -34,17 +34,20 @@ final class AppModel {
     var hello: Hello? { greeting.value }
     private var greetingTask: Task<Void, Never>?
     var presence: Presence = .connecting
+    /// How the computer is reached now (设置): nil until the relay is chosen, and for the demo.
+    private(set) var reach: Reach?
     /// A pairing link opened from outside (a QR code read by the Camera app, a tapped link) waiting for a yes.
     var offeredLink: PairingLink?
     /// A sentence the welcome screen shows once: why a link was not taken, or that the pairing ended.
     var notice: String?
     private var presenceTask: Task<Void, Never>?
+    private var reachTask: Task<Void, Never>?
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-demo") {
             startDemo(pace: arguments.contains("-fast") ? 0.15 : 1)
-        } else if let pairing = Keychain.pairing, let peer = RelayPeer(pairing: pairing, deviceName: UIDevice.current.name) {
+        } else if let pairing = Keychain.pairing, let peer = relayPeer(pairing) {
             self.pairing = pairing
             start(peer, mode: .paired)
         }
@@ -61,12 +64,26 @@ final class AppModel {
 
     /// Pairs with the computer of a link: keeps the secret in the Keychain and says `hello`.
     func pair(_ link: PairingLink) {
-        let pairing = Pairing(relay: link.relay, secret: Base64URL.encode(link.secret), name: link.name, pairedAt: Date())
-        guard let peer = RelayPeer(pairing: pairing, deviceName: UIDevice.current.name) else { return }
+        let pairing = Pairing(relay: link.relay, secret: Base64URL.encode(link.secret), name: link.name, pairedAt: Date(), near: link.near)
+        guard let peer = relayPeer(pairing) else { return }
         stop()
         Keychain.pairing = pairing
         self.pairing = pairing
         start(peer, mode: .paired)
+    }
+
+    /// The computer through its relays; a near relay its `hello` tells of (or forgets) is kept with the pairing.
+    private func relayPeer(_ pairing: Pairing) -> RelayPeer? {
+        RelayPeer(pairing: pairing, deviceName: UIDevice.current.name) { [weak self] near in
+            Task { @MainActor in self?.keep(near: near, of: pairing.secret) }
+        }
+    }
+
+    private func keep(near: URL?, of secret: String) {
+        guard var pairing, pairing.secret == secret, pairing.near != near else { return }
+        pairing.near = near
+        self.pairing = pairing
+        Keychain.pairing = pairing
     }
 
     func unpair() async {
@@ -87,6 +104,13 @@ final class AppModel {
                 guard let self, self.peer === peer else { return }
                 self.presence = presence
                 if presence == .unpaired { self.ended() }
+            }
+        }
+        reach = nil
+        reachTask = Task { [weak self] in
+            for await reach in peer.reach() {
+                guard let self, self.peer === peer else { return }
+                self.reach = reach
             }
         }
         Task { await self.sayHello() }
@@ -133,6 +157,9 @@ final class AppModel {
     private func stop() {
         presenceTask?.cancel()
         presenceTask = nil
+        reachTask?.cancel()
+        reachTask = nil
+        reach = nil
         peer = nil
         greetingTask?.cancel()
         greetingTask = nil

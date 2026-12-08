@@ -98,6 +98,27 @@ struct RelayClient: Sendable {
         return (json["desk"].double, json["phone"].double)
     }
 
+    /// `GET /`, which needs no room and no token: whether a relay of Wisp Study answers here within `seconds`
+    /// (`relay::greet` on the computer's side). How the phone tells the computer's own relay is in reach.
+    func answers(within seconds: Double = 1.5) async -> Bool {
+        let root = base.absoluteString.hasSuffix("/") ? base : base.appendingPathComponent("")
+        let request = URLRequest(url: root, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: seconds)
+        let session = self.session
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                guard let (data, response) = try? await session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+                return (try? JSON(data: data))?["relay"].string == "wisp-study"
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(seconds))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+
     /// `DELETE /v1/rooms/<room>`: the room and what waits in it are gone.
     func delete() async throws {
         _ = try await send("DELETE", url(""))

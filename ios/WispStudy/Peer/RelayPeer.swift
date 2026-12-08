@@ -4,20 +4,26 @@ import UIKit
 
 /// The computer through the relay: requests sealed for the desk and `POST`ed, answers fetched by a
 /// long poll (`wait=25`, `after` acknowledging what came), opened and handed to whoever asked.
-/// docs/dev/mobile.md, "The relay's wire" and "What passes: frames".
+/// docs/dev/mobile.md, "The relay's wire" and "What passes: frames". A pairing may have two relays, the far one
+/// and the computer's own on the local network (step 5): `Link` uses one at a time and chooses between them.
 final class RelayPeer: Peer, @unchecked Sendable {
     let isDemo = false
     let pairing: Pairing
     let keys: RemoteKeys
     private let link: Link
+    private var foreground: NSObjectProtocol?
 
     /// How long a `call` or a `hello` waits for its answer before the computer counts as away.
     static let answerWait: Duration = .seconds(40)
     /// How long an `ask` or a file may be silent between two of its frames.
     static let streamWait: Duration = .seconds(180)
 
-    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true) {
+    /// `watchNetwork` false (the tests) leaves the system's network and the app's coming to the front unwatched;
+    /// `localNetwork` then says whether the phone is on Wi-Fi or Ethernet. `onNear` hears the near relay a `hello`
+    /// told of (nil: forgotten), to be kept with the pairing.
+    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, onNear: (@Sendable (URL?) -> Void)? = nil) {
         guard let secret = pairing.secretBytes, secret.count == 32 else { return nil }
+        guard RelayAddress.usable(pairing.relay) else { return nil }
         self.pairing = pairing
         self.keys = RemoteKeys(secret: secret)
         let session = session ?? {
@@ -27,19 +33,25 @@ final class RelayPeer: Peer, @unchecked Sendable {
             configuration.httpMaximumConnectionsPerHost = 4
             return URLSession(configuration: configuration)
         }()
-        let client = RelayClient(base: pairing.relay, room: keys.room, token: keys.relayToken, session: session)
         let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-        link = Link(client: client, keys: keys, device: ["id": .string(deviceId), "name": .string(deviceName ?? "iPhone"), "app": .string(app), "platform": "ios"], watchNetwork: watchNetwork)
+        let near = pairing.near.flatMap { RelayAddress.usable($0) && $0 != pairing.relay ? $0 : nil }
+        let link = Link(far: pairing.relay, near: near, keys: keys, session: session, device: ["id": .string(deviceId), "name": .string(deviceName ?? "iPhone"), "app": .string(app), "platform": "ios"], watchNetwork: watchNetwork, localNetwork: localNetwork, onNear: onNear)
+        self.link = link
+        if watchNetwork {
+            foreground = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in
+                Task { await link.cameToFront() }
+            }
+        }
     }
 
     deinit {
+        if let foreground { NotificationCenter.default.removeObserver(foreground) }
         let link = self.link
         Task { await link.close() }
     }
 
     func hello() async throws -> Hello {
-        let answer = try await link.request(["do": "hello", "device": link.device])
-        return Hello(answer.json)
+        try await link.hello()
     }
 
     func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer {
@@ -122,34 +134,77 @@ final class RelayPeer: Peer, @unchecked Sendable {
     func unpair() async {
         await link.unpair()
     }
+
+    func reach() -> AsyncStream<Reach> {
+        let link = self.link
+        return AsyncStream { continuation in
+            let task = Task { await link.watchReach(continuation) }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Tells the link the kind of network changed, as the system's path would (the tests).
+    func network(local: Bool) async {
+        await link.network(local: local, satisfied: true)
+    }
 }
 
 extension RelayPeer {
-    /// The state of one pairing on the relay: what was received (`after`), who waits for which answer,
-    /// whether the computer is there. One poll at a time, started by the first request.
+    /// The state of one pairing on its relays: what was received from each (`after`), which one is used, the
+    /// requests not yet answered, who waits for which answer, whether the computer is there. One poll at a time,
+    /// on the relay in use, started by the first request.
     actor Link {
-        let client: RelayClient
+        enum Way: Sendable { case far, near }
+
+        /// One relay of the pairing: the same room, token and keys on each; seqs and `after` its own.
+        struct Route {
+            let client: RelayClient
+            var after: UInt64 = 0
+            var opened = false
+        }
+
         let keys: RemoteKeys
         nonisolated let device: JSON
-        private var after: UInt64 = 0
+        private let session: URLSession
+        private var far: Route
+        private var near: Route?
+        /// The relay in use; chosen by the first request (`chosen`), again when the network changes, the app comes
+        /// to the front, two tries in a row failed or a near relay was learnt.
+        private(set) var way: Way = .far
+        private var chosen = false
+        private var choice: Task<Void, Never>?
+        private var local: Bool
+        private var failures = 0
         private var waiting: [String: AsyncThrowingStream<Frame, Error>.Continuation] = [:]
+        /// Requests sent and not yet answered, sealed, in the order sent: sent again with their ids on the relay
+        /// chosen next (the computer passes a repeated id over).
+        private var pending: [(id: String, sealed: Data)] = []
+        /// Requests in `send`'s loop now: it tries them on the relay chosen itself.
+        private var sending: Set<String> = []
         private var poll: Task<Void, Never>?
+        /// Which poll is the present one: a poll of the relay left behind ends at its next turn.
+        private var round = 0
         private var watchers: [UUID: AsyncStream<Presence>.Continuation] = [:]
+        private var reachWatchers: [UUID: AsyncStream<Reach>.Continuation] = [:]
         private var watchTask: Task<Void, Never>?
         private(set) var state: Presence = .connecting
-        private var opened = false
         private let backoff = Backoff()
         private var monitor: NWPathMonitor?
         private let watchNetwork: Bool
+        private let onNear: (@Sendable (URL?) -> Void)?
         /// Frames that did not open or did not parse: dropped and counted, never answered.
         private(set) var dropped = 0
         private var closed = false
 
-        init(client: RelayClient, keys: RemoteKeys, device: JSON, watchNetwork: Bool) {
-            self.client = client
+        init(far: URL, near: URL?, keys: RemoteKeys, session: URLSession, device: JSON, watchNetwork: Bool, localNetwork: Bool, onNear: (@Sendable (URL?) -> Void)?) {
             self.keys = keys
+            self.session = session
+            self.far = Route(client: RelayClient(base: far, room: keys.room, token: keys.relayToken, session: session))
+            self.near = near.map { Route(client: RelayClient(base: $0, room: keys.room, token: keys.relayToken, session: session)) }
             self.device = device
             self.watchNetwork = watchNetwork
+            self.local = localNetwork
+            self.onNear = onNear
         }
 
         func close() {
@@ -159,9 +214,147 @@ extension RelayPeer {
             monitor?.cancel()
             for (_, waiter) in waiting { waiter.finish(throwing: CancellationError()) }
             waiting = [:]
+            pending = []
+        }
+
+        // MARK: the relays
+
+        private func route(_ way: Way) -> Route { way == .near ? near ?? far : far }
+
+        private func update(_ way: Way, _ change: (inout Route) -> Void) {
+            if way == .near, near != nil { change(&near!) } else if way == .far { change(&far) }
+        }
+
+        /// The relay a request goes to now.
+        private var client: RelayClient { route(way).client }
+
+        private func openRoom(_ way: Way) async throws {
+            guard !route(way).opened else { return }
+            try await route(way).client.open()
+            update(way) { $0.opened = true }
+        }
+
+        /// How the computer is reached: directly when the relay in use is on the local network (the near one, or
+        /// the computer's own given as the only relay).
+        var reach: Reach {
+            way == .near || RelayAddress.isLocal(far.client.base.host(percentEncoded: false) ?? "") ? .direct : .relayed
+        }
+
+        /// Chooses the relay (docs/dev/mobile.md, step 5): the near one when the phone is on Wi-Fi or Ethernet and
+        /// `GET /` there answers within 1.5 s, otherwise the far one. A choice under way is waited for, then made again.
+        func choose() async {
+            while let choice { await choice.value }
+            guard !closed else { return }
+            let task = Task { await self.decide() }
+            choice = task
+            await task.value
+            choice = nil
+        }
+
+        /// Chooses once, for the first request; later ones wait for that choice.
+        private func chooseFirst() async {
+            if chosen { return }
+            if let choice { await choice.value; if chosen { return } }
+            await choose()
+        }
+
+        private func decide() async {
+            var want = Way.far
+            if let near, local, await near.client.answers() { want = .near }
+            if closed || (chosen && want == way) { return }
+            let first = !chosen
+            chosen = true
+            await move(to: want, first: first)
+        }
+
+        /// Uses another relay: its room opened again, `hello` said there (so the computer sends what it sends by
+        /// itself there too), the requests not yet answered sent again with their ids, the poll moved.
+        private func move(to want: Way, first: Bool) async {
+            way = want
+            failures = 0
+            for (_, watcher) in reachWatchers { watcher.yield(reach) }
+            round += 1
+            poll?.cancel()
+            poll = nil
+            if first { startPolling(); return }
+            update(want) { $0.opened = false }
+            startPolling()
+            let id = randomHex()
+            let frames = register(id)
+            if let sealed = try? seal(["do": "hello", "device": device], id: id) {
+                Task { [weak self] in
+                    guard let frame = try? await Self.whole(Self.answer(of: Self.watched(frames, silence: RelayPeer.answerWait))), Self.error(of: frame) == nil else { return }
+                    await self?.learn(Hello(frame.head["ok"]).near)
+                }
+                await postOnce(sealed, id: id)
+            }
+            for request in pending where !sending.contains(request.id) {
+                await postOnce(request.sealed, id: request.id)
+            }
+        }
+
+        /// One post on the relay in use, once: what is sent again after a change. A failure here is the poll's to see.
+        private func postOnce(_ sealed: Data, id: String) async {
+            let way = self.way
+            do {
+                try await openRoom(way)
+                try await route(way).client.post(to: .desk, sealed)
+            } catch RelayClient.Failure.gone {
+                update(way) { $0.opened = false; $0.after = 0 }
+                try? await openRoom(way)
+                _ = try? await route(way).client.post(to: .desk, sealed)
+            } catch {}
+        }
+
+        /// A try that did not reach the relay in use. The second in a row has the relay chosen again; true when
+        /// another is used now.
+        private func failed() async -> Bool {
+            failures += 1
+            guard failures >= 2, near != nil else { return false }
+            let before = way
+            await choose()
+            return way != before
+        }
+
+        /// A `hello` said the near relay is there, or gone, or nothing of it.
+        func learn(_ said: NearSaid) async {
+            switch said {
+            case .unsaid:
+                return
+            case .none:
+                guard near != nil else { return }
+                near = nil
+                onNear?(nil)
+                if way == .near { Task { await self.choose() } }
+            case .at(let url):
+                guard url != far.client.base, url != near?.client.base else { return }
+                near = Route(client: RelayClient(base: url, room: keys.room, token: keys.relayToken, session: session))
+                onNear?(url)
+                if chosen { Task { await self.choose() } }
+            }
+        }
+
+        /// The network changed (`NWPathMonitor`, or the tests): Wi-Fi or Ethernet or not; a network that is there
+        /// again ends the backoff's wait.
+        func network(local: Bool, satisfied: Bool) async {
+            self.local = local
+            if satisfied { await backoff.wake() }
+            if chosen { await choose() }
+        }
+
+        func cameToFront() async {
+            if chosen { await choose() }
         }
 
         // MARK: requests
+
+        /// `hello`; what it says of the near relay is taken.
+        func hello() async throws -> Hello {
+            let answer = try await request(["do": "hello", "device": device])
+            let hello = Hello(answer.json)
+            await learn(hello.near)
+            return hello
+        }
 
         /// Sends a request and waits for the one frame that answers it.
         func request(_ body: JSON) async throws -> CallAnswer {
@@ -179,14 +372,10 @@ extension RelayPeer {
         /// Sends a request and gives the frames that answer it, as they come; ends with an error when the
         /// computer is silent for `streamWait`.
         func stream(_ body: JSON, id: String = randomHex(), silence: Duration = RelayPeer.streamWait) async throws -> AsyncThrowingStream<Frame, Error> {
-            let (frames, continuation) = AsyncThrowingStream<Frame, Error>.makeStream()
-            waiting[id] = continuation
-            continuation.onTermination = { [weak self] _ in
-                Task { await self?.forget(id) }
-            }
+            let frames = register(id)
             startPolling()
             do {
-                try await send(body, id: id)
+                try await send(body, id: id, keep: true)
             } catch {
                 forget(id)
                 throw error
@@ -194,24 +383,45 @@ extension RelayPeer {
             return Self.watched(frames, silence: silence)
         }
 
-        private func forget(_ id: String) { waiting[id] = nil }
+        private func register(_ id: String) -> AsyncThrowingStream<Frame, Error> {
+            let (frames, continuation) = AsyncThrowingStream<Frame, Error>.makeStream()
+            waiting[id] = continuation
+            continuation.onTermination = { [weak self] _ in
+                Task { await self?.forget(id) }
+            }
+            return frames
+        }
 
-        /// Seals a request for the desk and posts it; a room the relay forgot is opened again first.
-        func send(_ body: JSON, id: String) async throws {
+        private func forget(_ id: String) {
+            waiting[id] = nil
+            pending.removeAll { $0.id == id }
+        }
+
+        private func seal(_ body: JSON, id: String) throws -> Data {
             var head = body.object
             head["v"] = .number(Double(Frame.version))
             head["id"] = .string(id)
-            let plain = Frame(head: .object(head)).bytes()
-            let sealed = try Seal.seal(plain, key: keys.toDesk, room: keys.room, to: .desk)
+            return try Seal.seal(Frame(head: .object(head)).bytes(), key: keys.toDesk, room: keys.room, to: .desk)
+        }
+
+        /// Seals a request for the desk and posts it on the relay in use; a room the relay forgot is opened again
+        /// first. `keep`: kept until answered, to be sent again on another relay.
+        func send(_ body: JSON, id: String, keep: Bool = false) async throws {
+            let sealed = try seal(body, id: id)
+            if keep { pending.append((id, sealed)) }
+            sending.insert(id)
+            defer { sending.remove(id) }
+            await chooseFirst()
             var tries = 0
             while true {
+                let way = self.way
                 do {
-                    if !opened { try await openRoom() }
-                    try await client.post(to: .desk, sealed)
+                    try await openRoom(way)
+                    try await route(way).client.post(to: .desk, sealed)
+                    failures = 0
                     return
                 } catch RelayClient.Failure.gone {
-                    opened = false
-                    after = 0
+                    update(way) { $0.opened = false; $0.after = 0 }
                 } catch RelayClient.Failure.busy(let seconds) {
                     try await Task.sleep(for: .seconds(min(seconds, 30)))
                 } catch RelayClient.Failure.unauthorized {
@@ -221,57 +431,62 @@ extension RelayPeer {
                     throw PeerError.appTooOld()
                 } catch RelayClient.Failure.network {
                     set(.offline)
-                    if tries >= 2 { throw PeerError.offline() }
+                    if await failed() { tries = 0; continue }
+                    if tries >= 2 { throw offline }
                     try await Task.sleep(for: .seconds(1 << tries))
                 } catch let failure as RelayClient.Failure {
                     _ = failure
                     throw PeerError(code: .failed, message: String(localized: "中转服务器没有收下这个请求。"))
                 }
                 tries += 1
-                if tries > 4 { throw PeerError.offline() }
+                if tries > 4 { throw offline }
             }
         }
 
-        private func openRoom() async throws {
-            try await client.open()
-            opened = true
+        /// What a request that reached no relay says: when the only relay is the computer's own, how to let the
+        /// phone reach it.
+        private var offline: PeerError {
+            near == nil && RelayAddress.isLocal(far.client.base.host(percentEncoded: false) ?? "") ? .offlineNear() : .offline()
         }
 
         // MARK: the poll
 
+        /// Polls the relay in use; before the first choice, makes it (the choice starts the poll).
         private func startPolling() {
             guard poll == nil, !closed else { return }
+            guard chosen else {
+                Task { await self.chooseFirst() }
+                return
+            }
             if watchNetwork, monitor == nil {
                 let monitor = NWPathMonitor()
                 monitor.pathUpdateHandler = { [weak self] path in
-                    guard path.status == .satisfied else { return }
-                    Task { await self?.networkChanged() }
+                    let local = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
+                    let satisfied = path.status == .satisfied
+                    Task { await self?.network(local: local, satisfied: satisfied) }
                 }
                 monitor.start(queue: DispatchQueue(label: "com.wisp.study.path"))
                 self.monitor = monitor
             }
-            poll = Task { await self.pollLoop() }
+            let round = self.round
+            poll = Task { await self.pollLoop(round) }
         }
 
-        /// A network that came back (or changed) ends the backoff's wait: the poll goes on at once.
-        func networkChanged() async {
-            await backoff.wake()
-        }
-
-        private func pollLoop() async {
-            while !Task.isCancelled && !closed {
+        private func pollLoop(_ round: Int) async {
+            while !Task.isCancelled && !closed && round == self.round {
+                let way = self.way
                 do {
-                    if !opened { try await openRoom() }
-                    let frames = try await client.receive(for: .phone, after: after)
+                    try await openRoom(way)
+                    let frames = try await route(way).client.receive(for: .phone, after: route(way).after)
+                    failures = 0
                     await backoff.reset()
                     if state == .offline || state == .connecting { set(.away) }
-                    for (seq, sealed) in frames { take(seq: seq, sealed: sealed) }
+                    for (seq, sealed) in frames { take(seq: seq, sealed: sealed, from: way) }
                 } catch is CancellationError {
                     return
                 } catch RelayClient.Failure.gone {
                     // The relay was restarted or the room was deleted: opened again, received from 0.
-                    opened = false
-                    after = 0
+                    update(way) { $0.opened = false; $0.after = 0 }
                 } catch RelayClient.Failure.unauthorized {
                     set(.unpaired)
                     failAll(PeerError.unpaired())
@@ -282,36 +497,39 @@ extension RelayPeer {
                 } catch RelayClient.Failure.busy(let seconds) {
                     try? await Task.sleep(for: .seconds(min(seconds, 60)))
                 } catch {
+                    if round != self.round { return }
                     set(.offline)
+                    if await failed() { return }
                     await backoff.wait()
                 }
-                if waiting.isEmpty && watchers.isEmpty {
-                    poll = nil
+                if waiting.isEmpty && watchers.isEmpty && reachWatchers.isEmpty {
+                    if round == self.round { poll = nil }
                     return
                 }
             }
         }
 
-        /// One frame from the relay: a repeated one (its seq already received) is passed over; one that does
+        /// One frame from a relay: a repeated one (its seq already received there) is passed over; one that does
         /// not open is dropped and counted; an answer goes to whoever waits for its `re`.
-        func take(seq: UInt64, sealed: Data) {
-            guard seq > after else { return }
-            after = seq
+        func take(seq: UInt64, sealed: Data, from way: Way = .far) {
+            guard seq > route(way).after else { return }
+            update(way) { $0.after = seq }
             guard let plain = try? Seal.open(sealed, key: keys.toPhone, room: keys.room, to: .phone), let frame = Frame(bytes: plain) else {
                 dropped += 1
                 return
             }
             set(.here)
+            if let re = frame.head["re"].string { pending.removeAll { $0.id == re } }
             if (frame.head["v"].int ?? 1) > Frame.version {
                 if let re = frame.head["re"].string { waiting[re]?.finish(throwing: PeerError.appTooOld()) }
                 return
             }
             if frame.head["note"]["kind"].string == "unpaired" {
-                // The side that reads the note deletes the room (the computer left it for this).
+                // The side that reads the note deletes the room (the computer left it for this), on each relay.
                 set(.unpaired)
                 failAll(PeerError.unpaired())
-                let client = self.client
-                Task { try? await client.delete() }
+                let clients = [far.client] + (near.map { [$0.client] } ?? [])
+                Task { for client in clients { try? await client.delete() } }
                 return
             }
             guard let re = frame.head["re"].string, let waiter = waiting[re] else { return }
@@ -321,9 +539,10 @@ extension RelayPeer {
         private func failAll(_ error: Error) {
             for (_, waiter) in waiting { waiter.finish(throwing: error) }
             waiting = [:]
+            pending = []
         }
 
-        // MARK: presence
+        // MARK: presence and reach
 
         func watch(_ continuation: AsyncStream<Presence>.Continuation) async {
             let id = UUID()
@@ -338,16 +557,27 @@ extension RelayPeer {
             watchers[id] = nil
         }
 
-        /// Asks the relay when the computer was last seen, every 15 seconds while someone watches.
+        /// How the computer is reached, from the first choice on; the relay is chosen when nothing asked yet.
+        func watchReach(_ continuation: AsyncStream<Reach>.Continuation) async {
+            let id = UUID()
+            reachWatchers[id] = continuation
+            if chosen { continuation.yield(reach) } else { Task { await self.chooseFirst() } }
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            reachWatchers[id] = nil
+        }
+
+        /// Asks the relay in use when the computer was last seen, every 15 seconds while someone watches.
         private func lookLoop() async {
+            await chooseFirst()
             while !Task.isCancelled && !closed && !watchers.isEmpty {
+                let way = self.way
                 do {
-                    if !opened { try await openRoom() }
-                    let seen = try await client.seen()
+                    try await openRoom(way)
+                    let seen = try await route(way).client.seen()
                     // The desk polls with wait=25: seen within a minute means it is there.
                     if state != .unpaired { set((seen.desk ?? .infinity) < 60 ? .here : .away) }
                 } catch RelayClient.Failure.gone {
-                    opened = false
+                    update(way) { $0.opened = false }
                 } catch RelayClient.Failure.unauthorized {
                     set(.unpaired)
                 } catch is CancellationError {
@@ -370,11 +600,12 @@ extension RelayPeer {
 
         /// Unpairing from the phone: the computer is told by a sealed note, and deletes the room once it read it
         /// (`remote_phone`'s way on the desk's side). The room is left for it: deleted here, a computer away would
-        /// open it again on its return and never learn. Said once, as well as it can be; the secret is forgotten anyway.
+        /// open it again on its return and never learn. Said once, on the relay in use, as well as it can be; the
+        /// secret is forgotten anyway.
         func unpair() async {
             let note = Frame(head: ["v": .number(Double(Frame.version)), "note": ["kind": "unpaired"]]).bytes()
             if let sealed = try? Seal.seal(note, key: keys.toDesk, room: keys.room, to: .desk) {
-                if !opened { try? await openRoom() }
+                try? await openRoom(way)
                 _ = try? await client.post(to: .desk, sealed)
             }
             close()

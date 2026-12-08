@@ -1,7 +1,7 @@
 #!/bin/bash
 # The phone against a computer on this Mac (docs/dev/mobile.md): `remote_desk` answers out of a seeded scratch data
 # folder through a relay of its own on 127.0.0.1:4879, the app is built for a booted simulator and handed the pairing
-# link. The simulator reaches the Mac at 127.0.0.1, and a debug build takes a relay over plain http.
+# link. The simulator reaches the Mac at 127.0.0.1, and a debug build takes a relay there over plain http.
 #
 #   ios/scripts/try-relay.sh [--source <a checkout with crates/net/examples/remote_desk.rs>] [--keep]
 #
