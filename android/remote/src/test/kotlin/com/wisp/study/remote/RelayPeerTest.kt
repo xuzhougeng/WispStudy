@@ -1,0 +1,308 @@
+package com.wisp.study.remote
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.security.SecureRandom
+
+/** [RelayPeer] against the relay's wire played by [FakeRelay], the desk answering in it. */
+class RelayPeerTest {
+    private val secret = ByteArray(32).also(SecureRandom()::nextBytes)
+    private lateinit var relay: FakeRelay
+    private val peers = mutableListOf<RelayPeer>()
+
+    companion object {
+        /** A file of 600 KB: three parts. */
+        val FILE = ByteArray(600_000) { (it % 251).toByte() }
+        const val PART = 256 * 1024
+
+        fun parts(id: Any?, whole: ByteArray, from: Int = 0, hashEvery: Boolean = true): List<Frame> {
+            val sum = sha256Hex(whole)
+            val frames = mutableListOf<Frame>()
+            var at = from
+            while (at < whole.size) {
+                val size = minOf(PART, whole.size - at)
+                val last = at + size == whole.size
+                val part = mutableMapOf<String, Any?>("from" to at, "size" to size, "total" to whole.size, "last" to last)
+                if (hashEvery || last) part["sha256"] = sum
+                frames += Frame(jsonOf("v" to 1, "re" to id, "part" to part), whole.copyOfRange(at, at + size))
+                at += size
+            }
+            return frames
+        }
+    }
+
+    @Before
+    fun setUp() {
+        relay = FakeRelay(secret) { frame ->
+            val head = frame.head
+            val id = head.at("id")
+            when (head.at("do").text) {
+                "hello" -> listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to mapOf("name" to "书房的 Mac", "app" to "0.33.0", "contract" to 1, "libraries" to listOf(mapOf("id" to "L-1", "name" to "根尖", "papers" to 3))))))
+                "call" -> when (head.at("tool").text) {
+                    "view_page" -> listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to mapOf("page" to 2), "image" to mapOf("mimeType" to "image/png")), byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)))
+                    // An answer larger than a part comes in parts, as a file does: the parts' bytes are its frame.
+                    "view_figure" -> parts(id, Frame(jsonOf("v" to 1, "re" to id, "ok" to mapOf("figure" to "F-1"), "image" to mapOf("mimeType" to "image/jpeg")), FILE).bytes())
+                    "read_fulltext" -> listOf(Frame(jsonOf("v" to 1, "re" to id, "error" to "这个工具不能从手机上用。", "code" to "refused")))
+                    "list_figures" -> listOf(Frame(jsonOf("v" to 2, "re" to id, "ok" to emptyMap<String, Any>())))
+                    "list_references" -> listOf(Frame(jsonOf("v" to 1, "re" to id, "error" to "电脑上的版本太新。", "code" to "too_new")))
+                    else -> listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to mapOf("tool" to head.at("tool"), "args" to head.at("args"), "extra" to "passed over"))))
+                }
+                "file" -> parts(id, FILE, (head.at("from").long ?: 0).toInt(), hashEvery = true)
+                "ask" -> listOf(
+                    jsonOf("kind" to "started", "conversation" to "C-9", "model" to "m"),
+                    jsonOf("kind" to "tool", "call" to "t1", "name" to "get_paper", "title" to "读文献记录", "state" to "running"),
+                    jsonOf("kind" to "unknown-later", "x" to 1),
+                    jsonOf("kind" to "tool", "call" to "t1", "name" to "get_paper", "title" to "读文献记录", "state" to "done"),
+                    jsonOf("kind" to "text", "add" to "九类"),
+                    jsonOf("kind" to "text", "add" to "细胞"),
+                    jsonOf("kind" to "done", "conversation" to "C-9", "stopped" to false, "shown" to "九类细胞"),
+                ).map { Frame(jsonOf("v" to 1, "re" to id, "event" to it)) }
+                else -> emptyList()
+            }
+        }
+    }
+
+    @After
+    fun tearDown() = peers.forEach { it.close() }
+
+    private fun peer(): RelayPeer = RelayPeer(
+        Pairing("https://relay.test/base", Base64Url.encode(secret), "Mac", 0), relay, "a".repeat(32), "Test", "0.1.0",
+        Timing(answerWaitMs = 8_000, streamWaitMs = 8_000, lookEveryMs = 100, backoffFirstMs = 100),
+    ).also { peers += it }
+
+    /** A call the desk echoes: its word comes back as the answer's `args.query`. */
+    private suspend fun RelayPeer.echo(word: String): String = call("list_papers", jsonOf("query" to word)).json.at("args").at("query").text
+
+    private fun test(body: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { withTimeout(30_000) { body() } }
+
+    @Test
+    fun helloOpensTheRoomAndIsAnswered() = test {
+        val hello = peer().hello()
+        assertEquals("书房的 Mac", hello.name)
+        assertEquals(1, hello.contract)
+        assertEquals("根尖", hello.libraries.at(0).at("name").text)
+        assertTrue(relay.roomExists())
+        assertEquals("PUT /base/v1/rooms/${relay.keys.room}", relay.requests.first())
+        val head = relay.heads.first()
+        assertEquals(1, head.at("v").int)
+        assertEquals("hello", head.at("do").text)
+        assertEquals(32, head.at("id").text.length)
+        assertEquals("a".repeat(32), head.at("device").at("id").text)
+        assertEquals("android", head.at("device").at("platform").text)
+        assertFalse("every GET waits 25 seconds", relay.badWait)
+    }
+
+    @Test
+    fun aCallIsAnsweredAndUnknownFieldsArePassedOver() = test {
+        val peer = peer()
+        val answer = peer.call("list_papers", jsonOf("library" to "L-1", "query" to "root"))
+        assertEquals("list_papers", answer.json.at("tool").text)
+        assertEquals("root", answer.json.at("args").at("query").text)
+        val page = peer.call("view_page", jsonOf("paperId" to "P", "page" to 2))
+        assertArrayEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47), page.image)
+        assertEquals("image/png", page.mimeType)
+    }
+
+    @Test
+    fun aToolThatWritesIsNotSent() = test {
+        val peer = peer()
+        peer.hello()
+        val before = relay.heads.size
+        try {
+            peer.call("set_reading", jsonOf("library" to "L-1", "id" to "P", "reading" to "read"))
+            fail("a writing tool was sent")
+        } catch (e: PeerError) {
+            assertEquals(PeerError.Code.REFUSED, e.code)
+        }
+        assertEquals(before, relay.heads.size)
+    }
+
+    @Test
+    fun anAnswerLargerThanAPartIsReadFromItsParts() = test {
+        val figure = peer().call("view_figure", jsonOf("figureId" to "F-1"))
+        assertEquals("F-1", figure.json.at("figure").text)
+        assertEquals("image/jpeg", figure.mimeType)
+        assertArrayEquals(FILE, figure.image)
+    }
+
+    @Test
+    fun anErrorIsTheComputersSentenceAndANewerVersionAsksForAnUpdate() = test {
+        val peer = peer()
+        try { peer.call("read_fulltext", JsonObject(emptyMap())); fail() } catch (e: PeerError) {
+            assertEquals(PeerError.Code.REFUSED, e.code)
+            assertEquals("这个工具不能从手机上用。", e.said)
+        }
+        for (tool in listOf("list_figures", "list_references")) {
+            try { peer.call(tool, JsonObject(emptyMap())); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.APP_TOO_OLD, e.code) }
+        }
+    }
+
+    @Test
+    fun aLostAnswerIsFetchedAgainAndARepeatedFrameIsPassedOver() = test {
+        val peer = peer()
+        relay.loseNextAnswer = true
+        assertEquals("one", peer.echo("one"))
+        relay.repeatNext = true
+        assertEquals("two", peer.echo("two"))
+        // The repeated frame (the answer to "one") was passed over, not handed to "two".
+        assertEquals("three", peer.echo("three"))
+    }
+
+    @Test
+    fun aPostLostOnTheNetworkIsSentAgain() = test {
+        relay.failPosts = 1
+        assertEquals("again", peer().echo("again"))
+    }
+
+    @Test
+    fun aBusyRelayIsTriedAgainAfterWhatItSays() = test {
+        relay.busyNext = 2
+        assertEquals("busy", peer().echo("busy"))
+    }
+
+    @Test
+    fun aRestartedRelayIsOpenedAgainAndReadFromZero() = test {
+        val peer = peer()
+        peer.echo("before")
+        relay.restart()
+        assertFalse(relay.roomExists())
+        assertEquals("after", peer.echo("after"))
+        assertTrue(relay.roomExists())
+        assertTrue(relay.requests.count { it.startsWith("PUT") } >= 2)
+    }
+
+    @Test
+    fun aRelayThatIsDownIsOfflineAndTheNetworkComingBackWakesThePoll() = test {
+        val peer = peer()
+        peer.hello()
+        relay.down = true
+        try { peer.echo("lost"); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.OFFLINE, e.code) }
+        assertEquals(Presence.OFFLINE, peer.presenceNow)
+        relay.down = false
+        peer.networkChanged()
+        assertEquals("back", peer.echo("back"))
+    }
+
+    @Test
+    fun aFileComesInPartsAndGoesOnFromABreak() = test {
+        val peer = peer()
+        val folder = Files.createTempDirectory("pdf").toFile()
+        val cache = PdfCache(folder)
+        // A break after the first part: the part file holds 256 KB.
+        File(folder, "R-1.part").writeBytes(FILE.copyOf(PART))
+        var last = 0L to 0L
+        val file = cache.fetch("R-1", "L-1", "P-1", peer) { held, total -> last = held to total }
+        assertArrayEquals(FILE, file.readBytes())
+        assertEquals(FILE.size.toLong() to FILE.size.toLong(), last)
+        assertEquals(PART.toLong(), relay.heads.last { it.at("do").text == "file" }.at("from").long)
+        // Kept: the second time nothing is asked.
+        val asked = relay.heads.size
+        cache.fetch("R-1", "L-1", "P-1", peer) { _, _ -> }
+        assertEquals(asked, relay.heads.size)
+        cache.clear()
+        assertEquals(0L, cache.size())
+    }
+
+    @Test
+    fun aFileWhoseHashDoesNotMatchIsNotKept() = test {
+        val peer = peer()
+        val folder = Files.createTempDirectory("pdf").toFile()
+        relay.desk = { frame -> parts(frame.head.at("id"), FILE).map { Frame(it.head.with("part", it.head.at("part").with("sha256", "0".repeat(64))), it.body) } }
+        try { PdfCache(folder).fetch("R-2", "L-1", "P-1", peer) { _, _ -> }; fail() } catch (e: PeerError) { assertEquals(PeerError.Code.BROKEN, e.code) }
+        assertEquals(0, folder.listFiles()!!.size)
+    }
+
+    @Test
+    fun theCacheKeepsUnderItsCapTheFilesReadLatest() {
+        val folder = Files.createTempDirectory("pdf").toFile()
+        val cache = PdfCache(folder, cap = 250)
+        for ((n, name) in listOf("a", "b", "c").withIndex()) {
+            File(folder, "$name.pdf").apply { writeBytes(ByteArray(100)); setLastModified(1_000_000L + n * 1000) }
+        }
+        cache.cached("a", demo = false)
+        cache.trim()
+        assertEquals(listOf("a.pdf", "c.pdf"), folder.list()!!.sorted())
+    }
+
+    @Test
+    fun anAskGivesItsEventsInOrder() = test {
+        val peer = peer()
+        val asking = peer.ask(Question("L-1", null, null, "几类？"))
+        val events = asking.events.toList()
+        assertEquals(listOf(
+            AskEvent.Started("C-9", "m"),
+            AskEvent.Tool("t1", "get_paper", "读文献记录", ToolState.RUNNING),
+            AskEvent.Tool("t1", "get_paper", "读文献记录", ToolState.DONE),
+            AskEvent.Text("九类"), AskEvent.Text("细胞"),
+            AskEvent.Done("C-9", false, "九类细胞"),
+        ), events)
+        val head = relay.heads.last { it.at("do").text == "ask" }
+        assertEquals(asking.id, head.at("id").text)
+        assertEquals(JsonNull, head["paper"])
+        assertEquals(JsonNull, head["conversation"])
+        assertEquals("几类？", head.at("text").text)
+    }
+
+    @Test
+    fun stopNamesTheAsk() = test {
+        peer().stop("0123")
+        val head = relay.heads.last()
+        assertEquals("stop", head.at("do").text)
+        assertEquals("0123", head.at("ask").text)
+    }
+
+    @Test
+    fun theComputerEndingThePairingIsHeardAndItDeletesTheRoom() = test {
+        val peer = peer()
+        peer.hello()
+        val ended = async { peer.presence().first { it == Presence.UNPAIRED } }
+        relay.deskSays(Frame(jsonOf("v" to 1, "note" to mapOf("kind" to "unpaired"))))
+        assertEquals(Presence.UNPAIRED, ended.await())
+        withTimeout(5_000) { while (relay.roomExists()) kotlinx.coroutines.delay(20) }
+        try { peer.echo("after"); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.UNPAIRED, e.code) }
+    }
+
+    @Test
+    fun presenceFollowsWhenTheDeskWasSeen() = test {
+        relay.deskSeen = 2.0
+        val peer = peer()
+        assertEquals(Presence.HERE, peer.presence().first { it == Presence.HERE })
+        relay.deskSeen = 300.0
+        assertEquals(Presence.AWAY, peer.presence().first { it == Presence.AWAY })
+    }
+
+    @Test
+    fun unpairingTellsTheDeskAndLeavesTheRoomToIt() = test {
+        val peer = peer()
+        peer.hello()
+        peer.unpair()
+        val last = relay.heads.last()
+        assertEquals("unpaired", last.at("note").at("kind").str)
+        assertNull("a note, not a request", last.at("id").str)
+        assertFalse("the computer deletes the room once it read the note", relay.requests.any { it.startsWith("DELETE") })
+    }
+
+    @Test
+    fun aFrameThatDoesNotOpenIsDroppedAndCounted() = test {
+        val peer = peer()
+        peer.hello()
+        peer.take(RelayFrame(Long.MAX_VALUE / 4, ByteArray(40)))
+        assertEquals(1, peer.dropped)
+    }
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http is let through here because a relay on the local network is reached by its address (192.168.x.x,
+     10.0.2.2 from the emulator), which this file cannot name by range. The app itself takes an http relay only when
+     its host is on the local network (`Relays.allowed`); every other address it goes to is https. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
