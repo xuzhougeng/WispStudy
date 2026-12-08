@@ -42,6 +42,9 @@ final class FakeRelay: @unchecked Sendable {
     var down = false
     /// `POST`s are taken and then lost before the desk read them: a relay that died with them.
     var swallowPosts = false
+    /// Every request is held with no answer until it is cancelled: a relay gone silent (Wi-Fi dropped without a
+    /// word), where a request waits for its timeout.
+    var hangs = false
     /// The next `POST` reaches the desk, which answers on this relay, and then the relay goes down before the phone
     /// heard back: the answer stays here.
     var dieAfterNextPost = false
@@ -84,6 +87,7 @@ final class FakeRelay: @unchecked Sendable {
         // Only this relay's room is logged: a peer of an earlier test may still be polling its own.
         if parts.contains(keys.room) { lock.withLock { log.append("\(method) /\(parts.joined(separator: "/"))") } }
         if lock.withLock({ down }) { return nil }
+        if lock.withLock({ hangs }) { return (0, Data()) }
         if method == "GET" && !parts.contains("rooms") {
             lock.withLock { probes += 1 }
             return (200, Data("{\"relay\":\"wisp-study\",\"version\":1}".utf8))
@@ -257,6 +261,8 @@ final class FakeRelayProtocol: URLProtocol, @unchecked Sendable {
                 client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
                 return
             }
+            // Held: nothing is said until the request is cancelled (or times out).
+            if status == 0 { return }
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": status == 200 && data.first != UInt8(ascii: "{") ? "application/octet-stream" : "application/json"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)

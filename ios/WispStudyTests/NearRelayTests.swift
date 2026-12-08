@@ -149,6 +149,26 @@ final class NearRelayTests: XCTestCase {
         XCTAssertEqual(far.heads.filter { $0["do"].text == "call" }.map { $0["id"].text }.count, 1)
     }
 
+    /// The near relay goes silent with requests in flight (Wi-Fi dropped without a word): nothing fails until their
+    /// timeouts. When the phone moves, they are not left to those timeouts: each is sent again on the far relay
+    /// at once and answered there.
+    func testRequestsHangingOnASilentNearRelayGoToTheFarOneOnAChange() async throws {
+        let peer = try peer(near: nearURL)
+        _ = try await peer.hello()
+        near.hangs = true
+        let tools = ["one", "two", "three", "four", "five"]
+        let answers = Box<[String]>([])
+        let calls = tools.map { tool in Task { let answer = try await peer.call(tool, [:]); answers.change { $0.append(answer.json["tool"].text) } } }
+        try await eventually { self.near.requests.filter { $0.hasPrefix("POST") }.count >= 4 }
+        let started = Date()
+        await peer.network(local: false)
+        try await eventually(seconds: 5) { answers.value.count == tools.count }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        XCTAssertEqual(Set(answers.value), Set(tools))
+        XCTAssertEqual(self.calls(far).sorted(), tools.sorted(), "each sent once on the far relay")
+        for call in calls { try await call.value }
+    }
+
     func testTheNearRelayIsLearntFromHelloAndForgottenOnNull() async throws {
         let learnt = Box<[URL?]>([])
         let peer = try peer(learnt: learnt)
