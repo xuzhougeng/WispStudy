@@ -62,7 +62,11 @@ fun SettingsScreen(s: Screen) {
                     Text(stringResource(R.string.status), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                     PresenceBadge(state.presence, "")
                 }
-                Labeled(stringResource(R.string.relay), runCatching { URI(pairing.relay).host }.getOrNull() ?: pairing.relay)
+                // Which way the computer is reached now: its own relay on this network, or the far one (step 5).
+                val route = state.route
+                val host = { url: String -> runCatching { URI(url).host }.getOrNull() ?: url }
+                if (route == null) Labeled(stringResource(R.string.relay), host(pairing.relay))
+                else Labeled(stringResource(R.string.reached_by), stringResource(if (route.near) R.string.route_near else R.string.route_far, host(route.url)))
                 Labeled(stringResource(R.string.paired_on), DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(pairing.pairedAtMs)))
                 state.hello?.app?.takeIf { it.isNotEmpty() }?.let { Labeled(stringResource(R.string.computer_version), it) }
                 Button(stringResource(R.string.unpair), "unpair", danger = true) { unpairing = true }

@@ -146,6 +146,9 @@
     <string name="computer">电脑</string>
     <string name="status">状态</string>
     <string name="relay">中转服务器</string>
+    <string name="reached_by">连接方式</string>
+    <string name="route_near">本机网络 · %1$s</string>
+    <string name="route_far">中转服务器 · %1$s</string>
     <string name="paired_on">配对于</string>
     <string name="computer_version">电脑上的版本</string>
     <string name="unpair">取消配对</string>

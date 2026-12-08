@@ -39,6 +39,8 @@ class FakeRelay(secret: ByteArray, var desk: (Frame) -> List<Frame>) : Http {
     /** Every request is lost on the network, as when the relay is down. */
     @Volatile var down = false
     @Volatile var deskSeen: Double? = 3.0
+    /** How long `GET /` takes to answer. */
+    @Volatile var greetDelayMs = 0L
     /** Whether every `GET` asked to wait 25 seconds. */
     @Volatile var badWait = false
 
@@ -59,8 +61,13 @@ class FakeRelay(secret: ByteArray, var desk: (Frame) -> List<Frame>) : Http {
 
     override suspend fun send(request: HttpRequest): HttpResponse {
         if (down) throw IOException("the relay is down")
-        val path = request.url.substringAfter("://").substringAfter('/').substringBefore('?')
+        val path = request.url.substringAfter("://").substringAfter('/', "").substringBefore('?')
         val parts = path.split('/').filter { it.isNotEmpty() }
+        // `GET /` needs neither header nor token: whether a relay is there.
+        if (request.method == "GET" && parts.isEmpty()) {
+            delay(greetDelayMs)
+            return HttpResponse(200, emptyMap(), "{\"relay\":\"wisp-study\",\"version\":1}".toByteArray())
+        }
         synchronized(lock) { log += "${request.method} /${parts.joinToString("/")}" }
         if (request.headers["Wisp-Relay"] != "1") return HttpResponse(426, emptyMap(), "Wisp-Relay 1 only".toByteArray())
         if (synchronized(lock) { if (busyNext > 0) { busyNext--; true } else false }) {
@@ -112,6 +119,8 @@ class FakeRelay(secret: ByteArray, var desk: (Frame) -> List<Frame>) : Http {
                     if (any) break
                     delay(20)
                 }
+                // A relay that went down while the request waited never answers it.
+                if (down) throw IOException("the relay is down")
                 val answer = synchronized(lock) {
                     val r = rooms[roomId] ?: return@synchronized HttpResponse(404, emptyMap(), ByteArray(0))
                     var frames = r.queues.getValue("phone").toList()

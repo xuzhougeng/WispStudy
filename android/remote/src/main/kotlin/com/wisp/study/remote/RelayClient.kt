@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URI
 
 /** One HTTP request as the relay's client makes it. */
@@ -29,7 +30,9 @@ fun interface Http {
  */
 class UrlHttp(private val userAgent: String = "WispStudy-Android") : Http {
     override suspend fun send(request: HttpRequest): HttpResponse = withContext(Dispatchers.IO) {
-        val connection = URI(request.url).toURL().openConnection() as HttpURLConnection
+        val uri = URI(request.url)
+        // A relay on the local network is reached directly: a proxy of the system could not reach it.
+        val connection = (if (Relays.isLocal(uri.host ?: "")) uri.toURL().openConnection(Proxy.NO_PROXY) else uri.toURL().openConnection()) as HttpURLConnection
         coroutineScope {
             val guard = launch { try { awaitCancellation() } finally { connection.disconnect() } }
             try {
@@ -85,6 +88,20 @@ class RelayClient(base: String, val room: String, private val token: String, pri
         const val WIRE_VERSION = "1"
         /** The longest a `GET` waits on the relay for a frame. */
         const val LONGEST_WAIT = 25
+        /** How soon the computer's own relay must answer `GET /` for the phone to take it (`remote::NEAR_WITHIN`). */
+        const val NEAR_WITHIN_MS = 1_500L
+
+        /** `GET /`: whether a relay of Wisp Study answers at `base` within `withinMs`. Needs neither header nor token. */
+        suspend fun greet(http: Http, base: String, withinMs: Long = NEAR_WITHIN_MS): Boolean = withTimeoutOrNull(withinMs) {
+            try {
+                val response = http.send(HttpRequest("GET", base.trimEnd('/') + "/", emptyMap(), null, withinMs.toInt()))
+                response.status == 200 && parseJson(response.body).at("relay").str == "wisp-study"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+        } ?: false
     }
 
     private fun url(tail: String, query: String = ""): String =

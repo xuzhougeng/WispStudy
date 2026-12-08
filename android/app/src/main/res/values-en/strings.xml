@@ -145,6 +145,9 @@
     <string name="computer">Computer</string>
     <string name="status">Status</string>
     <string name="relay">Relay</string>
+    <string name="reached_by">Reached by</string>
+    <string name="route_near">Local network · %1$s</string>
+    <string name="route_far">Relay · %1$s</string>
     <string name="paired_on">Paired on</string>
     <string name="computer_version">Version on the computer</string>
     <string name="unpair">Unpair</string>

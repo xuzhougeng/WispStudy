@@ -23,6 +23,12 @@ class MainActivity : ComponentActivity() {
         setContent { WispTheme { Root(state) } }
     }
 
+    /** The app came to the front: the computer's own relay may be in reach now, or no longer (step 5). */
+    override fun onStart() {
+        super.onStart()
+        state.cameToFront()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         take(intent)

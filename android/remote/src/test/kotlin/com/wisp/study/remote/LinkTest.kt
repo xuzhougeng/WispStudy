@@ -25,6 +25,16 @@ class LinkTest {
         val link = ok("WISP-STUDY:pair?near=http%3A%2F%2F192.168.1.4%3A4879&relay=https%3A%2F%2Fr.example&secret=$secret&name=A+B&later=1")
         assertEquals("https://r.example", link.relay)
         assertEquals("A+B", link.name)
+        assertEquals("http://192.168.1.4:4879", link.near)
+    }
+
+    @Test
+    fun theComputersOwnRelayIsReadAndOneThatMayNotBeReachedIsPassedOver() {
+        assertNull(ok("wisp-study://pair?relay=https%3A%2F%2Fr.example&secret=$secret&name=A").near)
+        assertEquals("http://Mac.local:4880", ok("wisp-study://pair?relay=https%3A%2F%2Fr.example&secret=$secret&name=A&near=http%3A%2F%2FMac.local%3A4880%2F").near)
+        val far = ok("wisp-study://pair?relay=https%3A%2F%2Fr.example&secret=$secret&name=A&near=http%3A%2F%2Fexample.org%3A4880")
+        assertNull("plain http off the local network is passed over", far.near)
+        assertEquals("the link still pairs by its relay", "https://r.example", far.relay)
     }
 
     @Test

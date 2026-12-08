@@ -1,6 +1,7 @@
 package com.wisp.study.remote
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -35,8 +36,14 @@ interface Peer {
     /** Ends the pairing: tells the computer and forgets the secret's state. Nothing for the demo. */
     suspend fun unpair()
 
-    /** The network came back or changed: a wait between tries ends at once. */
+    /** The network came back or changed: a wait between tries ends at once, and the relay is chosen again. */
     fun networkChanged() {}
+
+    /** The app came to the front: the relay is chosen again. */
+    fun cameToFront() {}
+
+    /** The relay the computer is reached by now, as it changes; null before one is chosen, and for the demo. */
+    fun route(): Flow<Route?> = flowOf(null)
 
     /** Stops whatever this peer runs. */
     fun close() {}

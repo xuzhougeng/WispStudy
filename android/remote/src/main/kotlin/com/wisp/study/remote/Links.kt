@@ -47,10 +47,11 @@ data class OpenLink(
 }
 
 /**
- * `wisp-study://pair?relay=…&secret=…&name=…`, the link the computer shows as a QR code. A parameter this app does
- * not know (a second relay `near`, step 5) is passed over.
+ * `wisp-study://pair?relay=…&secret=…&name=…[&near=…]`, the link the computer shows as a QR code. [near] is the relay
+ * the computer runs itself on the local network (step 5, "Two relays"); one this app may not reach is passed over and
+ * the link still pairs by [relay]. A parameter this app does not know is passed over.
  */
-data class PairingLink(val relay: String, val secret: ByteArray, val name: String) {
+data class PairingLink(val relay: String, val secret: ByteArray, val name: String, val near: String? = null) {
     enum class Problem {
         /** Not a pairing link at all. */
         NOT_A_LINK,
@@ -65,7 +66,7 @@ data class PairingLink(val relay: String, val secret: ByteArray, val name: Strin
         data class Bad(val problem: Problem) : Read()
     }
 
-    override fun equals(other: Any?): Boolean = other is PairingLink && relay == other.relay && secret.contentEquals(other.secret) && name == other.name
+    override fun equals(other: Any?): Boolean = other is PairingLink && relay == other.relay && secret.contentEquals(other.secret) && name == other.name && near == other.near
     override fun hashCode(): Int = relay.hashCode() * 31 + secret.contentHashCode()
 
     companion object {
@@ -75,7 +76,8 @@ data class PairingLink(val relay: String, val secret: ByteArray, val name: Strin
             if (secret == null || secret.size != 32) return Read.Bad(Problem.BAD_SECRET)
             val relay = query["relay"] ?: return Read.Bad(Problem.BAD_RELAY)
             if (!Relays.allowed(relay)) return Read.Bad(Problem.BAD_RELAY)
-            return Read.Ok(PairingLink(relay.trimEnd('/'), secret, query["name"] ?: ""))
+            val near = query["near"]?.takeIf(Relays::allowed)?.trimEnd('/')
+            return Read.Ok(PairingLink(relay.trimEnd('/'), secret, query["name"] ?: "", near))
         }
     }
 }

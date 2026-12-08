@@ -16,12 +16,18 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * A pairing as the phone keeps it. [relay] is the relay this pairing goes through: a property of the pairing, so that
- * a pairing that one day holds a second one (a link's `near`, step 5) changes this type and nothing that asks it.
+ * A pairing as the phone keeps it. [relay] is the relay it was paired through; [near] the relay the computer runs
+ * itself on the local network, from the link and then from each `hello` (step 5, "Two relays"), or null.
  */
 data class Pairing(
     val relay: String,
@@ -30,20 +36,24 @@ data class Pairing(
     /** The computer's name, from the link and then from its `hello`. */
     val name: String,
     val pairedAtMs: Long,
+    val near: String? = null,
 ) {
     val secretBytes: ByteArray? get() = Base64Url.decode(secret)
 
-    fun json(): JsonObject = jsonOf("relay" to relay, "secret" to secret, "name" to name, "pairedAt" to pairedAtMs)
+    fun json(): JsonObject = jsonOf("relay" to relay, "secret" to secret, "name" to name, "pairedAt" to pairedAtMs, "near" to near)
 
     companion object {
-        fun of(link: PairingLink, nowMs: Long) = Pairing(link.relay, Base64Url.encode(link.secret), link.name, nowMs)
+        fun of(link: PairingLink, nowMs: Long) = Pairing(link.relay, Base64Url.encode(link.secret), link.name, nowMs, link.near)
         fun read(json: kotlinx.serialization.json.JsonElement?): Pairing? {
             val relay = json.at("relay").str ?: return null
             val secret = json.at("secret").str ?: return null
-            return Pairing(relay, secret, json.at("name").text, json.at("pairedAt").long ?: 0)
+            return Pairing(relay, secret, json.at("name").text, json.at("pairedAt").long ?: 0, json.at("near").str?.takeIf(Relays::allowed))
         }
     }
 }
+
+/** The relay a pairing goes by now: the computer's own on the local network ([near]), or the one it was paired through. */
+data class Route(val near: Boolean, val url: String)
 
 /** How long things may take; the tests shorten them. */
 data class Timing(
@@ -63,30 +73,56 @@ data class Timing(
  * The computer through the relay: requests sealed for the desk and `POST`ed, answers fetched by a long poll
  * (`wait=25`, `after` acknowledging what came), opened and handed to whoever asked by `re`.
  * docs/dev/mobile.md, "The relay's wire" and "What passes: frames".
+ *
+ * Of the relay the pairing was made through and the computer's own on the local network (`near`, step 5, "Two
+ * relays") one is used at a time: the near one when the phone is on Wi-Fi or Ethernet ([localNetwork]) and its
+ * `GET /` answers within 1.5 s, else the far one. It is chosen again when the network changes, when the app comes to
+ * the front, and after two failures in a row; on a change the room is opened there, `hello` said again, and the
+ * requests not answered yet sent again with their ids. `after` is kept per relay.
  */
 class RelayPeer(
     val pairing: Pairing,
-    http: Http,
+    private val http: Http,
     /** This phone's id: the computer answers only the device that said `hello` first. */
     deviceId: String,
     deviceName: String,
     appVersion: String,
     private val timing: Timing = Timing(),
+    /** Whether the phone is on Wi-Fi or Ethernet now: only then is the computer's own relay tried. */
+    private val localNetwork: () -> Boolean = { true },
+    /** The computer's own relay as a `hello` told it (null: it runs none now), for the pairing to keep. */
+    private val nearLearnt: (String?) -> Unit = {},
 ) : Peer {
     override val isDemo = false
     val keys = RemoteKeys(requireNotNull(pairing.secretBytes?.takeIf { it.size == 32 }) { "a pairing's secret is 32 bytes" })
-    private val client = RelayClient(pairing.relay, keys.room, keys.relayToken, http)
     private val device = jsonOf("id" to deviceId, "name" to deviceName, "app" to appVersion, "platform" to "android")
+
+    /** One relay of the pairing as the phone reaches it: the room there, and the last frame read from it (under `lock`). */
+    private inner class Way(val url: String) {
+        val client = RelayClient(url, keys.room, keys.relayToken, http)
+        @Volatile var opened = false
+        var after = 0L
+        suspend fun open() { client.open(); opened = true }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
-    private var after = 0L
+    private val far = Way(pairing.relay)
+    @Volatile private var near: Way? = pairing.near?.let { Way(it) }
+    /** The relay used now: [far] until the first choice. */
+    @Volatile private var way: Way = far
+    @Volatile private var chosen = false
+    private val choosing = Mutex()
+    private val failures = AtomicInteger(0)
+    private val routeState = MutableStateFlow<Route?>(null)
+    /** The requests sent and not answered yet, sealed, by their ids: sent again on a change of relay. */
+    private val pending = LinkedHashMap<String, ByteArray>()
+    @Volatile private var saidHello = false
     private val waiting = HashMap<String, Channel<Frame>>()
     private var poll: Job? = null
     private var look: Job? = null
     private var watchers = 0
     private val state = MutableStateFlow(Presence.CONNECTING)
-    @Volatile private var opened = false
     @Volatile private var closed = false
     private val backoff = Backoff(timing.backoffFirstMs)
 
@@ -94,7 +130,12 @@ class RelayPeer(
     @Volatile var dropped = 0
         private set
 
-    override suspend fun hello(): Hello = Hello.of(request(mapOf("do" to "hello", "device" to device)).json)
+    override suspend fun hello(): Hello {
+        saidHello = true
+        val answer = request(mapOf("do" to "hello", "device" to device))
+        (answer.json as? JsonObject)?.get("near")?.let(::learnNear)
+        return Hello.of(answer.json)
+    }
 
     override suspend fun call(tool: String, args: JsonObject): CallAnswer {
         // A tool the computer would refuse is not sent: the phone only reads (`remote::ALLOWED`).
@@ -102,17 +143,32 @@ class RelayPeer(
         return request(mapOf("do" to "call", "tool" to tool, "args" to args))
     }
 
-    override fun file(library: String, paper: String, file: String, from: Long): Flow<FilePart> =
-        stream(mapOf("do" to "file", "library" to library, "paper" to paper, "file" to file, "from" to from)).transformWhile { frame ->
+    override fun file(library: String, paper: String, file: String, from: Long): Flow<FilePart> {
+        // Where the next byte goes. A part from before it came again (the request was sent again by another relay, and
+        // answered there from its start): what is already here of it is passed over.
+        var at = -1L
+        return stream(mapOf("do" to "file", "library" to library, "paper" to paper, "file" to file, "from" to from)).transformWhile { frame ->
             error(frame)?.let { throw it }
             val part = frame.head.at("part")
-            val at = part.at("from").long ?: throw PeerError(PeerError.Code.BROKEN)
+            val start = part.at("from").long ?: throw PeerError(PeerError.Code.BROKEN)
             val total = part.at("total").long ?: throw PeerError(PeerError.Code.BROKEN)
             val last = part.at("last").bool ?: false
-            emit(FilePart(at, part.at("size").long ?: frame.body.size.toLong(), total, part.at("sha256").str, last, frame.body))
+            if (at < 0) at = start
+            if (start > at) throw PeerError(PeerError.Code.BROKEN)
+            val known = (at - start).toInt()
+            if (known >= frame.body.size && !last) return@transformWhile true
+            val bytes = if (known > 0) frame.body.copyOfRange(minOf(known, frame.body.size), frame.body.size) else frame.body
+            emit(FilePart(at, bytes.size.toLong(), total, part.at("sha256").str, last, bytes))
+            at += bytes.size
             !last
         }
+    }
 
+    /**
+     * An `ask` sent again by another relay is not asked twice (rule 8): its events go on where the phone is now, or,
+     * when it had ended, its last frame alone comes again. Either way it ends with `done` (which carries the whole
+     * answer) or `failed`.
+     */
     override fun ask(question: Question): Asking {
         val id = randomHex()
         val head = mapOf("do" to "ask", "library" to question.library, "paper" to question.paper, "conversation" to question.conversation, "text" to question.text)
@@ -136,7 +192,7 @@ class RelayPeer(
     }
 
     override suspend fun stop(ask: String) {
-        try { send(mapOf("do" to "stop", "ask" to ask), randomHex()) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        try { send(mapOf("do" to "stop", "ask" to ask), randomHex(), answered = false) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
     }
 
     override fun presence(): Flow<Presence> = channelFlow {
@@ -150,6 +206,8 @@ class RelayPeer(
         }
     }
 
+    override fun route(): Flow<Route?> = routeState
+
     /**
      * Unpairing from the phone: the computer is told by a sealed note and deletes the room once it read it. The room is
      * left for it: deleted here, a computer away would open it again on its return and never learn. Said once, as well
@@ -159,13 +217,22 @@ class RelayPeer(
         val note = Frame(jsonOf("v" to Frame.VERSION, "note" to mapOf("kind" to "unpaired"))).bytes()
         try {
             val sealed = Seal.seal(note, keys.toDesk, keys.room, Side.DESK)
-            if (!opened) openRoom()
-            client.post(Side.DESK, sealed)
+            if (!chosen) choose()
+            val way = way
+            if (!way.opened) way.open()
+            way.client.post(Side.DESK, sealed)
         } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         close()
     }
 
-    override fun networkChanged() = backoff.wake()
+    override fun networkChanged() {
+        backoff.wake()
+        if (!closed) scope.launch { choose() }
+    }
+
+    override fun cameToFront() {
+        if (!closed) scope.launch { choose() }
+    }
 
     override fun close() {
         closed = true
@@ -175,6 +242,61 @@ class RelayPeer(
 
     /** What the presence is now, for tests and the first frame of a screen. */
     val presenceNow: Presence get() = state.value
+
+    /** The relay used now, for tests. */
+    val routeNow: Route? get() = routeState.value
+
+    // The relay
+
+    /**
+     * Chooses the relay again: the computer's own when the phone is on the local network and it answers `GET /`
+     * within 1.5 s, else the far one. On a change the room is opened there, `hello` is said again and the requests not
+     * answered are sent again, with their ids (the computer passes over what it already read by that relay), and the
+     * poll goes on there. Whether it changed.
+     */
+    suspend fun choose(): Boolean = choosing.withLock {
+        failures.set(0)
+        val near = near
+        val next = if (near != null && localNetwork() && RelayClient.greet(http, near.url)) near else far
+        val first = !chosen
+        chosen = true
+        if (next === way) {
+            if (first || routeState.value == null) routeState.value = Route(next === near, next.url)
+            return@withLock false
+        }
+        way = next
+        routeState.value = Route(next === near, next.url)
+        try {
+            next.open()
+            if (saidHello) next.client.post(Side.DESK, seal(mapOf("do" to "hello", "device" to device), randomHex()))
+            for (sealed in synchronized(lock) { pending.values.toList() }) next.client.post(Side.DESK, sealed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Sent as well as it could be; what was not is sent again by the next change, or times out.
+        }
+        restartPoll()
+        true
+    }
+
+    /** One more failure to reach the relay; the second in a row chooses again. Whether the relay changed. */
+    private suspend fun failed(): Boolean = failures.incrementAndGet() >= FAILURES_MOST && choose()
+
+    /**
+     * What a `hello` said of the computer's own relay: kept, `null` forgetting it. One this app may not reach is passed
+     * over. The relay is chosen again: a phone paired before the computer ran its own relay takes it at once.
+     */
+    private fun learnNear(said: JsonElement) {
+        val url = when {
+            said is JsonNull -> null
+            else -> said.str?.trimEnd('/')?.takeIf(Relays::allowed) ?: return
+        }
+        val old = near
+        if (old?.url == url) return
+        near = url?.let { Way(it) }
+        nearLearnt(url)
+        if (!closed && (url != null || way === old)) scope.launch { choose() }
+    }
 
     // Requests
 
@@ -207,30 +329,46 @@ class RelayPeer(
                 emit(next.getOrThrow())
             }
         } finally {
-            synchronized(lock) { waiting.remove(id) }
+            synchronized(lock) {
+                waiting.remove(id)
+                pending.remove(id)
+            }
         }
     }
 
-    /** Seals a request for the desk and posts it; a room the relay forgot is opened again first. */
-    private suspend fun send(body: Map<String, Any?>, id: String) {
+    private fun seal(body: Map<String, Any?>, id: String): ByteArray {
         val head = jsonOf("v" to Frame.VERSION, "id" to id, *body.map { it.key to it.value }.toTypedArray())
-        val sealed = Seal.seal(Frame(head).bytes(), keys.toDesk, keys.room, Side.DESK)
+        return Seal.seal(Frame(head).bytes(), keys.toDesk, keys.room, Side.DESK)
+    }
+
+    /**
+     * Seals a request for the desk and posts it; a room the relay forgot is opened again first. A request that waits
+     * for its answer ([answered]) is kept until it comes, to be sent again by another relay.
+     */
+    private suspend fun send(body: Map<String, Any?>, id: String, answered: Boolean = true) {
+        val sealed = seal(body, id)
         // The pairing was ended (by the computer, or the relay refused the token): nothing more is sent.
         if (state.value == Presence.UNPAIRED) throw PeerError(PeerError.Code.UNPAIRED)
+        if (!chosen) choose()
+        if (answered) synchronized(lock) { pending[id] = sealed }
         var tries = 0
         while (true) {
+            val way = way
             try {
-                if (!opened) openRoom()
-                client.post(Side.DESK, sealed)
+                if (!way.opened) way.open()
+                way.client.post(Side.DESK, sealed)
+                failures.set(0)
                 return
             } catch (e: RelayFailure) {
                 when (e) {
-                    RelayFailure.Gone -> { opened = false; synchronized(lock) { after = 0 } }
+                    RelayFailure.Gone -> { way.opened = false; synchronized(lock) { way.after = 0 } }
                     is RelayFailure.Busy -> delay((minOf(e.retryAfter, 30.0) * 1000).toLong())
                     RelayFailure.Unauthorized -> { set(Presence.UNPAIRED); throw PeerError(PeerError.Code.UNPAIRED) }
                     is RelayFailure.OtherVersion -> throw PeerError(PeerError.Code.APP_TOO_OLD)
                     is RelayFailure.Network -> {
                         set(Presence.OFFLINE)
+                        // Another relay was taken: the request went there with the others not answered.
+                        if (failed() && answered) return
                         if (tries >= 2) throw PeerError(PeerError.Code.OFFLINE)
                         delay(1000L shl tries)
                     }
@@ -242,35 +380,41 @@ class RelayPeer(
         }
     }
 
-    private suspend fun openRoom() {
-        client.open()
-        opened = true
-    }
-
     // The poll
 
     private fun startPolling() = synchronized(lock) {
         if (poll == null && !closed) poll = scope.launch { pollLoop() }
     }
 
+    /** The poll goes on by the relay chosen now: the one waiting on the other is broken off. */
+    private fun restartPoll() = synchronized(lock) {
+        val running = poll ?: return@synchronized
+        poll = if (closed) null else scope.launch { pollLoop() }
+        running.cancel()
+    }
+
     private suspend fun pollLoop() {
+        val me = currentCoroutineContext()[Job]
         while (!closed) {
+            var way = way
             try {
-                if (!opened) openRoom()
-                val frames = client.receive(Side.PHONE, synchronized(lock) { after })
+                if (!chosen) { choose(); way = this.way }
+                if (!way.opened) way.open()
+                val frames = way.client.receive(Side.PHONE, synchronized(lock) { way.after })
                 backoff.reset()
+                failures.set(0)
                 if (state.value == Presence.OFFLINE || state.value == Presence.CONNECTING) set(Presence.AWAY)
-                for (frame in frames) take(frame)
+                for (frame in frames) take(frame, way)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RelayFailure.Gone) {
                 // The relay was restarted or the room was deleted: opened again, received from 0.
-                opened = false
-                synchronized(lock) { after = 0 }
+                way.opened = false
+                synchronized(lock) { way.after = 0 }
             } catch (e: RelayFailure.Unauthorized) {
                 set(Presence.UNPAIRED)
                 failAll(PeerError(PeerError.Code.UNPAIRED))
-                synchronized(lock) { poll = null }
+                synchronized(lock) { if (poll === me) poll = null }
                 return
             } catch (e: RelayFailure.OtherVersion) {
                 failAll(PeerError(PeerError.Code.APP_TOO_OLD))
@@ -279,9 +423,10 @@ class RelayPeer(
                 delay((minOf(e.retryAfter, 60.0) * 1000).toLong())
             } catch (e: Exception) {
                 set(Presence.OFFLINE)
-                backoff.waitOnce()
+                if (!failed()) backoff.waitOnce()
             }
             synchronized(lock) {
+                if (poll !== me) return
                 if (waiting.isEmpty() && watchers == 0) {
                     poll = null
                     return
@@ -291,13 +436,15 @@ class RelayPeer(
     }
 
     /**
-     * One frame from the relay: a repeated one (its seq already received) is passed over; one that does not open is
-     * dropped and counted; an answer goes to whoever waits for its `re`.
+     * One frame from a relay: a repeated one (its seq already received from that relay) is passed over; one that does
+     * not open is dropped and counted; an answer goes to whoever waits for its `re`.
      */
-    internal fun take(frame: RelayFrame) {
+    internal fun take(frame: RelayFrame) = take(frame, way)
+
+    private fun take(frame: RelayFrame, from: Way) {
         synchronized(lock) {
-            if (frame.seq <= after) return
-            after = frame.seq
+            if (frame.seq <= from.after) return
+            from.after = frame.seq
         }
         val opened = try { Frame.parse(Seal.open(frame.bytes, keys.toPhone, keys.room, Side.PHONE)) } catch (_: Exception) { null }
         if (opened == null) {
@@ -311,10 +458,10 @@ class RelayPeer(
             return
         }
         if (opened.head.at("note").at("kind").str == "unpaired") {
-            // The side that reads the note deletes the room (the computer left it for this).
+            // The side that reads the note deletes the room (the computer left it for this), on every relay it knows.
             set(Presence.UNPAIRED)
             failAll(PeerError(PeerError.Code.UNPAIRED))
-            scope.launch { try { client.delete() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
+            for (way in listOfNotNull(far, near)) scope.launch { try { way.client.delete() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
             return
         }
         if (re == null) return
@@ -322,7 +469,7 @@ class RelayPeer(
     }
 
     private fun failAll(error: Throwable) {
-        val all = synchronized(lock) { waiting.values.toList().also { waiting.clear() } }
+        val all = synchronized(lock) { waiting.values.toList().also { waiting.clear(); pending.clear() } }
         for (channel in all) channel.close(error)
     }
 
@@ -332,18 +479,19 @@ class RelayPeer(
         if (look == null && !closed) look = scope.launch { lookLoop() }
     }
 
-    /** Asks the relay when the computer was last seen, every [Timing.lookEveryMs] while someone watches. */
+    /** Asks the relay used now when the computer was last seen, every [Timing.lookEveryMs] while someone watches. */
     private suspend fun lookLoop() {
         try {
             while (!closed && synchronized(lock) { watchers > 0 }) {
+                val way = way
                 try {
-                    if (!opened) openRoom()
-                    val (desk, _) = client.seen()
+                    if (!way.opened) way.open()
+                    val (desk, _) = way.client.seen()
                     if (state.value != Presence.UNPAIRED) set(if ((desk ?: Double.MAX_VALUE) < timing.hereWithinSeconds) Presence.HERE else Presence.AWAY)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: RelayFailure.Gone) {
-                    opened = false
+                    way.opened = false
                 } catch (e: RelayFailure.Unauthorized) {
                     set(Presence.UNPAIRED)
                 } catch (e: Exception) {
@@ -362,18 +510,22 @@ class RelayPeer(
     }
 
     companion object {
+        /** How many failures in a row make the phone choose its relay again. */
+        const val FAILURES_MOST = 2
+
         /** The answer an answer's frames hold: the one frame, or the frame the parts' bytes make together, in order and checked against the hash every part carries. */
         fun whole(frames: List<Frame>): Frame {
             val first = frames.firstOrNull() ?: throw PeerError(PeerError.Code.AWAY)
             val part = first.head.at("part")
             if (part.isNull) return first
             if (frames.last().head.at("part").at("last").bool != true) throw PeerError(PeerError.Code.AWAY)
-            val bytes = java.io.ByteArrayOutputStream()
+            var all = ByteArray(0)
             for (frame in frames) {
-                if (frame.head.at("part").at("from").long != bytes.size().toLong()) throw PeerError(PeerError.Code.BROKEN)
-                bytes.write(frame.body)
+                val from = frame.head.at("part").at("from").long ?: throw PeerError(PeerError.Code.BROKEN)
+                // A part from before what is held: the answer came again from its beginning, by another relay.
+                if (from > all.size) throw PeerError(PeerError.Code.BROKEN)
+                all = all.copyOf(from.toInt()) + frame.body
             }
-            val all = bytes.toByteArray()
             part.at("total").long?.let { if (it != all.size.toLong()) throw PeerError(PeerError.Code.BROKEN) }
             part.at("sha256").str?.let { if (it.lowercase() != sha256Hex(all)) throw PeerError(PeerError.Code.BROKEN) }
             return Frame.parse(all) ?: throw PeerError(PeerError.Code.BROKEN)

@@ -3,6 +3,7 @@ package com.wisp.study.android
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.getValue
@@ -16,6 +17,7 @@ import com.wisp.study.remote.Peer
 import com.wisp.study.remote.PeerError
 import com.wisp.study.remote.Presence
 import com.wisp.study.remote.RelayPeer
+import com.wisp.study.remote.Route
 import com.wisp.study.remote.UrlHttp
 import com.wisp.study.remote.demo.DemoFixtures
 import com.wisp.study.remote.demo.DemoPeer
@@ -48,22 +50,62 @@ class AppState(private val context: Context) {
     var notice by mutableStateOf<String?>(null)
     /** A citation link opened from outside while paired, for the shell to follow. */
     var openedLink by mutableStateOf<com.wisp.study.remote.OpenLink?>(null)
+    /** The relay the computer is reached by now (`null` before one is chosen, and in the demo). */
+    var route by mutableStateOf<Route?>(null); private set
+    /** Whether the phone is on Wi-Fi or Ethernet, where the computer's own relay may be. */
+    @Volatile private var localNetwork = false
     private var presenceJob: Job? = null
+    private var routeJob: Job? = null
 
     /** The demo's fixtures, taken from `ios/Demo/fixtures` at build time into the app's assets. */
     val demoFixtures by lazy { DemoFixtures { path -> try { context.assets.open("demo/$path").use { it.readBytes() } } catch (_: Exception) { null } } }
 
     init {
+        // A network that comes back ends the wait between tries at once; one that changes, or changes kind (Wi-Fi to
+        // mobile data), has the relay chosen again (step 5: the computer's own is tried only on Wi-Fi or Ethernet).
+        context.getSystemService(ConnectivityManager::class.java)?.let { connectivity ->
+            localNetwork = connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.let(::isLocal) ?: false
+            connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                private var network: Network? = null
+
+                override fun onAvailable(network: Network) {
+                    this.network = network
+                    peer?.networkChanged()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    val local = isLocal(capabilities)
+                    if (network == this.network && local == localNetwork) return
+                    this.network = network
+                    localNetwork = local
+                    peer?.networkChanged()
+                }
+
+                override fun onLost(network: Network) {
+                    this.network = null
+                    localNetwork = false
+                    peer?.networkChanged()
+                }
+            })
+        }
         store.pairing?.let { saved -> relayPeer(saved)?.let { pairing = saved; start(it, Mode.PAIRED) } }
-        // A network that comes back ends the wait between tries at once.
-        context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { peer?.networkChanged() }
-        })
     }
 
+    private fun isLocal(capabilities: NetworkCapabilities) =
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+
     private fun relayPeer(pairing: Pairing): RelayPeer? = try {
-        RelayPeer(pairing, http, store.deviceId, deviceName(), BuildConfig.VERSION_NAME)
+        RelayPeer(pairing, http, store.deviceId, deviceName(), BuildConfig.VERSION_NAME, localNetwork = { localNetwork }, nearLearnt = { near -> scope.launch { learntNear(pairing.secret, near) } })
     } catch (_: IllegalArgumentException) { null }
+
+    /** The computer's own relay as its `hello` said it now, kept with the pairing for the next start. */
+    private fun learntNear(secret: String, near: String?) {
+        val pairing = pairing?.takeIf { it.secret == secret && it.near != near } ?: return
+        this.pairing = pairing.copy(near = near).also { store.pairing = it }
+    }
+
+    /** The app came to the front: the relay is chosen again. */
+    fun cameToFront() = peer?.cameToFront()
 
     /** The name the person gave the phone in its settings, or its model. */
     private fun deviceName(): String =
@@ -104,6 +146,8 @@ class AppState(private val context: Context) {
         this.mode = mode
         hello = null
         presence = Presence.CONNECTING
+        route = null
+        routeJob = scope.launch { peer.route().collect { if (this@AppState.peer === peer) route = it } }
         presenceJob = scope.launch {
             peer.presence().collect { state ->
                 if (this@AppState.peer !== peer) return@collect
@@ -146,6 +190,9 @@ class AppState(private val context: Context) {
     private fun stop(close: Boolean = true) {
         presenceJob?.cancel()
         presenceJob = null
+        routeJob?.cancel()
+        routeJob = null
+        route = null
         if (close) peer?.close()
         peer = null
         hello = null
