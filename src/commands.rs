@@ -300,6 +300,8 @@ pub enum Cmd {
     ShowTextless,
     /// Open a paper named in the import's report.
     OpenImported(String),
+    /// Open a library, by its id, at one of its papers: a paper found by the palette on the home page.
+    OpenPaperIn(String, String),
     /// Look for the open full text of one paper, or of every paper of the current list that has no PDF.
     FindPdfs(Option<String>),
     /// The PDFs other libraries hold of papers without one here (`elsewhere.rs`).
@@ -1385,6 +1387,7 @@ impl Workspace {
                 if self.lib.as_ref().is_some_and(|lib| matches!(lib.page, Page::Trash | Page::Sources | Page::Guide)) { self.turn_page(Page::Papers, Some(id.clone()), window, cx) }
                 self.select(Some(id), window, cx);
             }
+            Cmd::OpenPaperIn(library, paper) => self.open_paper_in(library, paper, window, cx),
             Cmd::FindPdfs(only) => self.fetch_start(only, cx),
             Cmd::Elsewhere(what) => self.run_elsewhere(what, window, cx),
             Cmd::StopFetch => {
