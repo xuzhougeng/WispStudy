@@ -175,6 +175,8 @@ pub enum Modal {
     ImagePreview { image: std::sync::Arc<Image>, width: u32, height: u32 },
     /// 小游戏: one of the games the researcher offers, being played (`play.rs`).
     Play(Box<crate::play::Playing>),
+    /// 配对新手机 (`remote.rs`): the pairing it shows is `Phones::waiting`, withdrawn when the dialog goes.
+    Pair,
 }
 
 impl Workspace {
@@ -536,7 +538,8 @@ impl Workspace {
         self.modal_error.clear();
         let Some(modal) = self.modal.as_mut() else { return };
         match modal {
-            Modal::ExportNote(_) => {}
+            // Enter does not close 配对新手机: that would withdraw the pairing being scanned.
+            Modal::ExportNote(_) | Modal::Pair => {}
             Modal::CiteStyle { .. } => self.submit_cite_style(cx),
             Modal::Template { .. } => self.submit_template(window, cx),
             Modal::Confirm { cmd, .. } => {

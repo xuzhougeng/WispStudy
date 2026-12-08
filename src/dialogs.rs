@@ -37,6 +37,8 @@ fn option_chip(id: impl Into<ElementId>, label: impl Into<SharedString>, chosen:
 
 impl Workspace {
     pub fn render_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A pairing whose dialog went by any way but its phone's hello goes with it.
+        self.tend_pairing(cx);
         self.tend_figure_dialog(window, cx);
         if matches!(self.modal, Some(Modal::CiteStyle { .. })) { self.tend_style_browser() }
         self.tend_excerpt_dialog(window, cx);
@@ -142,6 +144,7 @@ impl Workspace {
             Modal::Headings(_) => self.render_headings_dialog(cx)?,
             Modal::MoveTo { .. } => self.render_move_dialog(cx)?,
             Modal::Play(_) => self.render_play_dialog(cx)?,
+            Modal::Pair => self.render_pair_dialog(cx)?,
             Modal::Bind { .. } => self.render_bind_dialog(cx)?,
             Modal::Template { .. } => self.render_template_dialog(window, cx)?,
             Modal::CiteStyle { .. } => self.render_cite_style_dialog(window, cx)?,

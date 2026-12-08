@@ -269,6 +269,9 @@ pub struct Phone {
     pub device: String,
     /// The phone's name, from its `hello`.
     pub name: String,
+    /// What the phone is, from its `hello` (`PLATFORMS`); empty when it did not say. Settings files of earlier builds have none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub platform: String,
     /// The secret, base64url without padding.
     pub secret: String,
     /// The relay it was paired through: a pairing goes on through it whatever the setting says later.
@@ -280,7 +283,7 @@ pub struct Phone {
 
 impl std::fmt::Debug for Phone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Phone").field("device", &self.device).field("name", &self.name).field("relay", &self.relay).field("paired_at", &self.paired_at).field("seen_at", &self.seen_at).finish_non_exhaustive()
+        f.debug_struct("Phone").field("device", &self.device).field("name", &self.name).field("platform", &self.platform).field("relay", &self.relay).field("paired_at", &self.paired_at).field("seen_at", &self.seen_at).finish_non_exhaustive()
     }
 }
 
@@ -312,6 +315,19 @@ pub struct Device {
     pub name: String,
     /// The app's version on the phone.
     pub app: String,
+    /// What the phone is: one of `PLATFORMS`. Any other word, or none, is passed over: the phone is then only a phone.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub platform: String,
+}
+
+/// The platforms a phone may say it is in its `hello` (`Device::platform`).
+pub const PLATFORMS: [&str; 2] = ["ios", "android"];
+
+impl Device {
+    /// The platform said, when it is one of `PLATFORMS`.
+    pub fn platform(&self) -> Option<&'static str> {
+        PLATFORMS.into_iter().find(|known| self.platform.trim().eq_ignore_ascii_case(known))
+    }
 }
 
 /// A question to the window's assistant, which the window answers in events (`event`).
@@ -728,9 +744,26 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_of_an_earlier_settings_file_has_no_platform() {
+        let phone: Phone = serde_json::from_value(json!({"device": "D", "name": "P", "secret": "s", "relay": "https://r", "pairedAt": "2026-12-01T00:00:00Z"})).unwrap();
+        assert_eq!((phone.device.as_str(), phone.platform.as_str()), ("D", ""));
+        // And one that did not say writes none.
+        assert!(serde_json::to_value(&phone).unwrap().get("platform").is_none());
+        let said = Phone { platform: "ios".into(), ..phone };
+        assert_eq!(serde_json::to_value(&said).unwrap()["platform"], "ios");
+    }
+
+    #[test]
     fn a_request_is_read() {
-        let hello = request(&json!({"v": 1, "id": "a1", "do": "hello", "device": {"id": "D", "name": "iPhone", "app": "1.0"}})).unwrap();
-        assert_eq!(hello, Request::Hello { id: "a1".into(), device: Device { id: "D".into(), name: "iPhone".into(), app: "1.0".into() } });
+        let hello = request(&json!({"v": 1, "id": "a1", "do": "hello", "device": {"id": "D", "name": "Pixel", "app": "1.0", "platform": "android"}})).unwrap();
+        assert_eq!(hello, Request::Hello { id: "a1".into(), device: Device { id: "D".into(), name: "Pixel".into(), app: "1.0".into(), platform: "android".into() } });
+        let Request::Hello { device, .. } = hello else { unreachable!() };
+        assert_eq!(device.platform(), Some("android"));
+        // A platform not known, or none, is passed over; the hello is read all the same.
+        for device in [json!({"id": "D", "name": "P", "app": "1.0", "platform": "harmony"}), json!({"id": "D", "name": "P", "app": "1.0"})] {
+            let Ok(Request::Hello { device, .. }) = request(&json!({"v": 1, "id": "a2", "do": "hello", "device": device})) else { panic!("hello not read") };
+            assert_eq!(device.platform(), None);
+        }
         let ask = request(&json!({"v": 1, "id": "a2", "do": "ask", "library": "L", "paper": null, "conversation": "", "text": "Why?", "more": 1})).unwrap();
         assert_eq!(ask, Request::Ask(Ask { id: "a2".into(), library: "L".into(), paper: None, conversation: None, text: "Why?".into() }));
         assert_eq!(request(&json!({"v": 1, "do": "hello"})).unwrap_err(), None);

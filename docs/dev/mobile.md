@@ -1,6 +1,6 @@
 # 手机: the iOS app, the relay and the desktop's side
 
-Status: step 1 (the relay and the desk's engine, no window) is built and is described below as it is; the window (step 3), asking from the phone (step 4) and the phone (step 2, in `ios/`) are still a plan. Each part is rewritten as what was built when it lands; what a part left out is said in `roadmap.md`. Where building step 1 found the plan wrong or open, the page was changed to what was built; those changes are listed in "What step 1 changed" at the end.
+Status: step 1 (the relay and the desk's engine), step 2 (the phone, in `ios/`) and step 3 (the window: 设置 › 手机, pairing, the link run by the app) are built and described below as they are; asking from the phone (step 4) and the computer's own relay on the local network (step 5) are still a plan. The protocol is a contract any client can be written against ("Another client"): the iOS app is the first, an Android app a later one. 设置 › 手机 is listed only while `WISP_STUDY_PHONE` is set, until `remote::RELAY` names a relay ("When the page is offered"). Each part is rewritten as what was built when it lands; what a part left out is said in `roadmap.md`. Where building step 1 found the plan wrong or open, the page was changed to what was built; those changes are listed in "What step 1 changed" at the end.
 
 ## What it is
 
@@ -12,7 +12,7 @@ Three parts:
 |---|---|---|
 | The relay | `wisp relay`: engine `crates/core/src/relay.rs`, listener `crates/net/src/relay.rs` | A mailbox between a phone and a computer that cannot reach each other. Carries sealed frames it cannot read, keeps them in memory until they are fetched, nothing on disk. |
 | The desk | engine `crates/core/src/remote.rs`, link `crates/net/src/remote.rs`, window `src/remote.rs` | Pairs phones (设置 › 手机), answers what a paired phone asks out of the libraries (`tools::call`), and runs a phone's question in the window's own assistant. |
-| The phone | `ios/` (SwiftUI, iPhone, iOS 17+) | Pairs by a QR code, shows libraries, papers, PDFs and conversations, asks. A demo (演示) with a library built in, for trying it without a computer and for App Review. |
+| The phone | `ios/` (SwiftUI, iPhone, iOS 17+); an Android app later ("Another client") | Pairs by a QR code, shows libraries, papers, PDFs and conversations, asks. A demo (演示) with a library built in, for trying it without a computer and for App Review. |
 
 Why a relay: a computer at home or behind a university's network takes no connections from outside; both sides can make requests outward. Why the relay reads nothing: it is run by the developer for everyone, and what passes is a person's library and unpublished manuscripts. Why the demo is in the app and not on the server: a reviewer has no computer with Wisp Study, and a review must not fail because a server could not be reached from where the reviewer sits.
 
@@ -39,7 +39,7 @@ A frame is sealed with ChaCha20-Poly1305 (RFC 8439): 12 random bytes of nonce, t
 
 `crates/core/data/remote_vectors.json` holds two secrets with what they derive and two sealed frames each (made with CryptoKit, the derivation checked against a second implementation). The Rust tests and the Swift tests both read that file; it is not regenerated, since a change in it is a change of the protocol.
 
-One QR code pairs one phone. The secret is kept by the computer in `settings.json` (`Settings::phones`, a list of `remote::Phone`: `device`, `name`, `secret` in base64url, `relay`, `pairedAt`, `seenAt`; left out of the file while empty, so a file of an earlier build reads as it did) and by the phone in its Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). A pairing waits ten minutes (`remote::PAIRING_SECS`) for the phone's `hello`; a pairing still without one then is ended by the computer, which deletes its room. After the first `hello` the computer keeps the phone's `device` id and refuses a `hello` from another (`refused`); only `hello` carries `device`.
+One QR code pairs one phone. The secret is kept by the computer in `settings.json` (`Settings::phones`, a list of `remote::Phone`: `device`, `name`, `platform` (left out when the phone did not say), `secret` in base64url, `relay`, `pairedAt`, `seenAt`; left out of the file while empty, so a file of an earlier build reads as it did) and by the phone in its Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). A pairing waits ten minutes (`remote::PAIRING_SECS`) for the phone's `hello`; a pairing still without one then is ended by the computer, which deletes its room. After the first `hello` the computer keeps the phone's `device` id and refuses a `hello` from another (`refused`); only `hello` carries `device`.
 
 取消配对 on either side: that side posts the note `{"v": 1, "note": {"kind": "unpaired"}}` to the other and forgets the secret. It does not delete the room, which would take the note with it. The side that reads the note deletes the room and forgets the secret. A side away while the other unpaired reads the note when it comes back (a frame waits 24 hours); a 404 never means unpaired, only that the relay no longer knows the room (below).
 
@@ -69,7 +69,7 @@ Each request has an `id` of 32 random hex digits; every answer names it in `re`.
 
 | `do` | With | Answered |
 |---|---|---|
-| `hello` | `device: {id, name, app}` | `ok: {name, app, contract, libraries: <as list_libraries>}`: the computer's name, the app's version, `extension::CONTRACT` |
+| `hello` | `device: {id, name, app, platform}`; `platform` is `ios` or `android` (`remote::PLATFORMS`), and any other word or none is passed over: the phone is then only a phone | `ok: {name, app, contract, libraries: <as list_libraries>}`: the computer's name, the app's version, `extension::CONTRACT` |
 | `call` | `tool`, `args` | `ok: <the tool's result>` or `error`. Only the tools of `remote::ALLOWED`. An answer whose frame is more than `PART_MOST` = 256 KB comes in parts, as a file does: the bytes of the parts together are the whole answer's frame (`Frame::to_bytes`), to be read as one |
 | `file` | `library`, `paper`, `file` (the id `get_paper` gives a file), `from` (a byte offset, to go on after a break) | Parts in order, each a frame with `part: {from, size, total, sha256, last}` and the bytes as its body, at most 256 KB a part; `sha256` is of the whole file and in every part, so a phone that goes on from the middle checks against what it began with |
 | `ask` | `library`, `paper` (or null: the library's assistant), `conversation` (or null: a new one), `text` | Events, below |
@@ -101,15 +101,17 @@ All `{"re": id, "event": {…}}`, in order:
 
 ## The desk
 
-### Reading (the first step, built)
+### Reading (steps 1 and 3, built)
 
 `wisp_core::remote` is pure: the keys from a secret (`Keys::of`), sealing and opening (`seal`, `open`, `seal_frame`, `open_frame`), a head and a body to and from bytes (`Frame`), the pairing link (`Link`), `Phone`, a head read as a `Request` (`request`, which answers a `v` too new and a `do` it does not know by itself), the ids a pairing has seen (`Seen`, `IDS_KEPT` = 256), and `remote::answer(request, desk, send)` for `hello`, `call`, `file` (and `stop` and `ask` where nobody takes questions), which ends in `tools::call_with` as every front end does and hands each frame to `send` as it is made, so a file in parts is never whole in memory. Tested against `remote_vectors.json` (both secrets, all four frames, opened and sealed again with their nonces).
 
 `wisp_net::remote` is the link. `Desk::start(Config { root, name, app, around })` gives a `Desk` and the receiving end of an `async_channel` of `Heard`; `desk.pair(&phone)` starts a pairing's thread (also for one still waiting for its `hello`), `unpair(secret)` sends the note and stops it, `leave(secret)` stops it and says nothing, `paired()` lists them, `set_root` follows the data folder; dropping the `Desk` stops them all within a `GET`'s wait. A pairing's thread `GET`s with `wait=25`, opens what comes, passes a repeated id over, hands `hello`, `call` and `file` to the engine on a worker thread (at most four at once) inside `around` (the window's `nap::awake`), and a thread of its own `POST`s the answers in order; it backs off when the relay is not there (1 s doubling to 60 s), `PUT`s the room again on a 404, and goes through the proxy setting. What the window is told is `Heard`: `Hello` (with `first` on the pairing's first), `Seen`, `Ask` (with a `Reply` to send events through: `event`, `error`, `stopped`; it never waits), `Stop`, `Unpaired` and `Expired`. With nobody to take an `Ask` (the channel full or closed) the engine refuses it. `PhoneSide` is the phone's end, for the examples and the test: `open`, `hello`, `call`, `file`, `ask`, `unpair`, `desk_seen`, and `seal` / `post` / `next` to send a frame by hand. `play_mock` is the fixed answer of `--mock-ask`.
 
-设置 › 手机 (a page of its own; `src/remote.rs`, drawn with the helpers of `settings.rs`): 手机连接 (a switch; off, nothing is sent anywhere), 中转服务器 (the address; `remote::RELAY` by default, one's own `wisp relay` allowed), the paired phones (name, when last seen, 取消配对), 配对新手机 (a dialog with the QR code, the link to copy, and what the phone may do in one sentence; it closes by itself when the phone said `hello`). The QR code is drawn from `theme` colours with the `qrcode` crate's modules. Requests are answered inside `nap::awake`, as the MCP server's are.
+The window (`src/remote.rs`, `docs/dev/app.md` "手机") runs the `Desk` while 手机连接 is on and a phone is paired or a pairing is on show, from the app's start until it quits, answering out of the data folder it is on (`set_root`) inside `nap::awake`, as the MCP server does; a change of the proxy starts it anew. What it hears it writes into `Settings::phones` (`hello`: the phone's id, name and platform and when it was seen; `Seen`; `Unpaired` takes it out with a toast). An `ask` is answered `refused` with 「这个版本的 Wisp Study 还不能回答从手机上问的问题：请在电脑上问，或者等电脑上的应用更新。」 (`remote::NO_ASKING` of the window, in `Workspace::phone_asked`, which step 4 replaces).
 
-Two examples in `crates/net/examples`, listed in `debugging.md`: `remote_desk` (a computer without a window: runs a relay of its own on `127.0.0.1:4879` unless `--relay` names one, prints a pairing link alone on the first line of standard output, keeps the pairing in `WISP_STUDY_HOME`'s settings so a phone stays paired from one run to the next (`--new` for another link), answers `hello`, `call` and `file` from that data folder, and with `--mock-ask` plays an `ask` as a fixed answer: `started`, a tool running then done, the text in eight `text` events, two citations into a paper of the data folder, a table and a formula, `done`) and `remote_phone` (a phone in a terminal: takes a pairing link, then one command a line: `hello`, `call <tool> <json>`, `file <library> <paper> <file> [from] [path]`, `ask <library> <text>`, `seen`, `unpair`). The iOS app is tried against `remote_desk`.
+设置 › 手机 (a page of its own, drawn with the helpers of `settings.rs`): 手机连接 (a switch; off, nothing is sent anywhere, the relay not asked either), 中转服务器 (the address; `remote::RELAY` when empty, one's own `wisp relay` allowed: `https://`, or `http://` to this computer or the local network; under it whether the relay answers `GET /`, asked again every 30 s while it does and after a `Backoff` while it does not, only while the page is on show), the paired phones (name, or 手机 when it gave none; what it is, iPhone or Android, beside when it was last used, or nothing when it did not say; 取消配对 after a confirmation). Nowhere in the window or the engine's sentences is the phone called an iPhone: it is 手机, and 配对新手机. That one is a dialog with the QR code (modules of the `qrcode` crate painted dark on a white ground in either appearance, four modules of quiet zone), what a paired phone may do (look and read, change nothing), what the relay sees (nothing it can read), and the link as text with a copy button, last, for a phone without a camera. The pairing it shows is held by the window only: the first `hello` writes it into the settings and closes the dialog with a toast naming the phone; closed before that (or the app quit), the pairing is let go and its room deleted, so a photographed code is worth nothing; it lapses after `PAIRING_SECS`. A note under the page says the computer must be awake with Wisp Study open.
+
+Two examples in `crates/net/examples`, listed in `debugging.md`: `remote_desk` (a computer without a window: runs a relay of its own on `127.0.0.1:4879` unless `--relay` names one, prints a pairing link alone on the first line of standard output, keeps the pairing in `WISP_STUDY_HOME`'s settings so a phone stays paired from one run to the next (`--new` for another link), answers `hello`, `call` and `file` from that data folder, and with `--mock-ask` plays an `ask` as a fixed answer: `started`, a tool running then done, the text in eight `text` events, two citations into a paper of the data folder, a table and a formula, `done`) and `remote_phone` (a phone in a terminal: takes a pairing link, `--device <id>` and `--platform <word>`, then one command a line: `hello`, `call <tool> <json>`, `file <library> <paper> <file> [from] [path]`, `ask <library> <text>`, `seen`, `unpair`, `next [seconds]`). The iOS app is tried against `remote_desk`.
 
 `crates/net/tests/remote.rs` runs a relay on a free port, a desk on a library made in the test and a phone, in one process: `hello` (and another device refused), `list_papers`, `get_paper`, a writing tool refused, `read_conversation` with `shown`, a figure larger than a part as an answer in parts, a PDF of 700 KB in three parts with its hash and again from the middle, a missing file, a request posted twice answered once, the relay dropped and started again on the same port in between, a mock `ask` with its events and `stop`, and the phone unpairing. It takes about 5 s, most of it the mock's 150 ms between text events and the backoff after the restart.
 
@@ -142,20 +144,77 @@ Before the mirror or the refusal changes what a request holds, `cache_probe` is 
 
 Run by hand on 2026-12-08 in the iPhone 17 simulator against `wisp relay` and `remote_desk --relay http://127.0.0.1:4879 --mock-ask` on a `seed` folder with the demo's article attached (`ios/Demo/paper`): paired by the link, the shelf with the computer there, a library, a paper, its PDF in parts, an earlier conversation, a question whose citations opened the PDF at their pages, and 取消配对 (the desk read the note, deleted the room and said the pairing ended). The relay was killed twice with the phone on a screen. The first time, after the phone's retries, the shelf said 连不上, and 再试一次 after the restart read the libraries once the desk had PUT the room again (its `GET …/desk 404`, `PUT 200`). The second time the phone came first: it PUT the room on the new relay and posted its call before the desk was back, and the desk read that call with its old `after`, because seqs go up across a restart. The phone cannot tell a lost network from a relay that is down, so the screen says 连不上 and gives both reasons; it said 「没有网络」 before this run.
 
-What the protocol left open and the phone settled (each a closest reading of this page, to be confirmed or changed on the desk's side): `hello`'s `device` carries `id`, `name`, `app` and `platform` (`"ios"`; optional in the protocol, for an Android app later, and passed over by a desk that does not know it); the device name sent in `hello` is `UIDevice.current.name`, which on a phone without Apple's user-assigned-name entitlement is the plain 「iPhone」; `call` and `hello` give up after 40 s with no answer, `ask` and `file` after 180 s with no frame; `stop` is sent and not waited on; a citation with no `file` opens the paper's first PDF, asked for with `get_paper` before the answer is left, and one into a paper with no PDF is said over the answer (no page of its own, no 再试一次: that is kept for failures that can pass, the computer or the relay away, busy or garbled); `hello` is said once a connection (a launch, a pairing) and again only on a pull of the shelf or 再试一次; `paper` and `conversation` are sent as JSON `null` when not given.
+What the protocol left open and the phone settled (each a closest reading of this page, to be confirmed or changed on the desk's side): `hello`'s `device` carries `id`, `name`, `app` and `platform` (`"ios"`; optional in the protocol, for an Android app later, and passed over by a desk that does not know it; the desk of step 3 keeps it and shows it, `remote::PLATFORMS`); the device name sent in `hello` is `UIDevice.current.name`, which on a phone without Apple's user-assigned-name entitlement is the plain 「iPhone」; `call` and `hello` give up after 40 s with no answer, `ask` and `file` after 180 s with no frame; `stop` is sent and not waited on; a citation with no `file` opens the paper's first PDF, asked for with `get_paper` before the answer is left, and one into a paper with no PDF is said over the answer (no page of its own, no 再试一次: that is kept for failures that can pass, the computer or the relay away, busy or garbled); `hello` is said once a connection (a launch, a pairing) and again only on a pull of the shelf or 再试一次; `paper` and `conversation` are sent as JSON `null` when not given.
 
 ## Left out of the first version
 
-Agreeing to a tool from the phone; writing anything from the phone (a star, a reading state, a note); a direct connection on the same network; notifications when an answer is done; 写作's conversation; diagrams drawn; marks drawn on the PDF's pages; an iPad layout; Android; a computer whose app is not running (the computer must be awake with Wisp Study open: the window is the assistant).
+Agreeing to a tool from the phone; writing anything from the phone (a star, a reading state, a note); the computer's own relay on the local network (step 5, planned); notifications when an answer is done; 写作's conversation; diagrams drawn; marks drawn on the PDF's pages; an iPad layout; an Android app (a later step, distributed as an APK, written against "Another client"); a computer whose app is not running (the computer must be awake with Wisp Study open: the window is the assistant).
 
 ## Order of work
 
 1. The relay and the desk's engine: `relay.rs`, `remote.rs` in core and net, `wisp relay`, the two examples, their tests against the vectors. No window. Built.
 2. The phone against this page and the vectors: the demo first, then `RelayPeer`, tried against `remote_desk` once step 1 has it. Built.
-3. The window: 设置 › 手机 and the link (reading), after step 1.
+3. The window: 设置 › 手机 and the link (reading), after step 1. Built.
 4. Asking from the phone, after step 3.
+5. 本机网络, after step 4: a switch in 设置 › 手机 has the window run the relay itself (`wisp_net::relay::start`, bound to all interfaces on a port of its own), so a phone on the same network needs no server. Tried by hand on 2026-12-08: a real iPhone paired through `wisp relay --bind 0.0.0.0:4899` at this Mac's address on the local network and read a library, so the wire needs nothing new for the plain case.
+   - The pairing link names the computer's own relay. With no public relay configured it is the only one: `relay=http://<local host name>.local:<port>`, or the IP when there is no such name. With both, the public one stays in `relay` and the near one goes in a new optional parameter `near`, which a reader that does not know it passes over. Room, token and keys are the same on both, since they come from the secret.
+   - A pairing then holds more than one relay (`Phone::relay`, and the near one beside it), and the desk polls each and answers a request on the relay it came by, with `after` kept per relay. Step 3 keeps "which relay" a property of a pairing and not of the app, and assumes nowhere that a relay is `https` or far away (`relay_problem` allows `http` to the local network).
+   - The phone uses one relay at a time. It takes the near one when that answers within about 1.5 s on Wi-Fi, otherwise the far one, and chooses again when the network changes or requests fail. A request in flight is sent again on the other; ids are already passed over when repeated.
+   - The gate of "When the page is offered" stays as it is.
 
 The owner's part, which no step can do: a domain and a server for the relay (`remote::RELAY`), the Apple Developer team and the app's record in App Store Connect, the ICP filing a listing in mainland China asks for, and the choice of the demo's PDFs.
+
+## Another client
+
+What an app for another platform (Android first) needs, for whoever writes it without reading the Swift one. This page is the contract; within `"v": 1` it only grows.
+
+Must:
+
+- Pairing: read `wisp-study://pair?relay=…&secret=…&name=…` ("Pairing and keys"). Pass over any parameter you do not know: step 5 adds `near`.
+- Keys and sealing: HKDF-SHA256 and ChaCha20-Poly1305 as in "Pairing and keys". The test is `crates/core/data/remote_vectors.json`: derive both secrets' keys, open all four frames, and seal them again with their nonces, byte for byte.
+- Relay: the requests of "The relay's wire" with `Wisp-Relay: 1` and the bearer token.
+  - `PUT` the room, then long-poll `GET …/phone?after=<last seq>&wait=25`. Keep seqs as opaque increasing integers.
+  - A 404 means `PUT` again and go on with `after` = 0, never "unpaired".
+  - On 429 and 503, wait `retryAfter`. When the relay is not there, back off from 1 s doubling to 60 s.
+- Frames: a head length, the head, the body ("What passes: frames").
+  - Join the parts of a `call` answer or of a `file`. Check a file's `sha256`.
+  - Pass over any field, event or note you do not know.
+  - On a `v` above 1, say the app needs updating.
+- `hello`:
+  - Send it first, with `device: {id, name, app, platform}`. `platform` is `"android"` or `"ios"`.
+  - `id` is the same on every launch: the computer answers no other device after the first `hello`.
+- Calls: only the tools of `remote::ALLOWED`. Their arguments and results are those of `docs/CLI.md` and `docs/EXTENSIONS.md`, and a picture is the body.
+- `ask`: the events of "Events of an `ask`". `stop` names the `ask`.
+- Answers: an answer's text is Markdown with tables and formulas. Its `wisp-study://open?library=…&paper=…&page=…&file=…&quote=…` links (`shown`) open the paper at the page, with the quotation found.
+- Unpairing: post the unpaired note and forget the secret. On reading the note, `DELETE` the room and forget the secret ("Pairing and keys").
+
+Must not:
+
+- Keep a library: hold only what was shown, as a cache that may be lost.
+- Hold a key other than the pairing's secret, kept as the platform keeps secrets (Android's Keystore).
+- Send anything anywhere but the relay of the link: no account, no analytics, no third-party SDK.
+
+Known to be right when:
+
+- The vectors pass.
+- A run on one computer through `wisp relay` against `remote_desk --relay http://<this computer>:4879 --mock-ask` goes through every screen: pairing, papers, a PDF in parts, an `ask` with its citations, the relay killed and started again, 取消配对 from both sides.
+- It does what `remote_phone` does for the same commands. `remote_phone` is the reference of a client's behaviour (`crates/net/examples/remote_phone.rs`, `wisp_net::remote::PhoneSide`).
+
+Pieces an app can reuse are where the iOS app keeps them for now:
+
+- the demo's fixtures and the script that makes them: `ios/Demo`, `make.sh`
+- the page that draws an answer from Markdown with KaTeX: `ios/WispStudy/Web`, on the iOS branch
+
+They move to a shared folder when a second app needs them, not before.
+
+## When the page is offered
+
+设置 › 手机 is listed (`remote::offered`) when `remote::RELAY` is not the `.invalid` placeholder or `WISP_STUDY_PHONE` (or `WISP_PAPER_PHONE`) is set; otherwise nothing of it runs, whatever the settings say, so a released build has no page that leads nowhere. Until the owner has a relay at a real address and the iOS app is in the App Store, the user-facing documents say nothing of it. When the gate opens (`RELAY` set), these are written in the same change:
+
+- `docs/FEATURES.md`: a section 手机 — what the phone shows (libraries, papers, PDFs, earlier conversations; asking once step 4 is there), that everything is worked out on the computer, which must be awake with Wisp Study open, that the relay carries sealed frames it cannot read and keeps nothing on disk, that a paired phone changes nothing, and that one's own `wisp relay` can be named in 中转服务器.
+- `README.md` and `README.zh-CN.md`: one line among the features, with the App Store link.
+- A tutorial on the project page (`site/tutorials/`): pairing step by step (设置 › 手机, the switch, 配对新手机, scanning; 取消配对 on either side), and running one's own relay behind nginx or Caddy (the settings are in `docs/CLI.md`).
+- `TUTORIAL.md`: a short section pointing at that tutorial.
 
 ## What step 1 changed
 
