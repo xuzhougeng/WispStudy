@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -39,6 +39,38 @@ pub const PAIRING_SECS: i64 = 600;
 const ID_MOST: usize = 64;
 /// The link a phone pairs by.
 pub const PAIR_LINK: &str = "wisp-study://pair";
+/// The port the computer's own relay listens on, on all its interfaces (`docs/dev/mobile.md`, step 5), unless set otherwise.
+pub const NEAR_PORT: u16 = 4880;
+
+/// Whether `host` (a name or an address, without a port) is this computer or on the local network: a loopback, private
+/// or link-local address, or a `.local` name. Only such a relay is taken over plain `http`.
+pub fn nearby(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host == "localhost" || host.ends_with(".local") || host.ends_with(".localhost") { return true }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80,
+        Err(_) => false,
+    }
+}
+
+/// The host of a relay's URL, without its scheme, port or path.
+pub fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    if let Some(v6) = authority.strip_prefix('[') { return v6.split(']').next().unwrap_or_default() }
+    authority.split(':').next().unwrap_or_default()
+}
+
+/// Whether `url` may be a relay: `https` anywhere, `http` only on the local network (`nearby`). The frames are sealed
+/// either way; the rule keeps a plain address on the open internet out.
+pub fn relay_allowed(url: &str) -> bool {
+    let url = url.trim();
+    let host = host_of(url);
+    if host.is_empty() { return false }
+    url.starts_with("https://") || (url.starts_with("http://") && nearby(host))
+}
 
 /// The codes of an error answer, beside its sentence.
 pub const REFUSED: &str = "refused";
@@ -201,8 +233,12 @@ pub fn unpaired() -> Frame {
 /// A pairing as its QR code holds it.
 #[derive(Clone, PartialEq)]
 pub struct Link {
-    /// The relay, an `https` address (`http` for one on this computer, in tests).
+    /// The relay, an `https` address (`http` only on the local network, `relay_allowed`). A computer that runs no far
+    /// relay puts its own here.
     pub relay: String,
+    /// The relay the computer itself runs on the local network (step 5), beside a far one in `relay`; empty when there
+    /// is none, or when its own is the only one (then it is `relay`).
+    pub near: String,
     pub secret: [u8; 32],
     /// The computer's name, as the phone will call it.
     pub name: String,
@@ -210,26 +246,34 @@ pub struct Link {
 
 impl std::fmt::Debug for Link {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Link").field("relay", &self.relay).field("name", &self.name).finish_non_exhaustive()
+        f.debug_struct("Link").field("relay", &self.relay).field("near", &self.near).field("name", &self.name).finish_non_exhaustive()
     }
 }
 
 impl Link {
     /// A new pairing through `relay` of the computer `name`.
     pub fn new(relay: &str, name: &str) -> Result<Link, String> {
-        Ok(Link { relay: relay.trim().trim_end_matches('/').to_string(), secret: new_secret()?, name: name.trim().to_string() })
+        Ok(Link { relay: relay.trim().trim_end_matches('/').to_string(), near: String::new(), secret: new_secret()?, name: name.trim().to_string() })
     }
 
-    /// `wisp-study://pair?relay=…&secret=…&name=…`.
+    /// The same pairing offering the computer's own relay `near` too (none when empty, or when it is `relay` already).
+    pub fn with_near(mut self, near: &str) -> Link {
+        let near = near.trim().trim_end_matches('/');
+        self.near = if near == self.relay { String::new() } else { near.to_string() };
+        self
+    }
+
+    /// `wisp-study://pair?relay=…&secret=…&name=…`, and `&near=…` when the computer runs a relay of its own beside.
     pub fn url(&self) -> String {
-        format!("{PAIR_LINK}?relay={}&secret={}&name={}", component(&self.relay), crate::oauth::base64url(&self.secret), component(&self.name))
+        let near = if self.near.is_empty() { String::new() } else { format!("&near={}", component(&self.near)) };
+        format!("{PAIR_LINK}?relay={}&secret={}&name={}{near}", component(&self.relay), crate::oauth::base64url(&self.secret), component(&self.name))
     }
 
     /// A link read back; the error is a sentence for the person who pasted it.
     pub fn parse(text: &str) -> Result<Link, String> {
         let text = text.trim();
         let query = text.strip_prefix(PAIR_LINK).and_then(|rest| rest.strip_prefix('?')).ok_or("这不是 Wisp Study 的配对链接。")?;
-        let (mut relay, mut secret, mut name) = (None, None, String::new());
+        let (mut relay, mut secret, mut name, mut near) = (None, None, String::new(), String::new());
         for pair in query.split('&') {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
             let value = crate::openlink::decode(value).ok_or("配对链接读不出来。")?;
@@ -237,12 +281,16 @@ impl Link {
                 "relay" => relay = Some(value),
                 "secret" => secret = crate::imagegen::unbase64(&value),
                 "name" => name = value,
+                "near" => near = value,
                 _ => {}
             }
         }
-        let relay = relay.filter(|relay| relay.starts_with("https://") || relay.starts_with("http://")).ok_or("配对链接里没有中转服务器的地址。")?;
+        let relay = relay.ok_or("配对链接里没有中转服务器的地址。")?;
+        if !relay_allowed(&relay) { return Err("配对链接里的中转服务器地址不能用：要么是 https，要么是局域网里的 http。".into()) }
         let secret: [u8; 32] = secret.and_then(|bytes| bytes.try_into().ok()).ok_or("配对链接里的密钥不完整。")?;
-        Ok(Link { relay: relay.trim_end_matches('/').to_string(), secret, name })
+        // A `near` that may not be a relay is passed over, as an unknown parameter is: the far one still pairs.
+        let near = if relay_allowed(&near) { near } else { String::new() };
+        Ok(Link { relay: relay.trim_end_matches('/').to_string(), near: String::new(), secret, name }.with_near(&near))
     }
 
     pub fn keys(&self) -> Keys {
@@ -276,6 +324,10 @@ pub struct Phone {
     pub secret: String,
     /// The relay it was paired through: a pairing goes on through it whatever the setting says later.
     pub relay: String,
+    /// The computer's own relay the link offered beside (`Link::near`); empty when none. Settings files of earlier
+    /// builds have none. The desk answers on the one it runs now as well (`Desk::set_near`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub near: String,
     pub paired_at: String,
     /// When it last asked anything.
     pub seen_at: String,
@@ -283,14 +335,24 @@ pub struct Phone {
 
 impl std::fmt::Debug for Phone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Phone").field("device", &self.device).field("name", &self.name).field("platform", &self.platform).field("relay", &self.relay).field("paired_at", &self.paired_at).field("seen_at", &self.seen_at).finish_non_exhaustive()
+        f.debug_struct("Phone").field("device", &self.device).field("name", &self.name).field("platform", &self.platform).field("relay", &self.relay).field("near", &self.near).field("paired_at", &self.paired_at).field("seen_at", &self.seen_at).finish_non_exhaustive()
     }
 }
 
 impl Phone {
     /// The pairing a link offers, waiting for its phone.
     pub fn waiting(link: &Link) -> Phone {
-        Phone { secret: crate::oauth::base64url(&link.secret), relay: link.relay.clone(), paired_at: crate::time::now_iso(), ..Default::default() }
+        Phone { secret: crate::oauth::base64url(&link.secret), relay: link.relay.clone(), near: link.near.clone(), paired_at: crate::time::now_iso(), ..Default::default() }
+    }
+
+    /// Every relay of this pairing, the one it was paired through first (`RELAY` when it named none), and `near`, the
+    /// computer's own relay now, when there is one: each said once.
+    pub fn relays(&self, near: Option<&str>) -> Vec<String> {
+        let mut relays = vec![if self.relay.is_empty() { RELAY.to_string() } else { self.relay.trim_end_matches('/').to_string() }];
+        // The near one the link offered is the computer's own: it is answered on while the computer runs it, which
+        // `near` says. One that is gone is not asked again and again.
+        if let Some(near) = near.map(|near| near.trim().trim_end_matches('/')).filter(|near| !near.is_empty()) && !relays.iter().any(|relay| relay == near) { relays.push(near.to_string()) }
+        relays
     }
 
     pub fn keys(&self) -> Option<Keys> {
@@ -387,17 +449,39 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
 #[derive(Clone, Debug, Default)]
 pub struct Seen {
     order: VecDeque<String>,
-    ids: HashSet<String>,
+    /// Each id, and the relay it last came by (an index into the pairing's relays).
+    ids: HashMap<String, usize>,
+}
+
+/// How a request's id was met before (`Seen::arrived`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Arrived {
+    /// Not seen: answered.
+    New,
+    /// Seen by the same relay: handed over again by it, passed over.
+    Again,
+    /// Seen by another relay: the phone changed relays and sent it again. A request that reads is answered again on
+    /// this one; an `ask` is not asked twice, its events going where the phone is now.
+    Moved,
 }
 
 impl Seen {
     /// Whether `id` is new; it is kept from now on.
     pub fn first(&mut self, id: &str) -> bool {
-        if self.ids.contains(id) { return false }
+        self.arrived(id, 0) == Arrived::New
+    }
+
+    /// How `id` came by the relay `via` was met before; it is kept from now on, by `via`.
+    pub fn arrived(&mut self, id: &str, via: usize) -> Arrived {
+        if let Some(by) = self.ids.get_mut(id) {
+            if *by == via { return Arrived::Again }
+            *by = via;
+            return Arrived::Moved;
+        }
         if self.order.len() >= IDS_KEPT && let Some(oldest) = self.order.pop_front() { self.ids.remove(&oldest); }
         self.order.push_back(id.to_string());
-        self.ids.insert(id.to_string());
-        true
+        self.ids.insert(id.to_string(), via);
+        Arrived::New
     }
 }
 
@@ -411,6 +495,8 @@ pub struct Desk<'a> {
     pub app: &'a str,
     /// The phone's id from its first `hello`; empty until then.
     pub device: &'a str,
+    /// The relay the computer runs itself now (step 5), which `hello` tells the phone; `None` when it runs none.
+    pub near: Option<&'a str>,
     pub fetch: Fetch<'a>,
     pub download: Download<'a>,
     pub reach: Reach<'a>,
@@ -431,7 +517,7 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
                 return None;
             }
             let libraries = tools::call(desk.root, "list_libraries", &json!({}), desk.fetch, desk.download).map(|listed| listed["libraries"].clone()).unwrap_or_else(|_| json!([]));
-            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries})));
+            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near})));
             Some(device.clone())
         }
         Request::Call { id, tool, args } => {
@@ -704,6 +790,52 @@ mod tests {
             assert!(Link::parse(bad).is_err(), "{bad}");
         }
         assert!(!format!("{link:?}").contains(&crate::oauth::base64url(&link.secret)));
+    }
+
+    #[test]
+    fn a_link_may_offer_the_computers_own_relay() {
+        let link = Link::new("https://relay.example.org", "Desk").unwrap().with_near("http://desk.local:4880/");
+        let url = link.url();
+        assert!(url.ends_with("&near=http%3A%2F%2Fdesk.local%3A4880"), "{url}");
+        let read = Link::parse(&url).unwrap();
+        assert_eq!((read.relay.as_str(), read.near.as_str()), ("https://relay.example.org", "http://desk.local:4880"));
+        assert_eq!(read, link);
+        // Its own relay alone is `relay`, with no `near`; the same twice is said once.
+        let alone = Link::new("http://192.168.1.20:4880", "Desk").unwrap();
+        assert!(!alone.url().contains("near="));
+        assert_eq!(alone.clone().with_near("http://192.168.1.20:4880").near, "");
+        assert_eq!(Link::parse(&alone.url()).unwrap().relay, "http://192.168.1.20:4880");
+        // A `near` that may not be a relay is passed over; the link still pairs through `relay`.
+        let odd = format!("{}&near=http%3A%2F%2Fexample.com", Link::new("https://r.example", "Desk").unwrap().url());
+        assert_eq!(Link::parse(&odd).unwrap().near, "");
+        // Plain http is a relay only on the local network.
+        let secret = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        assert!(Link::parse(&format!("wisp-study://pair?relay=http%3A%2F%2Fexample.com&secret={secret}")).is_err());
+        for (url, allowed) in [("https://relay.example.org", true), ("http://127.0.0.1:4879", true), ("http://10.0.0.8:4880", true), ("http://169.254.3.1", true), ("http://desk.local:4880", true), ("http://[fe80::1]:4880", true), ("http://[::1]:4880", true), ("http://8.8.8.8", false), ("http://example.com", false), ("http://", false), ("ftp://desk.local", false)] {
+            assert_eq!(relay_allowed(url), allowed, "{url}");
+        }
+        assert_eq!((host_of("http://user@desk.local:4880/x"), host_of("http://[fe80::1]:4880"), host_of("https://r.example")), ("desk.local", "fe80::1", "r.example"));
+        // A pairing answers on the relay it was paired through and on the computer's own while it runs one.
+        let phone = Phone::waiting(&link);
+        assert_eq!(phone.near, "http://desk.local:4880");
+        assert_eq!(phone.relays(None), vec!["https://relay.example.org"]);
+        assert_eq!(phone.relays(Some("http://desk.local:4880/")), vec!["https://relay.example.org", "http://desk.local:4880"]);
+        let own = Phone::waiting(&alone);
+        assert_eq!(own.relays(Some("http://192.168.1.20:4880")), vec!["http://192.168.1.20:4880"]);
+        assert_eq!(Phone::default().relays(None), vec![RELAY]);
+        // A settings file of an earlier build has no `near`, and one without writes none.
+        let earlier: Phone = serde_json::from_value(json!({"secret": "s", "relay": "https://r"})).unwrap();
+        assert!(earlier.near.is_empty() && serde_json::to_value(&earlier).unwrap().get("near").is_none());
+    }
+
+    #[test]
+    fn a_repeated_id_by_another_relay_is_moved() {
+        let mut seen = Seen::default();
+        assert_eq!(seen.arrived("a", 0), Arrived::New);
+        assert_eq!(seen.arrived("a", 0), Arrived::Again);
+        assert_eq!(seen.arrived("a", 1), Arrived::Moved);
+        assert_eq!(seen.arrived("a", 1), Arrived::Again);
+        assert_eq!(seen.arrived("a", 0), Arrived::Moved);
     }
 
     #[test]

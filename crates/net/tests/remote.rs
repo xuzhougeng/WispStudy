@@ -186,3 +186,68 @@ fn a_phone_reads_a_library_through_the_relay() {
     drop(relay);
     std::fs::remove_dir_all(root).ok();
 }
+
+fn quiet() -> wisp_net::relay::Heard {
+    Arc::new(|_: &str, _: &str, _: u16| {})
+}
+
+/// Step 5: the computer runs a relay of its own beside the far one. The phone takes the near one, and when it goes away
+/// mid-answer goes by the far one, where the answer ends as it would have; the near one opens no room but its pairings'.
+#[test]
+fn a_phone_takes_the_computers_own_relay_and_falls_back_to_the_far_one() {
+    let (root, library, paper, _) = library(64 << 10);
+    let far = wisp_net::relay::start("127.0.0.1:0", quiet()).unwrap();
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name: "书房的电脑".into(), app: "0.32.0".into(), around: Arc::new(|work| work()) });
+    let near = wisp_net::relay::start_own("127.0.0.1:0", desk.opens(), quiet()).unwrap();
+    desk.set_near(Some(&near.url()));
+    let link = Link::new(&far.url(), "书房的电脑").unwrap().with_near(&near.url());
+    let pairing = Phone::waiting(&link);
+    desk.pair(&pairing).unwrap();
+    assert_eq!(desk.relays(&pairing.secret), vec![far.url(), near.url()]);
+    let told = window(hear, root.clone());
+
+    // The near one answers within the time a phone gives it: taken.
+    let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
+    assert_eq!(phone.near(), Some(near.url().as_str()));
+    phone.open().unwrap();
+    assert_eq!(phone.relay(), near.url());
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "android".into() };
+    let hello = phone.hello(&device).unwrap();
+    assert_eq!(hello["near"], near.url());
+    assert!(waited_for(&told, "hello D-phone true"));
+    let (listed, _) = phone.call("list_papers", json!({"library": library})).unwrap();
+    assert_eq!(listed["papers"][0]["title"], "Roots sense water");
+
+    // The computer's own relay opens no room but its pairings'; the far one opens any.
+    let stranger = "0123456789abcdef0123456789abcdef";
+    let refused = wisp_net::relay::Client::new(&near.url(), stranger, "t").unwrap().open();
+    assert!(matches!(&refused, Err(wisp_net::relay::Trouble::Refused(said)) if said.contains("配对")), "{refused:?}");
+    assert!(wisp_net::relay::Client::new(&far.url(), stranger, "t").unwrap().open().is_ok());
+
+    // A question; the near relay goes away once it began. The phone goes by the far one, sends the question again
+    // there, and its answer ends there whole: `done` carries all of it, whatever was lost on the way.
+    let id = phone.send(json!({"do": "ask", "library": library, "paper": null, "conversation": null, "text": "What do roots do?"})).unwrap();
+    assert_eq!(phone.next(&id, Duration::from_secs(30)).unwrap().head["event"]["kind"], "started");
+    drop(near);
+    let done = phone.events(&id, &mut |_| {}).unwrap();
+    assert_eq!(done["kind"], "done");
+    assert_eq!(done["stopped"], false);
+    assert_eq!(done["shown"].as_str().unwrap().matches("](wisp-study://open?").count(), 2, "{done}");
+    assert_eq!(phone.relay(), far.url());
+    assert_eq!(phone.moved.last().map(String::as_str), Some(format!("now through {}", far.url()).as_str()));
+    // Reads are answered by the far one from now on.
+    let (record, _) = phone.call("get_paper", json!({"library": library, "id": paper})).unwrap();
+    assert_eq!(record["files"].as_array().map(Vec::len), Some(1), "{record}");
+    // A computer that runs no relay of its own says so, and the phone forgets the near one.
+    desk.set_near(None);
+    assert_eq!(desk.relays(&pairing.secret), vec![far.url()]);
+    let hello = phone.hello(&device).unwrap();
+    assert!(hello["near"].is_null());
+    assert_eq!(phone.near(), None);
+
+    phone.unpair().unwrap();
+    assert!(waited_for(&told, "unpaired"));
+    assert_eq!(phone.dropped, 0);
+    drop(far);
+    std::fs::remove_dir_all(root).ok();
+}
