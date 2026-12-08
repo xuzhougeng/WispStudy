@@ -202,8 +202,9 @@ pub fn zone_in(value: &str, which: &str) -> String {
     zone_parts(value).map_or_else(|| value.to_string(), |(_, last)| zone_value(which, last))
 }
 
-/// Everything the search box matches, lowercased.
-fn haystack(p: &Paper) -> String {
+/// Everything the search box matches, lowercased: what `says` looks through, and what the palette on the home page
+/// looks through for each paper of the shelf (`shelf_find`).
+pub fn haystack(p: &Paper) -> String {
     let mut hay = [p.title.as_str(), &p.authors, &p.doi, &p.pmid, &p.journal, &p.abstract_text, &p.notes].join(" ");
     for tag in &p.tags {
         hay.push(' ');

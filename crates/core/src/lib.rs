@@ -175,6 +175,7 @@ pub mod selection;
 pub mod serve;
 pub mod settings;
 pub mod share;
+pub mod shelf_find;
 pub mod shrink;
 pub mod sight;
 pub mod skill;
