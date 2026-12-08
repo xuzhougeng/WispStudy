@@ -237,6 +237,22 @@ class TwoRelaysTest {
     }
 
     @Test
+    fun aPostHeldByARelayLeftBehindIsBrokenOffAndTheRequestAnsweredByTheNewOne() = test {
+        val peer = peer()
+        peer.hello()
+        // The near relay takes posts and never answers them: the request waits on it until the phone leaves Wi-Fi.
+        near.silentPosts = true
+        val answer = async { peer.echo("moved") }
+        delay(300)
+        onWifi = false
+        val at = System.currentTimeMillis()
+        peer.networkChanged()
+        assertEquals("moved", answer.await())
+        assertTrue("answered at once, not after the post's timeout", System.currentTimeMillis() - at < 3_000)
+        assertEquals(Route(false, FAR), peer.routeNow)
+    }
+
+    @Test
     fun anAskThatEndedWhileTheRelayChangedEndsByItsLastFrameAlone() = test {
         val peer = peer()
         peer.hello()

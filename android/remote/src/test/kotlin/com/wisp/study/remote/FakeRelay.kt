@@ -39,6 +39,8 @@ class FakeRelay(secret: ByteArray, var desk: (Frame) -> List<Frame>) : Http {
     /** Every request is lost on the network, as when the relay is down. */
     @Volatile var down = false
     @Volatile var deskSeen: Double? = 3.0
+    /** Every `POST` hangs unanswered, as on a relay gone silent. */
+    @Volatile var silentPosts = false
     /** How long `GET /` takes to answer. */
     @Volatile var greetDelayMs = 0L
     /** Whether every `GET` asked to wait 25 seconds. */
@@ -97,6 +99,8 @@ class FakeRelay(secret: ByteArray, var desk: (Frame) -> List<Frame>) : Http {
             "GET" to null -> HttpResponse(200, emptyMap(), "{\"desk\":${deskSeen ?: "null"},\"phone\":0}".toByteArray())
             "POST" to "desk" -> {
                 if (synchronized(lock) { if (failPosts > 0) { failPosts--; true } else false }) throw IOException("lost on the way")
+                // A relay gone silent: the post is taken and never answered.
+                if (silentPosts) kotlinx.coroutines.awaitCancellation()
                 val frame = try { Frame.parse(Seal.open(request.body!!, keys.toDesk, keys.room, Side.DESK)) } catch (_: Exception) { null }
                 if (frame != null) {
                     synchronized(lock) { asked += frame.head }

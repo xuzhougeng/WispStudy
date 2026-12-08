@@ -16,7 +16,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -110,7 +114,8 @@ class RelayPeer(
     private val far = Way(pairing.relay)
     @Volatile private var near: Way? = pairing.near?.let { Way(it) }
     /** The relay used now: [far] until the first choice. */
-    @Volatile private var way: Way = far
+    private val wayNow = MutableStateFlow(far)
+    private val way: Way get() = wayNow.value
     @Volatile private var chosen = false
     private val choosing = Mutex()
     private val failures = AtomicInteger(0)
@@ -266,7 +271,7 @@ class RelayPeer(
             if (first || routeState.value == null) routeState.value = Route(next === near, next.url)
             return@withLock false
         }
-        way = next
+        wayNow.value = next
         routeState.value = Route(next === near, next.url)
         owed = next
         try {
@@ -368,11 +373,20 @@ class RelayPeer(
         while (true) {
             val way = way
             try {
-                if (!way.opened) way.open()
-                way.client.post(Side.DESK, sealed)
+                val posted = onWay(way) {
+                    if (!way.opened) way.open()
+                    way.client.post(Side.DESK, sealed)
+                }
+                // The relay changed while the post was on its way, and the post was broken off: a request waiting for
+                // its answer was sent again by the change; one that does not is sent now by the relay in use.
+                if (posted == null) {
+                    if (answered) return
+                    continue
+                }
                 failures.set(0)
                 return
             } catch (e: RelayFailure) {
+                if (this.way !== way && answered) return
                 when (e) {
                     RelayFailure.Gone -> { way.opened = false; synchronized(lock) { way.after = 0 } }
                     is RelayFailure.Busy -> delay((minOf(e.retryAfter, 30.0) * 1000).toLong())
@@ -390,6 +404,23 @@ class RelayPeer(
             }
             tries++
             if (tries > 4) throw PeerError(PeerError.Code.OFFLINE)
+        }
+    }
+
+    /**
+     * Runs [work] by the relay [way] for as long as that is the relay in use: when another is taken meanwhile it is
+     * broken off and null given back, so that a relay gone silent does not hold a request to its timeout.
+     */
+    private suspend fun <T> onWay(way: Way, work: suspend () -> T): T? = coroutineScope {
+        val running = async { work() }
+        val watch = launch { wayNow.first { it !== way }; running.cancel() }
+        try {
+            running.await()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } finally {
+            watch.cancel()
         }
     }
 
