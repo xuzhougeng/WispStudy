@@ -9,6 +9,12 @@
 //!     seen
 //!     unpair
 //!     next [seconds]     (the next frame of any kind, a note of the computer's among them)
+//!     choose             (choose the relay again, as a phone does when its network changes)
+//!     relay              (the relay used now, and the computer's own as the phone knows it)
+//!
+//! Of the link's relay and the computer's own (`near=`, or what `hello` says) it uses one at a time as a phone does
+//! (`PhoneSide`, `docs/dev/mobile.md` "Another client"): the near one when it answers within 1.5 s. Each change of
+//! relay is printed as `now through <url>`.
 //!
 //! The phone's id is `remote_phone` unless `--device <id>` gives another; `--platform <word>` is what its hello says it
 //! is (`ios`, `android`, anything else to see it passed over), nothing unless given.
@@ -24,9 +30,10 @@ fn main() -> Result<(), String> {
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|at| args.get(at + 1).cloned());
     let device_id = flag("--device").unwrap_or_else(|| "remote_phone".into());
     let link = Link::parse(link)?;
-    eprintln!("pairing with {} through {}", link.name, link.relay);
+    eprintln!("pairing with {} through {}{}", link.name, link.relay, if link.near.is_empty() { String::new() } else { format!(", its own {}", link.near) });
     let mut phone = PhoneSide::new(&link)?;
     phone.open().map_err(|trouble| trouble.to_string())?;
+    for moved in phone.moved.drain(..) { eprintln!("{moved}") }
     let device = Device { id: device_id, name: "remote_phone".into(), app: env!("CARGO_PKG_VERSION").into(), platform: flag("--platform").unwrap_or_default() };
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| e.to_string())?;
@@ -63,8 +70,11 @@ fn main() -> Result<(), String> {
             "unpair" => phone.unpair().map(|()| "unpaired".into()),
             // Whatever comes next, answer or not: the note the computer posts when it ends the pairing.
             "next" => phone.next("", std::time::Duration::from_secs(rest.trim().parse().unwrap_or(30))).map(|frame| pretty(&frame.head)),
+            "choose" => Ok(if phone.choose() { "changed".into() } else { "kept".into() }),
+            "relay" => Ok(format!("{} (its own: {})", phone.relay(), phone.near().unwrap_or("none"))),
             other => Err(format!("unknown command {other}")),
         };
+        for moved in phone.moved.drain(..) { println!("{moved}") }
         match said {
             Ok(text) => println!("{text}"),
             Err(error) => println!("error: {error}"),

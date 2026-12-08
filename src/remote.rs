@@ -677,7 +677,7 @@ mod tests {
     use wisp_core::settings::Settings;
 
     fn phone(secret: &str, device: &str) -> Phone {
-        Phone { device: device.into(), name: format!("phone {secret}"), secret: secret.into(), relay: "https://relay.example.org".into(), paired_at: "2026-12-08T10:00:00Z".into(), seen_at: String::new(), platform: String::new() }
+        Phone { device: device.into(), name: format!("phone {secret}"), secret: secret.into(), relay: "https://relay.example.org".into(), paired_at: "2026-12-08T10:00:00Z".into(), ..Default::default() }
     }
 
     #[test]

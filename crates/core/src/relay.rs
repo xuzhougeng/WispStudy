@@ -232,17 +232,28 @@ struct Rooms {
     swept: Option<Instant>,
 }
 
+/// Which rooms a relay opens, asked by the room's id (`Relay::only`).
+pub type Opens = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// The relay: every room in memory.
 #[derive(Default)]
 pub struct Relay {
     rooms: Mutex<Rooms>,
     /// How far the relay's clock was moved on, in tests.
     skew: Mutex<Duration>,
+    /// The rooms it opens, for the computer's own relay (step 5): those of its own pairings. `None`: any.
+    only: Option<Opens>,
 }
 
 impl Relay {
     pub fn new() -> Relay {
         Relay::default()
+    }
+
+    /// The computer's own relay on the local network: it opens only the rooms `only` says are of its pairings, and a
+    /// `PUT` of any other is a 403. Anyone on the network could otherwise keep rooms in it.
+    pub fn only(only: Opens) -> Relay {
+        Relay { only: Some(only), ..Relay::default() }
     }
 
     fn rooms(&self) -> MutexGuard<'_, Rooms> {
@@ -286,6 +297,7 @@ impl Relay {
         match rooms.rooms.get(room) {
             Some(open) if !same(&open.token, &hashed(&head.token)) => Err(said(401, "令牌不对：这个房间属于另一次配对。")),
             None if head.method != "PUT" => Err(said(404, "中转服务器上没有这个房间：服务器重启过，或者配对已经取消。")),
+            None if self.only.as_ref().is_some_and(|only| !only(room)) => Err(said(403, "这是一台电脑自己的中转服务器，只给和它配对的手机用。")),
             _ => Ok(()),
         }
     }
@@ -480,6 +492,23 @@ mod tests {
 
     fn post(relay: &Relay, side: &str, token: &str, frame: &[u8]) -> Response {
         relay.handle(&ask("POST", &format!("/v1/rooms/{ROOM}/{side}"), "", token, frame))
+    }
+
+    #[test]
+    fn the_computers_own_relay_opens_only_its_rooms() {
+        let relay = Relay::only(Arc::new(|room: &str| room == ROOM));
+        opened(&relay, ROOM, "t");
+        let other = "0123456789abcdef0123456789abcdef";
+        let refused = relay.handle(&ask("PUT", &format!("/v1/rooms/{other}"), "", "t", b""));
+        assert_eq!(refused.status, 403);
+        assert!(body(&refused)["error"].as_str().unwrap().contains("配对"));
+        // Its own room goes on as on any relay; one of another is not there at all.
+        assert_eq!(post(&relay, "desk", "t", b"x").status, 200);
+        assert_eq!(relay.handle(&ask("POST", &format!("/v1/rooms/{other}/desk"), "", "t", b"x")).status, 404);
+        // `GET /` answers as on any relay, so a phone can tell it is one.
+        assert_eq!(body(&relay.handle(&ask("GET", "/", "", "", b"")))["relay"], "wisp-study");
+        // A relay for everyone opens any room.
+        opened(&Relay::new(), other, "t");
     }
 
     fn get(relay: &Relay, side: &str, after: u64, wait: u64) -> Response {

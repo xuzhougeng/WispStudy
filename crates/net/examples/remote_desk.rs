@@ -9,6 +9,11 @@
 //! The pairing link is printed alone on the first line of standard output; what happens goes to standard error. The
 //! pairing is kept in that folder's settings (`Settings::phones`), so the phone stays paired from one run to the next;
 //! `--new` makes another link. Options: `--relay <url>`, `--port <n>` (of its own relay), `--name <the computer's>`.
+//!
+//! `--near [address]` runs the computer's own relay on the local network as the window's 本机网络 does (step 5): on
+//! `0.0.0.0:4880` unless an address is given, opening only this pairing's room, reached at `http://<local host
+//! name>.local:<port>` (`--near-host <host>` for another, such as `127.0.0.1` on one computer). With `--relay` the link
+//! carries both (`near=`); without, its own is the link's only relay and no other is started.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,12 +35,29 @@ fn main() -> Result<(), String> {
     wisp_net::set_proxy(&settings.global_proxy());
     let root = settings.data_root(&default_root());
 
-    // The relay: the one named, else one of its own, kept for as long as this runs.
-    let (relay, _own) = match flag(&args, "--relay") {
-        Some(url) => (url, None),
-        None => {
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name: name.clone(), app: env!("CARGO_PKG_VERSION").into(), around: Arc::new(|work| work()) });
+    let log = || -> wisp_net::relay::Heard { Arc::new(|method: &str, path: &str, status: u16| eprintln!("relay: {method} {path} {status}")) };
+
+    // The computer's own relay on the local network, when asked for, opening only the rooms of this desk's pairings.
+    let near_at = args.iter().position(|a| a == "--near").map(|at| args.get(at + 1).filter(|value| !value.starts_with("--")).cloned().unwrap_or_else(|| format!("0.0.0.0:{}", wisp_core::remote::NEAR_PORT)));
+    let near = match &near_at {
+        Some(at) => {
+            let own = wisp_net::relay::start_own(at, desk.opens(), log())?;
+            let host = flag(&args, "--near-host").unwrap_or_else(wisp_net::relay::near_host);
+            Some((format!("http://{host}:{}", own.address().port()), own))
+        }
+        None => None,
+    };
+    let near_url = near.as_ref().map(|(url, _)| url.clone());
+
+    // The relay: the one named, else with `--near` its own alone, else one of its own on this computer, kept for as
+    // long as this runs.
+    let (relay, _own) = match (flag(&args, "--relay"), &near_url) {
+        (Some(url), _) => (url, None),
+        (None, Some(near)) => (near.clone(), None),
+        (None, None) => {
             let port = flag(&args, "--port").unwrap_or_else(|| "4879".into());
-            let own = wisp_net::relay::start(&format!("127.0.0.1:{port}"), Arc::new(|method: &str, path: &str, status: u16| eprintln!("relay: {method} {path} {status}")))?;
+            let own = wisp_net::relay::start(&format!("127.0.0.1:{port}"), log())?;
             (format!("http://127.0.0.1:{port}"), Some(own))
         }
     };
@@ -46,17 +68,17 @@ fn main() -> Result<(), String> {
     let phone = match kept.filter(|_| !args.iter().any(|a| a == "--new")) {
         Some(phone) => phone,
         None => {
-            let phone = Phone::waiting(&Link::new(&relay, &name)?);
+            let phone = Phone::waiting(&Link::new(&relay, &name)?.with_near(near_url.as_deref().unwrap_or_default()));
             settings.phones.push(phone.clone());
             settings.save(&file).map_err(|e| format!("{e:#}"))?;
             phone
         }
     };
     let secret: [u8; 32] = wisp_core::imagegen::unbase64(&phone.secret).and_then(|bytes| bytes.try_into().ok()).ok_or("the pairing's secret cannot be read")?;
-    println!("{}", Link { relay: relay.clone(), secret, name: name.clone() }.url());
-    eprintln!("data folder {}, relay {relay}{}", root.display(), if phone.device.is_empty() { ", waiting for a phone's hello".to_string() } else { format!(", paired with {}", phone.name) });
+    println!("{}", Link { relay: relay.clone(), near: String::new(), secret, name: name.clone() }.with_near(near_url.as_deref().unwrap_or_default()).url());
+    eprintln!("data folder {}, relay {relay}{}{}", root.display(), near_url.as_ref().filter(|near| **near != relay).map(|near| format!(", its own {near}")).unwrap_or_default(), if phone.device.is_empty() { ", waiting for a phone's hello".to_string() } else { format!(", paired with {}", phone.name) });
 
-    let (desk, hear) = Desk::start(Config { root: root.clone(), name, app: env!("CARGO_PKG_VERSION").into(), around: Arc::new(|work| work()) });
+    desk.set_near(near_url.as_deref());
     desk.pair(&phone)?;
     let stops: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
     while let Ok(heard) = hear.recv_blocking() {
