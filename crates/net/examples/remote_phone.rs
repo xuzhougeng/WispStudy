@@ -5,7 +5,7 @@
 //!     hello
 //!     call list_papers {"library": "大语言模型", "limit": 2}
 //!     file <library> <paper> <file id> [from] [where to write it]
-//!     ask <library> <question>
+//!     ask <library> [paper=<id>] [conversation=<id>] [stop=<n>] <question>
 //!     seen
 //!     unpair
 //!     next [seconds]     (the next frame of any kind, a note of the computer's among them)
@@ -16,10 +16,13 @@
 //! (`PhoneSide`, `docs/dev/mobile.md` "Another client"): the near one when it answers within 1.5 s. Each change of
 //! relay is printed as `now through <url>`.
 //!
+//! `ask` prints each event as it comes; `paper=` asks about one paper, `conversation=` goes on with one, and `stop=<n>`
+//! sends `stop` after the n-th piece of text, as 停止 on the phone would.
+//!
 //! The phone's id is `remote_phone` unless `--device <id>` gives another; `--platform <word>` is what its hello says it
 //! is (`ios`, `android`, anything else to see it passed over), nothing unless given.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::io::BufRead;
 use wisp_core::remote::{Device, Link};
 use wisp_net::remote::PhoneSide;
@@ -63,8 +66,18 @@ fn main() -> Result<(), String> {
                 }
             }
             "ask" => {
-                let (library, text) = rest.split_once(' ').unwrap_or((rest, ""));
-                phone.ask(library, None, text, &mut |event| println!("  event {event}")).map(|done| format!("ended: stopped {}", done["stopped"]))
+                let (library, mut text) = rest.split_once(' ').unwrap_or((rest, ""));
+                let (mut paper, mut conversation, mut stop) = (None, None, None);
+                while let Some((word, more)) = text.split_once(' ') {
+                    match word.split_once('=') {
+                        Some(("paper", id)) => paper = Some(id.to_string()),
+                        Some(("conversation", id)) => conversation = Some(id.to_string()),
+                        Some(("stop", n)) => stop = n.parse::<usize>().ok(),
+                        _ => break,
+                    }
+                    text = more;
+                }
+                ask(&mut phone, json!({"do": "ask", "library": library, "paper": paper, "conversation": conversation, "text": text}), stop).map(|done| format!("ended: {}", done["kind"]))
             }
             "seen" => phone.desk_seen().map(|seen| seen.map_or("the computer was never seen".into(), |secs| format!("the computer was seen {secs} s ago"))).map_err(|trouble| trouble.to_string()),
             "unpair" => phone.unpair().map(|()| "unpaired".into()),
@@ -81,6 +94,26 @@ fn main() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// An `ask` sent, its events printed as they come, and `stop` sent after the `stop`-th piece of text.
+fn ask(phone: &mut PhoneSide, head: Value, stop: Option<usize>) -> Result<Value, String> {
+    let id = phone.send(head)?;
+    let mut texts = 0;
+    loop {
+        let frame = phone.next(&id, std::time::Duration::from_secs(300))?;
+        if let Some(error) = frame.head["error"].as_str() { return Err(format!("{error} ({})", frame.head["code"].as_str().unwrap_or_default())) }
+        let event = &frame.head["event"];
+        println!("  event {event}");
+        if event["kind"] == "text" {
+            texts += 1;
+            if stop == Some(texts) {
+                phone.send(json!({"do": "stop", "ask": id}))?;
+                println!("  (stop sent)");
+            }
+        }
+        if event["kind"] == "done" || event["kind"] == "failed" { return Ok(event.clone()) }
+    }
 }
 
 fn pretty(value: &Value) -> String {
