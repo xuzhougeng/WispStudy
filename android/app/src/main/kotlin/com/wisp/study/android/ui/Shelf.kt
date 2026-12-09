@@ -104,7 +104,7 @@ fun ShelfScreen(s: Screen) {
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Bar(stringResource(R.string.libraries)) {
-            IconButton(onClick = { s.nav.push(Route.Settings) }, modifier = Modifier.testTag("settings")) {
+            IconButton(onClick = { s.open(Route.Settings) }, modifier = Modifier.testTag("settings")) {
                 Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.settings))
             }
         }
@@ -126,7 +126,7 @@ fun ShelfScreen(s: Screen) {
                         Empty(Icons.Outlined.CollectionsBookmark, stringResource(R.string.shelf_empty), stringResource(R.string.shelf_empty_why))
                     }
                     items(libraries, key = { it.at("id").text }) { library ->
-                        LibraryRow(library, hold = { held.value = library }) { s.nav.push(Route.Library(library.at("id").text, library.at("name").text)) }
+                        LibraryRow(library, hold = { held.value = library }) { s.open(Route.Library(library.at("id").text, library.at("name").text)) }
                         HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
                     }
                     if (!s.peer.isDemo && (state.presence == Presence.AWAY || state.presence == Presence.OFFLINE)) item {
@@ -205,7 +205,7 @@ private fun NotesShortcuts(s: Screen) {
                 val label = stringResource(if (kind == null) R.string.notes_all else kindLabel(kind))
                 Row(
                     Modifier.weight(1f).heightIn(min = 52.dp).background(wisp.bubble, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
-                        .clickable { s.nav.push(Route.Notes(null, null, "", kind?.key)) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        .clickable { s.open(Route.Notes(null, null, "", kind?.key)) }.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(if (kind == null) Icons.Outlined.Inbox else kindIcon(kind), contentDescription = null, tint = wisp.accent, modifier = Modifier.size(22.dp))
@@ -251,7 +251,7 @@ private fun ShelfSearch(s: Screen, libraries: List<JsonElement>, query: String) 
             for (library in hits) {
                 item(key = "head-" + library.id) { SectionHead(library.name) }
                 items(library.papers, key = { library.id + "/" + it.at("id").text }) { paper ->
-                    PaperRow(paper, hold = { held.value = library.id to paper }) { s.nav.push(Route.Paper(library.id, paper.at("id").text, paper.at("title").text)) }
+                    PaperRow(paper, hold = { held.value = library.id to paper }) { s.open(Route.Paper(library.id, paper.at("id").text, paper.at("title").text)) }
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
                 }
                 if (library.total > library.papers.size) item(key = "more-" + library.id) {

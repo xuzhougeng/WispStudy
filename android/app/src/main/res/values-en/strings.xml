@@ -22,6 +22,8 @@
     <string name="error_title_failed">Could not load</string>
     <string name="try_again">Try Again</string>
     <string name="back">Back</string>
+    <string name="close">Close</string>
+    <string name="nothing_open">Choose a paper on the left and it opens here.</string>
     <string name="presence_here">Online</string>
     <string name="presence_connecting">Connecting</string>
     <string name="presence_away">Away</string>

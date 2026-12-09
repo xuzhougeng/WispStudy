@@ -23,6 +23,8 @@
     <string name="error_title_failed">没能读到</string>
     <string name="try_again">再试一次</string>
     <string name="back">返回</string>
+    <string name="close">关闭</string>
+    <string name="nothing_open">在左边选一篇文献，它会在这里打开。</string>
     <string name="presence_here">在线</string>
     <string name="presence_connecting">连接中</string>
     <string name="presence_away">不在</string>

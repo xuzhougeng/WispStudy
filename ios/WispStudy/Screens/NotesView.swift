@@ -288,12 +288,13 @@ struct NoteRow: View {
 private struct NoteActions: View {
     let note: Notebook.Note
     @Environment(Router.self) private var router
+    @Environment(\.inList) private var inList
 
     var body: some View {
         if !note.copied.isEmpty {
             Button { UIPasteboard.general.string = note.copied } label: { Label("复制", systemImage: "doc.on.doc") }
         }
-        Button { router.path.append(.paper(library: note.library, paper: note.paper, title: note.title)) } label: { Label("看这篇文献", systemImage: "doc.text") }
-        Button { router.path.append(.assistant(library: note.library, paper: note.paper, conversation: nil, title: note.title, ask: QuickQuestion.aboutNote(note))) } label: { Label("就这条问助手", systemImage: "bubble.left.and.text.bubble.right") }
+        Button { router.push(.paper(library: note.library, paper: note.paper, title: note.title), fromList: inList) } label: { Label("看这篇文献", systemImage: "doc.text") }
+        Button { router.push(.assistant(library: note.library, paper: note.paper, conversation: nil, title: note.title, ask: QuickQuestion.aboutNote(note)), fromList: inList) } label: { Label("就这条问助手", systemImage: "bubble.left.and.text.bubble.right") }
     }
 }

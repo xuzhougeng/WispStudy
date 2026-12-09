@@ -92,7 +92,7 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Bar(stringResource(R.string.paper), onBack = s.back) {
-            IconButton(onClick = { s.nav.push(Route.History(route.library, route.paper, route.title)) }) {
+            IconButton(onClick = { s.open(Route.History(route.library, route.paper, route.title)) }) {
                 Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.paper_history))
             }
         }
@@ -116,7 +116,7 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 }
                 item {
                     if (pdf != null) Action(Icons.Outlined.PictureAsPdf, stringResource(R.string.read_pdf), "read-pdf") {
-                        s.nav.push(Route.Pdf(PdfTarget(route.library, route.paper, pdf.at("id").text, title)))
+                        s.open(Route.Pdf(PdfTarget(route.library, route.paper, pdf.at("id").text, title)))
                     }
                 }
                 val metrics = record.at("journalMetrics")
@@ -134,17 +134,17 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 if (sheet.marks.isNotEmpty()) {
                     item { SectionHead(stringResource(R.string.marks)) }
                     items(sheet.marks) { mark ->
-                        MarkRow(mark) { s.nav.push(Route.Pdf(PdfTarget(route.library, route.paper, mark.at("resourceId").text, title, mark.at("page").int ?: 0, mark.at("quote").text))) }
+                        MarkRow(mark) { s.open(Route.Pdf(PdfTarget(route.library, route.paper, mark.at("resourceId").text, title, mark.at("page").int ?: 0, mark.at("quote").text))) }
                     }
                 }
                 if (sheet.conversations.isNotEmpty()) {
                     item { SectionHead(stringResource(R.string.conversations)) }
                     items(sheet.conversations.take(5)) { conversation ->
-                        ConversationRow(conversation) { s.nav.push(Route.Conversation(route.library, conversation.at("id").text, route.paper)) }
+                        ConversationRow(conversation) { s.open(Route.Conversation(route.library, conversation.at("id").text, route.paper)) }
                     }
                     if (sheet.conversations.size > 5) item {
                         Action(null, stringResource(R.string.all_conversations, sheet.conversations.size), "all-conversations") {
-                            s.nav.push(Route.History(route.library, route.paper, title))
+                            s.open(Route.History(route.library, route.paper, title))
                         }
                     }
                 }
@@ -152,7 +152,7 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 if (others.isNotEmpty()) {
                     item { SectionHead(stringResource(R.string.attachments)) }
                     items(others) { file ->
-                        val open = if (file.at("format").text == "pdf") ({ s.nav.push(Route.Pdf(PdfTarget(route.library, route.paper, file.at("id").text, file.at("title").text))) }) else null
+                        val open = if (file.at("format").text == "pdf") ({ s.open(Route.Pdf(PdfTarget(route.library, route.paper, file.at("id").text, file.at("title").text))) }) else null
                         FileRow(file, open)
                     }
                 }

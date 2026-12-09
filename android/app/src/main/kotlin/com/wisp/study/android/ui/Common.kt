@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DesktopAccessDisabled
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -35,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -157,7 +159,13 @@ fun Empty(icon: ImageVector?, title: String, description: String?, actions: @Com
 }
 
 /**
- * The bar on top of a screen: back on the left (one step), the title, the screen's few actions as icons. It grows
+ * True for a screen whose back closes a pane of a large screen (the first of what a list opened, a PDF beside its
+ * conversation) rather than going back to another screen in its place: its bar shows a cross, not an arrow.
+ */
+val LocalCloses = compositionLocalOf { false }
+
+/**
+ * The bar on top of a screen: back on the left (one step, or a cross where it closes a pane: [LocalCloses]), the title, the screen's few actions as icons. It grows
  * with its text (at the largest type a title and its subtitle do not fit Material's fixed bar); a subtitle keeps to
  * one line, the title to two.
  */
@@ -166,7 +174,8 @@ fun Bar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, a
     Column(Modifier.background(wisp.ground)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 16.dp else 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
+                if (LocalCloses.current) Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.close))
+                else Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
             }
             Column(Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 4.dp, end = 4.dp).semantics(mergeDescendants = true) { heading() }) {
                 Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)

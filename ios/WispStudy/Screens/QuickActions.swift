@@ -50,6 +50,7 @@ private struct PaperActions: View {
     let library: String
     let paper: JSON
     @Environment(Router.self) private var router
+    @Environment(\.inList) private var inList
 
     var body: some View {
         let id = paper["id"].text
@@ -59,15 +60,15 @@ private struct PaperActions: View {
                 Button { ask(String(localized: quick.question)) } label: { Label { Text(quick.label) } icon: { Image(systemName: quick.symbol) } }
             }
             Divider()
-            Button { router.path.append(.assistant(library: library, paper: id, conversation: nil, title: title)) } label: { Label("自己提问…", systemImage: "square.and.pencil") }
+            Button { router.push(.assistant(library: library, paper: id, conversation: nil, title: title), fromList: inList) } label: { Label("自己提问…", systemImage: "square.and.pencil") }
         } label: {
             Label("快捷提问", systemImage: "sparkles")
         }
         if paper["fulltext"].text != "missing" {
-            Button { Task { await router.openFirstPDF(OpenLink(library: library, paper: id)) } } label: { Label("读 PDF", systemImage: "doc.richtext") }
+            Button { Task { await router.openFirstPDF(OpenLink(library: library, paper: id), fromList: inList) } } label: { Label("读 PDF", systemImage: "doc.richtext") }
         }
-        Button { router.path.append(.notes(NotesScope(library: library, paper: id, title: title))) } label: { Label("笔记", systemImage: "note.text") }
-        Button { router.path.append(.history(library: library, paper: id, title: title)) } label: { Label("历史对话", systemImage: "clock.arrow.circlepath") }
+        Button { router.push(.notes(NotesScope(library: library, paper: id, title: title)), fromList: inList) } label: { Label("笔记", systemImage: "note.text") }
+        Button { router.push(.history(library: library, paper: id, title: title), fromList: inList) } label: { Label("历史对话", systemImage: "clock.arrow.circlepath") }
         Divider()
         Button { UIPasteboard.general.string = title } label: { Label("复制题目", systemImage: "doc.on.doc") }
         if !paper["doi"].text.isEmpty {
@@ -79,26 +80,27 @@ private struct PaperActions: View {
     }
 
     private func ask(_ question: String) {
-        router.path.append(.assistant(library: library, paper: paper["id"].text, conversation: nil, title: paper["title"].text, ask: question))
+        router.push(.assistant(library: library, paper: paper["id"].text, conversation: nil, title: paper["title"].text, ask: question), fromList: inList)
     }
 }
 
 private struct LibraryActions: View {
     let library: JSON
     @Environment(Router.self) private var router
+    @Environment(\.inList) private var inList
 
     var body: some View {
         let (id, name) = (library["id"].text, library["name"].text)
         Menu {
             ForEach(QuickQuestion.library) { quick in
-                Button { router.path.append(.assistant(library: id, paper: nil, conversation: nil, title: name, ask: String(localized: quick.question))) } label: { Label { Text(quick.label) } icon: { Image(systemName: quick.symbol) } }
+                Button { router.push(.assistant(library: id, paper: nil, conversation: nil, title: name, ask: String(localized: quick.question)), fromList: inList) } label: { Label { Text(quick.label) } icon: { Image(systemName: quick.symbol) } }
             }
             Divider()
-            Button { router.path.append(.assistant(library: id, paper: nil, conversation: nil, title: name)) } label: { Label("自己提问…", systemImage: "square.and.pencil") }
+            Button { router.push(.assistant(library: id, paper: nil, conversation: nil, title: name), fromList: inList) } label: { Label("自己提问…", systemImage: "square.and.pencil") }
         } label: {
             Label("快捷提问", systemImage: "sparkles")
         }
-        Button { router.path.append(.notes(NotesScope(library: id, paper: nil, title: name))) } label: { Label("笔记", systemImage: "note.text") }
-        Button { router.path.append(.history(library: id, paper: nil, title: name)) } label: { Label("历史对话", systemImage: "clock.arrow.circlepath") }
+        Button { router.push(.notes(NotesScope(library: id, paper: nil, title: name)), fromList: inList) } label: { Label("笔记", systemImage: "note.text") }
+        Button { router.push(.history(library: id, paper: nil, title: name), fromList: inList) } label: { Label("历史对话", systemImage: "clock.arrow.circlepath") }
     }
 }

@@ -32,6 +32,57 @@ enum Route: Hashable {
     case notes(NotesScope)
 }
 
+extension Route {
+    /// What a list leads to: on a large screen it stands in the pane on the right of the list (and so does
+    /// everything opened from it); the shelf, a library, 笔记 and 历史 are lists, on the left.
+    var opened: Bool {
+        switch self {
+        case .paper, .pdf, .assistant, .conversation, .figure: true
+        case .library, .history, .notes: false
+        }
+    }
+
+    /// A conversation a PDF or a figure can stand beside.
+    var talk: Bool {
+        switch self {
+        case .assistant, .conversation: true
+        default: false
+        }
+    }
+
+    var sight: Bool {
+        switch self {
+        case .pdf, .figure: true
+        default: false
+        }
+    }
+}
+
+/// How many panes the window gives the stack: a phone's one, a list and what it opened, or that with room to spare
+/// for a PDF beside the conversation that opened it.
+enum Panes {
+    case one, two, wide
+
+    /// A large screen: a regular width (an iPad, not an iPhone turned on its side, which iOS calls compact; nor an
+    /// iPad's narrow window beside another app) of 700 points or more.
+    static func of(_ size: CGSize, regular: Bool) -> Panes {
+        guard regular, size.width >= 700, size.height >= 480 else { return .one }
+        return size.width < 900 ? .two : .wide
+    }
+}
+
+private struct InListKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True for the screens of the list on the left of a large screen: what they open takes the right pane.
+    var inList: Bool {
+        get { self[InListKey.self] }
+        set { self[InListKey.self] = newValue }
+    }
+}
+
 /// A PDF to open: a file of a paper, at a page, with a quotation to find on it.
 struct PDFTarget: Hashable {
     var library: String
@@ -42,10 +93,14 @@ struct PDFTarget: Hashable {
     var quote: String = ""
 }
 
+/// The one stack of the shelf. On a large screen it is drawn as two stacks side by side ([Panes]): the routes before
+/// the first `opened` one are the list on the left, and from that one on the pane on the right.
 @MainActor
 @Observable
 final class Router {
     var path: [Route] = []
+    /// Set by the shell from the window's size.
+    var panes = Panes.one
     /// A citation into a paper the computer holds no PDF of: said where it was touched, not on a page of its own.
     var withoutPDF: OpenLink?
     @ObservationIgnored private let peer: (any Peer)?
@@ -55,8 +110,55 @@ final class Router {
         self.peer = peer
     }
 
-    /// A citation touched in an answer: the paper's PDF at the page, or the paper when it names no page.
+    /// Where the right pane's routes begin: the first a list opened, or the end when nothing is open.
+    var split: Int { path.firstIndex(where: \.opened) ?? path.count }
+
+    /// A PDF or a figure a conversation opened, drawn beside it when the window is wide.
+    func beside(in panes: Panes) -> Bool {
+        panes == .wide && path.count >= split + 2 && path[path.count - 1].sight && path[path.count - 2].talk
+    }
+
+    /// `route` opened from a screen. On one pane, or from the right pane, it goes on top. From the list of a large
+    /// screen a list goes on the left (what was open on the right stays), and what a list opens takes the place of
+    /// what was open on the right.
+    func push(_ route: Route, fromList: Bool) {
+        guard panes != .one, fromList else { path.append(route); return }
+        if route.opened {
+            path = Array(path[..<split]) + [route]
+        } else {
+            path.insert(route, at: split)
+        }
+    }
+
+    /// The left stack's path: a link there that opens a paper (or anything `opened`) sends it to the right pane,
+    /// in place of what was open there; a list pushed or popped there leaves the right pane as it is.
+    var list: [Route] {
+        get { Array(path[..<split]) }
+        set {
+            if newValue.contains(where: \.opened) {
+                path = newValue
+            } else {
+                path = newValue + Array(path[split...])
+            }
+        }
+    }
+
+    /// The right stack's path over its first screen, without the PDF beside the conversation when there is one.
+    func rest(in panes: Panes) -> [Route] {
+        guard split < path.count else { return [] }
+        return Array(path[(split + 1)..<(beside(in: panes) ? path.count - 1 : path.count)])
+    }
+
+    /// The right stack going back or opening something: the PDF beside goes with the change.
+    func setRest(_ rest: [Route]) {
+        guard split < path.count else { return }
+        path = Array(path[...split]) + rest
+    }
+
+    /// A citation touched in an answer: the paper's PDF at the page, or the paper when it names no page. Beside a
+    /// conversation it takes the place of the PDF or figure open there, so closing it is back to the list.
     func open(_ link: OpenLink) {
+        if beside(in: panes) { path.removeLast() }
         if !link.figure.isEmpty {
             path.append(.figure(library: link.library, figure: link.figure))
         } else if !link.file.isEmpty {
@@ -71,7 +173,7 @@ final class Router {
     /// A citation that names a page and no file: the paper's first PDF, asked for before leaving the answer,
     /// so a paper with none is said where the citation was touched. When the asking fails the PDF's screen
     /// tries again and says why.
-    func openFirstPDF(_ link: OpenLink) async {
+    func openFirstPDF(_ link: OpenLink, fromList: Bool = false) async {
         guard !resolving else { return }
         resolving = true
         defer { resolving = false }
@@ -84,7 +186,7 @@ final class Router {
             target.file = pdf["id"].text
             target.title = record["title"].text
         }
-        path.append(.pdf(target))
+        push(.pdf(target), fromList: fromList)
     }
 }
 

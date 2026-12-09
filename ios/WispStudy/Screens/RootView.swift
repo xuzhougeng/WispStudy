@@ -72,21 +72,98 @@ struct ShellView: View {
         }
     }
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// One stack on a phone; on a large screen the list on the left and what it opened on the right, or, when wide
+    /// enough, a conversation and the PDF it opened side by side with the list out of the way until the PDF is closed.
+    /// The right pane's stack stands at the same place in both, so a conversation keeps its answer when a PDF comes.
     private var stack: some View {
-        NavigationStack(path: $router.path) {
-            ShelfView()
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .library(let id, let name): LibraryView(library: id, name: name)
-                    case .paper(let library, let paper, let title): PaperView(library: library, paper: paper, title: title)
-                    case .pdf(let target): PDFScreen(target: target)
-                    case .assistant(let library, let paper, let conversation, let title, let ask): AssistantView(library: library, paper: paper, conversation: conversation, title: title, ask: ask)
-                    case .history(let library, let paper, let title): HistoryView(library: library, paper: paper, title: title)
-                    case .conversation(let library, let id, let paper): ConversationView(library: library, id: id, paper: paper)
-                    case .figure(let library, let figure): FigureView(library: library, figure: figure)
-                    case .notes(let scope): NotesView(scope: scope)
+        GeometryReader { geometry in
+            let panes = Panes.of(geometry.size, regular: sizeClass == .regular)
+            Group {
+                if panes == .one {
+                    NavigationStack(path: $router.path) {
+                        ShelfView()
+                            .navigationDestination(for: Route.self) { Self.screen($0) }
                     }
+                } else {
+                    panesView(panes, width: geometry.size.width)
                 }
+            }
+            .onAppear { router.panes = panes }
+            .onChange(of: panes) { _, now in router.panes = now }
         }
+    }
+
+    @ViewBuilder
+    private func panesView(_ panes: Panes, width: CGFloat) -> some View {
+        let beside = router.beside(in: panes)
+        let split = router.split
+        HStack(spacing: 0) {
+            if !beside {
+                NavigationStack(path: Binding { router.list } set: { router.list = $0 }) {
+                    ShelfView()
+                        .navigationDestination(for: Route.self) { Self.screen($0) }
+                }
+                .environment(\.inList, true)
+                .frame(width: min(max(width * 0.36, 320), 400))
+                Divider()
+            }
+            Group {
+                if split < router.path.count {
+                    let root = router.path[split]
+                    NavigationStack(path: Binding { router.rest(in: panes) } set: { router.setRest($0) }) {
+                        Self.screen(root)
+                            .navigationDestination(for: Route.self) { Self.screen($0) }
+                    }
+                    .id(root)
+                } else {
+                    Unopened()
+                }
+            }
+            .frame(maxWidth: .infinity)
+            if beside, let sight = router.path.last {
+                Divider()
+                NavigationStack {
+                    Self.screen(sight)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button { router.path.removeLast() } label: { Image(systemName: "xmark") }
+                                    .accessibilityLabel(Text("关闭"))
+                                    .accessibilityIdentifier("close-beside")
+                            }
+                        }
+                }
+                .id(sight)
+                .frame(width: width * 0.55)
+            }
+        }
+    }
+
+    @ViewBuilder
+    static func screen(_ route: Route) -> some View {
+        switch route {
+        case .library(let id, let name): LibraryView(library: id, name: name)
+        case .paper(let library, let paper, let title): PaperView(library: library, paper: paper, title: title)
+        case .pdf(let target): PDFScreen(target: target)
+        case .assistant(let library, let paper, let conversation, let title, let ask): AssistantView(library: library, paper: paper, conversation: conversation, title: title, ask: ask)
+        case .history(let library, let paper, let title): HistoryView(library: library, paper: paper, title: title)
+        case .conversation(let library, let id, let paper): ConversationView(library: library, id: id, paper: paper)
+        case .figure(let library, let figure): FigureView(library: library, figure: figure)
+        case .notes(let scope): NotesView(scope: scope)
+        }
+    }
+}
+
+/// The right pane of a large screen with nothing open yet: a quiet line, no more.
+private struct Unopened: View {
+    var body: some View {
+        Text("在左边选一篇文献，它会在这里打开。")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(32)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.paper)
     }
 }

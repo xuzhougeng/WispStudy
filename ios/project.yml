@@ -21,7 +21,9 @@ settings:
     # simulator only. The owner fills this in once the team exists (docs/dev/mobile.md).
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
-    TARGETED_DEVICE_FAMILY: "1"
+    # iPhone and iPad: on an iPad (and in any window 700 points or wider with a regular width) the shelf's list
+    # stands on the left and what it opened on the right (Panes in Screens/Common.swift).
+    TARGETED_DEVICE_FAMILY: "1,2"
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     SWIFT_EMIT_LOC_STRINGS: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
