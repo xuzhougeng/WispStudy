@@ -1757,6 +1757,12 @@ impl Window {
         self.platform_window.start_window_move()
     }
 
+    /// quiet.md: show the system's definition of `text` (macOS: the panel a tap with three fingers opens),
+    /// over where it is drawn: `origin` is the left end of its baseline in the window. Elsewhere nothing.
+    pub fn show_definition(&self, text: &str, origin: Point<Pixels>, font_size: Pixels) {
+        self.platform_window.show_definition(text, origin, font_size)
+    }
+
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);
@@ -3698,6 +3704,11 @@ impl Window {
                     PlatformInput::FileDrop(FileDropEvent::Exited)
                 }
             },
+            PlatformInput::LookUp(look_up) => {
+                self.mouse_position = look_up.position;
+                self.modifiers = look_up.modifiers;
+                PlatformInput::LookUp(look_up)
+            }
             PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
         };
 

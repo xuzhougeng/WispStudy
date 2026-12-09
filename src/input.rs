@@ -975,6 +975,28 @@ impl TextInput {
         Some(self.position_in(layout, start)?.y)
     }
 
+    /// 查询 (macOS: a tap with three fingers, or a force click): the system's dictionary over the word drawn under
+    /// the pointer, cut as a double click cuts it. The caret and the selection stay where they are.
+    fn look_up(&mut self, ev: &LookUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = &self.layout else { return };
+        if !l.bounds.contains(&ev.position) { return }
+        let local = point(ev.position.x - l.bounds.left() + l.scroll_x, ev.position.y - l.bounds.top());
+        // The character under the pointer, not the nearest place between two: off the letters, nothing.
+        let Some(row) = l.rows.iter().rev().find(|row| row.top <= local.y) else { return };
+        let Ok(at) = row.line.index_for_position(point(local.x - row.x, local.y - row.top), row.line_height) else { return };
+        let text = row.line.text.as_ref();
+        let range = selection::word(text, at);
+        let Some(word) = text.get(range.clone()).filter(|word| word.chars().any(char::is_alphanumeric)) else { return };
+        // A word cut at the end of a row is looked up from the start of the row the pointer is on.
+        let (Some(here), Some(start)) = (self.position_in(l, row.start + at), self.position_in(l, row.start + range.start)) else { return };
+        let start = if start.y < here.y { point(row.x, here.y) } else { start };
+        let layout = &row.line.unwrapped_layout;
+        let baseline = (row.line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+        let origin = point(l.bounds.left() - l.scroll_x + start.x, l.bounds.top() + start.y + baseline);
+        window.show_definition(word, origin, layout.font_size);
+        cx.stop_propagation();
+    }
+
     fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.selection_toolbar_dismissed = false;
         window.focus(&self.focus);
@@ -1189,6 +1211,7 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &Italic, _, cx| this.emphasize(false, cx)))
             .on_action(cx.listener(|this, _: &Underline, _, cx| this.underline(cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_down))
+            .on_look_up(cx.listener(Self::look_up))
             .on_mouse_move(cx.listener(Self::on_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_up))

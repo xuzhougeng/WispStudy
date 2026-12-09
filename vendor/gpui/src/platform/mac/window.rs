@@ -2,7 +2,7 @@ use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
 use crate::{
     AnyWindowHandle, Bounds, Capslock, DisplayLink, ExternalPaths, FileDropEvent,
     ForegroundExecutor, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
+    LookUpEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
     SharedString, Size, SystemWindowTab, Timer, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowControlArea, WindowKind, WindowParams, dispatch_get_main_queue,
@@ -169,6 +169,11 @@ unsafe fn build_classes() {
                 decl.add_method(
                     sel!(magnifyWithEvent:),
                     handle_view_event as extern "C" fn(&Object, Sel, id),
+                );
+                // quiet.md: a tap with three fingers or a force click asks to look up the word under the pointer.
+                decl.add_method(
+                    sel!(quickLookWithEvent:),
+                    quick_look as extern "C" fn(&Object, Sel, id),
                 );
                 decl.add_method(
                     sel!(swipeWithEvent:),
@@ -1516,6 +1521,25 @@ impl PlatformWindow for MacWindow {
             .detach()
     }
 
+    // quiet.md: the panel a tap with three fingers opens, over the word an element found (`LookUpEvent`).
+    fn show_definition(&self, text: &str, origin: Point<Pixels>, font_size: Pixels) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let view = self.0.lock().native_view.as_ptr() as id;
+        unsafe {
+            // The view is not flipped: its y goes up from the bottom.
+            let height = NSView::bounds(view).size.height;
+            let font: id = msg_send![class!(NSFont), systemFontOfSize: font_size.0.max(1.) as f64];
+            let attributes: id = msg_send![class!(NSDictionary), dictionaryWithObject: font forKey: ns_string("NSFont")];
+            let string: id = msg_send![class!(NSAttributedString), alloc];
+            let string: id = msg_send![string, initWithString: ns_string(text) attributes: attributes];
+            let at = NSPoint::new(origin.x.0 as f64, height - origin.y.0 as f64);
+            let _: () = msg_send![view, showDefinitionForAttributedString: string atPoint: at];
+            let _: () = msg_send![string, release];
+        }
+    }
+
     // quiet.md: a window drag from the mouse-down being handled.
     // Deferred like titlebar_double_click, so AppKit's drag doesn't run inside
     // GPUI's event dispatch; skipped if the button is up by then.
@@ -2502,6 +2526,16 @@ async fn synthetic_drag(
             }
         }
     }
+}
+
+// quiet.md: `quickLookWithEvent:` comes with a gesture's or a force click's event, which `from_native` does not
+// read: only where the pointer is matters.
+extern "C" fn quick_look(this: &Object, _: Sel, native_event: id) {
+    let window_state = unsafe { get_window_state(this) };
+    let height = window_state.lock().content_size().height;
+    let (at, modifiers) = unsafe { (native_event.locationInWindow(), super::events::read_modifiers(native_event)) };
+    let position = point(px(at.x as f32), height - px(at.y as f32));
+    send_new_event(&window_state, PlatformInput::LookUp(LookUpEvent { position, modifiers }));
 }
 
 fn send_new_event(window_state_lock: &Mutex<MacWindowState>, e: PlatformInput) -> bool {

@@ -1008,14 +1008,14 @@ impl Workspace {
                     return;
                 }
                 // The pointer, as the window hears of it: `press:x;y`, `move:x;y` (the button held), `release:x;y`,
-                // `click:x;y`, `click2:x;y` / `click3:x;y` (the second click of a double click, the third of a triple), and `wheel:x;y;dy;cmd` (dy in pixels;
-                // `cmd` or `shift` held, or nothing).
+                // `click:x;y`, `click2:x;y` / `click3:x;y` (the second click of a double click, the third of a triple), `wheel:x;y;dy;cmd` (dy in pixels;
+                // `cmd` or `shift` held, or nothing), and `lookup:x;y` (macOS's tap with three fingers: the dictionary over the word there).
                 // A key as the window hears it (`key:down`, `key:cmd-backspace`).
                 "key" => {
                     if let Ok(stroke) = Keystroke::parse(arg) { window.defer(cx, move |window, cx| { window.dispatch_keystroke(stroke, cx); }) }
                     return;
                 }
-                "press" | "move" | "hover" | "release" | "click" | "click2" | "click3" | "rclick" | "wheel" => {
+                "press" | "move" | "hover" | "release" | "click" | "click2" | "click3" | "rclick" | "wheel" | "lookup" => {
                     let mut numbers = arg.split(';');
                     let mut number = || numbers.next().and_then(|n| n.parse::<f32>().ok()).unwrap_or(0.);
                     let position = point(px(number()), px(number()));
@@ -1029,6 +1029,7 @@ impl Workspace {
                         "hover" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers })],
                         "release" => vec![PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 })],
                         "rclick" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position, modifiers, click_count: 1, first_mouse: false }), PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position, modifiers, click_count: 1 })],
+                        "lookup" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), PlatformInput::LookUp(LookUpEvent { position, modifiers })],
                         "wheel" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), PlatformInput::ScrollWheel(ScrollWheelEvent { position, delta: ScrollDelta::Pixels(point(px(0.), px(turned))), modifiers, touch_phase: TouchPhase::Moved })],
                         _ => vec![
                             PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }),
