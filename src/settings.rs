@@ -441,6 +441,12 @@ pub(crate) fn row(title: impl Into<SharedString>, detail: Option<SharedString>, 
 /// A row whose line under the name says how things stand, in the colour of that: what is wrong in
 /// `Theme::danger()`, so that it is not read past as one more explanation.
 pub(crate) fn row_said(title: impl Into<SharedString>, detail: Option<(SharedString, Hsla)>, control: impl IntoElement) -> Div {
+    let lines = detail.map(|(said, color)| div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(color).child(said).into_any_element());
+    row_lines(title, lines.into_iter().collect(), control)
+}
+
+/// A row with several lines under its name: how things stand, a note, a way to learn more.
+pub(crate) fn row_lines(title: impl Into<SharedString>, lines: Vec<AnyElement>, control: impl IntoElement) -> Div {
     let title = title.into();
     crate::settings_find::marked(div(), &title)
         .flex()
@@ -452,7 +458,7 @@ pub(crate) fn row_said(title: impl Into<SharedString>, detail: Option<(SharedStr
         .min_h(px(48.))
         .px(px(16.))
         .py(px(10.))
-        .child(div().flex().flex_col().flex_1().min_w(px(120.)).gap(px(2.)).child(div().child(title)).children(detail.map(|(said, color)| div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(color).child(said))))
+        .child(div().flex().flex_col().flex_1().min_w(px(120.)).gap(px(2.)).child(div().child(title)).children(lines))
         .child(div().flex().flex_none().max_w_full().items_center().gap(px(8.)).child(control))
 }
 

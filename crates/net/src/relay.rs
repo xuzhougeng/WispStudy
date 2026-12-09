@@ -343,22 +343,45 @@ pub fn near_address() -> Option<std::net::IpAddr> {
     (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
-/// Whether a relay of Wisp Study answers at `relay` (`GET /`, which needs no room and no token), the way every request
-/// of the app goes (through the proxy of the settings). The error is a sentence for the person: not reached, or
-/// something else answered there.
-pub fn greet(relay: &str) -> Result<(), String> {
+/// Why `greet` found no relay of ours to use at an address.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Greet {
+    /// Not reached: the network's sentence (`network_error`).
+    Unreached(String),
+    /// Something answered that is not a relay of Wisp Study: its HTTP status.
+    NotRelay(u16),
+    /// A relay of Wisp Study speaking another version of the protocol (0: it did not say which).
+    Version(u64),
+}
+
+impl std::fmt::Display for Greet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Greet::Unreached(why) => f.write_str(why),
+            Greet::NotRelay(status) => write!(f, "那里答话的不是 Wisp Study 的中转服务器，答的是 HTTP {status}。"),
+            Greet::Version(version) => write!(f, "那里是协议第 {version} 版的中转服务器，这个版本的 Wisp Study 说的是第 {VERSION} 版。"),
+        }
+    }
+}
+
+/// Whether a relay of Wisp Study this build can use answers at `relay` (`GET /`, which needs no room and no token),
+/// the way every request of the app goes (through the proxy of the settings), and if not, why.
+pub fn greet(relay: &str) -> Result<(), Greet> {
     greet_within(relay, Duration::from_secs(20))
 }
 
 /// `greet`, given up after `within`: how a phone tells whether the computer's own relay is near (1.5 s).
-pub fn greet_within(relay: &str, within: Duration) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_connect(Some(within.min(Duration::from_secs(10)))).timeout_global(Some(within)).user_agent(crate::USER_AGENT).proxy(proxy_of(relay)?).build().into();
+pub fn greet_within(relay: &str, within: Duration) -> Result<(), Greet> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_connect(Some(within.min(Duration::from_secs(10)))).timeout_global(Some(within)).user_agent(crate::USER_AGENT).proxy(proxy_of(relay).map_err(Greet::Unreached)?).build().into();
     let base = relay.trim().trim_end_matches('/');
-    let mut response = agent.get(format!("{base}/")).call().map_err(crate::network_error)?;
+    let mut response = agent.get(format!("{base}/")).call().map_err(|err| Greet::Unreached(crate::network_error(err)))?;
     let status = response.status().as_u16();
     let said: serde_json::Value = response.body_mut().with_config().limit(64 << 10).read_json().unwrap_or_default();
-    if status == 200 && said["relay"] == "wisp-study" { return Ok(()) }
-    Err(format!("那里答话的不是 Wisp Study 的中转服务器，答的是 HTTP {status}。"))
+    match relay::greeting(status, &said) {
+        relay::Greeting::Relay => Ok(()),
+        relay::Greeting::Version(version) => Err(Greet::Version(version)),
+        relay::Greeting::Other(status) => Err(Greet::NotRelay(status)),
+    }
 }
 
 /// How long to wait before asking a relay that was not there again: 1 s, doubling to a minute.
@@ -458,7 +481,30 @@ mod tests {
         let url = relay.url();
         assert_eq!(greet(&format!("{url}/")), Ok(()));
         drop(relay);
-        assert!(greet(&url).is_err_and(|why| why.starts_with("网络请求失败")));
+        assert!(matches!(greet(&url), Err(Greet::Unreached(why)) if why.starts_with("网络请求失败")));
+    }
+
+    /// A server on a free port that answers every request with `status` and `body`, as a web server or another
+    /// version's relay would.
+    fn answering(status: u16, body: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut head = [0u8; 1024];
+                let _ = stream.read(&mut head);
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        format!("http://{at}")
+    }
+
+    #[test]
+    fn an_address_that_answers_is_told_apart_from_a_relay_of_ours() {
+        assert_eq!(greet(&answering(200, "<html>hello</html>")), Err(Greet::NotRelay(200)));
+        assert_eq!(greet(&answering(404, "")), Err(Greet::NotRelay(404)));
+        assert_eq!(greet(&answering(200, r#"{"relay":"wisp-study","version":99}"#)), Err(Greet::Version(99)));
     }
 
     #[test]

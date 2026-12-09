@@ -177,6 +177,8 @@ pub enum Modal {
     Play(Box<crate::play::Playing>),
     /// 配对新手机 (`remote.rs`): the pairing it shows is `Phones::waiting`, withdrawn when the dialog goes.
     Pair,
+    /// 怎样得到一个中转 (`remote.rs`): the two ways of running a relay of one's own, to read.
+    RelayHow,
 }
 
 impl Workspace {
@@ -539,7 +541,7 @@ impl Workspace {
         let Some(modal) = self.modal.as_mut() else { return };
         match modal {
             // Enter does not close 配对新手机: that would withdraw the pairing being scanned.
-            Modal::ExportNote(_) | Modal::Pair => {}
+            Modal::ExportNote(_) | Modal::Pair | Modal::RelayHow => {}
             Modal::CiteStyle { .. } => self.submit_cite_style(cx),
             Modal::Template { .. } => self.submit_template(window, cx),
             Modal::Confirm { cmd, .. } => {
