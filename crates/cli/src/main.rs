@@ -12,7 +12,7 @@ fn overview() -> String {
     let mut out = String::from(
         "wisp：在命令行里使用 Wisp Study 的文献库，输出为 JSON。\n\n\
 用法：wisp [--data-dir 文件夹] <命令> [参数]\n\n\
-命令：\n  version              应用版本和对外约定的版本（JSON）\n  tools                列出全部工具及其参数\n  mcp                  在标准输入输出上提供 MCP 服务，供 AI 客户端连接\n  serve                把一个文献库作为小组的服务器：--library 文献库 --bind 0.0.0.0:4877\n  serve-token          给成员发令牌：--name 名字 --role owner|writer|reader；--revoke 名字 收回\n  connect              把这里的一个文献库连到小组的服务器：--url 地址 --token 令牌 [--library 文献库]\n  sync-server          和服务器同步一次 [--library 文献库]\n  relay                手机和电脑之间的中转服务器：--bind 127.0.0.1:4879\n  <工具> --help        查看一个工具的参数\n\n工具：\n",
+命令：\n  version              应用版本和对外约定的版本（JSON）\n  tools                列出全部工具及其参数\n  mcp                  在标准输入输出上提供 MCP 服务，供 AI 客户端连接\n  serve                把一个文献库作为小组的服务器：--library 文献库 --bind 0.0.0.0:4877\n  serve-token          给成员发令牌：--name 名字 --role owner|writer|reader；--revoke 名字 收回\n  connect              把这里的一个文献库连到小组的服务器：--url 地址 --token 令牌 [--library 文献库]\n  sync-server          和服务器同步一次 [--library 文献库]\n  relay                手机和电脑之间的中转服务器：--bind 127.0.0.1:4879 [--key 密钥，或放在环境变量 WISP_RELAY_KEY]\n  <工具> --help        查看一个工具的参数\n\n工具：\n",
     );
     for tool in tools::catalog() {
         out.push_str(&format!("  {:<20} {}\n", tool.name, tool.description.split('。').next().unwrap_or("")));
@@ -113,10 +113,13 @@ fn serve_group(root: &Path, words: &[String]) -> Result<String, String> {
 /// folder and keeps nothing on disk.
 fn relay(words: &[String]) -> Result<String, String> {
     let address = flag(words, "--bind").unwrap_or_else(|| "127.0.0.1:4879".into());
+    // The key: from the environment, so it is not in the list of processes, or `--key`. Never written out.
+    let key = std::env::var(wisp_core::relay::KEY_VARIABLE).ok().filter(|key| !key.trim().is_empty()).or_else(|| flag(words, "--key")).unwrap_or_default();
     let (listener, at) = wisp_net::relay::bind(&address)?;
     eprintln!("中转服务器在 http://{at} 上（手机连接协议第 {} 版），什么都不写到磁盘上。放在 nginx 或 Caddy 后面提供 HTTPS；Ctrl+C 停止。", wisp_core::relay::VERSION);
-    // Each request in a line: no token, no body, the room cut to its first digits.
-    wisp_net::relay::listen(listener, std::sync::Arc::new(wisp_core::relay::Relay::new()), std::sync::Arc::new(|method: &str, path: &str, status: u16| eprintln!("{} {method} {path} {status}", wisp_core::time::now_iso())));
+    if !key.trim().is_empty() { eprintln!("设了密钥：只有在 Wisp Study 的「中转服务器」里填了这个密钥的电脑能开新房间。") }
+    // Each request in a line: no token, no key, no body, the room cut to its first digits.
+    wisp_net::relay::listen(listener, std::sync::Arc::new(wisp_core::relay::Relay::keyed(key.trim())), std::sync::Arc::new(|method: &str, path: &str, status: u16| eprintln!("{} {method} {path} {status}", wisp_core::time::now_iso())));
     Ok(String::new())
 }
 

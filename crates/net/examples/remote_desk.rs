@@ -14,6 +14,10 @@
 //! `0.0.0.0:4880` unless an address is given, opening only this pairing's room, reached at `http://<local host
 //! name>.local:<port>` (`--near-host <host>` for another, such as `127.0.0.1` on one computer). With `--relay` the link
 //! carries both (`near=`); without, its own is the link's only relay and no other is started.
+//!
+//! `--relay-key <key>` is the key of a relay set up with one (`wisp relay --key`, `docs/dev/mobile.md` "A relay with a
+//! key"): sent with every `PUT` that opens the room there, never in the link. Without `--relay`, its own relay is then
+//! set up with that key.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,7 +61,10 @@ fn main() -> Result<(), String> {
         (None, Some(near)) => (near.clone(), None),
         (None, None) => {
             let port = flag(&args, "--port").unwrap_or_else(|| "4879".into());
-            let own = wisp_net::relay::start(&format!("127.0.0.1:{port}"), log())?;
+            let own = match flag(&args, "--relay-key") {
+                Some(key) => wisp_net::relay::start_keyed(&format!("127.0.0.1:{port}"), &key, log())?,
+                None => wisp_net::relay::start(&format!("127.0.0.1:{port}"), log())?,
+            };
             (format!("http://127.0.0.1:{port}"), Some(own))
         }
     };
@@ -79,7 +86,8 @@ fn main() -> Result<(), String> {
     eprintln!("data folder {}, relay {relay}{}{}", root.display(), near_url.as_ref().filter(|near| **near != relay).map(|near| format!(", its own {near}")).unwrap_or_default(), if phone.device.is_empty() { ", waiting for a phone's hello".to_string() } else { format!(", paired with {}", phone.name) });
 
     desk.set_near(near_url.as_deref());
-    desk.pair(&phone)?;
+    // The key goes with the pairing to the desk, never into the link or the settings file of this example.
+    desk.pair(&Phone { relay_key: flag(&args, "--relay-key").unwrap_or_default(), ..phone.clone() })?;
     let stops: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
     while let Ok(heard) = hear.recv_blocking() {
         match heard {

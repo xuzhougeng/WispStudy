@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use wisp_core::relay::{self, Relay, Request, Side, VERSION, VERSION_HEADER};
+use wisp_core::relay::{self, KEY_HEADER, Relay, Request, Side, VERSION, VERSION_HEADER};
 use wisp_core::serve::Response;
 
 /// Told of each request: its method, its path with the room cut short (`relay::logged_path`), its status.
@@ -70,6 +70,11 @@ pub struct Running {
 /// A relay listening on `address` (`127.0.0.1:0` for any free port), its requests told to `heard`.
 pub fn start(address: &str, heard: Heard) -> Result<Running, String> {
     start_relay(address, Relay::new(), heard)
+}
+
+/// A relay that opens a room only with `key` (`Relay::keyed`), for the tests and the examples.
+pub fn start_keyed(address: &str, key: &str, heard: Heard) -> Result<Running, String> {
+    start_relay(address, Relay::keyed(key), heard)
 }
 
 /// The computer's own relay (step 5): on `address` (all interfaces, `0.0.0.0:4880`), opening only the rooms `only`
@@ -152,10 +157,11 @@ fn read_head(reader: &mut BufReader<Timed>, peer: Option<SocketAddr>) -> Result<
     let mut request = Request { method, path, query, address: peer.map(|peer| peer.ip().to_string()).unwrap_or_default(), ..Default::default() };
     let behind_proxy = peer.is_some_and(|peer| peer.ip().is_loopback());
     let version_header = VERSION_HEADER.to_ascii_lowercase();
+    let key_header = KEY_HEADER.to_ascii_lowercase();
     let (mut length, mut asks, mut seen) = (0usize, false, 0);
     let mut given: Vec<String> = vec![];
     while let Some((name, value)) = header(reader, &mut seen)? {
-        if ["content-length", "authorization", "transfer-encoding", version_header.as_str()].contains(&name.as_str()) {
+        if ["content-length", "authorization", "transfer-encoding", version_header.as_str(), key_header.as_str()].contains(&name.as_str()) {
             if given.contains(&name) { return Err(said(400, &format!("请求里的 {name} 给了两次。"))) }
             given.push(name.clone());
         }
@@ -167,6 +173,7 @@ fn read_head(reader: &mut BufReader<Timed>, peer: Option<SocketAddr>) -> Result<
             "expect" => asks = value.eq_ignore_ascii_case("100-continue"),
             "x-real-ip" if behind_proxy && !value.is_empty() => request.address = value,
             name if name == version_header => request.version = Some(value),
+            name if name == key_header => request.key = Some(value),
             _ => {}
         }
     }
@@ -206,6 +213,9 @@ pub enum Trouble {
     Refused(String),
     /// Not reached, or no answer: asked again after a while (`Backoff`).
     Away(String),
+    /// A room not opened for want of the relay's key (401, `code` `key`): the relay's sentence. A phone waits for the
+    /// computer to open it; the computer's key is not the relay's.
+    Unopened(String),
 }
 
 impl std::fmt::Display for Trouble {
@@ -215,6 +225,7 @@ impl std::fmt::Display for Trouble {
             Trouble::Later(wait) => write!(f, "中转服务器正忙，{} 秒后再试。", wait.as_secs()),
             Trouble::Refused(said) => write!(f, "{said}"),
             Trouble::Away(why) => write!(f, "连不上中转服务器：{why}"),
+            Trouble::Unopened(said) => write!(f, "{said}"),
         }
     }
 }
@@ -226,6 +237,8 @@ pub struct Client {
     base: String,
     room: String,
     token: String,
+    /// The relay's key, sent with a `PUT` (the computer's side only).
+    key: Option<String>,
     agent: ureq::Agent,
 }
 
@@ -240,7 +253,13 @@ impl Client {
             .proxy(proxy_of(relay)?)
             .build()
             .into();
-        Ok(Client { base: relay.trim().trim_end_matches('/').to_string(), room: room.to_string(), token: token.to_string(), agent })
+        Ok(Client { base: relay.trim().trim_end_matches('/').to_string(), room: room.to_string(), token: token.to_string(), key: None, agent })
+    }
+
+    /// The computer's end of a room on a relay set up with a key: the key goes with every `PUT`. An empty key is none.
+    pub fn with_key(mut self, key: &str) -> Client {
+        self.key = (!key.trim().is_empty()).then(|| key.trim().to_string());
+        self
     }
 
     fn url(&self, side: Option<Side>) -> String {
@@ -263,16 +282,18 @@ impl Client {
             // What a proxy in front says when the relay behind it is down.
             502 | 504 => Err(Trouble::Away(format!("HTTP {status}"))),
             _ => {
-                let said = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v["error"].as_str().map(String::from));
-                Err(Trouble::Refused(said.unwrap_or_else(|| format!("中转服务器答 HTTP {status}。"))))
+                let said: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let sentence = said["error"].as_str().map_or_else(|| format!("中转服务器答 HTTP {status}。"), String::from);
+                Err(if status == 401 && said["code"] == relay::KEY_CODE { Trouble::Unopened(sentence) } else { Trouble::Refused(sentence) })
             }
         }
     }
 
     /// Open the room, or check that the token is its.
     pub fn open(&self) -> Result<(), Trouble> {
-        let answer = self.agent.put(self.url(None)).header("Authorization", format!("Bearer {}", self.token)).header(VERSION_HEADER, VERSION.to_string()).send_empty();
-        self.read(answer).map(|_| ())
+        let mut put = self.agent.put(self.url(None)).header("Authorization", format!("Bearer {}", self.token)).header(VERSION_HEADER, VERSION.to_string());
+        if let Some(key) = &self.key { put = put.header(KEY_HEADER, key) }
+        self.read(put.send_empty()).map(|_| ())
     }
 
     /// One sealed frame for `to`; its sequence number.
@@ -352,6 +373,10 @@ pub enum Greet {
     NotRelay(u16),
     /// A relay of Wisp Study speaking another version of the protocol (0: it did not say which).
     Version(u64),
+    /// A relay set up with a key, and none given.
+    KeyWanted,
+    /// A relay set up with a key that refused the one given: its sentence.
+    KeyRefused(String),
 }
 
 impl std::fmt::Display for Greet {
@@ -360,25 +385,52 @@ impl std::fmt::Display for Greet {
             Greet::Unreached(why) => f.write_str(why),
             Greet::NotRelay(status) => write!(f, "那里答话的不是 Wisp Study 的中转服务器，答的是 HTTP {status}。"),
             Greet::Version(version) => write!(f, "那里是协议第 {version} 版的中转服务器，这个版本的 Wisp Study 说的是第 {VERSION} 版。"),
+            Greet::KeyWanted => f.write_str("这个中转服务器要密钥才能用。"),
+            Greet::KeyRefused(said) => f.write_str(said),
         }
     }
 }
 
 /// Whether a relay of Wisp Study this build can use answers at `relay` (`GET /`, which needs no room and no token),
-/// the way every request of the app goes (through the proxy of the settings), and if not, why.
-pub fn greet(relay: &str) -> Result<(), Greet> {
+/// the way every request of the app goes (through the proxy of the settings), and if not, why. `Ok(true)`: it opens a
+/// room only with its key (`"key": true`).
+pub fn greet(relay: &str) -> Result<bool, Greet> {
     greet_within(relay, Duration::from_secs(20))
 }
 
+/// Whether the computer can use `relay` with `key` (empty: none): greeted, and on a relay set up with a key, the key
+/// tried by opening a room of its own and deleting it at once. That opening counts against what an address may open
+/// in an hour (`relay::OPENED_AN_HOUR`), so it is asked when the person takes the relay, not every while.
+pub fn greet_with_key(relay: &str, key: &str) -> Result<(), Greet> {
+    if !greet(relay)? { return Ok(()) }
+    if key.trim().is_empty() { return Err(Greet::KeyWanted) }
+    let mut drawn = [0u8; 32];
+    getrandom::fill(&mut drawn).map_err(|err| Greet::Unreached(err.to_string()))?;
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let (room, token) = (hex(&drawn[..16]), hex(&drawn[16..]));
+    let client = Client::new(relay, &room, &token).map_err(Greet::Unreached)?.with_key(key);
+    match client.open() {
+        Ok(()) => {
+            let _ = client.delete();
+            Ok(())
+        }
+        Err(Trouble::Unopened(said)) => Err(Greet::KeyRefused(said)),
+        Err(Trouble::Away(why)) => Err(Greet::Unreached(why)),
+        // Busy or refused for something else: the key was not what was wrong.
+        Err(_) => Ok(()),
+    }
+}
+
 /// `greet`, given up after `within`: how a phone tells whether the computer's own relay is near (1.5 s).
-pub fn greet_within(relay: &str, within: Duration) -> Result<(), Greet> {
+pub fn greet_within(relay: &str, within: Duration) -> Result<bool, Greet> {
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_connect(Some(within.min(Duration::from_secs(10)))).timeout_global(Some(within)).user_agent(crate::USER_AGENT).proxy(proxy_of(relay).map_err(Greet::Unreached)?).build().into();
     let base = relay.trim().trim_end_matches('/');
     let mut response = agent.get(format!("{base}/")).call().map_err(|err| Greet::Unreached(crate::network_error(err)))?;
     let status = response.status().as_u16();
     let said: serde_json::Value = response.body_mut().with_config().limit(64 << 10).read_json().unwrap_or_default();
     match relay::greeting(status, &said) {
-        relay::Greeting::Relay => Ok(()),
+        relay::Greeting::Relay => Ok(false),
+        relay::Greeting::Keyed => Ok(true),
         relay::Greeting::Version(version) => Err(Greet::Version(version)),
         relay::Greeting::Other(status) => Err(Greet::NotRelay(status)),
     }
@@ -479,7 +531,7 @@ mod tests {
     fn a_relay_is_greeted_and_a_gone_one_said_to_be() {
         let (relay, _) = running();
         let url = relay.url();
-        assert_eq!(greet(&format!("{url}/")), Ok(()));
+        assert_eq!(greet(&format!("{url}/")), Ok(false));
         drop(relay);
         assert!(matches!(greet(&url), Err(Greet::Unreached(why)) if why.starts_with("网络请求失败")));
     }

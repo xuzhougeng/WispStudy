@@ -855,7 +855,7 @@ impl Workspace {
                 let Ok(going) = this.update(cx, |this, cx| {
                     if !on_show(this) { return false }
                     this.phones.reach = match said.clone() {
-                        Ok(()) => Reach::There,
+                        Ok(_) => Reach::There,
                         Err(why) => Reach::Away(why),
                     };
                     cx.notify();
@@ -957,6 +957,8 @@ impl Workspace {
                 // Reached, and not what it should be: what to look at, not that it is down.
                 Reach::Away(Greet::NotRelay(status)) => (tf!("那里有东西在答话（HTTP {}），但不是 Wisp Study 的中转服务器：看看地址是不是填对了。", "Something answers there (HTTP {}), but not a Wisp Study relay: check the address.", status).into(), Theme::danger()),
                 Reach::Away(Greet::Version(version)) if *version > u64::from(wisp_core::relay::VERSION) => (tf!("那里是更新版本的中转服务器（协议第 {} 版），这个版本的 Wisp Study 用不了它：请更新 Wisp Study。", "That is a relay of a newer version (protocol {}), which this version of Wisp Study cannot use: update Wisp Study.", version).into(), Theme::danger()),
+                Reach::Away(Greet::KeyWanted) => (t("这个中转服务器设了密钥：把它的密钥填在下面。").into(), Theme::danger()),
+                Reach::Away(Greet::KeyRefused(_)) => (t("中转服务器没有接受这个密钥：看看是不是和运行它时设的一样。").into(), Theme::danger()),
                 Reach::Away(Greet::Version(version)) => (tf!("那里是旧版本的中转服务器（协议第 {} 版），用不了：请更新那里的 wisp relay 或 Worker。", "That is a relay of an older version (protocol {}), which cannot be used: update the wisp relay or Worker there.", version).into(), Theme::danger()),
             }
         };

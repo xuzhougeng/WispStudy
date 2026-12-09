@@ -57,6 +57,12 @@ HTTP/1.1, read with `wisp_net::serve`'s way of reading a request (bounded head, 
 
 A room unknown to the relay is a 404 to all but `PUT` (the relay was restarted, or the room was deleted): a side that still holds the secret `PUT`s it again and goes on, its `after` starting at 0. Sequence numbers are opaque and increasing within a room and a side, below 2^53: the first is the second the room was opened times 2^20, plus 1 (`SEQ_BITS`), so an `after` kept from before a restart is below every seq of the room opened anew and acknowledges none of its frames. A frame not fetched in 24 hours (`FRAME_KEPT`) and a room nobody asked about for 30 days (`IDLE`) are dropped. The relay logs a line a request (method, the path with the room cut to 6 digits, status), never a token or a body; the address a bound counts by is the peer's, or `X-Real-IP` when the peer is this computer (a proxy in front).
 
+### A relay with a key
+
+A relay may be set up with a key (`wisp relay --key`, or `WISP_RELAY_KEY`; `Relay::keyed`). Then a `PUT /v1/rooms/<room>` that would open a room (there is none yet) must carry `Wisp-Relay-Key: <key>` (`relay::KEY_HEADER`); without it or with a wrong one the answer is 401 `{"error": …, "code": "key"}` (`relay::KEY_CODE`) and no room is opened. A `PUT` for a room that exists checks only the room's token, as before; every other request is unchanged. `GET /` says `"key": true` when a key is needed (`Greeting::Keyed`). Only the computer holds the key and sends it with every `PUT`; a phone never has it (a link carries no key), and when its `PUT` after a 404 is answered 401 with code `key` it waits and tries again, since the computer will open the room. The key is an opaque string, kept by the relay as its SHA-256 and compared in constant time; `wisp relay` never logs it. The computer's own relay (本机网络) takes no key: it opens only its own pairings' rooms already.
+
+Built: the rule in `wisp_core::relay` and `wisp relay`; `Client::with_key` and `Trouble::Unopened` in `wisp_net::relay`; the desk sends `Phone::relay_key` to the relay a pairing was made through and to no other; `PhoneSide` waits on `Unopened` in `open`, `post` and `fetch` up to `UNOPENED_WAIT` (90 s); `remote_desk --relay-key`; `greet` says whether a key is wanted and `greet_with_key` tries one (by opening a room of its own and deleting it, so only when the person takes the relay); the end-to-end test `a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart`.
+
 ### Two relays (step 5)
 
 Beside a far relay (or instead of one) the computer may run a relay itself on the local network, so a phone at home needs no server. The wire:
@@ -269,6 +275,8 @@ A pairing keeps the relay it was made through (`Phone::relay`), so a new address
 Tried on 2026-12-08 in a scripted window (`WISP_STUDY_DEV`, `phone:relay=…`, `phone:how`), Chinese light and English dark at 界面字号 20: a local `wisp relay` (连得上, a phone paired through it and asked), Python's `http.server` (no relay, HTTP 200), a canned answer of protocol 2 (newer), a port with nothing on it (unreached), a `workers.dev` address (the note), and the phone paired before going on through its relay after the address changed. The Worker was not tried: `relay-worker/` was not on main yet.
 
 ## Protocol changes
+
+- **A relay with a key** (built, 2026-12-08; "A relay with a key"): a relay may open rooms only for a `PUT` carrying `Wisp-Relay-Key`; a phone answered 401 with `code` `key` waits for the computer to open the room. Older phones read that 401 as the pairing ended (PRs 633 and 634 made the iPhone and the Android app wait), so a keyed relay wants those builds. The Worker (`relay-worker/`) keeps the same rule.
 
 Proposed, not built; each needs both sides and a line in "Another client".
 

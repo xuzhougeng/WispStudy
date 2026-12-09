@@ -100,7 +100,9 @@ impl Desk {
         if pairings.contains_key(&phone.secret) { return Ok(()) }
         let keys = phone.keys().ok_or("这次配对的密钥读不出来。")?;
         let near = self.near();
-        let vias = phone.relays(near.as_deref()).into_iter().map(|url| Ok(Via { client: Client::new(&url, &keys.room, &keys.token)?, url, outbox: Outbox::default() })).collect::<Result<Vec<Via>, String>>()?;
+        // The key goes to the relay it is of, the one paired through; the computer's own takes none.
+        let paired_through = phone.relays(None).remove(0);
+        let vias = phone.relays(near.as_deref()).into_iter().map(|url| Ok(Via { client: Client::new(&url, &keys.room, &keys.token)?.with_key(if url == paired_through { &phone.relay_key } else { "" }), url, outbox: Outbox::default() })).collect::<Result<Vec<Via>, String>>()?;
         let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, phone: phone.clone(), device: Mutex::new(phone.device.clone()), posting: AtomicUsize::new(vias.len()), vias, last: AtomicUsize::new(0), seen: Mutex::default(), finished: Mutex::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), working: AtomicUsize::new(0), told_seen: Mutex::new(None), shared: self.shared.clone() });
         for via in 0..pairing.vias.len() {
             let (poller, poster) = (pairing.clone(), pairing.clone());
@@ -400,7 +402,7 @@ impl Pairing {
                 }
                 Err(Trouble::Gone) => opened = false,
                 Err(Trouble::Later(wait)) => outbox.nap(wait, &self.stopped),
-                Err(Trouble::Away(_) | Trouble::Refused(_)) => outbox.nap(backoff.wait(), &self.stopped),
+                Err(Trouble::Away(_) | Trouble::Refused(_) | Trouble::Unopened(_)) => outbox.nap(backoff.wait(), &self.stopped),
             }
         }
     }
@@ -519,7 +521,7 @@ impl Pairing {
                         if client.open().is_err() { outbox.nap(backoff.wait(), &self.stopped) }
                     }
                     Err(Trouble::Later(wait)) => outbox.nap(wait, &self.stopped),
-                    Err(Trouble::Away(_)) => outbox.nap(backoff.wait(), &self.stopped),
+                    Err(Trouble::Away(_) | Trouble::Unopened(_)) => outbox.nap(backoff.wait(), &self.stopped),
                     // Refused for good (a frame too long): the phone hears nothing of it and asks again in time.
                     Err(Trouble::Refused(_)) => break,
                 }
@@ -534,6 +536,9 @@ impl Pairing {
 pub const NEAR_WITHIN: Duration = Duration::from_millis(1500);
 /// How many failures in a row make a phone choose its relay again.
 const FAILURES_MOST: u32 = 2;
+/// How long a phone waits for the computer to open a room on a relay set up with a key (`Trouble::Unopened`) before
+/// a post gives up: the computer asks a relay that was away again within a minute (`Backoff::MOST`).
+const UNOPENED_WAIT: Duration = Duration::from_secs(90);
 
 /// One relay as the phone reaches it: the room there, and the last frame it read from it.
 struct Way {
@@ -635,10 +640,17 @@ impl PhoneSide {
         if self.failures >= FAILURES_MOST { self.choose(); }
     }
 
-    /// Choose the relay, then open the room there (or check the token is its).
+    /// Choose the relay, then open the room there (or check the token is its). On a relay set up with a key the phone
+    /// cannot open it: it waits for the computer to, up to `UNOPENED_WAIT`.
     pub fn open(&mut self) -> Result<(), Trouble> {
         self.choose();
-        self.way().client.open()
+        let until = Instant::now() + UNOPENED_WAIT;
+        loop {
+            match self.way().client.open() {
+                Err(Trouble::Unopened(_)) if Instant::now() < until => std::thread::sleep(Duration::from_millis(500)),
+                opened => return opened,
+            }
+        }
     }
 
     /// How many seconds ago the computer was last seen at the relay used now (0 while it waits there); `None` never.
@@ -654,9 +666,12 @@ impl PhoneSide {
         (id, self.keys.seal_frame(Side::Desk, &Frame::new(head)))
     }
 
-    /// Post a sealed frame to the desk; a room the relay forgot is opened again first.
+    /// Post a sealed frame to the desk; a room the relay forgot is opened again first. On a relay set up with a key the
+    /// phone cannot open it (it has no key): it waits for the computer to, up to `UNOPENED_WAIT`.
     pub fn post(&mut self, sealed: &[u8]) -> Result<(), String> {
-        for _ in 0..6 {
+        let (mut tries, until) = (0, Instant::now() + UNOPENED_WAIT);
+        while tries < 6 {
+            tries += 1;
             match self.way().client.post(Side::Desk, sealed) {
                 Ok(_) => {
                     self.failures = 0;
@@ -664,8 +679,12 @@ impl PhoneSide {
                 }
                 Err(Trouble::Gone) => {
                     let way = self.way();
-                    let _ = way.client.open();
                     way.after = 0;
+                    if let Err(Trouble::Unopened(said)) = way.client.open() {
+                        if Instant::now() >= until { return Err(said) }
+                        std::thread::sleep(Duration::from_secs(1));
+                        tries -= 1;
+                    }
                 }
                 Err(Trouble::Later(wait)) => std::thread::sleep(wait),
                 Err(Trouble::Away(_)) => {
@@ -711,7 +730,14 @@ impl PhoneSide {
             Err(Trouble::Gone) => {
                 let way = self.way();
                 way.after = 0;
-                way.client.open().map_err(|trouble| trouble.to_string())
+                match way.client.open() {
+                    // A relay set up with a key: the computer opens the room, the phone waits for it to.
+                    Err(Trouble::Unopened(_)) => {
+                        std::thread::sleep(Duration::from_secs(1));
+                        Ok(())
+                    }
+                    opened => opened.map_err(|trouble| trouble.to_string()),
+                }
             }
             Err(Trouble::Later(wait)) => {
                 std::thread::sleep(wait);
