@@ -299,33 +299,35 @@ fn parse_chat_group(inner: &str) -> Option<Vec<(String, Option<usize>)>> {
 /// names it, but the paper is shown by a key it was given, when it has one.
 pub const HELD: &str = "\u{1}";
 
-/// Every paper of a library with its key: the open papers and those in the
-/// trash, and the keys kept from earlier citations (key → paper id, `HELD` before
-/// it for a key only held).
-pub struct Index<'a> {
-    papers: HashMap<&'a str, (&'a Paper, bool)>,
-    key_of: HashMap<&'a str, String>,
+/// The keys of a library's papers: each paper's own, and the paper each key names. It is what an `Index` is
+/// made of besides the papers themselves, and what costs by how many papers there are (every author read, every
+/// paper put in the order it came): made once for the papers and the kept keys as they stand, it serves every
+/// index made of them until one of the two changes (`Index::with`).
+#[derive(Default)]
+pub struct Keyed {
+    key_of: HashMap<String, String>,
     /// By the key in lower case: the paper id, which may be one no longer in the library.
     by_key: HashMap<String, String>,
 }
 
-impl<'a> Index<'a> {
-    pub fn new(papers: impl IntoIterator<Item = &'a Paper>, trashed: impl IntoIterator<Item = &'a Paper>, kept: &BTreeMap<String, String>) -> Index<'a> {
-        let mut all: HashMap<&str, (&Paper, bool)> = HashMap::new();
-        for paper in papers { all.insert(paper.id.as_str(), (paper, false)); }
-        for paper in trashed { all.insert(paper.id.as_str(), (paper, true)); }
+impl Keyed {
+    pub fn new<'a>(papers: impl IntoIterator<Item = &'a Paper>, trashed: impl IntoIterator<Item = &'a Paper>, kept: &BTreeMap<String, String>) -> Keyed {
+        Keyed::of(&held(papers, trashed), kept)
+    }
+
+    fn of(all: &HashMap<&str, (&Paper, bool)>, kept: &BTreeMap<String, String>) -> Keyed {
         let mut by_key: HashMap<String, String> = HashMap::new();
-        let mut key_of: HashMap<&str, String> = HashMap::new();
+        let mut key_of: HashMap<String, String> = HashMap::new();
         for (key, id) in kept {
             if by_key.contains_key(&key.to_lowercase()) { continue }
             let (id, held) = match id.strip_prefix(HELD) { Some(id) => (id, true), None => (id.as_str(), false) };
             by_key.insert(key.to_lowercase(), id.to_string());
-            if !held && let Some((paper, _)) = all.get(id) { key_of.entry(paper.id.as_str()).or_insert_with(|| key.clone()); }
+            if !held && let Some((paper, _)) = all.get(id) { key_of.entry(paper.id.clone()).or_insert_with(|| key.clone()); }
         }
         // A key only held shows a paper that was given none.
         for (key, id) in kept {
             let Some(id) = id.strip_prefix(HELD) else { continue };
-            if by_key.get(&key.to_lowercase()).is_some_and(|named| named == id) && let Some((paper, _)) = all.get(id) { key_of.entry(paper.id.as_str()).or_insert_with(|| key.clone()); }
+            if by_key.get(&key.to_lowercase()).is_some_and(|named| named == id) && let Some((paper, _)) = all.get(id) { key_of.entry(paper.id.clone()).or_insert_with(|| key.clone()); }
         }
         // The rest in the order they came into the library: a later paper never takes a key from an earlier one.
         let mut rest: Vec<&Paper> = all.values().map(|(paper, _)| *paper).filter(|paper| !key_of.contains_key(paper.id.as_str())).collect();
@@ -340,14 +342,44 @@ impl<'a> Index<'a> {
             from.insert(base.clone(), n + 1);
             let key = suffixed(&base, n);
             by_key.insert(key.to_lowercase(), paper.id.clone());
-            key_of.insert(paper.id.as_str(), key);
+            key_of.insert(paper.id.clone(), key);
         }
-        Index { papers: all, key_of, by_key }
+        Keyed { key_of, by_key }
+    }
+}
+
+/// The papers by their ids, each with whether it is in the trash.
+fn held<'a>(papers: impl IntoIterator<Item = &'a Paper>, trashed: impl IntoIterator<Item = &'a Paper>) -> HashMap<&'a str, (&'a Paper, bool)> {
+    let mut all: HashMap<&str, (&Paper, bool)> = HashMap::new();
+    for paper in papers { all.insert(paper.id.as_str(), (paper, false)); }
+    for paper in trashed { all.insert(paper.id.as_str(), (paper, true)); }
+    all
+}
+
+/// Every paper of a library with its key: the open papers and those in the
+/// trash, and the keys kept from earlier citations (key → paper id, `HELD` before
+/// it for a key only held).
+pub struct Index<'a> {
+    papers: HashMap<&'a str, (&'a Paper, bool)>,
+    keyed: std::sync::Arc<Keyed>,
+}
+
+impl<'a> Index<'a> {
+    pub fn new(papers: impl IntoIterator<Item = &'a Paper>, trashed: impl IntoIterator<Item = &'a Paper>, kept: &BTreeMap<String, String>) -> Index<'a> {
+        let papers = held(papers, trashed);
+        let keyed = std::sync::Arc::new(Keyed::of(&papers, kept));
+        Index { papers, keyed }
+    }
+
+    /// The index of these papers with keys worked out before (`Keyed::new`), from these very papers and the keys
+    /// kept then: what is made in every frame of 写作 while the library stays as it is.
+    pub fn with(papers: impl IntoIterator<Item = &'a Paper>, trashed: impl IntoIterator<Item = &'a Paper>, keyed: std::sync::Arc<Keyed>) -> Index<'a> {
+        Index { papers: held(papers, trashed), keyed }
     }
 
     /// The key a paper is cited by.
     pub fn key(&self, paper_id: &str) -> Option<&str> {
-        self.key_of.get(paper_id).map(String::as_str)
+        self.keyed.key_of.get(paper_id).map(String::as_str)
     }
 
     pub fn paper(&self, paper_id: &str) -> Option<&'a Paper> {
@@ -357,11 +389,11 @@ impl<'a> Index<'a> {
     /// The paper a key is taken by, letters compared without their case: one of the library, or one a kept key
     /// still names though it is gone. None for a key that is free.
     pub fn holder(&self, key: &str) -> Option<&str> {
-        self.by_key.get(&key.to_lowercase()).map(String::as_str)
+        self.keyed.by_key.get(&key.to_lowercase()).map(String::as_str)
     }
 
     fn resolve(&self, key: &str) -> Found {
-        match self.by_key.get(&key.to_lowercase()) {
+        match self.keyed.by_key.get(&key.to_lowercase()) {
             None => Found::Unknown,
             Some(id) => match self.papers.get(id.as_str()) {
                 None => Found::Removed,

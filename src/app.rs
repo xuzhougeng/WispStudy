@@ -428,6 +428,8 @@ pub struct Library {
     /// What of that row is on its way to its place, after a pane was carried past another or let go.
     pub motion: crate::carry::Motion,
     pub notes: Entity<TextInput>,
+    /// How many letters were typed into a paper's notes: the library is read again once no more came for a moment (`notes_typed`).
+    pub notes_typed: u64,
     pub note_links: BTreeMap<String, String>,
     /// What was published about its papers after them: retractions, concerns, corrections (`retractions.rs`).
     pub retractions: crate::retractions::Known,
@@ -980,6 +982,8 @@ impl Library {
         self.fields = self.store.list_fields()?;
         self.files = self.store.list_files()?;
         self.trash = self.store.list_trash()?;
+        // The papers were read anew: their keys are worked out again by the first index asked for (`cite::index`).
+        self.citing.keyed.take();
         let keys = wisp_core::mention::Keys::new(&crate::cite::index(self), &self.papers);
         self.keys = keys;
         self.tags = filter::tag_counts(&self.papers);
@@ -1370,11 +1374,7 @@ impl Workspace {
             cx.subscribe(&notes, |this, input, event: &InputEvent, cx| {
                 if *event == InputEvent::Changed {
                     let text = input.read(cx).text().to_string();
-                    if let Some(id) = this.lib.as_ref().and_then(|l| l.selected.clone()) {
-                        // Notes written in stay open for the paper: what was just typed does not fold away when the field lets go.
-                        if let Some(lib) = this.lib.as_mut() { lib.keep_open(&id, Fold::Notes) }
-                        this.edit_paper(&id, cx, |p| p.notes = text);
-                    }
+                    if let Some(id) = this.lib.as_ref().and_then(|l| l.selected.clone()) { this.notes_typed(&id, text, cx) }
                 }
             }),
         ];
@@ -1511,6 +1511,7 @@ impl Workspace {
             row: crate::carry::Row::default(),
             motion: crate::carry::Motion::default(),
             notes,
+            notes_typed: 0,
             pdf: None,
             aloud: None,
             aloud_shown: None,

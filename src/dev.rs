@@ -957,6 +957,56 @@ impl Workspace {
                     });
                     return;
                 }
+                // `typing:<field>` / `typing:<field>;<n>` / `typing:<field>;<words>` / `typing:<field>;<n>;<label>`: what a
+                // typed letter costs in a field (`notes`, the selected paper's; `search`, the list's box; `write`, the section
+                // being written). n letters (40 when not said), or the words given, are typed one after another, each as a key
+                // puts it in; the milliseconds until the field's owner has done what it does about the change (saved,
+                // filtered, reloaded) and those of the frame drawn after it are printed, beside what a frame costs with
+                // nothing typed (`frames`), and the first key by itself: it may find things not yet made.
+                "typing" => {
+                    let mut parts = arg.split(';');
+                    let field = parts.next().unwrap_or("").to_string();
+                    let what = parts.next().unwrap_or("");
+                    let letters: Vec<String> = match what.parse::<usize>() {
+                        Ok(count) => (0..count.max(1)).map(|n| char::from(b'a' + (n % 26) as u8).to_string()).collect(),
+                        Err(_) if what.is_empty() => (0..40).map(|n| char::from(b'a' + (n % 26) as u8).to_string()).collect(),
+                        Err(_) => what.chars().map(String::from).collect(),
+                    };
+                    let (count, label) = (letters.len(), parts.next().unwrap_or("").to_string());
+                    let input = self.lib.as_ref().and_then(|lib| match field.as_str() {
+                        "notes" => Some(lib.notes.clone()),
+                        "search" => Some(lib.search.clone()),
+                        "write" => Some(lib.writing.editor.clone()),
+                        _ => None,
+                    });
+                    let Some(input) = input else { return eprintln!("typing: no field {field} here") };
+                    input.read(cx).focus(window);
+                    cx.spawn_in(window, async move |_, cx| {
+                        let frame = |cx: &mut AsyncWindowContext| {
+                            let from = std::time::Instant::now();
+                            cx.update(|window, cx| { window.refresh(); window.draw(cx).clear(); }).ok();
+                            from.elapsed().as_secs_f64() * 1000.
+                        };
+                        // The first frames lay out text no frame before them had.
+                        for _ in 0..3 { frame(cx); }
+                        let mut still: Vec<f64> = (0..count).map(|_| frame(cx)).collect();
+                        let (mut keys, mut frames) = (vec![], vec![]);
+                        for letter in &letters {
+                            let from = std::time::Instant::now();
+                            // The update is over once what the change set off is: the owner's subscription runs before it returns.
+                            cx.update(|_, cx| input.update(cx, |input, cx| input.insert(letter, cx))).ok();
+                            keys.push(from.elapsed().as_secs_f64() * 1000.);
+                            frames.push(frame(cx));
+                        }
+                        let label = if label.is_empty() { String::new() } else { format!(" ({label})") };
+                        eprintln!("typing: {field}: the first key {:.1} ms, the frame after it {:.1} ms{label}", keys[0], frames[0]);
+                        eprintln!("typing: {field}: a key: {}{label}", frame_cost(&mut keys));
+                        eprintln!("typing: {field}: the frame after: {}{label}", frame_cost(&mut frames));
+                        eprintln!("typing: {field}: a frame with nothing typed: {}{label}", frame_cost(&mut still));
+                    })
+                    .detach();
+                    return;
+                }
                 // The pointer, as the window hears of it: `press:x;y`, `move:x;y` (the button held), `release:x;y`,
                 // `click:x;y`, `click2:x;y` / `click3:x;y` (the second click of a double click, the third of a triple), and `wheel:x;y;dy;cmd` (dy in pixels;
                 // `cmd` or `shift` held, or nothing).

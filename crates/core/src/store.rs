@@ -865,19 +865,25 @@ impl Store {
         Ok(papers)
     }
 
-    /// Identifiers, custom field values and the full-text status live in other tables.
+    /// Identifiers, custom field values and the full-text status live in other tables. One paper is asked for by
+    /// its id (`get_paper`): the tables are gone through for a list, not for the paper a letter typed into its notes
+    /// saves again.
     fn attach_details(&self, papers: &mut [Paper]) -> Result<()> {
         let index: HashMap<String, usize> = papers.iter().enumerate().map(|(i, p)| (p.id.clone(), i)).collect();
-        let mut stmt = self.db.prepare("SELECT paper_id, namespace, value FROM paper_identifiers")?;
-        let mut rows = stmt.query([])?;
+        let one: Option<String> = match papers { [paper] => Some(paper.id.clone()), _ => None };
+        // `lead` is how the condition joins what the query already says: WHERE or AND.
+        let only = |lead: &str, column: &str| if one.is_some() { format!(" {lead} {column} = ?1") } else { String::new() };
+        let of = || rusqlite::params_from_iter(one.iter());
+        let mut stmt = self.db.prepare(&format!("SELECT paper_id, namespace, value FROM paper_identifiers{}", only("WHERE", "paper_id")))?;
+        let mut rows = stmt.query(of())?;
         while let Some(row) = rows.next()? {
             let (id, namespace, value): (String, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
             if let Some(&i) = index.get(&id) {
                 if namespace == "doi" { papers[i].doi = value } else { papers[i].pmid = value }
             }
         }
-        let mut stmt = self.db.prepare("SELECT paper_id, field_id, values_json FROM paper_fields")?;
-        let mut rows = stmt.query([])?;
+        let mut stmt = self.db.prepare(&format!("SELECT paper_id, field_id, values_json FROM paper_fields{}", only("WHERE", "paper_id")))?;
+        let mut rows = stmt.query(of())?;
         while let Some(row) = rows.next()? {
             let (id, field, values): (String, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
             let values = json_strings(&values);
@@ -885,8 +891,8 @@ impl Store {
                 papers[i].fields.insert(field, values);
             }
         }
-        let mut stmt = self.db.prepare("SELECT DISTINCT paper_id FROM resources WHERE resource_type = 'fulltext'")?;
-        let mut rows = stmt.query([])?;
+        let mut stmt = self.db.prepare(&format!("SELECT DISTINCT paper_id FROM resources WHERE resource_type = 'fulltext'{}", only("AND", "paper_id")))?;
+        let mut rows = stmt.query(of())?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             if let Some(&i) = index.get(&id) {
@@ -894,8 +900,8 @@ impl Store {
             }
         }
         // Stored, read, and no text came of any of its full-text files.
-        let mut stmt = self.db.prepare("SELECT r.paper_id FROM resources r JOIN fulltext_text t ON t.resource_id = r.id WHERE r.resource_type = 'fulltext' GROUP BY r.paper_id HAVING SUM(t.error = '') = 0")?;
-        let mut rows = stmt.query([])?;
+        let mut stmt = self.db.prepare(&format!("SELECT r.paper_id FROM resources r JOIN fulltext_text t ON t.resource_id = r.id WHERE r.resource_type = 'fulltext'{} GROUP BY r.paper_id HAVING SUM(t.error = '') = 0", only("AND", "r.paper_id")))?;
+        let mut rows = stmt.query(of())?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             if let Some(&i) = index.get(&id) {
@@ -908,7 +914,10 @@ impl Store {
             }
         }
         // Retracted, or under an expression of concern: what Crossref said, else what the title says itself.
-        let notices = self.all_notices()?;
+        let notices = match &one {
+            Some(id) => HashMap::from([(id.clone(), self.notices(id)?)]),
+            None => self.all_notices()?,
+        };
         for paper in papers.iter_mut() {
             paper.notice = notices.get(&paper.id).map_or("", |notices| crate::retraction::standing(notices)).into();
             if paper.notice.is_empty() && crate::retraction::marked(&paper.title) { paper.notice = "retracted".into() }
@@ -2668,6 +2677,38 @@ mod tests {
         drop(store);
         // Reopening reads the same library.
         assert_eq!(Store::open(&dir).unwrap().list_papers().unwrap().len(), 2);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_paper_read_by_itself_is_the_paper_of_the_list() {
+        let dir = temp_dir("one");
+        let mut store = Store::in_memory(&dir).unwrap();
+        let mut field = FieldDef { name: "Species".into(), ..Default::default() };
+        store.save_field(&mut field).unwrap();
+        // With a DOI, a PMID and a field's value; with a text; with a file that gave none; retracted, as Crossref
+        // says and as a title says; and with nothing at all.
+        let mut whole = store.add_paper(Paper { pmid: "12345".into(), ..paper("With everything", "10.1000/whole") }).unwrap();
+        whole.fields.insert(field.id.clone(), vec!["Arabidopsis".into()]);
+        store.save_paper(&mut whole).unwrap();
+        let file = |store: &mut Store, paper: &str, name: &str, pages: std::result::Result<Vec<String>, String>| {
+            let source = dir.join(name);
+            std::fs::write(&source, name).unwrap();
+            let file = store.import_file(paper, &source, "fulltext").unwrap();
+            store.save_fulltext_pages(&file.id, &pages).unwrap();
+        };
+        let read = store.add_paper(paper("With its text", "10.1000/read")).unwrap();
+        file(&mut store, &read.id, "read.txt", Ok(vec!["Roots grow towards water.".into()]));
+        let scan = store.add_paper(paper("A scan", "")).unwrap();
+        file(&mut store, &scan.id, "scan.txt", Err("没有可提取的文字".into()));
+        let withdrawn = store.add_paper(paper("Withdrawn later", "10.1000/gone")).unwrap();
+        store.db.execute("INSERT INTO paper_notices(paper_id, doi, notices_json, asked_at) VALUES (?1, '10.1000/gone', ?2, '')", params![withdrawn.id, r#"[{"kind":"retraction","date":"2024-01-02","doi":"10.1000/notice"}]"#]).unwrap();
+        store.add_paper(paper("RETRACTED: Said so in its title", "")).unwrap();
+        store.add_paper(Paper { title: "Bare".into(), ..Default::default() }).unwrap();
+        let list = store.list_papers().unwrap();
+        assert_eq!(list.iter().map(|p| (p.title.as_str(), p.fulltext.as_str(), p.notice.as_str())).collect::<std::collections::BTreeSet<_>>(), [("With everything", "linked", ""), ("With its text", "stored", ""), ("A scan", "textless", ""), ("Withdrawn later", "linked", "retracted"), ("RETRACTED: Said so in its title", "missing", "retracted"), ("Bare", "missing", "")].into_iter().collect());
+        for listed in &list { assert_eq!(&store.get_paper(&listed.id).unwrap(), listed, "{}", listed.title) }
+        assert_eq!((store.notices(&withdrawn.id).unwrap().len(), store.notices(&read.id).unwrap().len()), (1, 0));
         std::fs::remove_dir_all(dir).ok();
     }
 
