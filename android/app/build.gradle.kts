@@ -14,7 +14,7 @@ val repository: File = rootProject.projectDir.parentFile
  * The app's own version, apart from the desktop's: a release of it is the tag `android-v<this>`, which
  * `.github/workflows/android-release.yml` holds against this line (RELEASE.md, "A release, step by step").
  */
-val wispVersion = "0.2.0"
+val wispVersion = "0.2.1"
 val wispVersionCode: Int = wispVersion.split('.').map(String::toInt).let { (a, b, c) -> a * 1_000_000 + b * 1_000 + c }
 
 /**
