@@ -116,6 +116,14 @@ pub struct Shelf {
 }
 
 impl Shelf {
+    /// Every picture read for the manuscript, to be let go of: the library is left (`Library::let_pictures_go`).
+    pub(crate) fn drain(&mut self) -> Vec<Arc<RenderImage>> {
+        self.recent.clear();
+        // A reading on its way answers the library on show only: not waited for any longer (`Gallery::drain`).
+        self.loading.clear();
+        self.shots.drain().map(|(_, image)| image).collect()
+    }
+
     pub fn new(subscriptions: &mut Vec<Subscription>, cx: &mut Context<Workspace>) -> Shelf {
         let search = cx.new(|cx| {
             let mut input = TextInput::new("搜索图注、标签、备注、文件名，或所属文献…", cx);
@@ -393,7 +401,8 @@ impl Workspace {
                     held.loading.remove(&address);
                     match picture {
                         Some(picture) => {
-                            held.shots.insert(address.clone(), Arc::new(RenderImage::new(vec![image::Frame::new(picture)])));
+                            if let Some(old) = held.shots.insert(address.clone(), Arc::new(RenderImage::new(vec![image::Frame::new(picture)]))) { cx.drop_image(old, None) }
+                            held.recent.retain(|other| *other != address);
                             held.recent.push_back(address);
                             while held.recent.len() > KEEP_SHOTS {
                                 if let Some(old) = held.recent.pop_front() && let Some(image) = held.shots.remove(&old) { cx.drop_image(image, None) }

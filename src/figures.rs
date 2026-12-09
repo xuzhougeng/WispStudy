@@ -342,6 +342,16 @@ impl Gallery {
         Gallery { items: vec![], search, tag: String::new(), scroll: UniformListScrollHandle::new(), columns: 1, thumbs: HashMap::new(), recent: VecDeque::new(), loading: HashSet::new(), broken: HashSet::new(), large: None }
     }
 
+    /// Every picture read for the cards and the dialog, to be let go of: the library is left. A reading on its way then
+    /// is not heard of (it answers the library on show), so it is no longer waited for: a library kept at work and
+    /// opened again would otherwise count it among those being read for good, and with `THUMB_WORKERS` of them read
+    /// nothing more.
+    fn drain(&mut self) -> Vec<Arc<RenderImage>> {
+        self.recent.clear();
+        self.loading.clear();
+        self.thumbs.drain().map(|(_, image)| image).chain(self.large.take().map(|(_, image)| image)).collect()
+    }
+
     pub fn figure(&self, id: &str) -> Option<&Figure> {
         self.items.iter().find(|figure| figure.id == id)
     }
@@ -368,6 +378,16 @@ impl Gallery {
         if self.recent.back().is_some_and(|last| last == id) { return }
         self.recent.retain(|other| other != id);
         self.recent.push_back(id.to_string());
+    }
+}
+
+impl crate::app::Library {
+    /// The pictures the library's pages drew (图片库's cards and dialog, a manuscript's pictures) out of the window's
+    /// atlas: a library left takes them out of memory, and without this the atlas kept every one of them until the
+    /// window closed, a set more with each time the library was opened again. They are read anew when it is.
+    pub(crate) fn let_pictures_go(&mut self, cx: &mut App) {
+        let pictures = self.gallery.drain().into_iter().chain(self.write_figures.drain());
+        crate::ui::let_go(pictures.collect::<Vec<_>>(), cx);
     }
 }
 
@@ -1213,7 +1233,8 @@ impl Workspace {
                 gallery.loading.remove(&id);
                 match picture {
                     Some(picture) => {
-                        gallery.thumbs.insert(id.clone(), Arc::new(RenderImage::new(vec![image::Frame::new(picture)])));
+                        // One read twice (asked for again after the library was left and opened while this was on its way) is kept once.
+                        if let Some(old) = gallery.thumbs.insert(id.clone(), Arc::new(RenderImage::new(vec![image::Frame::new(picture)]))) { cx.drop_image(old, None) }
                         gallery.touch(&id);
                         while gallery.recent.len() > KEEP_THUMBS {
                             if let Some(old) = gallery.recent.pop_front() && let Some(image) = gallery.thumbs.remove(&old) { cx.drop_image(image, None) }

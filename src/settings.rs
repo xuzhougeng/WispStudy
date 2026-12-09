@@ -875,7 +875,7 @@ impl Workspace {
         self.mcp.follow(&self.root);
         self.phones.follow(&self.root);
         // The open library belongs to the old folder, and those answering off screen.
-        self.lib = None;
+        if let Some(mut lib) = self.lib.take() { lib.let_pictures_go(cx) }
         self.parked.clear();
         self.bell.forget(None);
         theme::set_accent("blue");

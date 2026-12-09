@@ -1231,6 +1231,7 @@ impl Workspace {
         self.bell_leaving();
         let Some(mut lib) = self.lib.take() else { return };
         lib.keep_places(cx);
+        lib.let_pictures_go(cx);
         // A paper's own window belongs to its library.
         for open in lib.windows.drain(..) { open.window.update(cx, |_, window, _| window.remove_window()).ok(); }
         if lib.at_work() {

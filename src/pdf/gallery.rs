@@ -158,13 +158,6 @@ fn fitted_cuts(path: &Path, page: usize, rects: &[[f32; 4]], fit: Fit) -> Vec<Op
     }).collect()
 }
 
-/// Pictures out of the window's atlas, once the update this is called in is over: a window being updated (a click,
-/// a frame) is not among the app's then, `drop_image` passes it by, and its atlas would keep them for good.
-fn let_go(pictures: Vec<Arc<RenderImage>>, cx: &mut App) {
-    if pictures.is_empty() { return }
-    cx.defer(move |cx| for picture in pictures { cx.drop_image(picture, None) });
-}
-
 /// A piece cut from a page as GPUI draws it (BGRA), of `size` pixels across and down when it was cut of more: a
 /// figure beside a larger one on its page.
 fn fitted(cut: image::RgbImage, (w, h): (f32, f32)) -> image::RgbaImage {
@@ -293,7 +286,7 @@ impl PdfView {
                         let picture = picture.map(|picture| Arc::new(RenderImage::new(vec![image::Frame::new(picture)])));
                         if let Some((Some(was), _)) = this.gallery.pictures.insert(at, (picture, round)) { before.push(was) }
                     }
-                    let_go(before, cx);
+                    crate::ui::let_go(before, cx);
                     cx.notify();
                     true
                 });
@@ -308,7 +301,7 @@ impl PdfView {
     pub(super) fn let_gallery_go(&mut self, cx: &mut Context<Self>) {
         if self.gallery.pictures.is_empty() && !self.gallery.drawing && self.gallery.fit.is_none() { return }
         let pictures = self.gallery.drain();
-        let_go(pictures, cx);
+        crate::ui::let_go(pictures, cx);
     }
 
     /// The n-th figure is marked wrong for this reason, or (`None`) no longer. Nothing is kept or changed: it is what the report will say.
