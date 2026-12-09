@@ -6,6 +6,13 @@
 #                                               with --upload, send it to App Store Connect after saying what
 #   ios/scripts/archive.sh <build> --unsigned   archive only, with no signing and no team: a check that Release
 #                                               builds for a device, the way CI or a pull request can run it
+#   --skip-tests                                with either: archive without running the unit tests first
+#
+# Before archiving, the unit tests (WispStudyTests: the protocol against crates/core/data/remote_vectors.json, the
+# relays, the demo's library) run on the newest iPhone simulator, in the app's own language (zh-Hans, the one its
+# people see, whatever the simulator's is), and nothing is archived when one fails. CI does not run
+# them: this is where they are run, before every upload. The UI test is not run here (it takes minutes); Xcode's
+# Product › Test runs it with the rest.
 #
 # <build> is the build number (CFBundleVersion): App Store Connect takes each one once for a version, so give a
 # number higher than the last upload's. The version a tester sees is MARKETING_VERSION in ios/project.yml.
@@ -21,10 +28,12 @@ ios="$(cd "$(dirname "$0")/.." && pwd)"
 build=""
 upload=0
 unsigned=0
+tests=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --upload) upload=1; shift ;;
     --unsigned) unsigned=1; shift ;;
+    --skip-tests) tests=0; shift ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     -*) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
     *) [ -z "$build" ] || { echo "one build number only, got $build and $1" >&2; exit 2; }; build="$1"; shift ;;
@@ -55,6 +64,34 @@ mkdir -p "$out"
 
 cd "$ios"
 xcodegen generate -q
+
+if [ $tests = 1 ]; then
+  # The newest iOS this Xcode has a simulator of, a plain "iPhone NN" on it if there is one.
+  simulator="$(xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+found = []
+for runtime, devices in json.load(sys.stdin)["devices"].items():
+    m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+    for d in devices if m else []:
+        if d["name"].startswith("iPhone"):
+            found.append(((int(m[1]), int(m[2])), bool(re.fullmatch(r"iPhone \d+", d["name"])), d["name"], d["udid"]))
+if found:
+    version, _, name, udid = max(found)
+    print(f"{udid}\t{name}, iOS {version[0]}.{version[1]}")
+')"
+  [ -n "$simulator" ] || { echo "No iPhone simulator to run the unit tests on (Xcode › Settings › Components). To archive without them: --skip-tests" >&2; exit 1; }
+  echo "› unit tests (WispStudyTests) on ${simulator#*$'\t'}" >&2
+  if ! xcodebuild test -project WispStudy.xcodeproj -scheme WispStudy -only-testing:WispStudyTests \
+       -destination "platform=iOS Simulator,id=${simulator%%$'\t'*}" -testLanguage zh-Hans -testRegion CN \
+       -derivedDataPath "$ios/build/test" -resultBundlePath "$out/tests.xcresult" -quiet; then
+    echo >&2
+    echo "The unit tests failed: nothing was archived. What failed: open $out/tests.xcresult in Xcode, or" >&2
+    echo "  xcrun xcresulttool get test-results summary --path $out/tests.xcresult" >&2
+    echo "To archive anyway: scripts/archive.sh $build --skip-tests" >&2
+    exit 1
+  fi
+  echo "› unit tests passed" >&2
+fi
 common=(-project WispStudy.xcodeproj -scheme WispStudy -configuration Release -destination 'generic/platform=iOS'
         -derivedDataPath "$ios/build/release/derived" -archivePath "$archive" "CURRENT_PROJECT_VERSION=$build")
 

@@ -49,7 +49,7 @@ booted simulator and hands it the pairing link. A relay over plain `http` is tak
 | `WispStudy/Web` | The page an answer is drawn in: markdown-it and KaTeX, vendored (`Web/VENDOR.md`) |
 | `Demo/` | `make.sh`, which makes `Demo/fixtures` from the `seed` example through the real `wisp` tools; the sample article and the record of it (`Demo/LICENSES.md`) |
 | `scripts/strings.py` | After a build, lists the texts the String Catalog has no English for |
-| `scripts/archive.sh` | Release archived and exported for App Store Connect (`WISP_IOS_TEAM`, `--upload`, `--unsigned`) |
+| `scripts/archive.sh` | The unit tests, then Release archived and exported for App Store Connect (`WISP_IOS_TEAM`, `--upload`, `--unsigned`, `--skip-tests`) |
 | `REVIEW.md` | What App Review is told |
 | `TESTFLIGHT.md` | The owner's steps to TestFlight, and what testers and Beta App Review are told |
 

@@ -43,16 +43,12 @@ CI = {
         "assets/branding/app-icon.png",
         "crates/core/data/remote_vectors.json",
     ],
-    # The iPhone app's job runs only for what the desktop changes under it: the
-    # test vectors its VectorTests share with the desktop and the Android app.
-    # Its own code is in "local" below.
-    "ios": [
-        "crates/core/data/remote_vectors.json",
-    ],
-    # Tested on a Mac by whoever changes it, in the simulator, before it is
-    # pushed (ios/README.md): no job. A runner with Xcode costs ten times a
-    # Linux one and its tests took longer than the change. What the Android
-    # build takes from ios/ is in "android" above, so that still runs.
+    # The iPhone app: no job. Tested on a Mac by whoever changes it, in the
+    # simulator, before it is pushed (ios/README.md), and ios/scripts/archive.sh
+    # runs its unit tests before every TestFlight upload. A runner with Xcode
+    # costs ten times a Linux one and its simulator failed tests at random; the
+    # protocol is held to the shared vectors by the Rust and Android tests. What
+    # the Android build takes from ios/ is in "android" above, so that still runs.
     "local": [
         "ios/*",
     ],
