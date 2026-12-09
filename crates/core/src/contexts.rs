@@ -113,7 +113,7 @@ mod tests {
             ("claude-haiku-4-5@20251001", Some(200_000)),
             ("deepseek-v4-pro", Some(1_048_576)),
             ("glm-5.1", Some(202_752)),
-            ("glm-5-3-flash-260828", Some(1_000_000)),
+            ("glm-5-3-flash-260828", Some(1_048_576)),
             ("kimi-k2.6", Some(262_144)),
             // Another version than those in the table, and names that only look like one of them.
             ("glm-5.99", None),
