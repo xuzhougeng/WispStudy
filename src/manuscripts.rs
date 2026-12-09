@@ -183,6 +183,21 @@ pub(crate) fn pictures_beside(path: &std::path::Path, pictures: &[(String, std::
 /// The size the words of a manuscript read through are set in.
 pub(crate) const READ_SIZE: f32 = 15.;
 
+/// The levels the bar over a manuscript gives way by to stay one line in a narrow column (docs/dev/design.md, rule 17),
+/// each with all before it: every tool by its icon, its name in the tooltip; the languages and the version at their
+/// shortest (`EN → ZH`, `2/2`); the ways of looking, the languages, 历史 and 导出 under ⋯ (`MenuKind::ManuscriptMore`).
+/// What goes on stays on the bar: the translation's switch, the version and 修订模式. The title takes what is left.
+const BAR_ICONS: usize = 1;
+const BAR_SHORT: usize = 2;
+const BAR_NO_TOOLS: usize = 3;
+/// What the bar keeps for the manuscript's title at the least.
+const BAR_TITLE_MIN: f32 = 72.;
+
+/// The version of a section on show among how many, as the stepper over the manuscript says it.
+pub(crate) fn version_said(at: usize, count: usize, short: bool) -> String {
+    if short { format!("{at}/{count}") } else { tf!("版本 {at}/{count}", "Version {at}/{count}") }
+}
+
 impl Workspace {
     /// Save a finished chat answer in its own manuscript, never replacing an
     /// existing draft. Conversation-local citation labels travel with it.
@@ -955,6 +970,34 @@ impl Workspace {
                 breaks.push(items.len());
                 items.push(MenuItem { label: t("引用样式…").into(), checked: false, note: Some(self.cite_style_name(&self.cite_style_key()).into()), cmd: Cmd::OpenCiteStyles });
             }
+            MenuKind::ManuscriptMore => {
+                // Under the names the bar gives them in a wide column; the way of looking in force is ticked.
+                let outlined = self.outline_shown() && !self.settings.sidebar_hidden;
+                if !outlined {
+                    items.push(item(t("资料库").into(), false, Cmd::WriteFigures(crate::write_figures::Do::Open)));
+                    breaks.push(items.len());
+                }
+                let cards = !self.settings.citation_cards_hidden;
+                items.push(item(t("引用卡片").into(), cards, Cmd::CitationCards(!cards)));
+                let reading = writing.reading_whole();
+                items.push(item(t("预览").into(), reading, Cmd::WriteReading(!reading)));
+                let fill = self.settings.reading_appearance.width == wisp_core::settings::TextWidth::Fill;
+                items.push(item(t("铺满").into(), fill, Cmd::SetTextWidth(if fill { wisp_core::settings::TextWidth::Standard } else { wisp_core::settings::TextWidth::Fill })));
+                // Where the translation stands, while it is on.
+                if writing.reading && writing.facing {
+                    breaks.push(items.len());
+                    let alone = self.translate_shown().is_some() && writing.translate.alone;
+                    let under = self.settings.write_facing_interleaved || !writing.facing_room.get();
+                    items.push(item(t("左右对照").into(), !alone && !under, Cmd::WriteFacingInterleave(false)));
+                    items.push(item(t("逐段交替").into(), !alone && under, Cmd::WriteFacingInterleave(true)));
+                }
+                breaks.push(items.len());
+                let language = LANGUAGES.iter().find(|(code, _)| *code == writing.language()).map_or(writing.language(), |(_, name)| t(name));
+                let target = label(&LANGUAGES, self.write_facing_language());
+                items.push(MenuItem { label: t("写作语言…").into(), checked: false, note: Some(format!("{language} → {target}").into()), cmd: Cmd::OpenMenu(MenuKind::WriteLanguage) });
+                items.push(item(t("历史").into(), false, Cmd::WriteHistory));
+                items.push(item(t("导出…").into(), false, Cmd::OpenMenu(MenuKind::ManuscriptExport)));
+            }
             MenuKind::WriteLanguage => {
                 for (code, name) in LANGUAGES { items.push(item(format!("{} ({code})", t(name)), writing.language() == code, Cmd::WriteLanguage(code.to_string()))) }
             }
@@ -1157,8 +1200,43 @@ impl Workspace {
         let writing = &lib.writing;
         let Some(manuscript) = writing.current() else { return div() };
         let language = LANGUAGES.iter().find(|(code, _)| *code == manuscript.language).map_or(manuscript.language.as_str(), |(_, name)| t(name));
-        // The bar is one row: in a narrow column the tools keep their icons and say their names in a tooltip.
-        let roomy = width >= f32::from(text_px(560.));
+        // The bar is one row however narrow its column (design rule 17): it gives way by levels until what it holds fits.
+        let facing = writing.reading && writing.facing;
+        let target_code = self.write_facing_language();
+        let target_name = label(&LANGUAGES, target_code);
+        // The outline in the sidebar has the title, who writes, the sections and the manuscripts: here they are only while it is put away.
+        let outlined = self.outline_shown() && !self.settings.sidebar_hidden;
+        let draft = self.in_draft();
+        let version = if self.settings.agent_writing && !draft { self.version_at() } else { None };
+        let languages = |short: bool| if short { format!("{} → {}", manuscript.language.to_uppercase(), target_code.to_uppercase()) } else { format!("{language} → {target_name}") };
+        let level = {
+            let wide = |text: &str| ui::text_width(text, text_px(12.), window);
+            let scaled = |size: f32| f32::from(text_px(size));
+            let shelf = tf!("稿件 {}", "Manuscript {}", writing.manuscripts.len());
+            let need = |level: usize| -> f32 {
+                let (named, short, tools) = (level < BAR_ICONS, level >= BAR_SHORT, level < BAR_NO_TOOLS);
+                // A button of `tool` below: by its name, or by its icon alone.
+                let button = |text: &str| if named { 35. + wide(text) } else { 30. };
+                let mut parts = vec![BAR_TITLE_MIN];
+                if !outlined && !draft { parts.extend([66., button(&shelf)]) }
+                if !outlined && draft { parts.push(37. + wide(&shelf)) }
+                if tools {
+                    if !outlined { parts.push(button(t("资料库"))) }
+                    parts.extend([scaled(26.); 3]);
+                    parts.push(39. + wide(&languages(short)) + if named { wide(t("写作：")) } else { 0. });
+                }
+                parts.push(if named { 37. + wide(t("译稿")) } else { 28. });
+                if facing && tools { parts.push(5. + 2. * scaled(24.)) }
+                if let Some((at, count)) = version { parts.push(58. + wide(&version_said(at, count, short))) }
+                parts.push(scaled(26.));
+                // 历史 and 导出, or ⋯ in their place.
+                if tools { parts.extend([30., button(t("导出"))]) } else { parts.push(30.) }
+                if draft { parts.push(30.) }
+                32. + parts.iter().sum::<f32>() + 4. * (parts.len() - 1) as f32
+            };
+            (0..BAR_NO_TOOLS).find(|&level| need(level) <= width).unwrap_or(BAR_NO_TOOLS)
+        };
+        let (roomy, short, tools) = (level < BAR_ICONS, level >= BAR_SHORT, level < BAR_NO_TOOLS);
         let tool = |id: &'static str, icon: &'static str, text: Option<SharedString>| {
             let tip = text.clone();
             ui::ghost_button(id, Some(icon), text.filter(|_| roomy)).h(text_px(26.)).px(px(7.)).text_size(text_px(12.))
@@ -1220,9 +1298,6 @@ impl Workspace {
             .child(ui::icon("eye", 14., if reading { Theme::accent() } else { Theme::text_secondary() }));
         // 语言配置（主稿写作语言 → 目标译文语言）+ 一键译稿开关: paired side-by-side so the writer sees what language
         // they are drafting in, what language it translates into, and can configure both in one popover.
-        let facing = writing.reading && writing.facing;
-        let target_code = self.write_facing_language();
-        let target_name = label(&LANGUAGES, target_code);
         let has_version = writing.translate.versions.get(&manuscript.id).is_some_and(|list| !list.is_empty());
         let lang_open = self.menu.as_ref().is_some_and(|m| m.kind == MenuKind::WriteLanguage);
         let lang_tip = tf!(
@@ -1245,7 +1320,7 @@ impl Workspace {
             .on_click(self.on_menu(MenuKind::WriteLanguage, cx))
             .tooltip(move |_, cx| cx.new(|_| crate::write_assist::Tip(lang_tip.clone())).into())
             .when(roomy, |d| d.child(div().text_color(if lang_open { Theme::accent() } else { Theme::text_tertiary() }).child(t("写作："))))
-            .child(format!("{language} → {target_name}"))
+            .child(languages(short))
             .child(ui::icon("chevron-down", 11., if lang_open { Theme::accent() } else { Theme::text_tertiary() }));
         let facing_tip = match (facing, writing.facing_section() || !writing.reading) {
             (true, true) => t("译稿模式：开。再点一下收起译稿，回到这一节继续写").to_string(),
@@ -1308,14 +1383,13 @@ impl Workspace {
             .on_click(self.on(Cmd::SetTextWidth(if fill { wisp_core::settings::TextWidth::Standard } else { wisp_core::settings::TextWidth::Fill }), cx))
             .tooltip(move |_, cx| cx.new(|_| crate::write_assist::Tip(fill_tip.to_string())).into())
             .child(ui::icon("expand", 14., if fill { Theme::accent() } else { Theme::text_secondary() }));
-        // The outline in the sidebar has the title, who writes, the sections and the manuscripts: here they are only while it is put away.
-        let outlined = self.outline_shown() && !self.settings.sidebar_hidden;
         div()
             .flex()
             .flex_col()
             .flex_none()
             .child(
                 ui::column_head()
+                    .overflow_hidden()
                     .child(
                         div()
                             .flex_1()
@@ -1339,21 +1413,23 @@ impl Workspace {
                     .when(!outlined && !self.in_draft(), |d| d.child(tool("write-manuscripts", "list", Some(tf!("稿件 {}", "Manuscript {}", writing.manuscripts.len()).into())).on_click(self.on_menu(MenuKind::Manuscripts, cx))))
                     .when(!outlined && self.in_draft(), |d| d.child(ui::ghost_button("write-manuscripts", Some("list"), Some(tf!("稿件 {}", "Manuscript {}", writing.manuscripts.len()).into())).h(text_px(26.)).px(px(7.)).text_size(text_px(12.)).on_click(self.on_menu(MenuKind::Manuscripts, cx))))
                     // 资料库 is a row of the outline: here while that is put away.
-                    .when(!outlined, |d| d.child(tool("write-materials", "image", Some(t("资料库").into())).on_click(self.on(Cmd::WriteFigures(crate::write_figures::Do::Open), cx))))
-                    .child(cards_button)
+                    .when(!outlined && tools, |d| d.child(tool("write-materials", "image", Some(t("资料库").into())).on_click(self.on(Cmd::WriteFigures(crate::write_figures::Do::Open), cx))))
+                    .when(tools, |d| d.child(cards_button))
                     // 预览 shows the whole manuscript as it reads, Markdown drawn; lit while it does, a click goes back to writing.
-                    .child(preview)
-                    .child(fill_button)
+                    .when(tools, |d| d.child(preview))
+                    .when(tools, |d| d.child(fill_button))
                     // Primary + target language configuration popover, paired with the 1-click 译稿 toggle.
-                    .child(language_button)
+                    .when(tools, |d| d.child(language_button))
                     .child(facing_button)
                     // Where the translation stands, beside the switch that shows it, while it is on (design rule 21).
-                    .when(facing, |d| d.child(self.render_facing_arrangement(cx)))
-                    .children(if self.settings.agent_writing && !self.in_draft() { self.render_version_stepper(cx) } else { None })
+                    .when(facing && tools, |d| d.child(self.render_facing_arrangement(cx)))
+                    .children(version.map(|(at, count)| self.render_version_stepper(at, count, short, cx)))
                     // 修订模式: lit while the changes since it was turned on are marked (tracking.rs).
                     .child(self.render_track_button(cx))
-                    .child(tool("write-history", "history", None).on_click(self.on(Cmd::WriteHistory, cx)))
-                    .child(tool("write-export", "export", Some(t("导出").into())).on_click(self.on_menu(MenuKind::ManuscriptExport, cx)))
+                    .when(tools, |d| d.child(tool("write-history", "history", None).on_click(self.on(Cmd::WriteHistory, cx))))
+                    .when(tools, |d| d.child(tool("write-export", "export", Some(t("导出").into())).on_click(self.on_menu(MenuKind::ManuscriptExport, cx))))
+                    // What the bar has no room for, under the same names; the way of looking in force is ticked there.
+                    .when(!tools, |d| d.child(tool("write-more", "ellipsis", None).tooltip(ui::tip(t("更多：引用卡片、预览、铺满、写作语言、历史、导出"))).on_click(self.on_menu(MenuKind::ManuscriptMore, cx))))
                     // Beside a draft's conversation the manuscript can be closed: the conversation has the page, 稿件 in its header brings it back.
                     .when(self.in_draft(), |d| d.child(ui::ghost_button("draft-manuscript-close", Some("x"), None).h(text_px(26.)).px(px(7.)).tooltip(ui::tip(t("关闭稿件：对话占满页面，稿件留在对话里，点对话上方的「稿件」再打开"))).on_click(self.on(Cmd::Draft(crate::draft::Do::Manuscript(false)), cx)))),
             )

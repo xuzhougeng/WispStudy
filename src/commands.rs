@@ -866,6 +866,8 @@ pub enum Cmd {
     StepHistory(bool),
     /// Show (true) or hide the card under the citation the pointer is on (`Settings::citation_cards_hidden`).
     CitationCards(bool),
+    /// A menu opened from a row of another, where the pointer is (`write-more`'s 写作语言… and 导出…).
+    OpenMenu(crate::menus::MenuKind),
     /// Only the papers with this tag (empty: any), and only the starred ones.
     WriteOnly(String, bool),
     /// Show or hide the sentences around a candidate, by its card's id.
@@ -1547,6 +1549,7 @@ impl Workspace {
                 self.settings.citation_cards_hidden = !on;
                 self.save_settings(cx);
             }
+            Cmd::OpenMenu(kind) => self.open_menu(kind, window.mouse_position(), cx),
             Cmd::WriteOnly(tag, starred) => self.write_narrow(tag, starred, cx),
             Cmd::WriteUnfold(card) => {
                 if let Some(unfolded) = self.lib.as_mut().map(|lib| &mut lib.writing.search.unfolded) && !unfolded.remove(&card) { unfolded.insert(card); }

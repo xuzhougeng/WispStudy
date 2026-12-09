@@ -424,8 +424,9 @@ impl Workspace {
                 .gap(px(8.))
                 .cursor_pointer()
                 .on_click(self.on(Cmd::WriteSection(section.id.clone()), cx))
-                .child(named(20., 28., section.name.clone()).text_color(Theme::text()).hover(|s| s.text_color(Theme::accent())))
-                .when(section.kind != "other", |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label(&SECTIONS, &section.kind).to_string())));
+                // A long name wraps in its own column: without `min_w_0` a text in a row is as wide as its line and runs on into the translation's.
+                .child(named(20., 28., section.name.clone()).min_w_0().text_color(Theme::text()).hover(|s| s.text_color(Theme::accent())))
+                .when(section.kind != "other", |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label(&SECTIONS, &section.kind).to_string())));
             let beside = look(&section.name);
             let print = crate::memo::key((common, 'h', &section.name, &section.kind, said(&beside)));
             let mut rows = vec![page_rows.row(scroll, crate::memo::key(("face", &section.id, "heading")), print, false, Some(&recording), || {
