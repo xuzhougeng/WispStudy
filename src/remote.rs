@@ -275,9 +275,11 @@ pub fn route_said(phone: &Phone, settings: &Settings) -> Option<&'static str> {
     })
 }
 
-/// Where the phone apps are had, those set: the iPhone's and the Android's, by the names people know them by.
+/// Where the phone apps are had, those set: the iPhone's and the Android's, by the names people know them by (label
+/// keys, translated where shown). An iPhone app had through TestFlight says it is in testing.
 pub fn app_sources(ios: &str, android: &str) -> Vec<(&'static str, String)> {
-    [("iPhone", ios), ("Android", android)].into_iter().filter(|(_, url)| !url.trim().is_empty()).map(|(name, url)| (name, url.trim().to_string())).collect()
+    let iphone = if host_of(ios).is_some_and(|host| host == "testflight.apple.com") { "iPhone（测试版，经 TestFlight 安装）" } else { "iPhone" };
+    [(iphone, ios), ("Android（APK 安装包）", android)].into_iter().filter(|(_, url)| !url.trim().is_empty()).map(|(name, url)| (name, url.trim().to_string())).collect()
 }
 
 /// Whether `relay` is the address that stands for none (`.invalid` is nobody's name).
@@ -1135,7 +1137,7 @@ impl Workspace {
     fn apps_line(&self, id: &'static str, cx: &mut Context<Self>) -> Option<Div> {
         let sources = app_sources(remote::IOS_APP, remote::ANDROID_APP);
         if sources.is_empty() { return None }
-        let links = sources.into_iter().enumerate().map(|(i, (name, url))| div().id((id, i)).text_color(Theme::accent()).cursor_pointer().hover(|d| d.underline()).child(name).on_click(self.on(Cmd::OpenUrl(url), cx)));
+        let links = sources.into_iter().enumerate().map(|(i, (name, url))| div().id((id, i)).text_color(Theme::accent()).cursor_pointer().hover(|d| d.underline()).child(t(name)).on_click(self.on(Cmd::OpenUrl(url), cx)));
         Some(div().flex().flex_wrap().gap(px(12.)).px(px(4.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("手机上的 Wisp Study：")).children(links))
     }
 
@@ -1419,10 +1421,13 @@ mod tests {
     #[test]
     fn the_phone_apps_are_shown_where_they_are_set() {
         assert!(app_sources("", " ").is_empty());
-        assert_eq!(app_sources("https://testflight.apple.com/join/x", ""), [("iPhone", "https://testflight.apple.com/join/x".to_string())]);
-        assert_eq!(app_sources("a", "b").iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["iPhone", "Android"]);
-        // As this build has them: none, so no line.
-        assert!(app_sources(remote::IOS_APP, remote::ANDROID_APP).is_empty());
+        // Through TestFlight, the iPhone's says it is in testing; from elsewhere (the App Store) it is the iPhone's.
+        assert_eq!(app_sources("https://testflight.apple.com/join/x", ""), [("iPhone（测试版，经 TestFlight 安装）", "https://testflight.apple.com/join/x".to_string())]);
+        assert_eq!(app_sources("https://apps.apple.com/app/id1", "b").iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["iPhone", "Android（APK 安装包）"]);
+        // As this build has them: both, the iPhone's in testing, and every label has its English.
+        let shown = app_sources(remote::IOS_APP, remote::ANDROID_APP);
+        assert_eq!(shown.iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["iPhone（测试版，经 TestFlight 安装）", "Android（APK 安装包）"]);
+        for (name, _) in shown { assert_ne!(crate::i18n::translate(wisp_core::settings::Language::En, name), name, "missing translation: {name}") }
     }
 
     #[test]
