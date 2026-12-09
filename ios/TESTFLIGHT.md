@@ -30,8 +30,9 @@ the desktop app with `WISP_STUDY_PHONE=1` can pair; the demo works for everyone.
    WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 1
    ```
 
-   It makes the Xcode project, archives Release with build number 1 and exports an `.ipa` for App Store Connect into
-   `ios/build/release/0.1.0-1/export/`. Xcode may create an Apple Distribution certificate and an App Store profile for
+   It makes the Xcode project, runs the unit tests on a simulator (CI does not run them; when one fails nothing is
+   archived, and `--skip-tests` archives without them), archives Release with build number 1 and exports an `.ipa`
+   for App Store Connect into `ios/build/release/0.1.0-1/export/`. Xcode may create an Apple Distribution certificate and an App Store profile for
    `com.wisp.study.ios` in the team if there are none (`-allowProvisioningUpdates`); that is the only thing it makes
    in the account.
 6. **The upload:**

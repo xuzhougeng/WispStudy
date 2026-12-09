@@ -76,7 +76,6 @@ jobs:
     outputs:
       desktop: ${{ steps.parts.outputs.desktop }}
       android: ${{ steps.parts.outputs.android }}
-      ios: ${{ steps.parts.outputs.ios }}
       worker: ${{ steps.parts.outputs.worker }}
     steps:
       - uses: actions/checkout@v4
@@ -164,58 +163,6 @@ jobs:
       - name: Tests and the APKs
         working-directory: android
         run: ./gradlew --no-daemon :remote:test assembleDebug assembleRelease
-
-  # The iPhone app: its project made by XcodeGen, then the scheme's tests (the
-  # protocol against crates/core/data/remote_vectors.json, the demo's library,
-  # and the UI test of the demo) on a simulator. The newest Xcode on the image
-  # and the newest iPhone it has a simulator of are found, not named, so an
-  # image's update does not break the job.
-  ios:
-    name: iPhone
-    needs: changes
-    if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Xcode and a simulator
-        id: xcode
-        run: |
-          set -euo pipefail
-          # The newest Xcode that is not a beta (Xcode_27.2.app, not Xcode_27.3_beta.app).
-          xcode=$(for app in /Applications/Xcode_*.app; do [[ "$app" =~ /Xcode_[0-9.]+\.app$ ]] && echo "$app"; done | sort -V | tail -n 1)
-          sudo xcode-select -s "$xcode"
-          xcodebuild -version
-          # The newest iOS it has a simulator of, a plain "iPhone NN" on it if there is one.
-          udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          found = []
-          for runtime, devices in json.load(sys.stdin)["devices"].items():
-              m = re.search(r"iOS-(\d+)-(\d+)", runtime)
-              for d in devices if m else []:
-                  if d["name"].startswith("iPhone"):
-                      found.append(((int(m[1]), int(m[2])), bool(re.fullmatch(r"iPhone \d+", d["name"])), d["name"], d["udid"]))
-          version, _, name, udid = max(found)
-          print(f"{name}, iOS {version[0]}.{version[1]}", file=sys.stderr)
-          print(udid)')
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
-      - name: XcodeGen
-        run: command -v xcodegen || brew install xcodegen
-      - name: Tests
-        working-directory: ios
-        run: |
-          set -euo pipefail
-          xcodegen generate
-          xcodebuild test -project WispStudy.xcodeproj -scheme WispStudy \
-            -destination "platform=iOS Simulator,id=${{ steps.xcode.outputs.udid }}" \
-            -derivedDataPath build -resultBundlePath "$RUNNER_TEMP/WispStudy.xcresult" -quiet
-      - name: The test results, when they failed
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-xcresult
-          path: ${{ runner.temp }}/WispStudy.xcresult
-          retention-days: 7
 
   # The relay as a Cloudflare Worker (relay-worker/): its own package, typed
   # and tested in workerd as its README says.
