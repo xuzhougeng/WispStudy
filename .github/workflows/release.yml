@@ -457,6 +457,12 @@ jobs:
       # installed copy was signed with, so the only key it takes an update from.
       CERT_SHA256_BEGINS: 23bbb295
       CERT_SHA256_ENDS: dad86a
+      # The build tools the APK is built with (AGP 8.11's default, which the
+      # build does not name) and whose aapt2 and apksigner check it. Never the
+      # highest the runner has: its 37.0.0 words apksigner's output otherwise
+      # ("V3.0 Signer: certificate …" for "Signer #1 certificate …"), which
+      # failed v0.33.0's check of a rightly signed APK.
+      BUILD_TOOLS: "35.0.0"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -467,15 +473,15 @@ jobs:
           java-version: "17"
       # The runner's own Android SDK (ANDROID_HOME, cmdline-tools/latest), not
       # an action: its licences accepted and exactly what the build names
-      # installed, compileSdk 36 and build tools 35.0.0 (AGP 8.11's own, where
-      # apksigner and aapt2 are). android-actions/setup-android asked for the
-      # SDK Tools package, which sdkmanager no longer offers.
+      # installed, compileSdk 36 and build tools $BUILD_TOOLS (AGP 8.11's own,
+      # where apksigner and aapt2 are). android-actions/setup-android asked for
+      # the SDK Tools package, which sdkmanager no longer offers.
       - name: Android SDK
         run: |
           set -euo pipefail
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           (yes || true) | "$sdkmanager" --licenses > /dev/null
-          "$sdkmanager" --install "platforms;android-36" "build-tools;35.0.0" > /dev/null
+          "$sdkmanager" --install "platforms;android-36" "build-tools;$BUILD_TOOLS" > /dev/null
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
       - uses: gradle/actions/setup-gradle@v4
       - name: The release key
@@ -495,26 +501,41 @@ jobs:
           WISP_ANDROID_KEY_ALIAS: ${{ needs.check.outputs.sign == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
           WISP_ANDROID_KEY_PASSWORD: ${{ needs.check.outputs.sign == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: ./gradlew --no-daemon :remote:test assembleRelease
+      # The rule: one certificate signs the APK, and it is the release key's.
+      # apksigner's whole output is shown before it is judged, and the
+      # certificate is read from every "… certificate SHA-256 digest: <hex>"
+      # line whatever comes before it ("Signer #1", "V3.0 Signer:", "Signer
+      # (minSdkVersion=…)"), a source stamp's left out: a stamp is not a signer.
       - name: Check the APK
         run: |
           set -euo pipefail
           apk="android/app/build/outputs/apk/release/WispStudy-$VERSION.apk"
           test -f "$apk"
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          test -x "$tools/apksigner" && test -x "$tools/aapt2"
           "$tools/aapt2" dump badging "$apk" | sed -n 1p
           mkdir -p dist
+          verified=0
+          "$tools/apksigner" verify --print-certs "$apk" > certs.txt 2>&1 || verified=$?
+          echo "apksigner $BUILD_TOOLS verify --print-certs (exit $verified):"
+          sed 's/^/  /' certs.txt
           if [[ "$SIGNED" == true ]]; then
-            "$tools/apksigner" verify --print-certs "$apk" | tee certs.txt
-            digest=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' certs.txt)
-            echo "Certificate SHA-256: $(echo "$digest" | tr a-f A-F | sed 's/../&:/g; s/:$//')"
-            if [[ "$(grep -c '^Signer #[0-9]* certificate DN:' certs.txt)" != 1 || "$digest" != "$CERT_SHA256_BEGINS"*"$CERT_SHA256_ENDS" ]]; then
-              echo "::error::The APK is not signed with the release key alone (certificate SHA-256 $digest): an installed copy would refuse it as an update." >&2
+            if [[ "$verified" != 0 ]]; then
+              echo "::error::apksigner did not verify the APK (exit $verified): it is not signed, or not rightly." >&2
+              exit 1
+            fi
+            digests=$(grep -iv '^Source Stamp' certs.txt | sed -nE 's/^.*[Ss]igner.*certificate SHA-256 digest: *([0-9A-Fa-f]{64})[[:space:]]*$/\1/p' | tr 'A-F' 'a-f' | sort -u)
+            count=$(grep -c . <<< "$digests" || true)
+            digest=$(head -n 1 <<< "$digests")
+            echo "Certificates: $count; SHA-256 $(echo "$digest" | tr a-f A-F | sed 's/../&:/g; s/:$//')"
+            if [[ "$count" != 1 || "$digest" != "$CERT_SHA256_BEGINS"*"$CERT_SHA256_ENDS" ]]; then
+              echo "::error::The APK is not signed with the release key alone ($count certificates, SHA-256 ${digest:-none read}): an installed copy would refuse it as an update." >&2
               exit 1
             fi
             cp "$apk" dist/
           else
             # A rehearsal: no key, so no signature; named so it is not taken for a release.
-            if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+            if [[ "$verified" == 0 ]]; then
               echo "::error::A rehearsal's APK is signed; it must be built without the release key." >&2
               exit 1
             fi
