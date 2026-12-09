@@ -1,0 +1,21 @@
+{
+  "name": "wisp-study-relay-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The relay between Wisp Study and its phone apps, as a Cloudflare Worker you deploy on your own account.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --port 4898",
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.11.1",
+    "@cloudflare/workers-types": "5.20261207.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.172.0"
+  }
+}
