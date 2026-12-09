@@ -660,6 +660,8 @@ pub enum Do {
     Ask,
     /// The pointer came onto an idea or a paper (on the canvas, or named in the column beside it), or left it.
     Hover(Pick, bool),
+    /// 后退 / 前进 in the column of what is pointed at (#673): its head's arrows, ⌘[ / ⌘] and the mouse's side buttons.
+    Trail(bool),
     // What follows is in `explore_library.rs`.
     /// Where a canvas begins, in the place of the one on show: from these papers of the library, or from a direction alone.
     Start(Vec<String>),
@@ -785,6 +787,8 @@ pub(crate) struct Exploring {
     /// Something was looked for since the window has it: its end is worth saying.
     pub ran: bool,
     pub card_scroll: ScrollHandle,
+    /// What the column showed before and was gone back from (`explore_detail::Trail`, #673).
+    pub trail: crate::explore_detail::Trail,
     _heard: Vec<Subscription>,
 }
 
@@ -811,7 +815,7 @@ impl Exploring {
         ];
         // Read back with ideas waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = !run.queue().is_empty();
-        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), held: Held::default(), shelf: vec![], shelf_asked: 0, checks: (0, 0, 0), checks_off: false, chosen: None, away: false, own, under: None, own_at: None, thinking: None, ran: false, card_scroll: ScrollHandle::new(), _heard: heard }
+        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), held: Held::default(), shelf: vec![], shelf_asked: 0, checks: (0, 0, 0), checks_off: false, chosen: None, away: false, own, under: None, own_at: None, thinking: None, ran: false, card_scroll: ScrollHandle::new(), trail: Default::default(), _heard: heard }
     }
 
     /// Whether it is at work: asking for the first ideas or for one more, looking for some, about to hand the next
@@ -851,6 +855,38 @@ impl Exploring {
         tied.sort_unstable();
         tied.dedup();
         tied
+    }
+
+    /// Point at something else (or close the column): what was pointed at, and how far down its column was read, is
+    /// where 后退 goes, and the column starts at the head of what it now shows.
+    pub(crate) fn point_at(&mut self, pick: Option<Pick>) {
+        if self.chosen == pick { return }
+        self.trail.went(self.chosen, f32::from(self.card_scroll.offset().y));
+        self.card_scroll = ScrollHandle::new();
+        self.chosen = pick;
+    }
+
+    /// Whether the column has a pick to show: an idea still in the record, a paper, the list of papers.
+    fn there(&self, pick: Pick) -> bool {
+        match pick {
+            Pick::Papers => !self.run.papers.is_empty(),
+            Pick::Idea(id) => self.run.idea(id).is_some(),
+            Pick::Paper(paper) => paper < self.run.papers.len(),
+        }
+    }
+
+    /// 后退 / 前进 in the column: what it showed before, or what it was gone back from, read down to where it was
+    /// left. False when there is no step that way.
+    pub(crate) fn step_trail(&mut self, forward: bool) -> bool {
+        let at = f32::from(self.card_scroll.offset().y);
+        let mut trail = std::mem::take(&mut self.trail);
+        let next = trail.step(forward, self.chosen, at, |pick| self.there(pick));
+        self.trail = trail;
+        let Some((pick, at)) = next else { return false };
+        self.card_scroll = ScrollHandle::new();
+        self.card_scroll.set_offset(point(px(0.), px(at)));
+        self.chosen = Some(pick);
+        true
     }
 }
 
@@ -964,7 +1000,7 @@ impl Workspace {
                     Ok(idea) => {
                         if let Some(spot) = spot { stand_at(&mut ex.run, idea, spot) }
                         // What was asked for is shown, unless the person is reading something else by now.
-                        if ex.chosen.is_none() { ex.chosen = Some(Pick::Idea(idea)) }
+                        if ex.chosen.is_none() { ex.point_at(Some(Pick::Idea(idea))) }
                         // The first ideas did not come, and this one did: the canvas has its start.
                         ex.error.clear();
                     }
@@ -1128,8 +1164,7 @@ impl Workspace {
             Do::Pick(pick) => {
                 // A file given to a paper meanwhile is seen when the papers are looked at.
                 if matches!(pick, Some(Pick::Papers | Pick::Paper(_))) { cx.defer_in(window, |this, _, cx| this.explore_shelf_read(cx)) }
-                if ex.chosen != pick { ex.card_scroll = ScrollHandle::new() }
-                ex.chosen = pick;
+                ex.point_at(pick);
                 // A row clicked is gone from the column with what it named: its mark goes with it.
                 lib.explore_side.hover = None;
                 ex.view.update(cx, |view, cx| view.mark(None, cx));
@@ -1195,7 +1230,7 @@ impl Workspace {
                     stand_at(&mut ex.run, id, spot);
                     ex.view.update(cx, |view, _| view.stay());
                 }
-                ex.chosen = Some(Pick::Idea(id));
+                ex.point_at(Some(Pick::Idea(id)));
                 return self.explore_pump(cx);
             }
             Do::Keep(paper) => {
@@ -1241,6 +1276,7 @@ impl Workspace {
             }
             Do::Ask => return self.explore_ask(window, cx),
             Do::Hover(pick, on) => return self.explore_hover(pick, on, cx),
+            Do::Trail(forward) => { self.explore_trail(forward, window, cx); return }
             // Done above, or in `explore_library.rs`.
             _ => return,
         }

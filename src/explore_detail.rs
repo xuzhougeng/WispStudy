@@ -126,6 +126,48 @@ pub(crate) fn branch(run: &Exploration, id: usize) -> Vec<usize> {
     branch
 }
 
+/// How many steps back the column keeps.
+const TRAIL: usize = 50;
+
+/// What the column of what is pointed at showed before what it shows and what it was gone back from, as a browser
+/// keeps its pages (#673): each with how far down it was read (the scroll's offset), so going back lands where the
+/// person left it, not at its head. Every change of what is pointed at goes through `went`: a click in the column or
+/// on the canvas, an arrow key, the column closed (so 后退 opens it again on what it last showed).
+#[derive(Default)]
+pub(crate) struct Trail {
+    back: Vec<(Pick, f32)>,
+    forward: Vec<(Pick, f32)>,
+}
+
+impl Trail {
+    /// What was pointed at (`from`, read down to `at`) gives way to another of the person's choosing: it is where
+    /// 后退 goes, and nothing is ahead any more.
+    pub fn went(&mut self, from: Option<Pick>, at: f32) {
+        let Some(from) = from else { return };
+        if self.back.last().map(|(pick, _)| *pick) == Some(from) { self.back.pop(); }
+        self.back.push((from, at));
+        if self.back.len() > TRAIL { self.back.remove(0); }
+        self.forward.clear();
+    }
+
+    /// One step back or forward from `on` (read down to `at`): what to show and where it was read down to, passing
+    /// over what is gone (`there`) and over what is on show; `on` is kept for the other way.
+    pub fn step(&mut self, forward: bool, on: Option<Pick>, at: f32, there: impl Fn(Pick) -> bool) -> Option<(Pick, f32)> {
+        let (from, to) = if forward { (&mut self.forward, &mut self.back) } else { (&mut self.back, &mut self.forward) };
+        let next = loop {
+            let (pick, at) = from.pop()?;
+            if there(pick) && Some(pick) != on { break (pick, at) }
+        };
+        if let Some(on) = on { to.push((on, at)) }
+        Some(next)
+    }
+
+    /// Whether there is a step back, and one forward.
+    pub fn ways(&self) -> (bool, bool) {
+        (!self.back.is_empty(), !self.forward.is_empty())
+    }
+}
+
 /// An arrow key on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Step {
@@ -211,9 +253,45 @@ impl Workspace {
         let ex = self.lib.as_ref()?.exploring.as_ref()?;
         Some(div().relative().flex().flex_col().flex_none().w(px(width)).when(beside, |d| d.h_full()).bg(Theme::bg_body())
             .when(beside, |d| d.border_l_1().border_color(Theme::line()).child(ui::strip_cap(Theme::bg_body())))
-            .child(ui::column_head().child(head))
+            .child(ui::column_head().children(self.explore_trail_arrows(cx)).child(head))
             .child(div().id("explore-detail").flex_1().min_h_0().overflow_y_scroll().track_scroll(&ex.card_scroll)
                 .child(div().flex().flex_col().gap(px(6.)).w(px(width)).px(px(16.)).pt(px(12.)).pb(px(24.)).children(rows))))
+    }
+
+    /// 后退 / 前进 at the head of the column, once it has been anywhere else: both stand while either leads somewhere,
+    /// the one that does not dimmed, so neither moves under the pointer when the other comes or goes.
+    fn explore_trail_arrows(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (back, forward) = self.lib.as_ref()?.exploring.as_ref()?.trail.ways();
+        if !back && !forward { return None }
+        let tip_back = tf!("后退到刚才看的 {}", "Back to what was on show before {}", crate::shortcuts::shown("back", cx)).trim_end().to_string();
+        let tip_forward = tf!("前进到后退之前看的 {}", "Forward to what you went back from {}", crate::shortcuts::shown("forward", cx)).trim_end().to_string();
+        // The one that leads nowhere is drawn in the button's frame and answers neither the pointer nor a click.
+        let mut arrow = |id: &'static str, icon: &'static str, live: bool, tip: String, forward: bool| -> AnyElement {
+            if !live { return div().flex().flex_none().items_center().justify_center().size(px(24.)).child(ui::icon(icon, 14., Theme::text_tertiary().opacity(0.5))).into_any_element() }
+            ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(self.on(Cmd::Explore(Do::Trail(forward)), cx)).into_any_element()
+        };
+        Some(div().flex().flex_none().items_center().mr(px(4.))
+            .child(arrow("explore-trail-back", "chevron-left", back, tip_back, false))
+            .child(arrow("explore-trail-forward", "chevron-right", forward, tip_forward, true)))
+    }
+
+    /// Whether the page on show is 探索's: the canvas, with or without the conversation, drawn in the main column.
+    pub(crate) fn explore_canvas_on_show(&self) -> bool {
+        let page = self.lib.as_ref().map(|lib| lib.page);
+        (self.in_draft() || page == Some(crate::app::Page::Ask)) && !self.referee_on_show() && !self.audit_on_show() && self.explore_on_show()
+    }
+
+    /// 后退 / 前进 in the column: what it showed before, read down to where it was left; the canvas brings it into view.
+    /// False when the column has no step that way, so the keys go on to the papers read.
+    pub(crate) fn explore_trail(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(ex) = self.lib.as_mut().and_then(|lib| lib.exploring.as_mut()) else { return false };
+        if !ex.step_trail(forward) { return false }
+        if matches!(ex.chosen, Some(Pick::Papers | Pick::Paper(_))) { cx.defer_in(window, |this, _, cx| this.explore_shelf_read(cx)) }
+        if let Some(lib) = self.lib.as_mut() { lib.explore_side.hover = None }
+        if let Some(ex) = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()) { ex.view.update(cx, |view, cx| view.mark(None, cx)) }
+        self.explore_show(cx);
+        cx.notify();
+        true
     }
 
     /// The button at the end of the canvas's head that folds the conversation away and brings it back.
@@ -383,8 +461,8 @@ pub(crate) fn edge(id: &'static str, left: f32, which: Edge, held: bool, cx: &mu
 
 #[cfg(test)]
 mod tests {
-    use super::{arrange, branch, fits_three, step, way, Arrange, Step, Under, DETAIL_MIN};
-    use crate::explore::{CANVAS_MIN, CHAT_MIN};
+    use super::{arrange, branch, fits_three, step, way, Arrange, Step, Trail, Under, DETAIL_MIN};
+    use crate::explore::{Pick, CANVAS_MIN, CHAT_MIN};
     use wisp_core::explore::{Exploration, Idea, Plan};
 
     /// The conversation's width beside a canvas as `Workspace::explore_chat_width` gives it with no width of the person's.
@@ -417,6 +495,42 @@ mod tests {
         // Under the old line for stacking, the canvas and the column still stand side by side where both fit.
         assert_eq!(arrange(800., false, true, 0., chat), Arrange::Row { chat: 0., canvas: 420., detail: 380. });
         assert_eq!(arrange(790., false, true, 0., chat), Arrange::Row { chat: 0., canvas: 420., detail: 370. });
+    }
+
+    #[test]
+    fn back_lands_where_the_column_was_left_and_forward_returns() {
+        let all = |_: Pick| true;
+        let mut trail = Trail::default();
+        assert_eq!(trail.ways(), (false, false));
+        // I11 read down 300, then P1 from its column.
+        trail.went(None, 0.);
+        trail.went(Some(Pick::Idea(11)), -300.);
+        assert_eq!(trail.ways(), (true, false));
+        assert_eq!(trail.step(false, Some(Pick::Paper(0)), -40., all), Some((Pick::Idea(11), -300.)));
+        assert_eq!(trail.ways(), (false, true));
+        assert_eq!(trail.step(false, Some(Pick::Idea(11)), -300., all), None);
+        assert_eq!(trail.step(true, Some(Pick::Idea(11)), -300., all), Some((Pick::Paper(0), -40.)));
+        // A new choice after going back drops what was ahead.
+        trail.step(false, Some(Pick::Paper(0)), -40., all);
+        trail.went(Some(Pick::Idea(11)), -300.);
+        assert_eq!(trail.ways(), (true, false));
+        // The column closed: 后退 opens it on what it showed.
+        let mut closed = Trail::default();
+        closed.went(Some(Pick::Idea(3)), -10.);
+        assert_eq!(closed.step(false, None, 0., all), Some((Pick::Idea(3), -10.)));
+        assert_eq!(closed.ways(), (false, false));
+        // What is gone, and what is on show, are passed over.
+        let mut gone = Trail::default();
+        gone.went(Some(Pick::Idea(1)), 0.);
+        gone.went(Some(Pick::Idea(9)), 0.);
+        gone.went(Some(Pick::Idea(2)), 0.);
+        assert_eq!(gone.step(false, Some(Pick::Idea(2)), 0., |pick| pick != Pick::Idea(9)), Some((Pick::Idea(1), 0.)));
+        // The same pick left twice in a row is one step.
+        let mut twice = Trail::default();
+        twice.went(Some(Pick::Idea(1)), -5.);
+        twice.went(Some(Pick::Idea(1)), -50.);
+        assert_eq!(twice.step(false, Some(Pick::Idea(2)), 0., all), Some((Pick::Idea(1), -50.)));
+        assert_eq!(twice.ways(), (false, true));
     }
 
     fn tree() -> Exploration {
