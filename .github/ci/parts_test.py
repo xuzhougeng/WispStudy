@@ -5,7 +5,7 @@ and printed there as a table. `python3 .github/ci/parts_test.py`"""
 import sys
 from parts import parts, TABLES
 
-ALL_CI = {"desktop", "android", "local", "worker", "docs", "packaging", "rule"}
+ALL_CI = {"desktop", "tutorials", "android", "local", "worker", "docs", "packaging", "rule"}
 ALL_REHEARSAL = {"macos", "windows", "linux"}
 
 # (table, changed paths, the parts that run)
@@ -14,8 +14,11 @@ CASES = [
     ("ci", ["crates/core/src/store.rs", "Cargo.lock"], {"desktop"}),
     ("ci", ["vendor/gpui/src/window.rs"], {"desktop"}),
     ("ci", ["locales/en.json"], {"desktop"}),
-    ("ci", ["site/tutorials/read.html"], {"desktop", "docs"}),
-    ("ci", ["site/en/tutorials/read.html"], {"desktop", "docs"}),
+    # The tutorials: their own tests, not the desktop's three builds.
+    ("ci", ["site/tutorials/read.html"], {"tutorials", "docs"}),
+    ("ci", ["site/en/tutorials/read.html", "docs/images/tutorials/read-15-textbox.jpg"], {"tutorials", "docs"}),
+    # A new page is also an entry in wisp_core::tutorial::PAGES: Rust, so the desktop.
+    ("ci", ["site/tutorials/notes.html", "crates/core/src/tutorial.rs"], {"tutorials", "docs", "desktop"}),
     ("ci", ["site/index.html", "site/style.css"], {"docs"}),
     ("ci", ["docs/dev/app.md", "README.md", "README.zh-CN.md"], {"docs"}),
     ("ci", ["deploy/relay/Dockerfile"], {"docs"}),

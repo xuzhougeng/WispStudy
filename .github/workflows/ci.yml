@@ -63,6 +63,27 @@ jobs:
       - name: Tests
         run: cargo test
 
+  # The tutorials (site/tutorials/, site/en/tutorials/), compiled into wisp_core
+  # as text: its tutorial tests, which read every page, on Linux alone and
+  # without the window. When the desktop runs, its cargo test has them already.
+  tutorials:
+    name: Tutorials
+    needs: changes
+    if: needs.changes.outputs.tutorials == 'true' && needs.changes.outputs.desktop != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      # The Linux desktop job's cache (shared-key: its job id), only read: it
+      # holds the dependencies wisp_core's tests build against.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check
+          save-if: false
+      - name: Tests
+        run: cargo test -p wisp_core --lib "tutorial::"
+
   # Which parts this change touches (.github/ci/parts.py), after the rule's own
   # tests. Every other job waits for it and reads its outputs.
   changes:
@@ -75,6 +96,7 @@ jobs:
       actions: read
     outputs:
       desktop: ${{ steps.parts.outputs.desktop }}
+      tutorials: ${{ steps.parts.outputs.tutorials }}
       android: ${{ steps.parts.outputs.android }}
       worker: ${{ steps.parts.outputs.worker }}
     steps:
