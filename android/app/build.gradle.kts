@@ -10,9 +10,11 @@ plugins {
 /** The repository around `android/`: the app takes what it shares with the desktop and the iPhone app from there. */
 val repository: File = rootProject.projectDir.parentFile
 
-/** The app's version is the desktop's (`Cargo.toml`): an APK is a file of the same release as the desktop's packages. */
-val wispVersion: String = repository.resolve("Cargo.toml").readLines()
-    .first { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
+/**
+ * The app's own version, apart from the desktop's: a release of it is the tag `android-v<this>`, which
+ * `.github/workflows/android-release.yml` holds against this line (RELEASE.md, "A release, step by step").
+ */
+val wispVersion = "0.1.0"
 val wispVersionCode: Int = wispVersion.split('.').map(String::toInt).let { (a, b, c) -> a * 1_000_000 + b * 1_000 + c }
 
 /**

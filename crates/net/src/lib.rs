@@ -1200,8 +1200,9 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
         assert_eq!((release.version.as_str(), release.url.as_str()), ("9.8.7", "https://github.com/xuzhougeng/WispStudy/releases/tag/v9.8.7"));
         assert!(server.join().unwrap().starts_with("GET /releases/latest "));
 
-        // No release published: GitHub redirects to the list. Elsewhere: never offered.
-        for response in ["HTTP/1.1 302 Found\r\nlocation: https://github.com/xuzhougeng/WispStudy/releases\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", "HTTP/1.1 302 Found\r\nlocation: https://example.com/releases/tag/v9.9.9\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"] {
+        // No release published: GitHub redirects to the list. Elsewhere: never offered. An Android release
+        // (`android-v…`), were it ever the latest: not a version of this app.
+        for response in ["HTTP/1.1 302 Found\r\nlocation: https://github.com/xuzhougeng/WispStudy/releases\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", "HTTP/1.1 302 Found\r\nlocation: https://github.com/xuzhougeng/WispStudy/releases/tag/android-v0.1.0\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", "HTTP/1.1 302 Found\r\nlocation: https://example.com/releases/tag/v9.9.9\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"] {
             let (base, server) = serve(response);
             assert_eq!(latest_release(&base), Ok(None));
             server.join().unwrap();

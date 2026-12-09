@@ -59,7 +59,7 @@
     <string name="scan_to_pair">扫码配对</string>
     <string name="paste_link">粘贴配对链接</string>
     <string name="try_demo">看看演示</string>
-    <string name="update_offer">Wisp Study %s 已经发布。下载安装包后打开它，新版会装在旧版上面，配对和缓存都留着。</string>
+    <string name="update_offer">Android 版 Wisp Study %s 已经发布。下载安装包后打开它，新版会装在旧版上面，配对和缓存都留着。</string>
     <string name="update_later">以后再说</string>
     <string name="update_open">下载安装包</string>
     <string name="updates">更新</string>

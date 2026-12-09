@@ -33,13 +33,12 @@ CI = {
     ],
     # The Android app: android/, and what its Gradle build takes from elsewhere
     # (android/app/build.gradle.kts, android/remote/build.gradle.kts): the page
-    # an answer is drawn in, the demo's fixtures, the icon, the version, and the
-    # test vectors shared with the desktop.
+    # an answer is drawn in, the demo's fixtures, the icon, and the test vectors
+    # shared with the desktop. Its version is its own (android/RELEASE.md).
     "android": [
         "android/*",
         "ios/WispStudy/Web/*", "ios/Demo/fixtures/*",
         "assets/branding/app-icon.png",
-        "Cargo.toml",
         "crates/core/data/remote_vectors.json",
     ],
     # The iPhone app: ios/, and the test vectors its VectorTests read.
@@ -68,17 +67,16 @@ CI = {
 }
 
 # The release rehearsal (.github/workflows/release.yml on a pull request that
-# touches it, .github/ci/ or scripts/): which packages are built unsigned. A
-# script belongs to the package it builds; a change to the workflow, to this
-# rule, or to a script not named here rehearses every package. Only those paths
-# are looked at (the rest of a pull request is CI's). A tag or a manual run
-# builds all without asking this rule. The APK has no script of its own: CI's
-# Android job builds its release unsigned on every change to android/.
+# touches it, .github/ci/ or scripts/): which desktop packages are built
+# unsigned. A script belongs to the package it builds; a change to the
+# workflow, to this rule, or to a script not named here rehearses every
+# package. Only those paths are looked at (the rest of a pull request is CI's).
+# A tag or a manual run builds all without asking this rule. The APK is not
+# here: it has its own release and rehearsal (android-release.yml).
 REHEARSAL = {
     "macos": ["scripts/package-macos.sh"],
     "windows": ["scripts/package-windows.ps1", "scripts/sign-windows-esigner.ps1", "scripts/wisp-study.iss"],
     "linux": ["scripts/package-linux.sh", "scripts/linux-build-deps.sh"],
-    "android": [],
 }
 
 # Each table: its parts, the paths that run all of them (the workflows and this

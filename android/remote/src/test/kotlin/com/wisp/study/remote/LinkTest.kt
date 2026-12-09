@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class LinkTest {
@@ -73,13 +74,35 @@ class LinkTest {
     }
 
     @Test
-    fun theUpdateIsReadOffTheRedirect() {
-        assertEquals(Update.Release("0.33.0", "https://github.com/xuzhougeng/WispStudy/releases/tag/v0.33.0"), Update.releaseFromLocation("https://github.com/xuzhougeng/WispStudy/releases/tag/v0.33.0"))
-        assertEquals("https://github.com/xuzhougeng/WispStudy/releases/download/v0.33.0/WispStudy-0.33.0.apk", Update.releaseFromLocation("https://github.com/xuzhougeng/WispStudy/releases/tag/v0.33.0")?.apk)
-        assertEquals("1.3", Update.releaseFromLocation("https://github.com/xuzhougeng/WispStudy/releases/tag/1.3")?.version)
-        for (location in listOf("https://github.com/xuzhougeng/WispStudy/releases", "https://example.com/releases/tag/v9.9.9", "https://github.com/xuzhougeng/WispStudy/releases/tag/nightly", "https://github.com/xuzhougeng/WispStudy/releases/tag/v1/x")) {
-            assertNull(location, Update.releaseFromLocation(location))
+    fun theUpdateIsTheHighestAndroidTagWithItsApk() = runBlocking {
+        val tags = """[{"ref":"refs/tags/android-v0.1.0"},{"ref":"refs/tags/android-v0.10.0"},{"ref":"refs/tags/android-v0.9.2"},
+            {"ref":"refs/tags/android-v0.11.0-rc1"},{"ref":"refs/tags/android-v"},{"ref":"refs/tags/v9.9.9"},{"ref":7}]"""
+        assertEquals(listOf("0.10.0", "0.9.2", "0.1.0"), Update.versions(tags))
+        assertEquals(emptyList<String>(), Update.versions("""{"message":"Not Found"}"""))
+        assertEquals(emptyList<String>(), Update.versions("<html>"))
+        val release = Update.release("0.10.0")
+        assertEquals("https://github.com/xuzhougeng/WispStudy/releases/tag/android-v0.10.0", release.url)
+        assertEquals("https://github.com/xuzhougeng/WispStudy/releases/download/android-v0.10.0/WispStudy-0.10.0.apk", release.apk)
+
+        val asked = mutableListOf<String>()
+        fun github(published: Set<String>, tagsStatus: Int = 200) = Http { request ->
+            asked += "${request.method} ${request.url}"
+            when {
+                request.url == Update.TAGS_URL -> HttpResponse(tagsStatus, emptyMap(), tags.toByteArray())
+                request.method == "HEAD" && published.any { request.url.endsWith("/WispStudy-$it.apk") } -> HttpResponse(302, mapOf("location" to "https://objects.githubusercontent.com/x"), ByteArray(0))
+                else -> HttpResponse(404, emptyMap(), ByteArray(0))
+            }
         }
+        assertEquals(release, Update.check(github(setOf("0.10.0", "0.9.2")), "0.9.2"))
+        assertEquals(listOf("GET ${Update.TAGS_URL}", "HEAD ${release.apk}"), asked)
+        // The newest tag's release is not out yet: the one before it is offered.
+        assertEquals(Update.release("0.9.2"), Update.check(github(setOf("0.9.2")), "0.1.0"))
+        assertNull(Update.check(github(setOf("0.10.0")), "0.10.0"))
+        assertNull(Update.check(github(setOf("0.9.2")), "0.9.2"))
+        assertNull(Update.check(github(emptySet()), "0.1.0"))
+        assertNull(Update.check(github(setOf("0.10.0"), tagsStatus = 403), "0.1.0"))
+        assertNull(Update.check(Http { throw java.io.IOException("offline") }, "0.1.0"))
+
         assertTrue(Update.newer("0.33.0", "0.32.9"))
         assertTrue(Update.newer("1.0", "0.99.99"))
         assertFalse(Update.newer("0.32.0", "0.32"))
