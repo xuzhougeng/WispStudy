@@ -1617,9 +1617,20 @@
     // 7. Downloads: visitor OS highlight & latest release.json
     const dlGrid = $('.dl-grid');
     if (dlGrid) {
-      const os = MOBILE ? '' : /Mac/i.test(platform) ? 'mac' : /Win/i.test(platform) ? 'win' : /Linux/i.test(platform) ? 'linux' : '';
+      const os = MOBILE ? (/Android/.test(agent) ? 'android' : 'ios') : /Mac/i.test(platform) ? 'mac' : /Win/i.test(platform) ? 'win' : /Linux/i.test(platform) ? 'linux' : '';
       const mine = os && $(`.dl[data-os=${os}]`);
       if (mine) mine.classList.add('mine');
+
+      // The Android app has releases of its own (android-v…), never the latest: the page's build writes the newest
+      // to android.json. Without it the button stays on the list of Android releases.
+      fetch(new URL('android.json', SITE_ROOT)).then(response => (response.ok ? response.json() : null)).then(release => {
+        const asset = release && Array.isArray(release.assets) && release.assets.find(a => /\.apk$/.test(a.name));
+        if (!asset) return;
+        const button = $('[data-android]');
+        if (button) button.href = asset.url;
+        const fileEl = $('[data-file="android"]');
+        if (fileEl) fileEl.textContent = `${asset.name}${SAY.gap}${(asset.size / 1048576).toFixed(1)} MB`;
+      }).catch(() => {});
 
       const WANTED = {
         mac: [/macos.*arm64/, /macos-universal/],

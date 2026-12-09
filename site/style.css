@@ -561,6 +561,12 @@ html:not(.js) .steps-list { display: none; }
 .dl-pick { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 10px; }
 .dl .dl-pick .btn { margin-top: 0; }
 .dl-note { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); font-size: .86rem; line-height: 1.7; color: var(--ink-2); }
+.dl-sub { margin-top: clamp(40px, 6vw, 64px); font-size: 1.25rem; font-weight: 800; }
+.dl-sub-lead { margin-top: 8px; max-width: 46em; color: var(--ink-2); }
+.dl-sub + .dl-sub-lead + .dl-grid { margin-top: 22px; }
+.dl-phones { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dl .btn.dl-wait, .dl-grid .dl .btn.dl-wait { background: var(--sunken); color: var(--ink-3); border-color: var(--line); cursor: default; }
+.dl-fp { display: block; margin-top: 6px; padding: 0; background: none; font-size: .72rem; color: var(--ink-3); overflow-wrap: anywhere; }
 .dl-foot { margin-top: clamp(36px, 5vw, 56px); display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 56px); align-items: start; }
 .dl-foot ul { margin-top: 12px; font-size: .92rem; color: var(--ink-2); }
 .dl-foot li { padding: 7px 0 7px 1.3em; position: relative; }
@@ -1124,7 +1130,7 @@ html:not(.js) .steps-list { display: none; }
   .steps-list button[aria-selected="true"] { border-bottom-color: var(--accent); background: none; }
   .steps-list time { display: none; }
   .cite-cols, .code-cols, .dl-foot, .foot-in { grid-template-columns: minmax(0, 1fr); }
-  .dl-grid { grid-template-columns: minmax(0, 1fr); }
+  .dl-grid, .dl-phones { grid-template-columns: minmax(0, 1fr); }
   .limits ul { columns: 1; }
   .lb-stage { padding: 14px 16px; }
   .lb-img { max-width: calc(100vw - 32px); max-height: calc(100dvh - 150px); }
