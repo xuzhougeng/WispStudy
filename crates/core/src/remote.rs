@@ -30,6 +30,22 @@ pub const RELAY: &str = "https://relay.example.invalid";
 pub const IOS_APP: &str = "";
 /// Where the Android app is had (the page of its APK), shown as `IOS_APP` is. Empty until the owner sets it.
 pub const ANDROID_APP: &str = "";
+/// The full instructions for running the relay as a Cloudflare Worker on one's own account (`relay-worker/README.md`),
+/// linked from 设置 › 手机's 怎样得到一个中转. Empty until they are in a release; then no link is shown.
+pub const WORKER_GUIDE: &str = "";
+
+/// The full instructions for running `wisp relay` on a server of one's own: `docs/CLI.md`'s section, as it is in the
+/// release of `version`.
+pub fn relay_guide(version: &str) -> String {
+    format!("{}/blob/v{version}/docs/CLI.md#{}", crate::update::PROJECT_URL, component("手机的中转服务器"))
+}
+
+/// A note on a far relay's address beyond whether it can be used: a `workers.dev` one (a Worker's address of
+/// Cloudflare's own) is often out of reach in mainland China, where a domain of one's own on it is steadier.
+pub fn relay_note(relay: &str) -> Option<&'static str> {
+    let host = host_of(relay.trim()).to_ascii_lowercase();
+    (host == "workers.dev" || host.ends_with(".workers.dev")).then_some("workers.dev 的地址在中国大陆常常连不上；给 Worker 绑一个你自己的域名会稳得多。")
+}
 /// The salt of every derivation (HKDF-SHA256), in ASCII.
 pub const SALT: &[u8] = b"wisp-study-remote-v1";
 /// The version of a frame's head (`"v"`); one above it is answered `too_new`. Within it the protocol only grows.
@@ -729,6 +745,15 @@ mod tests {
 
     fn hex(text: &str) -> Vec<u8> {
         (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_workers_dev_address_is_noted_and_the_guide_is_of_the_release() {
+        assert!(relay_note("https://wisp-relay.someone.workers.dev").is_some());
+        assert!(relay_note("https://WISP.Someone.Workers.Dev/").is_some());
+        assert_eq!(relay_note("https://relay.example.org"), None);
+        assert_eq!(relay_note("https://workers.dev.example.org"), None);
+        assert_eq!(relay_guide("0.33.0"), "https://github.com/xuzhougeng/WispStudy/blob/v0.33.0/docs/CLI.md#%E6%89%8B%E6%9C%BA%E7%9A%84%E4%B8%AD%E8%BD%AC%E6%9C%8D%E5%8A%A1%E5%99%A8");
     }
 
     #[test]

@@ -2009,13 +2009,14 @@ impl Workspace {
                 // 设置 › 手机 (`settings:phone`): `phone:on` and `phone:off` set 手机连接; `phone:relay=<url>` is typed into
                 // 中转服务器; `phone:pair` is 配对新手机, and `phone:pair=<file>` writes its link into that file too, for
                 // `remote_phone`; `phone:unpair=<n>` is 取消配对 of the n-th phone listed (`submit` confirms it);
-                // `phone:near=on` and `phone:near=off` set 本机网络.
+                // `phone:near=on` and `phone:near=off` set 本机网络; `phone:how` opens 怎样得到一个中转.
                 "phone" => {
                     use crate::remote::Do;
                     let (what, value) = arg.split_once('=').unwrap_or((arg, ""));
                     match what {
                         "on" | "off" => ((what == "on") != self.settings.phone_on).then_some(Cmd::Phone(Do::Toggle)),
                         "near" => ((value == "on") != self.settings.phone_near).then_some(Cmd::Phone(Do::Near)),
+                        "how" => Some(Cmd::Phone(Do::RelayHow)),
                         "relay" => {
                             self.dev_phone_relay(value, cx);
                             None

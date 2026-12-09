@@ -25,7 +25,7 @@ use crate::chat_state::{Chat, ChatItem, PreparedCall};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::modal::Modal;
-use crate::settings::{button, field_of, group, note, row, row_said, switch};
+use crate::settings::{button, field_of, group, note, row, row_lines, row_said, switch};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
@@ -37,7 +37,7 @@ use wisp_core::ai::Scope;
 use wisp_core::remote::{self, Device, Link, Phone};
 use wisp_core::settings::Settings;
 use wisp_core::time;
-use wisp_net::relay::Backoff;
+use wisp_net::relay::{Backoff, Greet};
 use wisp_net::remote::{Config, Desk, Heard, Reply};
 
 /// The result a tool that waits for a yes gets in a phone's question, and what the model reads of it: nobody can give it
@@ -62,6 +62,8 @@ pub enum Do {
     Unpair(String),
     /// 本机网络 turned on or off.
     Near,
+    /// 怎样得到一个中转: the two ways of running a relay of one's own, side by side.
+    RelayHow,
 }
 
 /// Whether the relay of new pairings answers, as last asked.
@@ -71,7 +73,7 @@ pub(crate) enum Reach {
     Unknown,
     Asking,
     There,
-    Away(String),
+    Away(Greet),
 }
 
 /// The pairing 配对新手机 shows, waiting for its phone's first hello.
@@ -248,6 +250,13 @@ pub fn pairing_offered(settings: &Settings) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// How a paired phone's way to the computer differs from the one a new pairing takes, as a key for `t`; nothing when it
+/// does not. A pairing keeps the relay it was paired through (`Phone::relay`): a far relay set later is not its way.
+pub fn route_said(phone: &Phone, settings: &Settings) -> Option<&'static str> {
+    if !ways(settings).far || phone.relay.trim_end_matches('/') == relay_of(settings) { return None }
+    Some(if own_relay(&phone.relay) { "只走本机网络，要在外面也连得到，得重新配对" } else { "还走配对时的中转服务器，要改走新的，得重新配对" })
+}
+
 /// Where the phone apps are had, those set: the iPhone's and the Android's, by the names people know them by.
 pub fn app_sources(ios: &str, android: &str) -> Vec<(&'static str, String)> {
     [("iPhone", ios), ("Android", android)].into_iter().filter(|(_, url)| !url.trim().is_empty()).map(|(name, url)| (name, url.trim().to_string())).collect()
@@ -264,6 +273,16 @@ fn host_of(address: &str) -> Option<String> {
     let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
     let host = if let Some(bracketed) = authority.strip_prefix('[') { bracketed.split(']').next()? } else { authority.split(':').next()? };
     (!host.is_empty()).then(|| host.to_lowercase())
+}
+
+/// Whether a pairing's relay is a computer's own on the local network (本机网络), which is at `remote::NEAR_PORT` always:
+/// a phone paired through it alone reaches the computer only on that network. A far relay may be nearby too (a
+/// `wisp relay` on the same network); its port tells it apart.
+fn own_relay(relay: &str) -> bool {
+    let Some(host) = host_of(relay) else { return false };
+    let authority = relay.trim().split_once("://").map_or("", |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or_default();
+    let port = authority.rsplit_once(':').filter(|(_, port)| !port.contains(']')).map(|(_, port)| port);
+    nearby(&host) && port == Some(remote::NEAR_PORT.to_string().as_str())
 }
 
 /// The relay a new pairing goes through: the one typed, else `remote::RELAY`.
@@ -459,6 +478,7 @@ impl Workspace {
                 };
                 self.modal = Some(Modal::Confirm { title: tf!("取消与「{name}」的配对？", "Unpair “{name}”?"), message, action: t("取消配对").into(), cmd: Cmd::Phone(Do::Unpair(secret)) });
             }
+            Do::RelayHow => self.modal = Some(Modal::RelayHow),
             Do::Near => {
                 self.settings.phone_near = !self.settings.phone_near;
                 self.save_settings(cx);
@@ -857,12 +877,22 @@ impl Workspace {
     /// 中转服务器 as typed: kept once it is an address that can be one, and asked about.
     fn phone_relay_typed(&mut self, cx: &mut Context<Self>) {
         let Some(input) = &self.phones.relay else { return };
-        let typed = input.read(cx).text().trim().trim_end_matches('/').to_string();
+        let typed = input.read(cx).text().to_string();
+        self.phone_relay_take(&typed, cx);
+    }
+
+    /// An address for 中转服务器 kept, once it can be one, and the relay asked about; the phones paired another way are
+    /// told of, not moved.
+    fn phone_relay_take(&mut self, typed: &str, cx: &mut Context<Self>) {
+        let typed = typed.trim().trim_end_matches('/').to_string();
         cx.notify();
         if relay_problem(&typed).is_some() || typed == self.settings.phone_relay { return }
         self.settings.phone_relay = typed;
         self.save_settings(cx);
         self.phones_ask_relay(cx);
+        // A pairing keeps the way it was made: the phones paired before are told of, not moved.
+        let behind = paired(&self.settings.phones).iter().filter(|phone| route_said(phone, &self.settings).is_some()).count();
+        if behind > 0 { self.say(tn!("新地址只给以后配对的手机用。已配对的 {n} 台手机还走配对时的路：要让一台走新地址，在那台手机上取消配对，再扫一次码。", "The new address is for phones paired from now on. Paired before: {n}, each keeping the way it was paired. To move one to the new address, unpair it on the phone and scan a code again.", behind, "phone"), cx) }
     }
 
     /// 设置 › 手机 opened: its field made the first time, and the relay asked about.
@@ -892,10 +922,7 @@ impl Workspace {
     #[cfg(debug_assertions)]
     pub(crate) fn dev_phone_relay(&mut self, url: &str, cx: &mut Context<Self>) {
         if let Some(input) = self.phones.relay.clone() { input.update(cx, |input, cx| input.set_text(url, cx)) }
-        if relay_problem(url).is_some() { return }
-        self.settings.phone_relay = url.trim().trim_end_matches('/').to_string();
-        self.save_settings(cx);
-        self.phones_ask_relay(cx);
+        self.phone_relay_take(url, cx);
     }
 
     /// The link of the pairing on show (`phone:pair=<file>`).
@@ -915,20 +942,28 @@ impl Workspace {
             (t(problem).into(), Theme::danger())
         } else if relay_placeholder(&relay) {
             // Not wrong, and not needed: what it is for, for whom.
-            (t("可选。要让手机在别的网络里（比如在外面用流量时）也连得到这台电脑，填你自己运行的 wisp relay 的地址，或者别人给你的地址。").into(), Theme::text_tertiary())
+            (t("在哪里都连得到（可选）：经过你自己的中转服务器连到这台电脑。把它的地址填在这里。").into(), Theme::text_tertiary())
         } else if !on {
             (t("手机连接关着，不会连接中转服务器。").into(), Theme::text_tertiary())
         } else {
             match &self.phones.reach {
                 Reach::Unknown | Reach::Asking => (t("正在连接…").into(), Theme::text_tertiary()),
                 Reach::There => (t("连得上。").into(), Theme::success()),
-                Reach::Away(why) => {
+                Reach::Away(Greet::Unreached(why)) => {
                     // The network's sentences end with or without their stop: one is put after each.
                     let why = crate::i18n::reasons(why);
                     (tf!("连不上：{}。过一会儿会再试。", "Cannot reach it: {}. It will be tried again in a while.", why.trim_end_matches(['。', '.'])).into(), Theme::danger())
                 }
+                // Reached, and not what it should be: what to look at, not that it is down.
+                Reach::Away(Greet::NotRelay(status)) => (tf!("那里有东西在答话（HTTP {}），但不是 Wisp Study 的中转服务器：看看地址是不是填对了。", "Something answers there (HTTP {}), but not a Wisp Study relay: check the address.", status).into(), Theme::danger()),
+                Reach::Away(Greet::Version(version)) if *version > u64::from(wisp_core::relay::VERSION) => (tf!("那里是更新版本的中转服务器（协议第 {} 版），这个版本的 Wisp Study 用不了它：请更新 Wisp Study。", "That is a relay of a newer version (protocol {}), which this version of Wisp Study cannot use: update Wisp Study.", version).into(), Theme::danger()),
+                Reach::Away(Greet::Version(version)) => (tf!("那里是旧版本的中转服务器（协议第 {} 版），用不了：请更新那里的 wisp relay 或 Worker。", "That is a relay of an older version (protocol {}), which cannot be used: update the wisp relay or Worker there.", version).into(), Theme::danger()),
             }
         };
+        let mut lines = vec![div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(said.1).child(said.0).into_any_element()];
+        if problem.is_none() && let Some(noted) = remote::relay_note(&typed) { lines.push(div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(t(noted)).into_any_element()) }
+        // One quiet way to learn how to get one; nothing walks the person through it.
+        lines.push(div().id("relay-how").text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::accent()).cursor_pointer().hover(|d| d.underline()).child(t("怎样得到一个中转")).on_click(self.on(Cmd::Phone(Do::RelayHow), cx)).into_any_element());
         let field = match &self.phones.relay {
             Some(input) => field_of(input, 280., problem.is_some(), window, cx),
             None => div(),
@@ -938,7 +973,7 @@ impl Workspace {
         let link = group(None, vec![
             row_said(t("手机连接"), Some((t(link_said).into(), if to_do { Theme::danger() } else { Theme::text_tertiary() })), switch("phone-on", on).on_click(self.on(Cmd::Phone(Do::Toggle), cx))).into_any_element(),
             row_said(t("本机网络"), Some(self.near_said()), switch("phone-near", self.settings.phone_near).on_click(self.on(Cmd::Phone(Do::Near), cx))).into_any_element(),
-            row_said(t("中转服务器"), Some(said), field).into_any_element(),
+            row_lines(t("中转服务器"), lines, field).into_any_element(),
         ]);
         let mut rows: Vec<AnyElement> = paired(&self.settings.phones)
             .into_iter()
@@ -948,6 +983,11 @@ impl Workspace {
                 // What it is beside when it was used, quieter than its name: a phone that did not say is only a phone.
                 let seen = match platform_word(&phone.platform) {
                     Some(word) => format!("{word} · {seen}"),
+                    None => seen,
+                };
+                // A phone that does not go the way a new pairing would, after the address changed.
+                let seen = match route_said(phone, &self.settings) {
+                    Some(route) => format!("{seen} · {}", t(route)),
                     None => seen,
                 };
                 row(named(&phone.name), Some(seen.into()), button(("phone-unpair", i), t("取消配对")).on_click(self.on(Cmd::Phone(Do::AskUnpair(phone.secret.clone())), cx))).into_any_element()
@@ -986,7 +1026,7 @@ impl Workspace {
     /// The line under 本机网络: what it is, where it listens, or why it does not.
     fn near_said(&self) -> (SharedString, Hsla) {
         if !self.settings.phone_near || !self.settings.phone_on {
-            return (t("手机和这台电脑连着同一个网络（比如家里或办公室的同一个 Wi-Fi）时，手机直接连到这台电脑，不需要别的服务器。").into(), Theme::text_tertiary());
+            return (t("在家里或办公室：手机和这台电脑连着同一个网络（同一个 Wi-Fi）时直接连过来，不需要别的东西。").into(), Theme::text_tertiary());
         }
         if let Some(near) = &self.phones.near { return (tf!("在 {} 等手机连过来。", "Phones connect at {}.", near.url).into(), Theme::success()) }
         if let Some(why) = &self.phones.near_failed { return (why.clone().into(), Theme::danger()) }
@@ -1054,12 +1094,87 @@ impl Workspace {
                 .child(div().flex().flex_none().justify_end().px(px(20.)).py(px(14.)).child(ui::secondary_button("modal-cancel", crate::i18n::tc("dialog.close", "关闭")).on_click(self.on(Cmd::CloseModal, cx)))),
         )
     }
+
+    /// 怎样得到一个中转: a server of one's own running `wisp relay`, and a Cloudflare Worker on one's own account, side by
+    /// side, each in a few plain steps, what it asks of the person, and where its full instructions are. Nothing here
+    /// logs in anywhere or runs anything: the page takes an address and checks it.
+    pub(crate) fn render_relay_how(&self, cx: &mut Context<Self>) -> Div {
+        let column = |id: &'static str, title: &'static str, steps: [&'static str; 4], needs: &'static str, guide: Option<String>, cx: &mut Context<Self>| {
+            let steps = steps.into_iter().enumerate().map(|(i, step)| {
+                div().flex().gap(px(4.)).child(div().flex_none().w(text_px(16.)).text_color(Theme::text_tertiary()).child(format!("{}.", i + 1))).child(div().flex_1().min_w_0().child(t(step)))
+            });
+            let guide: AnyElement = match guide {
+                Some(url) => div().id(id).text_color(Theme::accent()).cursor_pointer().hover(|d| d.underline()).child(t("完整的说明")).on_click(self.on(Cmd::OpenUrl(url), cx)).into_any_element(),
+                // The Worker's instructions are linked once a release has them (`remote::WORKER_GUIDE`).
+                None => div().text_color(Theme::text_tertiary()).child(t("完整的说明会随之后的版本附上。")).into_any_element(),
+            };
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(px(312.))
+                .gap(px(8.))
+                .p(px(14.))
+                .rounded(px(10.))
+                .bg(Theme::bg_sunken())
+                .line_height(text_px(20.))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(t(title)))
+                // What it asks of the person comes before how: it is what decides between the two.
+                .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(t(needs)))
+                .children(steps)
+                .child(div().text_size(text_px(12.)).child(guide))
+        };
+        let server = column(
+            "relay-how-server",
+            "自己的服务器",
+            [
+                "准备一台一直开着、在外面也连得到的服务器（比如一台云服务器），和一个指向它的域名。",
+                "把 Wisp Study 的命令行 wisp 放到服务器上，运行 wisp relay。",
+                "用 nginx 或 Caddy 给它加上 HTTPS，证书由它们自己申请。",
+                "把 https:// 开头的地址填到「中转服务器」里。",
+            ],
+            "要准备的：一台一直开着的服务器，一个域名和 HTTPS。",
+            Some(remote::relay_guide(env!("CARGO_PKG_VERSION"))),
+            cx,
+        );
+        let worker = column(
+            "relay-how-worker",
+            "Cloudflare Worker",
+            [
+                "注册一个 Cloudflare 账号，免费的就够。",
+                "照着说明，把 Wisp Study 的中转部署成你账号上的一个 Worker。",
+                "在中国大陆用：把你自己的域名加到 Cloudflare，给这个 Worker 绑上它。",
+                "把 https:// 开头的地址填到「中转服务器」里。",
+            ],
+            "要准备的：一个 Cloudflare 账号；在中国大陆，还要一个你自己的域名。",
+            (!remote::WORKER_GUIDE.is_empty()).then(|| remote::WORKER_GUIDE.to_string()),
+            cx,
+        );
+        ui::dialog(680.)
+            .child(ui::dialog_title(t("怎样得到一个中转")))
+            .child(
+                div()
+                    .id("modal-body")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(px(12.))
+                    .px(px(20.))
+                    .py(px(8.))
+                    .child(div().text_color(Theme::text_secondary()).line_height(text_px(20.)).child(t("中转服务器替手机和这台电脑转交内容，手机在哪里都连得到这台电脑。它要你自己来运行，有两种办法，选一种：")))
+                    .child(div().flex().gap(px(16.)).child(server).child(worker))
+                    .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("两种都只转交加了密的内容，读不到手机和电脑之间说了什么，也不往磁盘上存。在家里用，打开本机网络就够了，不需要中转。"))),
+            )
+            .child(div().flex().flex_none().justify_end().px(px(20.)).py(px(14.)).child(ui::secondary_button("modal-cancel", crate::i18n::tc("dialog.close", "关闭")).on_click(self.on(Cmd::CloseModal, cx))))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{Code, Hello, QUIET, Ways, answer_after, app_sources, forget, hello, left, line_state, link_relays, link_said, paired, pairing_offered, platform_word, relay_of, relay_problem, runs, seen, ways};
+    use super::{Code, Hello, QUIET, Ways, answer_after, app_sources, forget, hello, left, line_state, link_relays, link_said, paired, pairing_offered, platform_word, relay_of, relay_problem, route_said, runs, seen, ways};
     use crate::chat_state::ChatItem;
     use std::time::Duration;
     use wisp_core::remote::{self, Device, Link, Phone};
@@ -1108,6 +1223,28 @@ mod tests {
         // Refused for want of a yes: so to the end, though its result is a failure.
         assert_eq!(line_state(&None, true), "refused");
         assert_eq!(line_state(&Some((super::NOT_FROM_PHONE.into(), true)), true), "refused");
+    }
+
+    #[test]
+    fn a_phone_paired_another_way_than_the_relay_now_is_said_to_go_on_its_own() {
+        let mut settings = Settings::default();
+        settings.phone_relay = "https://relay.example.org/".into();
+        let far = phone("a", "A");
+        let near = Phone { relay: format!("http://192.168.1.20:{}", remote::NEAR_PORT), ..phone("b", "B") };
+        // A `wisp relay` on this computer or the network is a far relay all the same: paired through it, the phone
+        // follows it, not the local network alone.
+        let nearby_far = Phone { relay: "http://127.0.0.1:4891".into(), ..phone("c", "C") };
+        // Paired through the relay set now: nothing to say.
+        assert_eq!(route_said(&far, &settings), None);
+        // Paired on the local network alone: it reaches no farther than that until paired again.
+        assert_eq!(route_said(&near, &settings), Some("只走本机网络，要在外面也连得到，得重新配对"));
+        settings.phone_relay = "https://wisp.someone.workers.dev".into();
+        assert_eq!(route_said(&far, &settings), Some("还走配对时的中转服务器，要改走新的，得重新配对"));
+        assert_eq!(route_said(&nearby_far, &settings), Some("还走配对时的中转服务器，要改走新的，得重新配对"));
+        // No relay set at all: the local network is the only way there is, and no phone is behind.
+        settings.phone_relay = String::new();
+        assert_eq!(route_said(&near, &settings), None);
+        assert_eq!(route_said(&far, &settings), None);
     }
 
     fn phone(secret: &str, device: &str) -> Phone {
