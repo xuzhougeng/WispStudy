@@ -96,7 +96,7 @@ npx wrangler secret put RELAY_KEY
 
 asks for the key (any long random string, for example the output of `openssl rand -base64 32`) and stores it as an encrypted secret of the Worker; the dashboard has the same under Settings › Variables and Secrets. `npx wrangler secret delete RELAY_KEY` takes it away again. The key is not in `wrangler.jsonc` and never in a file of this folder.
 
-The key then goes into Wisp Study on the computer, beside the relay's address (设置 › 手机 › 密钥); a relay with a key opens no room for a computer that does not send it. The phones need nothing: a phone never has the key, and when it finds the room not opened yet it waits for the computer.
+The key then goes into Wisp Study on the computer, under the relay's address (设置 › 手机 › 在外面也能连, 密钥); a relay with a key opens no room for a computer that does not send it. The phones need nothing: a phone never has the key, and when it finds the room not opened yet it waits for the computer. The rule is `docs/dev/mobile.md`, "A relay with a key", and the Worker answers as `wisp relay --key` does.
 
 ## Use it in Wisp Study
 
@@ -135,7 +135,7 @@ HTTPS ends at Cloudflare, so Cloudflare sees each request as the relay does: the
 
 ## How it is built
 
-`src/relay.ts` is the relay of `crates/core/src/relay.rs` in TypeScript: the same paths, status codes, bodies, headers and bounds, each bound beside a comment naming the Rust constant, plus the key and the socket of `docs/dev/mobile.md` ("A key on the relay", "A socket for the side that waits"). `src/index.ts` is the Worker: it answers `GET /` itself, refuses what the head alone refuses (path, `Wisp-Relay`, no token, a body too long), hashes the token (SHA-256), compares the key, and hands the request to the Durable Object `Rooms`, which runs the relay. Nothing is needed at run time but the Workers runtime.
+`src/relay.ts` is the relay of `crates/core/src/relay.rs` in TypeScript: the same paths, status codes, bodies, headers and bounds, each bound beside a comment naming the Rust constant, plus the key and the socket of `docs/dev/mobile.md` ("A relay with a key", "A socket for the side that waits"). `src/index.ts` is the Worker: it answers `GET /` itself, refuses what the head alone refuses (path, `Wisp-Relay`, no token, a body too long), hashes the token (SHA-256), compares the key, and hands the request to the Durable Object `Rooms`, which runs the relay. Nothing is needed at run time but the Workers runtime.
 
 - **One object for every room.** It lets every bound of the wire hold as `wisp relay` holds it (rooms in all, rooms opened an hour by one address, connections waiting in all, bytes waiting in all), which objects a room could not count together, and it costs no more: an object asleep costs nothing, and one awake for a long-polling computer costs the same whatever it holds. A relay of one person's is far below the 1,000 requests a second an object takes ([Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/)).
 - **Rooms in storage.** An object that sleeps forgets its memory, and one is also evicted when idle and restarted on a deploy or an update of Cloudflare's runtime ([Durable Object lifecycle](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)). So the rooms (the token's SHA-256, the next sequence numbers, when each side was last there) and the frames not yet fetched are kept in the object's SQLite storage, and survive all of these, where `wisp relay`'s are gone when it restarts. A frame is deleted once the side it is for says it has it, and after 24 hours if it never does; a room nobody asked about for 30 days is deleted. Sealed frames are on Cloudflare's disks meanwhile, which they cannot open (below).
@@ -149,7 +149,7 @@ Where it is not `wisp relay`:
 |---|---|---|
 | Rooms and frames | in memory, gone when it restarts | in the object's storage, kept through sleep, eviction, deploys |
 | A socket for the side that waits | yes, beside the long poll (a connection and two threads a socket) | yes, beside the long poll |
-| A key for opening rooms | `--key` or `WISP_RELAY_KEY` | `RELAY_KEY` |
+| A key for opening rooms | `--key` or `WISP_RELAY_KEY` | `RELAY_KEY`, a secret |
 | Bytes waiting in all rooms (`HELD_MOST`) | 2 GB | 512 MB, in storage (1 GB an object on the Free plan) |
 | A body sent with a token that is not the room's | refused before the body is read | read, then refused (Cloudflare has received it at its edge either way) |
 | The address bounds count by | the peer, or `X-Real-IP` from a proxy on the same computer | `CF-Connecting-IP` |

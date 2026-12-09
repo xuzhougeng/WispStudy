@@ -1215,15 +1215,11 @@ impl Workspace {
     /// side, each in a few plain steps, what it asks of the person, and where its full instructions are. Nothing here
     /// logs in anywhere or runs anything: the page takes an address and checks it.
     pub(crate) fn render_relay_how(&self, cx: &mut Context<Self>) -> Div {
-        let column = |id: &'static str, title: &'static str, steps: [&'static str; 4], needs: &'static str, guide: Option<String>, cx: &mut Context<Self>| {
+        let column = |id: &'static str, title: &'static str, steps: [&'static str; 4], needs: &'static str, guide: String, cx: &mut Context<Self>| {
             let steps = steps.into_iter().enumerate().map(|(i, step)| {
                 div().flex().gap(px(4.)).child(div().flex_none().w(text_px(16.)).text_color(Theme::text_tertiary()).child(format!("{}.", i + 1))).child(div().flex_1().min_w_0().child(t(step)))
             });
-            let guide: AnyElement = match guide {
-                Some(url) => div().id(id).text_color(Theme::accent()).cursor_pointer().hover(|d| d.underline()).child(t("完整的说明")).on_click(self.on(Cmd::OpenUrl(url), cx)).into_any_element(),
-                // The Worker's instructions are linked once a release has them (`remote::WORKER_GUIDE`).
-                None => div().text_color(Theme::text_tertiary()).child(t("完整的说明会随之后的版本附上。")).into_any_element(),
-            };
+            let guide = div().id(id).text_color(Theme::accent()).cursor_pointer().hover(|d| d.underline()).child(t("完整的说明")).on_click(self.on(Cmd::OpenUrl(guide), cx));
             div()
                 .flex()
                 .flex_col()
@@ -1250,7 +1246,7 @@ impl Workspace {
                 "把 https:// 开头的地址（和密钥，如果设了）填到「在外面也能连」里，按「使用」。",
             ],
             "要准备的：一台一直开着的服务器，一个域名和 HTTPS。",
-            Some(remote::relay_guide(env!("CARGO_PKG_VERSION"))),
+            remote::relay_guide(env!("CARGO_PKG_VERSION")),
             cx,
         );
         let worker = column(
@@ -1263,7 +1259,9 @@ impl Workspace {
                 "把 https:// 开头的地址（和密钥，如果设了）填到「在外面也能连」里，按「使用」。",
             ],
             "要准备的：一个 Cloudflare 账号；在中国大陆，还要一个你自己的域名。",
-            (!remote::WORKER_GUIDE.is_empty()).then(|| remote::WORKER_GUIDE.to_string()),
+            // The tutorial on the project page, in the language of the window, at its section on Cloudflare: it walks
+            // through the deploy, a domain of one's own and the key.
+            format!("{}#cloudflare", wisp_core::tutorial::page_url(Some("phone"), crate::i18n::is_english())),
             cx,
         );
         ui::dialog(680.)
@@ -1281,7 +1279,7 @@ impl Workspace {
                     .py(px(8.))
                     .child(div().text_color(Theme::text_secondary()).line_height(text_px(20.)).child(t("中转服务器替手机和这台电脑转交内容，手机在哪里都连得到这台电脑。它要你自己来运行，有两种办法，选一种：")))
                     .child(div().flex().gap(px(16.)).child(server).child(worker))
-                    .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("两种都只转交加了密的内容，读不到手机和电脑之间说了什么，也不往磁盘上存。在家里用，打开本机网络就够了，不需要中转。"))),
+                    .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("两种都只转交加了密的内容，读不到手机和电脑之间说了什么。在家里用，打开本机网络就够了，不需要中转。"))),
             )
             .child(div().flex().flex_none().justify_end().px(px(20.)).py(px(14.)).child(ui::secondary_button("modal-cancel", crate::i18n::tc("dialog.close", "关闭")).on_click(self.on(Cmd::CloseModal, cx))))
     }

@@ -71,8 +71,9 @@ describe("the worker", () => {
 		expect(answer.headers.get("Wisp-Relay")).toBe("1");
 		expect(await answer.text()).toBe('{"relay":"wisp-study","version":1,"socket":true}');
 		expect((await exports.default.fetch(new Request(`${BASE}/`, { method: "POST" }))).status).toBe(405);
-		// With a key, it says so.
+		// With a key, it says so; a key of spaces is none, as `wisp relay` reads it.
 		expect(await (await worker.fetch(new Request(`${BASE}/`), { ...env, RELAY_KEY: "k" })).text()).toBe('{"relay":"wisp-study","version":1,"socket":true,"key":true}');
+		expect(await (await worker.fetch(new Request(`${BASE}/`), { ...env, RELAY_KEY: "  " })).text()).toBe('{"relay":"wisp-study","version":1,"socket":true}');
 	});
 
 	it("passes frames between two sides, a waiting GET woken at once", async () => {
@@ -140,7 +141,7 @@ describe("the worker", () => {
 	});
 
 	it("opens a room only with the relay's key, when it has one", async () => {
-		const keyed = { ...env, RELAY_KEY: "the-relay-key" };
+		const keyed = { ...env, RELAY_KEY: " the-relay-key\n" };
 		const put = (key?: string, token = "secret-token") => {
 			const headers = new Headers({ Authorization: `Bearer ${token}`, "Wisp-Relay": "1" });
 			if (key !== undefined) headers.set("Wisp-Relay-Key", key);
@@ -149,7 +150,9 @@ describe("the worker", () => {
 		for (const key of [undefined, "", "another", "the-relay-kez"]) {
 			const refused = await put(key);
 			expect(refused.status, String(key)).toBe(401);
-			expect(((await refused.json()) as { code: string }).code).toBe("key");
+			const said = (await refused.json()) as { code: string; error: string };
+			expect(said.code).toBe("key");
+			expect(said.error).toContain(key === undefined ? "要密钥" : "密钥不对");
 		}
 		// Nothing was opened.
 		expect((await call("GET", room)).status).toBe(404);

@@ -65,10 +65,11 @@ th { font-weight: 600; border-bottom-color: var(--muted); }
 td:last-child, th:last-child { padding-right: 0; }
 /* A column is as narrow as its longest word, never a letter: `anywhere` (the body's) would let the table squeeze
    a column to one character a line beside a wide one. A heading keeps its Chinese whole and breaks at spaces.
-   A citation still breaks anywhere, so a long quotation takes the room the other columns leave. */
+   A citation in a cell keeps its words whole too: breaking anywhere, it let its column go to a letter a line
+   whenever the other columns' longest words filled the width (the largest text sizes); a table wider than the
+   page scrolls sideways instead. */
 td, th { overflow-wrap: break-word; }
 th { word-break: keep-all; }
-td a.cite { overflow-wrap: anywhere; }
 .katex { font-size: 1.05em; }
 .katex-display { margin: 0.6em 0; overflow-x: auto; overflow-y: hidden; padding: 0.2em 0; }
 .math-error { color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; }

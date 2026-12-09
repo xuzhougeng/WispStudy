@@ -25,7 +25,7 @@ services:
     # Caddy's network namespace: the relay listens on its loopback, reachable by Caddy alone, and Caddy's
     # requests come from 127.0.0.1, so their X-Real-IP is believed (docs/CLI.md, 手机的中转服务器).
     network_mode: "service:caddy"
-    # The key of .env, if one is set there: read by `wisp relay` from its environment, never logged.
+    # Read from the environment, so the key is in no command line (docs/CLI.md, 手机的中转服务器).
     environment:
       WISP_RELAY_KEY: ${WISP_RELAY_KEY:-}
     depends_on:

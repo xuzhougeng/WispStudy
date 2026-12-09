@@ -49,9 +49,9 @@ Not tried: Docker was not installed on the Mac this folder was written on, so ne
 
 ## A key
 
-`docs/dev/mobile.md`, "A key on the relay": a relay may open rooms only for a computer that sends its key. Set `WISP_RELAY_KEY` in `.env` (`openssl rand -base64 32` makes one); `docker-compose.yml` passes it to `wisp relay`, and it goes into 设置 › 手机 › 密钥 on the computer, never on a phone.
+`docs/dev/mobile.md`, "A relay with a key": a relay may open rooms only for a computer that sends its key. Set `WISP_RELAY_KEY` in `.env` (any long random string, for example from `openssl rand -base64 32`) and `docker compose up -d` again; `wisp relay` reads it from the environment, so it is in no command line, and logs it nowhere. The same key goes into Wisp Study on the computer, under the relay's address. The phones need nothing. (A `wisp relay` from before the key passes the variable over and opens rooms for anyone: `GET /` then says no `"key": true`.)
 
-The computer waits on a WebSocket where the relay offers one ("A socket for the side that waits"), which `wisp relay` does. Caddy's `reverse_proxy` passes the upgrade by itself; behind nginx it needs the lines in `docs/CLI.md`. Without them the upgrade fails and the computer long-polls as before.
+The computer waits on a WebSocket where the relay offers one (`docs/dev/mobile.md`, "A socket for the side that waits"), which `wisp relay` does. Caddy's `reverse_proxy` passes the upgrade by itself; behind nginx it needs the lines in `docs/CLI.md`. Without them the upgrade fails and the computer long-polls as before.
 
 ## A published image (not set up)
 

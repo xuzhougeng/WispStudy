@@ -3,7 +3,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { ANSWER_MOST, DAY_MOST, FRAME_KEPT, FRAME_MOST, HELD_MOST, IDLE, OPENED_AN_HOUR, QUEUE_MOST, RETRY_SECS, ROOMS_MOST, Relay, type RelayRequest, SEQ_BITS, SWEEP, WAITING_MOST, admitHead, frames, loggedPath, same } from "../src/relay";
+import { ANSWER_MOST, DAY_MOST, KEY_CODE, type KeyGiven, FRAME_KEPT, FRAME_MOST, HELD_MOST, IDLE, OPENED_AN_HOUR, QUEUE_MOST, RETRY_SECS, ROOMS_MOST, Relay, type RelayRequest, SEQ_BITS, SWEEP, WAITING_MOST, admitHead, frames, loggedPath, same } from "../src/relay";
 
 /** A relay on the storage of a Durable Object of its own, as the Worker's object runs it. */
 async function withRelay(test: (relay: Relay, sql: SqlStorage) => Promise<void>) {
@@ -229,20 +229,24 @@ describe("the relay", () => {
 	}));
 
 	it("a room is opened only with the relay's key, when it has one", () => withRelay(async (relay) => {
-		const open = async (key: boolean | null, token = "t") => {
+		const open = async (key: KeyGiven, token = "t") => {
 			const request = await ask("PUT", `/v1/rooms/${ROOM}`, "", token);
 			request.key = key;
 			return relay.handle(request);
 		};
-		const refused = await open(false);
-		expect(refused.status).toBe(401);
-		expect(read(refused).code).toBe("key");
+		// A phone, which has no key, and a computer with another: refused with the code a phone waits on.
+		for (const key of ["missing", "wrong"] as const) {
+			const refused = await open(key);
+			expect(refused.status).toBe(401);
+			expect(read(refused).code).toBe(KEY_CODE);
+			expect(read(refused).error).toContain(key === "wrong" ? "密钥不对" : "要密钥");
+		}
 		expect(relay.has(ROOM)).toBe(false);
-		expect((await open(true)).status).toBe(200);
+		expect((await open("right")).status).toBe(200);
 		// A room that is there is the token's: the key is not asked, and does not stand for the token.
-		expect((await open(false)).status).toBe(200);
-		expect((await open(true, "u")).status).toBe(401);
-		expect(read(await open(true, "u")).code).toBeUndefined();
+		expect((await open("missing")).status).toBe(200);
+		expect((await open("right", "u")).status).toBe(401);
+		expect(read(await open("right", "u")).code).toBeUndefined();
 		// A relay without a key opens for anyone.
 		const other = "0".repeat(32);
 		const request = await ask("PUT", `/v1/rooms/${other}`, "", "t");

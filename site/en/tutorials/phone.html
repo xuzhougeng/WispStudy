@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/phone.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/phone.html">
+<title>Reach your computer from your phone, anywhere · Wisp Study tutorials</title>
+<meta name="description" content="Set up a relay of your own: deploy it to Cloudflare, or run it with Docker on a server of yours; put its address and key into Settings › Phone, then pair the phone.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/phone.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 30 · Follow up</p>
+    <h1>Reach your computer from your phone, anywhere</h1>
+    <p class="lead">What Wisp Study on the phone shows and answers all comes from the computer at home or at work. On the same Wi-Fi the phone connects straight to it; away from there, the two need a relay in between that both can reach. There is no public relay, so this tutorial sets up one of your own: deployed to Cloudflare, or run with Docker on a server of yours. Then it goes into the computer, and the phone is paired.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>On the road or at a conference, on mobile data, look through the papers of “Plant single-cell transcriptomics” on the computer and ask its assistant a question.</dd></div>
+      <div><dt>Needs</dt><dd>Wisp Study open on the computer; Wisp Study on the phone (iPhone or Android). And a Cloudflare account (the free plan is enough), or a server that stays on and a domain.</dd></div>
+      <div><dt>Time</dt><dd>About 20 minutes, most of it the deploy.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Two ways to connect</a></li>
+        <li><a href="#s2">Choose a relay</a></li>
+        <li><a href="#cloudflare">Deploy to Cloudflare</a></li>
+        <li><a href="#server">Or: Docker on a server of yours</a></li>
+        <li><a href="#s5">Put the address and key into the computer</a></li>
+        <li><a href="#s6">Pair the phone</a></li>
+        <li><a href="#s7">Day to day: cost, safety, trouble</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Two ways to connect</h2>
+        <p>Open “Settings”, go to “Phone” and turn on “Phone connection”. Below it are the two ways a phone finds this computer:</p>
+        <ul>
+          <li>“Local network”: when the phone and the computer are on the same network (the same Wi-Fi), the phone connects straight to the computer. At home or at work, turning it on is all it takes.</li>
+          <li>“From anywhere”: the phone reaches this computer wherever it is, through a relay. It is optional, and you run it yourself.</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../../img/en/t/phone-01-settings.jpg" width="1372" height="870" loading="lazy" alt="The Phone page of Settings. Phone connection and Local network are on; below them a group named From anywhere, with two fields, Relay and Key, both empty; below them a row Use this relay, with How to get a relay in blue under it and the Use button on the right.">
+          <figcaption><b>Figure 1.</b> The Phone page: Local network is for home, “From anywhere” for away.</figcaption>
+        </figure>
+
+        <p>Both may be on: at home the phone goes by the local network, away it changes to the relay by itself. The relay only passes on sealed content; the keys are on the paired phone and computer alone, and it cannot read what it passes on.</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Choose a relay</h2>
+        <p>Click “How to get a relay” under “Use this relay”. The window lays out the two ways side by side, four steps each, starting with what each asks of you.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/phone-02-how.jpg" width="1372" height="870" loading="lazy" alt="The How to get a relay dialog, in two columns. Left, A server of your own: a server that stays on, a domain and HTTPS, four steps, and Full instructions below. Right, Cloudflare Worker: a Cloudflare account, and in mainland China a domain of your own, four steps, and Full instructions below.">
+          <figcaption><b>Figure 2.</b> The two ways and what each needs. The right column’s “Full instructions” is this tutorial.</figcaption>
+        </figure>
+
+        <div class="scroll">
+          <table>
+            <caption><b>Table 1.</b> The two relays side by side.</caption>
+            <thead><tr><th></th><th>Cloudflare Worker</th><th>A server of your own</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">You need</th><td>A Cloudflare account; in mainland China, a domain of your own</td><td>A server that stays on and is reachable from outside, and a domain</td></tr>
+              <tr><th scope="row">A machine to keep on</th><td>None</td><td>That server</td></tr>
+              <tr><th scope="row">Cost</th><td>For one person, the free plan is enough</td><td>The server’s</td></tr>
+              <tr><th scope="row">Content not yet fetched</th><td>Kept sealed on Cloudflare, deleted once fetched, a day at most</td><td>In memory only, gone on a restart</td></tr>
+              <tr><th scope="row">Key</th><td>Yes</td><td>Yes</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>No server and no wish to look after one: take Cloudflare, section 3. A cloud server already running: take your own, section 4. Both are used the same way; neither the computer nor the phone can tell them apart.</p>
+      </section>
+
+      <section id="cloudflare">
+        <h2><i>3</i>Deploy to Cloudflare</h2>
+        <p>The relay comes as a Cloudflare Worker, in the repository’s <code>relay-worker</code> folder. Deployed to your own account, it needs no machine kept on. First sign up at <a href="https://dash.cloudflare.com/sign-up">dash.cloudflare.com</a> and install Node.js on the computer (the LTS installer from nodejs.org, 22.12 or later). Then, in a terminal:</p>
+
+        <figure class="code">
+          <figcaption>Terminal</figcaption>
+<pre><code><span class="p">$</span> git clone https://github.com/xuzhougeng/WispStudy.git   <span class="c"># or Code › Download ZIP on GitHub</span>
+<span class="p">$</span> cd WispStudy/relay-worker
+<span class="p">$</span> npm install                <span class="c"># in mainland China, add --registry https://registry.npmmirror.com if slow</span>
+<span class="p">$</span> npx wrangler login         <span class="c"># opens the browser: sign in to Cloudflare, allow wrangler</span>
+<span class="p">$</span> npx wrangler deploy</code></pre>
+        </figure>
+
+        <p><code>npm install</code> puts wrangler, Cloudflare’s tool, into this folder, not globally. The first deploy may ask you to choose a <code>workers.dev</code> subdomain for the account; any free name will do. At the end it prints the address: <code>https://wisp-study-relay.&lt;your subdomain&gt;.workers.dev</code>.</p>
+
+        <h3>Give it a key</h3>
+        <p>Without a key, anyone who learns the address can open rooms on it (they read nothing of yours, but use your free allowance). For yourself alone, set one:</p>
+
+        <figure class="code">
+          <figcaption>Terminal, still in the relay-worker folder</figcaption>
+<pre><code><span class="p">$</span> openssl rand -hex 24              <span class="c"># a random string for the key: note it down</span>
+<span class="p">$</span> npx wrangler secret put RELAY_KEY  <span class="c"># paste it when asked</span></code></pre>
+        </figure>
+
+        <p>The key is kept as an encrypted secret of the Worker and written into no file. From then on only a computer that sends it can open a room; phones do not need it.</p>
+
+        <h3>In mainland China: a domain of your own</h3>
+        <p><code>workers.dev</code> addresses are often out of reach in mainland China, and the window says so when you use one. To be steady, bind a domain of your own to the Worker:</p>
+        <ol>
+          <li>Add the domain in the Cloudflare dashboard (the free plan is enough), change its nameservers at your registrar to the two Cloudflare gives you, and wait until the dashboard says it is active.</li>
+          <li>Choose a name that has no DNS record yet, such as <code>relay.example.com</code>. In Workers &amp; Pages › wisp-study-relay › Settings › Domains &amp; Routes, Add › Custom Domain and enter it. Cloudflare makes the DNS record and the certificate itself.</li>
+          <li>On the phone’s mobile data, open <code>https://relay.example.com/</code>. Go on once it answers.</li>
+        </ol>
+
+        <p>Deployed, check it:</p>
+        <figure class="code">
+          <figcaption>Terminal</figcaption>
+<pre><code><span class="p">$</span> curl https://relay.example.com/
+{"relay":"wisp-study","version":1,"socket":true,"key":true}</code></pre>
+        </figure>
+        <p><code>"relay":"wisp-study"</code> is a relay of Wisp Study; with a key set, <code>"key":true</code> follows.</p>
+
+        <aside class="note"><b>Tip</b>To avoid the command line, the instructions in <code>relay-worker</code> have a “Deploy to Cloudflare” button: it copies the folder into your GitHub account and deploys from there, so it also needs a GitHub account. Set the key afterwards as a Secret named <code>RELAY_KEY</code> under the Worker’s Settings › Variables and Secrets.</aside>
+      </section>
+
+      <section id="server">
+        <h2><i>4</i>Or: Docker on a server of yours</h2>
+        <p>With a server that stays on (a cloud server, say), run <code>wisp relay</code> on it with Caddy in front for HTTPS. The repository’s <code>deploy/relay</code> has the two as one Docker Compose file. You need Docker on the server; a domain whose DNS <code>A</code> record points to the server; and ports 80 and 443 open to it, which Caddy uses to get the certificate.</p>
+
+        <figure class="code">
+          <figcaption>The server’s terminal</figcaption>
+<pre><code><span class="p">$</span> git clone https://github.com/xuzhougeng/WispStudy.git
+<span class="p">$</span> cd WispStudy/deploy/relay
+<span class="p">$</span> cp .env.example .env
+<span class="p">$</span> nano .env                    <span class="c"># DOMAIN=relay.example.com, WISP_RELAY_KEY=your key</span>
+<span class="p">$</span> docker compose up -d --build <span class="c"># the first build takes some minutes</span>
+<span class="p">$</span> curl https://relay.example.com/</code></pre>
+        </figure>
+
+        <p>Make the key with <code>openssl rand -hex 24</code> as above and put it in <code>WISP_RELAY_KEY</code> in <code>.env</code>; <code>wisp relay</code> reads it from the environment, so it is in no command line, and logs it nowhere. To update later: <code>git pull</code>, then <code>docker compose up -d --build</code>.</p>
+        <p>Docker is not required: run <code>wisp relay</code> on the server with nginx or Caddy in front. The nginx settings are in <a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/CLI.md#手机的中转服务器">the command-line guide, 手机的中转服务器</a> (Chinese).</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Put the address and key into the computer</h2>
+        <p>Back on the computer, in “Settings › Phone”, enter the address under “From anywhere” in “Relay”: starting with <code>https://</code>, nothing after it. Press “Use” with the address alone and the window checks it first:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/phone-03-key-wanted.jpg" width="1372" height="870" loading="lazy" alt="Relay holds the address, Key is still empty. The line under the address reads: This relay is set up with a key: enter its key below.">
+          <figcaption><b>Figure 3.</b> The relay answers, but it has a key, and the window asks for it first.</figcaption>
+        </figure>
+
+        <p>Enter the key you set when deploying into “Key” and press “Use” again. Only when the relay answers and takes the key does the window change over, saying “Now using this relay: phones paired from now on reach this computer through it.” Until then nothing changes: if something was mistyped, the old settings stand.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/phone-04-taken.jpg" width="1372" height="870" loading="lazy" alt="Address and key filled in; under Relay, Reachable. in green, and the Use button greyed out: this is the relay in use.">
+          <figcaption><b>Figure 4.</b> Reachable, and taken; “Use” is greyed out because what is filled in is the relay in use.</figcaption>
+        </figure>
+
+        <ul>
+          <li>A wrong key: “The relay did not take this key: check that it is the one the relay was started with.”</li>
+          <li>Not reached: the network’s own words under the address, and the window tries again a little later. Open the address in a browser first.</li>
+          <li>Something answers that is no relay (a mistyped address, a website): the window says it is not a relay of Wisp Study.</li>
+        </ul>
+        <p>The key stays on this computer: the pairing code does not carry it, and the phone never knows it.</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Pair the phone</h2>
+        <p>Click “Pair a new phone” and scan the code with Wisp Study on the phone. The code is good for 10 minutes and pairs one phone. It carries the relay’s address, so there is nothing to type on the phone.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/phone-05-pair.jpg" width="1372" height="870" loading="lazy" alt="The Pair a new phone dialog: a QR code under the line Open Wisp Study on the phone and scan this code., what a paired phone can do, that everything is encrypted and a relay only hands it on, and at the bottom how long the code lasts and the pairing link starting wisp-study:/, which holds the relay&#39;s address and no key.">
+          <figcaption><b>Figure 5.</b> The pairing code carries the relay’s address, not the key.</figcaption>
+        </figure>
+
+        <p>Once the phone has scanned it and said hello, the dialog closes by itself and the phone is listed at the bottom of the Phone page. From then on, with Wi-Fi off on mobile data, the phone still sees the libraries on the computer and asks the assistant there.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/phone-06-paired.jpg" width="1372" height="870" loading="lazy" alt="Under Pairing on the Phone page, a row for the paired phone remote_phone, with when it was last used and Unpair on the right.">
+          <figcaption><b>Figure 6.</b> Paired phones are listed here; to let one go, “Unpair” on its row.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>When the relay’s address changes, phones already paired do not follow: they keep the relay they were paired through. The window says how many before it changes; to move one, unpair it on the phone and scan again.</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>Day to day: cost, safety, trouble</h2>
+        <ul>
+          <li><strong>The computer stays on</strong>: all the phone sees comes from this computer, so it must be on, not asleep, with Wisp Study open.</li>
+          <li><strong>Cost</strong>: Cloudflare’s free plan has 100,000 requests and 13,000 GB-s a day, enough for one person; past it, the phone says it cannot reach the computer until 00:00 UTC. The paid plan is $5 a month. A server of your own costs what the server costs.</li>
+          <li><strong>What the relay sees</strong>: each request’s time and size and the two sides’ IP addresses; it cannot read the content. The Cloudflare one keeps content not yet fetched, sealed, until it is fetched, a day at most.</li>
+          <li><strong>The relay restarted</strong>: the computer opens the room again with its key, and the phone waits for it and goes on, saying “computer away” meanwhile.</li>
+          <li><strong>Done with it</strong>: on Cloudflare, <code>npx wrangler delete</code> in the <code>relay-worker</code> folder; with Docker, <code>docker compose down</code>. Then empty “Relay” on the computer.</li>
+        </ul>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>At home, “Local network” is enough; away, you need a relay of your own.</li>
+          <li>No server: deploy <code>relay-worker</code> to your own Cloudflare account, with a domain of your own in mainland China. A server: the Docker Compose file of <code>deploy/relay</code>.</li>
+          <li>Set a key, so only your computer opens rooms on it.</li>
+          <li>Address and key go into “Settings › Phone › From anywhere”; “Use” takes them only once they work.</li>
+          <li>“Pair a new phone”, scan the code, and the phone reaches this computer from anywhere.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="memory.html"><small>Previous · 29</small><strong>Let the assistant remember your habits</strong></a>
+    <a class="next" href="index.html"><small>Back to</small><strong>All tutorials</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/relay-worker/README.md">relay-worker: the relay on Cloudflare</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/deploy/relay/README.md">deploy/relay: Docker and Caddy</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/CLI.md#手机的中转服务器">Command line: 手机的中转服务器 (Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page does (Chinese)</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots are of the English interface, from a run in December 2026 on macOS with a development build after v0.32.0 (these features come with the next release). The relay was <code>relay-worker</code> run on this computer by <code>wrangler dev</code>, with a key, so the address in the pictures is <code>http://127.0.0.1:4898</code>; yours will start with <code>https://</code>. The phone end of the pairing was <code>remote_phone</code>, the repository’s command-line stand-in for a phone, hence its name in figure 6; in figures 5 and 6 Local network is off, so the pairing went through the relay alone. The pairing link in figure 5 was used once in this run and is void. The deploy on a Cloudflare account, the domain of your own and the Docker section were not part of this run; their steps follow Cloudflare’s and Docker’s documentation.</p>
+      <p><b>Numbers change.</b> Cloudflare’s free allowance and prices are those of its own pages.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>
