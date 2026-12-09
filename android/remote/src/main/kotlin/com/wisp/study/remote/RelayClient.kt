@@ -68,6 +68,11 @@ sealed class RelayFailure : Exception() {
     object Gone : RelayFailure()
     /** 401: another token holds the room. */
     object Unauthorized : RelayFailure()
+    /**
+     * 401 with code `key`, to a `PUT` for a room the relay does not hold: the relay was set up with a key, which only
+     * the computer has, so the room is opened by the computer. Not the end of a pairing: the computer is not there yet.
+     */
+    object NotOpened : RelayFailure()
     /** 429 or 503: try again after this many seconds. */
     class Busy(val retryAfter: Double) : RelayFailure()
     /** 413: a frame above `FRAME_MOST`. */
@@ -121,7 +126,7 @@ class RelayClient(base: String, val room: String, private val token: String, pri
         return when (response.status) {
             200, 204 -> response
             404 -> throw RelayFailure.Gone
-            401 -> throw RelayFailure.Unauthorized
+            401 -> throw if (parseJson(response.body).at("code").str == "key") RelayFailure.NotOpened else RelayFailure.Unauthorized
             413 -> throw RelayFailure.TooLarge
             426 -> throw RelayFailure.OtherVersion(response.body.toString(Charsets.UTF_8))
             429, 503 -> {
@@ -132,7 +137,7 @@ class RelayClient(base: String, val room: String, private val token: String, pri
         }
     }
 
-    /** `PUT /v1/rooms/<room>`: opens the room, or checks the token of the one there. */
+    /** `PUT /v1/rooms/<room>`: opens the room, or checks the token of the one there; [RelayFailure.NotOpened] when only the computer may open it. */
     suspend fun open() { send("PUT", url("")) }
 
     /** `POST /v1/rooms/<room>/<side>`: one sealed frame for `side`; answers its seq. */
