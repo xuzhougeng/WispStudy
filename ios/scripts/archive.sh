@@ -9,7 +9,8 @@
 #
 # <build> is the build number (CFBundleVersion): App Store Connect takes each one once for a version, so give a
 # number higher than the last upload's. The version a tester sees is MARKETING_VERSION in ios/project.yml.
-# What is written goes to ios/build/release/<version>-<build>/.
+# What is written goes to ios/build/release/<version>-<build>/: the archive, export/ (the .ipa), options/ (the
+# export options it wrote, apart from those xcodebuild writes beside an export) and logs/ (each step's output).
 #
 # The signed path needs Xcode signed in (Xcode › Settings › Accounts) with an Apple ID of the team. With
 # -allowProvisioningUpdates, Xcode makes what signing still lacks in that team: an Apple Distribution certificate,
@@ -64,12 +65,49 @@ if [ $unsigned = 1 ]; then
   exit 0
 fi
 
-echo "› archiving Wisp Study $version ($build), Release, signed for team $team" >&2
-xcodebuild archive "${common[@]}" "DEVELOPMENT_TEAM=$team" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates -quiet
+# Every xcodebuild of the signed path writes its whole output to a log under $out/logs as well as the screen, so
+# that a failure can be told apart: Apple's services out of reach (seen: error -1005 from
+# developerservices2.apple.com in the middle of an export) is not a missing certificate or profile, and running
+# again later is then all there is to do.
+logs="$out/logs"
+mkdir -p "$logs"
+explain() {
+  local log="$1" what="$2"
+  echo >&2
+  if grep -Eqi -- 'NSURLErrorDomain|(error|Code=) ?-10(0[0-9]|1[0-9]|20)([^0-9]|$)|network connection was lost|Internet connection appears to be offline|request timed out|could not connect to the server|hostname could not be found|developerservices2\.apple\.com.*(fail|error|unreach)' "$log"; then
+    echo "$what failed because Apple's services could not be reached (a network error, not the signing set-up)." >&2
+    echo "Nothing is wrong with the team, certificate or profile as far as this run can tell: run the same command again" >&2
+    echo "once the network is back. The lines it failed on:" >&2
+  elif grep -Eqi -- 'No profiles for|provisioning profile|No signing certificate|No Accounts|not signed in|No account for team|Signing for .* requires a development team' "$log"; then
+    echo "$what failed on signing: a certificate, a profile or the Xcode account is missing (TESTFLIGHT.md, steps 1 to 4)." >&2
+    echo "The lines it failed on:" >&2
+  else
+    echo "$what failed. The lines it failed on:" >&2
+  fi
+  grep -Ei -- 'error|fail' "$log" | tail -8 | sed 's/^/  /' >&2
+  echo "The whole output: $log" >&2
+}
+# run <log name> <what, for a sentence> <command…>: the command's output on the screen and in the log; its status.
+run() {
+  local log="$logs/$1.log" what="$2"; shift 2
+  set +e
+  "$@" 2>&1 | tee "$log"
+  local status=${PIPESTATUS[0]}
+  set -e
+  [ "$status" = 0 ] || { explain "$log" "$what"; exit 1; }
+}
 
+echo "› archiving Wisp Study $version ($build), Release, signed for team $team" >&2
+run archive "The archive" xcodebuild archive "${common[@]}" "DEVELOPMENT_TEAM=$team" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates -quiet
+
+# The options are written here, in a folder of their own: an export writes its own ExportOptions.plist into its
+# export path, laid out differently, and must not be able to stand in for these. The upload's are written anew
+# from the same text and their destination set by PlistBuddy, which fails if the key is not there, then read back.
 # manageAppVersionAndBuildNumber is off so that the build sent is the build given here, not one Xcode picks.
-options="$out/ExportOptions.plist"
-cat >"$options" <<PLIST
+options="$out/options"
+mkdir -p "$options"
+write_options() {
+  cat >"$1" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -83,17 +121,25 @@ cat >"$options" <<PLIST
 </dict>
 </plist>
 PLIST
+}
+destination_of() { /usr/libexec/PlistBuddy -c "Print :destination" "$1"; }
+write_options "$options/export.plist"
+[ "$(destination_of "$options/export.plist")" = export ] || { echo "the export options in $options/export.plist do not say export" >&2; exit 1; }
 
 echo "› exporting for App Store Connect" >&2
-xcodebuild -exportArchive -archivePath "$archive" -exportPath "$out" -exportOptionsPlist "$options" -allowProvisioningUpdates -quiet
-ipa="$(find "$out" -maxdepth 1 -name '*.ipa' -print -quit)"
-[ -n "$ipa" ] || { echo "the export wrote no .ipa in $out" >&2; exit 1; }
+run export "The export" xcodebuild -exportArchive -archivePath "$archive" -exportPath "$out/export" -exportOptionsPlist "$options/export.plist" -allowProvisioningUpdates -quiet
+ipa="$(find "$out/export" -maxdepth 1 -name '*.ipa' -print -quit)"
+[ -n "$ipa" ] || { echo "the export wrote no .ipa in $out/export" >&2; exit 1; }
 echo "› exported: $ipa" >&2
 
 if [ $upload = 0 ]; then
   echo "› not uploaded. To send this build to TestFlight, run: scripts/archive.sh $build --upload" >&2
   exit 0
 fi
+
+write_options "$options/upload.plist"
+/usr/libexec/PlistBuddy -c "Set :destination upload" "$options/upload.plist" >/dev/null
+[ "$(destination_of "$options/upload.plist")" = upload ] || { echo "the upload options in $options/upload.plist do not say upload; nothing was sent" >&2; exit 1; }
 
 echo >&2
 echo "About to upload to App Store Connect (Apple's servers, for TestFlight):" >&2
@@ -105,7 +151,8 @@ if [ -t 0 ]; then
   [ "$answer" = "yes" ] || { echo "Not uploaded." >&2; exit 1; }
 fi
 
-sed -i '' 's|<key>destination</key><string>export</string>|<key>destination</key><string>upload</string>|' "$options"
+# Not -quiet: the upload's own words are the only proof it went. An export that ends well without them sent nothing.
 echo "› uploading" >&2
-xcodebuild -exportArchive -archivePath "$archive" -exportPath "$out/uploaded" -exportOptionsPlist "$options" -allowProvisioningUpdates -quiet
-echo "› uploaded. App Store Connect processes it for some minutes before it shows under TestFlight." >&2
+run upload "The upload" xcodebuild -exportArchive -archivePath "$archive" -exportPath "$out/upload" -exportOptionsPlist "$options/upload.plist" -allowProvisioningUpdates
+grep -q 'Upload succeeded' "$logs/upload.log" || { echo >&2; echo "xcodebuild ended without saying \"Upload succeeded\": take it that nothing was uploaded. The whole output: $logs/upload.log" >&2; exit 1; }
+echo "› uploaded: xcodebuild said \"Upload succeeded\". App Store Connect processes it for some minutes before it shows under TestFlight." >&2
