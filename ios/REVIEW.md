@@ -39,6 +39,11 @@ What to put in App Store Connect's review notes, and what a reviewer needs to kn
   device when the device supports it; otherwise the system sends the sound to Apple's recognition, as its own prompt
   says). Both are asked for on the first hold, not at launch. The app keeps none of the sound and sends none of it
   itself: only the words, as the question, to the person's own computer. The demo needs neither.
+- Notifications and background refresh: when the person's computer tells the app that something finished there (an
+  answer, a run through a library), the app shows a local notification; there is no push and no server of ours. The
+  permission is asked from a card on the first screen the first time there is something to show, not at launch.
+  `UIBackgroundModes` `fetch` with one `BGAppRefreshTask` (`com.wisp.study.ios.notices`) looks once at the person's own
+  relay for such a note while the app is not open. The demo has neither.
 - User-generated content: the questions the person asks go to their own computer only; nothing is shared with other
   people, so there is no reporting or blocking to offer.
 

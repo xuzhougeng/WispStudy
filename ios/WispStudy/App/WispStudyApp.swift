@@ -1,8 +1,19 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct WispStudyApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
+    @Environment(\.scenePhase) private var phase
+    /// Kept for as long as the app runs: the notification center holds its delegate weakly.
+    private static let delegate = NoticeDelegate()
+
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        Self.delegate.model = model
+        UNUserNotificationCenter.current().delegate = Self.delegate
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -10,6 +21,16 @@ struct WispStudyApp: App {
                 .environment(model)
                 .onOpenURL { model.open($0) }
                 .tint(Palette.accent)
+        }
+        .onChange(of: phase) { _, phase in
+            model.active = phase == .active
+            if phase == .background, model.mode == .paired { Notices.scheduleRefresh() }
+            if phase == .active { Task { await model.notices.lookAllowed() } }
+        }
+        // While the app is not open, the system wakes it now and then: one look at the relay for notices.
+        .backgroundTask(.appRefresh(Notices.refreshTask)) {
+            Notices.scheduleRefresh()
+            await model.lookForNotices()
         }
     }
 }
@@ -42,6 +63,11 @@ final class AppModel {
     var notice: String?
     private var presenceTask: Task<Void, Never>?
     private var reachTask: Task<Void, Never>?
+    private var noticesTask: Task<Void, Never>?
+    /// What the computer told of by itself, and what of it to open.
+    let notices = Notices()
+    /// The app is in front (the scene active).
+    var active = true
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
@@ -88,6 +114,7 @@ final class AppModel {
 
     func unpair() async {
         await peer?.unpair()
+        notices.forget()
         Keychain.pairing = nil
         pairing = nil
         stop()
@@ -111,6 +138,12 @@ final class AppModel {
             for await reach in peer.reach() {
                 guard let self, self.peer === peer else { return }
                 self.reach = reach
+            }
+        }
+        noticesTask = Task { [weak self] in
+            for await notice in peer.notices() {
+                guard let self, self.peer === peer else { return }
+                self.notices.take(notice, active: self.active)
             }
         }
         Task { await self.sayHello() }
@@ -147,6 +180,7 @@ final class AppModel {
 
     /// The computer ended the pairing: the secret is forgotten and the welcome screen says so.
     private func ended() {
+        notices.forget()
         Keychain.pairing = nil
         pairing = nil
         stop()
@@ -159,11 +193,20 @@ final class AppModel {
         presenceTask = nil
         reachTask?.cancel()
         reachTask = nil
+        noticesTask?.cancel()
+        noticesTask = nil
         reach = nil
         peer = nil
         greetingTask?.cancel()
         greetingTask = nil
         greeting = .loading
+    }
+
+    /// The background refresh: one look at the relay, and a moment for what it found to be taken.
+    func lookForNotices() async {
+        guard mode == .paired, let peer else { return }
+        await peer.lookOnce()
+        try? await Task.sleep(for: .milliseconds(500))
     }
 
     /// A `wisp-study://` address opened from outside: a pairing link is offered, an open link is ignored

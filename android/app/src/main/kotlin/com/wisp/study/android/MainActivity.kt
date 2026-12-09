@@ -29,6 +29,16 @@ class MainActivity : ComponentActivity() {
         state.cameToFront()
     }
 
+    override fun onResume() {
+        super.onResume()
+        state.active = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        state.active = false
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         take(intent)
@@ -36,5 +46,7 @@ class MainActivity : ComponentActivity() {
 
     private fun take(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW) intent.dataString?.let(state::open)
+        // A notification of the computer's tapped: 接力, where it leads.
+        Notices.of(intent)?.let { if (state.mode == AppState.Mode.PAIRED) state.notices.open(it) }
     }
 }

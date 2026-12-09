@@ -10,6 +10,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
@@ -126,6 +127,8 @@ class RelayPeer(
     /** The relay taken last that has not yet been told what it must carry ([announce]). */
     @Volatile private var owed: Way? = null
     private val waiting = HashMap<String, Channel<Frame>>()
+    /** The computer's notices, waiting for their collector ([notices]). */
+    private val noticed = Channel<Notice>(Channel.UNLIMITED)
     private var poll: Job? = null
     private var look: Job? = null
     private var watchers = 0
@@ -214,6 +217,22 @@ class RelayPeer(
     }
 
     override fun route(): Flow<Route?> = routeState
+
+    override fun notices(): Flow<Notice> = noticed.receiveAsFlow()
+
+    /** One look at the relay used now, waiting for nothing; what came is taken as the poll takes it (the seqs keep a
+     *  frame from being taken twice beside a poll on its way). */
+    override suspend fun lookOnce() {
+        if (closed) return
+        try {
+            if (!chosen) choose()
+            val way = way
+            if (!way.opened) way.open()
+            for (frame in way.client.receive(Side.PHONE, synchronized(lock) { way.after }, wait = 0)) take(frame, way)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {}
+    }
 
     /**
      * Unpairing from the phone: the computer is told by a sealed note and deletes the room once it read it. The room is
@@ -511,6 +530,10 @@ class RelayPeer(
         val re = opened.head.at("re").str
         if ((opened.head.at("v").int ?: 1) > Frame.VERSION) {
             if (re != null) synchronized(lock) { waiting[re] }?.close(PeerError(PeerError.Code.APP_TOO_OLD))
+            return
+        }
+        if (opened.head.at("note").at("kind").str == "notice") {
+            Notice.of(opened.head.at("note"))?.let { noticed.trySend(it) }
             return
         }
         if (opened.head.at("note").at("kind").str == "unpaired") {

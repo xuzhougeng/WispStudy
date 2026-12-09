@@ -2,6 +2,7 @@ package com.wisp.study.remote
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -276,6 +277,29 @@ class RelayPeerTest {
         assertEquals(Presence.UNPAIRED, ended.await())
         withTimeout(5_000) { while (relay.roomExists()) kotlinx.coroutines.delay(20) }
         try { peer.echo("after"); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.UNPAIRED, e.code) }
+    }
+
+    private fun note(id: String, what: String = "answer", conversation: String = "C-1") =
+        mapOf("kind" to "notice", "id" to id, "at" to "2026-12-08T09:30:00.000Z", "library" to "L-1", "libraryName" to "根尖", "what" to what, "conversation" to conversation, "paper" to "", "said" to "助手答完了：「根尖」", "error" to false)
+
+    @Test
+    fun theComputersNoticeComesThroughTheRelayAndOneOfAnotherKindIsPassedOver() = test {
+        val peer = peer()
+        peer.hello()
+        relay.deskSays(Frame(jsonOf("v" to 1, "note" to note("N-1"))))
+        relay.deskSays(Frame(jsonOf("v" to 1, "note" to note("N-2", what = "later"))))
+        relay.deskSays(Frame(jsonOf("v" to 1, "note" to note("N-3", what = "run", conversation = ""))))
+        // Read by one look, before anyone collects: kept for the collector.
+        peer.lookOnce()
+        val notices = withTimeout(5_000) { peer.notices().take(2).toList() }
+        assertEquals(listOf("N-1", "N-3"), notices.map { it.id })
+        assertEquals(Notice.What.RUN, notices[1].what)
+        assertEquals("根尖", notices[0].libraryName)
+        // Kept as it came, and read back the same.
+        assertEquals(notices[0], Notice.of(notices[0].json()))
+        assertNull(Notice.of(jsonOf("kind" to "notice", "library" to "L-1", "what" to "run")))
+        // The link goes on answering.
+        assertEquals("书房的 Mac", peer.hello().name)
     }
 
     @Test

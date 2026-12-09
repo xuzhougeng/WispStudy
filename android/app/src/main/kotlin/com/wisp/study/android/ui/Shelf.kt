@@ -8,6 +8,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.os.Build
+import com.wisp.study.android.Notices
+import com.wisp.study.remote.Notice
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -105,6 +117,7 @@ fun ShelfScreen(s: Screen) {
                 val libraries = hello.libraries.list
                 LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = ASK_ROOM)) {
                     item { UpdateNote(state, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                    if (state.notices.recent.isNotEmpty()) item(key = "just-done") { JustDone(state.notices) }
                     item { NotesShortcuts(s) }
                     if (!s.peer.isDemo) item {
                         PresenceBadge(state.presence, hello.name.ifEmpty { state.pairing?.name ?: "" }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("presence"))
@@ -131,6 +144,55 @@ fun ShelfScreen(s: Screen) {
     if (ask != null && query.value.isBlank()) AskButton(s, AskTarget(ask.at("id").text, null, ask.at("name").text), Modifier.align(Alignment.BottomEnd))
     }
     held.value?.let { library -> LibraryActions(s, library) { held.value = null } }
+}
+
+/**
+ * 电脑上刚做完: what the computer told of by itself and was not opened yet, each opening where it leads (接力). Put away
+ * one by one or all at once; under it, while notifications are not allowed, the way to let them come outside the app too.
+ */
+@Composable
+private fun JustDone(notices: Notices) {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(notices.allowed()) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = notices.allowed() }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("just-done")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.just_done), style = MaterialTheme.typography.titleSmall, color = wisp.muted, modifier = Modifier.weight(1f))
+            TextButton(onClick = { notices.clear() }) { Text(stringResource(R.string.put_all_away)) }
+        }
+        Column(Modifier.background(wisp.bubble, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))) {
+            notices.recent.take(5).forEachIndexed { index, notice ->
+                if (index > 0) HorizontalDivider(Modifier.padding(start = 48.dp), color = wisp.line, thickness = 0.5.dp)
+                Row(Modifier.fillMaxWidth().clickable { notices.open(notice) }.padding(start = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(noticeIcon(notice), contentDescription = null, tint = noticeTint(notice), modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.size(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(notice.said, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(notice.libraryName + " · " + shownAgo(notice.at), style = MaterialTheme.typography.bodySmall, color = wisp.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { notices.putAway(notice) }) { Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.put_away), tint = wisp.muted, modifier = Modifier.size(18.dp)) }
+                }
+            }
+        }
+        if (!allowed && Build.VERSION.SDK_INT >= 33) TextButton(onClick = { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+            Text(stringResource(R.string.notices_allow), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    LaunchedEffect(context) { allowed = notices.allowed() }
+}
+
+private fun noticeIcon(notice: Notice) = when {
+    notice.error -> Icons.Outlined.ErrorOutline
+    notice.what == Notice.What.ANSWER -> Icons.Outlined.ChatBubbleOutline
+    notice.what == Notice.What.RUN -> Icons.Outlined.TaskAlt
+    else -> Icons.Outlined.PanTool
+}
+
+@Composable
+private fun noticeTint(notice: Notice) = when {
+    notice.error -> MaterialTheme.colorScheme.error
+    notice.what == Notice.What.WAITS -> androidx.compose.ui.graphics.Color(0xFFE08A00)
+    else -> wisp.accent
 }
 
 /** The ways into 笔记 the shelf keeps at hand: every library's notes, or those of one kind. */

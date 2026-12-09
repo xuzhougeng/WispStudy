@@ -12,6 +12,11 @@
 //! as the only relay when there is no far one) and in every `hello` (`Desk::set_near`). It starts and stops with the
 //! desk, whose pairings it lets in.
 //!
+//! 做完时提醒手机: what the home page's bell would say (an answer, a run done, a conversation waiting for a yes) is told
+//! to every paired phone when it happens while the window is not in front (`reminding`, `remind_phones`), in the
+//! library on show as well as in those left at work: `in_library` sees both. The note waits on the relay for a phone
+//! not looking (`remote::notice`, `Desk::notify`).
+//!
 //! 配对新手机 is a dialog (`Modal::Pair`) with the pairing's link as a QR code. The pairing waiting in it is held here
 //! only, never in the settings: it is written there with the phone's first hello, and the dialog closed before that (or
 //! the app quit) withdraws it, so a code photographed off the screen is worth nothing once the dialog is gone.
@@ -21,6 +26,7 @@
 //! phone reaches the computer, and a pairing is offered only once there is a way (`ways`).
 
 use crate::app::{Cmd, Talk, Workspace};
+use crate::bell::{Done, Spot};
 use crate::chat_state::{Chat, ChatItem, PreparedCall};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
@@ -66,6 +72,8 @@ pub enum Do {
     RelayHow,
     /// 使用: the relay and key typed, checked, and taken once they work.
     UseRelay,
+    /// 做完时提醒手机 turned on or off.
+    Remind,
 }
 
 /// Whether the relay of new pairings answers, as last asked.
@@ -521,6 +529,10 @@ impl Workspace {
                 self.modal = Some(Modal::Confirm { title: tf!("取消与「{name}」的配对？", "Unpair “{name}”?"), message, action: t("取消配对").into(), cmd: Cmd::Phone(Do::Unpair(secret)) });
             }
             Do::RelayHow => self.modal = Some(Modal::RelayHow),
+            Do::Remind => {
+                self.settings.phone_quiet = !self.settings.phone_quiet;
+                self.save_settings(cx);
+            }
             Do::UseRelay => self.phone_relay_use(cx),
             Do::Near => {
                 self.settings.phone_near = !self.settings.phone_near;
@@ -738,6 +750,30 @@ impl Workspace {
     /// text as `remote::Showing` gives it (a frame every `TEXT_EVERY` at most), and `done` or `failed` once the answer
     /// ended (`stopped` when it was stopped). Called where the answer of `talk`'s conversation moves on; nothing for a
     /// conversation no phone asked in.
+    /// Whether what ends now is told to the phones: the link runs with a phone paired, 做完时提醒手机 is on, and the
+    /// window is not in front (nobody is looking at it; when somebody is, the window says it itself).
+    pub(crate) fn reminding(&self, cx: &App) -> bool {
+        !self.settings.phone_quiet && self.phones.desk.is_some() && !paired(&self.settings.phones).is_empty() && cx.active_window().is_none()
+    }
+
+    /// Tell the paired phones of `rows`, as the bell has them. A conversation of the home page is of a library not on
+    /// the shelf, which a phone cannot open: left out. One of 写作 is told as its library, which the phone opens.
+    pub(crate) fn remind_phones(&self, rows: &[Done]) {
+        let Some(desk) = &self.phones.desk else { return };
+        for row in rows {
+            if !self.libraries.iter().any(|info| info.id == row.library && !info.draft) { continue }
+            let (what, conversation, paper) = match &row.spot {
+                Spot::Run { paper, .. } => (remote::Noticed::Run, String::new(), paper.clone()),
+                Spot::Answer { talk, chat, paper } => {
+                    let what = if row.waits.is_some() { remote::Noticed::Waits } else { remote::Noticed::Answer };
+                    (what, if *talk == Talk::Write { String::new() } else { chat.clone() }, paper.clone())
+                }
+            };
+            let notice = remote::Notice { library: row.library.clone(), library_name: row.name.clone(), what, conversation, paper, said: row.said.clone(), error: row.error };
+            desk.notify(&remote::notice(&notice));
+        }
+    }
+
     pub(crate) fn phone_follow(&mut self, talk: Talk, stopped: bool, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let (store, own) = (&lib.store, lib.info.id.clone());
@@ -1086,6 +1122,9 @@ impl Workspace {
             row_said(t("手机连接"), Some((t(link_said).into(), if to_do { Theme::danger() } else { Theme::text_tertiary() })), switch("phone-on", on).on_click(self.on(Cmd::Phone(Do::Toggle), cx))).into_any_element(),
             row_said(t("本机网络"), Some(self.near_said()), switch("phone-near", self.settings.phone_near).on_click(self.on(Cmd::Phone(Do::Near), cx))).into_any_element(),
         ]);
+        let remind = group(None, vec![
+            row_said(t("做完时提醒手机"), Some((t("Wisp Study 不在最前面时，助手答完、筛选这类工作做完，或者助手在等你同意，配对的手机会收到提醒，点开就能在手机上接着看。").into(), Theme::text_tertiary())), switch("phone-remind", !self.settings.phone_quiet).on_click(self.on(Cmd::Phone(Do::Remind), cx))).into_any_element(),
+        ]);
         // 在外面也能连: a relay of one's own, its key if it has one, and one press that checks them and takes them.
         let far = group(Some(t("在外面也能连")), vec![
             row_lines(t("中转服务器"), lines, address).into_any_element(),
@@ -1125,6 +1164,7 @@ impl Workspace {
             .child(link)
             .child(far)
             .child(group(Some(t("配对")), rows))
+            .child(remind)
             .children(self.apps_line("phone-page-app", cx))
             .child(note(t("手机上看到的都来自这台电脑：电脑要开着、没有睡眠，并且打开着 Wisp Study，手机才连得上。")))
             // What the system asks when the relay first listens is said before it asks.

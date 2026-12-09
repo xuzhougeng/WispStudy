@@ -56,6 +56,11 @@ class AppState(private val context: Context) {
     @Volatile private var localNetwork = false
     private var presenceJob: Job? = null
     private var routeJob: Job? = null
+    private var noticesJob: Job? = null
+    /** What the computer told of by itself, and what of it to open. */
+    val notices = Notices(context)
+    /** The app is in front (its activity resumed). */
+    @Volatile var active = false
 
     /** The demo's fixtures, taken from `ios/Demo/fixtures` at build time into the app's assets. */
     val demoFixtures by lazy { DemoFixtures { path -> try { context.assets.open("demo/$path").use { it.readBytes() } } catch (_: Exception) { null } } }
@@ -134,6 +139,8 @@ class AppState(private val context: Context) {
 
     fun unpair() {
         val peer = peer
+        notices.forget()
+        NoticeJob.cancel(context)
         store.pairing = null
         pairing = null
         stop(close = false)
@@ -148,6 +155,8 @@ class AppState(private val context: Context) {
         presence = Presence.CONNECTING
         route = null
         routeJob = scope.launch { peer.route().collect { if (this@AppState.peer === peer) route = it } }
+        noticesJob = scope.launch { peer.notices().collect { if (this@AppState.peer === peer) notices.take(it, active) } }
+        if (mode == Mode.PAIRED) NoticeJob.schedule(context)
         presenceJob = scope.launch {
             peer.presence().collect { state ->
                 if (this@AppState.peer !== peer) return@collect
@@ -180,6 +189,8 @@ class AppState(private val context: Context) {
 
     /** The computer ended the pairing: the secret is forgotten and the welcome screen says so. */
     private fun ended() {
+        notices.forget()
+        NoticeJob.cancel(context)
         store.pairing = null
         pairing = null
         stop()
@@ -192,10 +203,19 @@ class AppState(private val context: Context) {
         presenceJob = null
         routeJob?.cancel()
         routeJob = null
+        noticesJob?.cancel()
+        noticesJob = null
         route = null
         if (close) peer?.close()
         peer = null
         hello = null
+    }
+
+    /** The job that looks while the app is closed: one look at the relay, and a moment for what it found to be taken. */
+    suspend fun lookForNotices() {
+        val peer = peer?.takeIf { mode == Mode.PAIRED } ?: return
+        peer.lookOnce()
+        kotlinx.coroutines.delay(500)
     }
 
     /** A `wisp-study://` address opened from outside: a pairing link is offered; a citation opens the paper when paired. */

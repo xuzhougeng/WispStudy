@@ -225,4 +225,9 @@
     <plurals name="tool_steps">
         <item quantity="other">%1$s 等 %2$d 步</item>
     </plurals>
+    <string name="just_done">电脑上刚做完</string>
+    <string name="put_all_away">全部收起</string>
+    <string name="put_away">收起</string>
+    <string name="notices_allow">电脑上做完事时，在通知栏也提醒我</string>
+    <string name="notices_channel">电脑上做完的事</string>
 </resources>

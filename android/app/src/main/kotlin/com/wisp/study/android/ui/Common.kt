@@ -255,6 +255,11 @@ fun shownDate(text: String): String = try {
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date.from(Instant.parse(text)))
 } catch (_: Exception) { text }
 
+/** A time as how long ago (「3 分钟前」). */
+fun shownAgo(text: String): String = try {
+    android.text.format.DateUtils.getRelativeTimeSpanString(Instant.parse(text).toEpochMilli(), System.currentTimeMillis(), android.text.format.DateUtils.SECOND_IN_MILLIS).toString()
+} catch (_: Exception) { text }
+
 fun shownBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024 -> "%.1f MB".format(bytes / 1048576.0)
     bytes >= 1024 -> "%d KB".format(bytes / 1024)

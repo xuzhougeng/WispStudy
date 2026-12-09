@@ -146,7 +146,7 @@ struct AssistantView: View {
                 guard turns.indices.contains(index) else { break }
                 switch event {
                 case .started(let id, _):
-                    if !id.isEmpty { conversation = id }
+                    if !id.isEmpty { conversation = id; model.notices.showing = id }
                 case .text(let add):
                     turns[index].answer += add
                 case .tool(let call, let name, let title, let state):

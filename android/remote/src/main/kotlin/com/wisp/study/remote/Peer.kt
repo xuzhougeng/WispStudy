@@ -1,6 +1,7 @@
 package com.wisp.study.remote
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -45,8 +46,50 @@ interface Peer {
     /** The relay the computer is reached by now, as it changes; null before one is chosen, and for the demo. */
     fun route(): Flow<Route?> = flowOf(null)
 
+    /**
+     * What ended on the computer while it was not in front, as it tells by itself (`notice`), for one collector; those
+     * read before it collects wait for it. Nothing for the demo. Read while the peer polls (a screen watches presence).
+     */
+    fun notices(): Flow<Notice> = emptyFlow()
+
+    /** Looks once for what waits on the relay (the job that looks while the app is closed); notices go to [notices]. */
+    suspend fun lookOnce() {}
+
     /** Stops whatever this peer runs. */
     fun close() {}
+}
+
+/**
+ * Something that ended on the computer while nobody was at it: an answer, a run through a library, a conversation
+ * waiting for a yes (docs/dev/mobile.md, "The computer says by itself"). [said] is the computer's line, shown as it is.
+ */
+data class Notice(
+    val id: String,
+    val at: String,
+    val library: String,
+    val libraryName: String,
+    val what: What,
+    /** The conversation to open; empty for a run, and for one the phone cannot show (写作's): then the library. */
+    val conversation: String,
+    val paper: String,
+    val said: String,
+    val error: Boolean,
+) {
+    enum class What(val wire: String) { ANSWER("answer"), RUN("run"), WAITS("waits") }
+
+    /** The note as the computer sent it: kept so, and read back by [of]. */
+    fun json(): JsonObject = jsonOf("kind" to "notice", "id" to id, "at" to at, "library" to library, "libraryName" to libraryName, "what" to what.wire, "conversation" to conversation, "paper" to paper, "said" to said, "error" to error)
+
+    companion object {
+        /** The note's fields; null when it has no id or library, or is of a kind this app does not know. */
+        fun of(note: JsonElement): Notice? {
+            if (note.at("kind").str != "notice") return null
+            val id = note.at("id").str?.takeIf { it.isNotEmpty() } ?: return null
+            val library = note.at("library").str?.takeIf { it.isNotEmpty() } ?: return null
+            val what = What.entries.firstOrNull { it.wire == note.at("what").text } ?: return null
+            return Notice(id, note.at("at").text, library, note.at("libraryName").text, what, note.at("conversation").text, note.at("paper").text, note.at("said").text, note.at("error").bool ?: false)
+        }
+    }
 }
 
 data class Hello(val name: String, val app: String, val contract: Int, val libraries: JsonElement) {

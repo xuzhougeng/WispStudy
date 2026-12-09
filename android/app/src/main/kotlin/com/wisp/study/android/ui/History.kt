@@ -108,6 +108,12 @@ fun ConversationScreen(s: Screen, route: Route.Conversation) {
         if (retry.value > 0) load.value = Load.Loading
         load { s.peer.call("read_conversation", jsonOf("library" to route.library, "id" to route.id, "maxChars" to 100000)).json }?.let { load.value = it }
     }
+    // The computer said this conversation has more: read again, keeping what is shown until the new one came.
+    val freshened = s.state.notices.freshened
+    LaunchedEffect(freshened) {
+        if (freshened?.conversation != route.id) return@LaunchedEffect
+        load { s.peer.call("read_conversation", jsonOf("library" to route.library, "id" to route.id, "maxChars" to 100000)).json }?.let { if (it is Load.Loaded) load.value = it }
+    }
     val follow = rememberFollow(s.nav)
     Column(Modifier.fillMaxSize()) {
         Bar(load.value.loaded?.at("title")?.text ?: "", onBack = s.back)

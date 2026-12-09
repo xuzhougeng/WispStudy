@@ -239,6 +239,16 @@
         }
       }
     },
+    "全部收起": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put all away"
+          }
+        }
+      }
+    },
     "全部笔记": {
       "localizations": {
         "en": {
@@ -899,6 +909,16 @@
         }
       }
     },
+    "收起": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put away"
+          }
+        }
+      }
+    },
     "收起工具调用": {
       "localizations": {
         "en": {
@@ -1297,6 +1317,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Computer"
+          }
+        }
+      }
+    },
+    "电脑上做完事时，在锁屏上也提醒我": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also tell me on the Lock Screen when the computer finishes something"
+          }
+        }
+      }
+    },
+    "电脑上刚做完": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Just done on the computer"
           }
         }
       }

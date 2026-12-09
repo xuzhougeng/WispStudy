@@ -1254,7 +1254,17 @@ impl Workspace {
     /// put in its place meanwhile and back after. What a conversation's answer brings is so handled the same way
     /// whether or not the person is looking at it. None when neither is that library.
     pub(crate) fn in_library<R>(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, &mut Context<Self>) -> R) -> Option<R> {
-        if self.lib.as_ref().is_some_and(|lib| lib.info.id == id) { return Some(f(self, cx)) }
+        if self.lib.as_ref().is_some_and(|lib| lib.info.id == id) {
+            // On show: what ends while the window is not in front is told to the paired phones.
+            if !self.reminding(cx) { return Some(f(self, cx)) }
+            let before = self.on_show_now();
+            let result = f(self, cx);
+            if self.lib.as_ref().is_some_and(|lib| lib.info.id == id) {
+                let rows = self.ended_on_show(&before);
+                self.remind_phones(&rows);
+            }
+            return Some(result);
+        }
         let at = self.parked.iter().position(|lib| lib.info.id == id)?;
         let parked = self.parked.remove(at);
         // What it was at before the call: what the call ends is said, since nobody was looking.
@@ -1265,7 +1275,10 @@ impl Workspace {
         let result = f(self, cx);
         self.away = away;
         // What ended is kept for the home page's bell as well as said.
-        if self.lib.as_ref().is_some_and(|lib| lib.info.id == id) { self.note_ended(asked, &running) }
+        if self.lib.as_ref().is_some_and(|lib| lib.info.id == id) {
+            let rows = self.note_ended(asked, &running);
+            if self.reminding(cx) { self.remind_phones(&rows) }
+        }
         let back = std::mem::replace(&mut self.lib, open);
         if let Some(back) = back.filter(|lib| lib.info.id == id) {
             let name = back.info.name.clone();

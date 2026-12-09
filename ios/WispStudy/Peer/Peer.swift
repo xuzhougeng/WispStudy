@@ -22,10 +22,49 @@ protocol Peer: AnyObject, Sendable {
     func unpair() async
     /// How the computer is reached, as it changes; nothing for the demo.
     func reach() -> AsyncStream<Reach>
+    /// What ended on the computer while it was not in front, as the computer tells it by itself (`notice`); nothing
+    /// for the demo. Read while the app polls, which it does while anything watches the presence.
+    func notices() -> AsyncStream<Notice>
+    /// Looks once for what waits on the relay (a background refresh): the notices among it go to `notices()`.
+    func lookOnce() async
 }
 
 extension Peer {
     func reach() -> AsyncStream<Reach> { AsyncStream { $0.finish() } }
+    func notices() -> AsyncStream<Notice> { AsyncStream { $0.finish() } }
+    func lookOnce() async {}
+}
+
+/// Something that ended on the computer while nobody was at it: an answer, a run through a library, a conversation
+/// waiting for a yes (docs/dev/mobile.md, "The computer says by itself"). `said` is the computer's line, shown as it is.
+struct Notice: Sendable, Equatable, Codable, Identifiable {
+    enum What: String, Sendable, Codable {
+        case answer, run, waits
+    }
+    var id: String
+    var at: String
+    var library: String
+    var libraryName: String
+    var what: What
+    /// The conversation to open; empty for a run, and for one the phone cannot show (写作's): then the library.
+    var conversation: String
+    var paper: String
+    var said: String
+    var error: Bool
+
+    /// The note's fields; nil when it has no id or library, or is of a kind this app does not know.
+    init?(_ note: JSON) {
+        guard note["kind"].string == "notice", let id = note["id"].string, !id.isEmpty, let library = note["library"].string, !library.isEmpty, let what = What(rawValue: note["what"].text) else { return nil }
+        self.id = id
+        self.at = note["at"].text
+        self.library = library
+        self.libraryName = note["libraryName"].text
+        self.what = what
+        self.conversation = note["conversation"].text
+        self.paper = note["paper"].text
+        self.said = note["said"].text
+        self.error = note["error"].bool ?? false
+    }
 }
 
 struct Hello: Sendable, Equatable {

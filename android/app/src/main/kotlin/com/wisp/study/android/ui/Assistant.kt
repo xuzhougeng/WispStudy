@@ -98,7 +98,7 @@ data class Turn(
  * A conversation with the computer's assistant while its screen is on the stack: the turns, the answer coming in,
  * and the conversation's id once the computer gave one. Going to a cited page and back leaves it running.
  */
-class Chat(private val peer: Peer, private val scope: CoroutineScope, val library: String, val paper: String?, conversation: String?) {
+class Chat(private val peer: Peer, private val scope: CoroutineScope, val library: String, val paper: String?, conversation: String?, private val started: (String) -> Unit = {}) {
     var conversation: String? = conversation; private set
     val turns = mutableStateListOf<Turn>()
     var asking by mutableStateOf<Asking?>(null); private set
@@ -131,7 +131,7 @@ class Chat(private val peer: Peer, private val scope: CoroutineScope, val librar
             try {
                 asking.events.collect { event ->
                     when (event) {
-                        is AskEvent.Started -> if (event.conversation.isNotEmpty()) conversation = event.conversation
+                        is AskEvent.Started -> if (event.conversation.isNotEmpty()) { conversation = event.conversation; started(event.conversation) }
                         is AskEvent.Text -> change { it.copy(answer = it.answer + event.add) }
                         is AskEvent.Tool -> change { turn ->
                             val at = turn.tools.indexOfFirst { it.id == event.call }
@@ -175,7 +175,7 @@ class Chat(private val peer: Peer, private val scope: CoroutineScope, val librar
  */
 @Composable
 fun AssistantScreen(s: Screen, route: Route.Assistant) {
-    val chat = s.keep("chat") { Chat(s.peer, s.state.scope, route.library, route.paper, route.conversation).also { s.entry.closers += it::close } }
+    val chat = s.keep("chat") { Chat(s.peer, s.state.scope, route.library, route.paper, route.conversation) { s.state.notices.showing = it }.also { s.entry.closers += it::close } }
     val list = s.keep("list") { LazyListState() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The only permissions are the network, the camera (for the pairing code) and the microphone (for a question spoken
-     while the ask button is held: the system's speech recognition makes words of it, nothing is kept). No Google Play
+<!-- The only permissions are the network, the camera (for the pairing code), the microphone (for a question spoken
+     while the ask button is held: the system's speech recognition makes words of it, nothing is kept) and
+     notifications (what the computer finished, told by itself through the relay). No Google Play
      services, no analytics, no account. Nothing is backed up: the pairing's secret stays on this phone
      (docs/dev/mobile.md). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -11,6 +12,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 电脑上刚做完: a notification when the computer tells of something done while the app is not in front. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
@@ -45,6 +48,12 @@
                 <data android:scheme="wisp-study" android:host="open" />
             </intent-filter>
         </activity>
+
+        <!-- Looks at the relay for the computer's notices now and then while the app is not open (Notices.kt). -->
+        <service
+            android:name=".NoticeJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 
     <!-- Opening a release's page in a browser (the only link the app opens by itself), and finding the system's speech

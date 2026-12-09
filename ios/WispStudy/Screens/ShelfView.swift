@@ -19,6 +19,7 @@ struct ShelfView: View {
                 ContentUnavailableView("电脑上还没有文献库", systemImage: "books.vertical", description: Text("在电脑上的 Wisp Study 里建一个文献库，这里就会出现。"))
             } else {
                 List {
+                    if !model.notices.recent.isEmpty { JustDone(notices: model.notices) }
                     Section {
                         NotesShortcuts()
                             .listRowInsets(EdgeInsets())
@@ -105,6 +106,79 @@ extension ShelfView {
         let libraries = model.hello?.libraries.array ?? []
         guard let library = libraries.first(where: { $0["id"].text == lastLibrary }) ?? libraries.first else { return nil }
         return AskTarget(library: library["id"].text, title: library["name"].text)
+    }
+}
+
+/// 电脑上刚做完: what the computer told of by itself and was not opened yet, each opening where it leads (接力). Put
+/// away by a swipe, or all at once; under it, once, the way to let these come to the lock screen too.
+private struct JustDone: View {
+    let notices: Notices
+
+    var body: some View {
+        Section {
+            ForEach(notices.recent.prefix(5)) { notice in
+                Button { notices.open(notice) } label: { NoticeRow(notice: notice) }
+                    .buttonStyle(.plain)
+                    .swipeActions { Button("收起") { notices.put(away: notice) }.tint(.gray) }
+            }
+        } header: {
+            HStack {
+                Text("电脑上刚做完")
+                Spacer()
+                Button("全部收起") { notices.clear() }
+                    .font(.footnote)
+                    .textCase(nil)
+                    .accessibilityIdentifier("notices-clear")
+            }
+        } footer: {
+            if notices.allowed == .notDetermined {
+                Button("电脑上做完事时，在锁屏上也提醒我") { Task { await notices.ask() } }
+                    .font(.footnote)
+                    .accessibilityIdentifier("notices-allow")
+            }
+        }
+        .task { await notices.lookAllowed() }
+        .accessibilityIdentifier("just-done")
+    }
+}
+
+private struct NoticeRow: View {
+    let notice: Notice
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundStyle(notice.error ? Color.red : notice.what == .waits ? Color.orange : Palette.accent)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: notice.said)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                Text(verbatim: "\(notice.libraryName) · \(notice.at.shownAgo)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.forward")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+
+    private var symbol: String {
+        if notice.error { return "exclamationmark.circle" }
+        switch notice.what {
+        case .answer: return "text.bubble"
+        case .run: return "checkmark.circle"
+        case .waits: return "hand.raised"
+        }
     }
 }
 

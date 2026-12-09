@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.wisp.study.android.AppState
@@ -58,6 +59,12 @@ fun Shell(state: AppState, peer: Peer) {
     LaunchedEffect(state.openedLink) {
         state.openedLink?.let { nav.open(it); state.openedLink = null }
     }
+    // 接力: a notice opened goes where it leads, over whatever was open; the conversation on screen is known so that a
+    // notice about it is not shown.
+    LaunchedEffect(state.notices.toOpen) {
+        state.notices.toOpen?.let { nav.reset(noticeRoutes(it)); state.notices.toOpen = null }
+    }
+    LaunchedEffect(nav) { snapshotFlow { nav.conversation }.collect { state.notices.showing = it } }
     Column(Modifier.fillMaxSize()) {
         if (peer.isDemo) DemoBanner { state.leaveDemo() }
         AnimatedContent(
@@ -81,6 +88,12 @@ fun Shell(state: AppState, peer: Peer) {
             }
         }
     }
+}
+
+/** The routes a notice opens from the shelf: the library, and in it the conversation when it has one. */
+fun noticeRoutes(notice: com.wisp.study.remote.Notice): List<Route> {
+    val library = Route.Library(notice.library, notice.libraryName)
+    return if (notice.conversation.isEmpty()) listOf(library) else listOf(library, Route.Conversation(notice.library, notice.conversation, notice.paper.ifEmpty { null }))
 }
 
 /** What every screen of the shell is given. */
