@@ -17,7 +17,7 @@
 //! `library_status`; given their results, it answers and cites the first
 //! paper the search returned, saying how many pictures came with the
 //! conversation (a question containing 「试试长回答」 adds a dozen
-//! paragraphs, a list and a table; one containing 「试试画图」 adds Mermaid diagrams (one a timeline wider than the column), the last of them wrong); one containing 「试试公式」 adds formulas, alone and among words, one wider than the column and one KaTeX cannot read. A question containing 「试试撤销」 makes it call
+//! paragraphs, a list and a table; one containing 「试试画图」 adds Mermaid diagrams (one a timeline wider than the column), the last of them wrong); one containing 「试试公式」 adds formulas, alone and among words, one wider than the column and one KaTeX cannot read. A question containing 「试试中断」 has the answer after the tools break off with an error a few words in, once (for 继续). A question containing 「试试撤销」 makes it call
 //! `undo_import` instead, a tool the window asks the person about first;
 //! one containing 「试试连接器」 makes it call the first tool of a connector
 //! (a name with `__`) that the request offers;
@@ -93,6 +93,9 @@ fn body(stream: &mut TcpStream) -> String {
 fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
+
+/// 「试试中断」 broke off once already: the next time it answers.
+static BROKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn event(value: &str) -> String {
     format!("data: {value}\n\n")
@@ -555,6 +558,12 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             events.push_str(&event(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_offer","name":"offer_action","input":{}}}"#));
             events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":{}}}}}"#, quoted(card))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
+        } else if answered && request.contains("试试中断") && !BROKE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            // The answer after the tools breaks off with an error once, a few words in, as an overloaded service does:
+            // for 继续, which takes that step again. Asked again, it answers.
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            events.push_str(&event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"（假模型）我查了文献库的概况，正要"}}"#));
+            events.push_str(&event(r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#));
         } else if answered {
             let label = first_label(&request);
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));

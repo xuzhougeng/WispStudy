@@ -619,6 +619,8 @@ pub enum Cmd {
     Retract(Talk, usize),
     /// 重新回答: the answer that ends at this place is asked for again, from the question before it.
     Regenerate(Talk, usize),
+    /// 继续 after an error: the step the service failed is taken again, the steps before it kept (`Workspace::continue_chat`).
+    ContinueChat(Talk),
     /// 从这里分支: a new conversation of what was said up to the end of the answer at this place; the one it came from stays in the history.
     Fork(Talk, usize),
     /// Put back what the last 撤回 took away.
@@ -2465,6 +2467,7 @@ impl Workspace {
             }
             Cmd::Retract(talk, at) => self.retract(talk, at, window, cx),
             Cmd::Regenerate(talk, at) => self.regenerate(talk, at, cx),
+            Cmd::ContinueChat(talk) => self.continue_chat(talk, cx),
             Cmd::Fork(talk, at) => self.fork_chat(talk, at, cx),
             Cmd::Unretract(talk) => self.unretract(talk, cx),
             Cmd::CopySelected => {
@@ -3006,6 +3009,11 @@ impl Workspace {
             "paste" if !in_settings && self.tutorials.is_none() && self.paste_chat_image(window, cx) => return,
             // The rest act on the open library, when it is the one in view.
             _ if in_settings || self.lib.is_none() => return,
+            // The conversation on show, where an answer broke off with an error.
+            "continue" => match self.active_chat_place() {
+                Some(crate::mention::Place::Chat(talk)) => Cmd::ContinueChat(talk),
+                _ => return,
+            },
             // The words are looked for in what is read (#328). A paper that has the window (reading mode, the one asked
             // about) or stands beside a page that is not the list of papers is that: its PDF is searched wherever the
             // keyboard is, not only once a page was clicked. Beside the full list the key stays the list's, and beside
