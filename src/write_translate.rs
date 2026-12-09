@@ -2365,8 +2365,9 @@ impl Workspace {
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(self.on(Cmd::WriteSection(section.id.clone()), cx))
-                .child(named(20., 28., section.name.clone()).text_color(Theme::text()).hover(|s| s.text_color(Theme::accent())))
-                .when(section.kind != "other", |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label(&SECTIONS, &section.kind).to_string())));
+                // A long name wraps in its own column: without `min_w_0` a text in a row is as wide as its line and runs on into the translation's.
+                .child(named(20., 28., section.name.clone()).min_w_0().text_color(Theme::text()).hover(|s| s.text_color(Theme::accent())))
+                .when(section.kind != "other", |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label(&SECTIONS, &section.kind).to_string())));
             let mut rows = vec![];
             let named_unit = at.get(&(section.id.as_str(), Part::Name, 0)).copied();
             let print = crate::memo::key((common, 'h', &section.name, &section.kind, unit_print(named_unit)));
@@ -2485,7 +2486,7 @@ impl Workspace {
 
         let divider = || div().absolute().top_0().bottom_0().left(px(half + GUTTER / 2.)).w(px(1.)).bg(Theme::line());
         let small = |text: &str| div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(text.to_string());
-        let head = self.render_translate_head(version, &code, half, cx);
+        let head = self.render_translate_head(version, &code, half, window, cx);
         let primary_name = label(&LANGUAGES, &manuscript.language).to_string();
         let head = div().flex().flex_none().justify_center().px(px(PAD)).child(
             div()
@@ -2691,10 +2692,14 @@ impl Workspace {
     }
 
     /// Header of the translation half: target language selector, live translation/review progress, prominent `导出译稿` button, and `⋯`.
-    fn render_translate_head(&self, version: &Version, code: &str, half: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// One line however narrow the half (docs/dev/design.md, rule 17): 导出译稿 gives way to its icon first, then the
+    /// counts to their numbers alone (what they count in their tooltips).
+    fn render_translate_head(&self, version: &Version, code: &str, half: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let translate = &lib.writing.translate;
+        let wide = |text: &str, size: f32| ui::text_width(text, text_px(size), window);
         let small = |text: String| div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(text);
+        let language_name = label(&LANGUAGES, code).to_string();
         let language = ui::ghost_button("write-translate-language", None, None)
             .flex_none()
             .h(text_px(24.))
@@ -2702,49 +2707,70 @@ impl Workspace {
             .gap(px(4.))
             .text_size(text_px(12.))
             .font_weight(FontWeight::MEDIUM)
-            .child(label(&LANGUAGES, code).to_string())
+            .child(language_name.clone())
             .child(ui::icon("chevron-down", 11., Theme::text_tertiary()))
             .on_click(self.on_menu(MenuKind::TranslateLanguage, cx));
         let (untranslated, changed) = version.left(|section| lib.writing.facing_holds(section));
         let (reviewed, total_units) = version.reviewed(|section| lib.writing.facing_holds(section));
         let run = translate.run.as_ref().filter(|run| run.manuscript == lib.writing.manuscript && run.language == code && run.run.batch.running());
-        let mut status = div().flex().flex_1().min_w_0().items_center().justify_end().gap(px(5.));
-        if let Some(run) = run {
+        // What the status says, in words and at its shortest, and what stands beside the words.
+        let (long, short, beside): (String, String, f32) = if let Some(run) = run {
             let batch = &run.run.batch;
-            status = status
-                .child(ui::spinner("write-translate-busy", 12., Theme::text_tertiary()))
-                .child(small(tf!("正在翻译 {} / {}", "Translating {} / {}", batch.done(), batch.total)))
-                .child(ui::icon_action("write-translate-stop", "square", Theme::text_tertiary(), t("停下：已经译好的留着，其余的等你继续")).on_click(self.on(Cmd::Translate(Do::Stop), cx)));
+            (tf!("正在翻译 {} / {}", "Translating {} / {}", batch.done(), batch.total), format!("{} / {}", batch.done(), batch.total), 12. + 24. + 10.)
         } else {
             let mut said = vec![];
             if untranslated > 0 { said.push(tf!("未译 {untranslated}", "{untranslated} untranslated")) }
             if changed > 0 { said.push(tf!("原文已改 {changed}", "{changed} source changed")) }
             if !said.is_empty() {
-                status = status.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_secondary()).child(said.join(" · ")));
-                status = status.child(ui::icon_action("write-translate-next", "chevron-down", Theme::text_secondary(), t("下一处要看的段落")).on_click(self.on(Cmd::Translate(Do::Next), cx)));
-                if translate.paused || untranslated > 0 {
-                    status = status.child(ui::ghost_button("write-translate-retry", None, Some(t(if translate.paused { "继续" } else { "重试" }).into())).flex_none().h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).on_click(self.on(Cmd::Translate(Do::Retry), cx)))
-                }
+                let numbers: Vec<String> = [untranslated, changed].into_iter().filter(|n| *n > 0).map(|n| n.to_string()).collect();
+                let retry = if translate.paused || untranslated > 0 { 12. + wide(t(if translate.paused { "继续" } else { "重试" }), 12.) + 5. } else { 0. };
+                (said.join(" · "), numbers.join(" · "), 24. + 5. + retry)
             } else if total_units > 0 {
-                status = status.child(
-                    div()
-                        .id("write-translate-reviewed-count")
-                        .flex_none()
-                        .text_size(text_px(11.))
-                        .text_color(if reviewed == total_units { Theme::success() } else { Theme::text_tertiary() })
-                        .tooltip(ui::tip(t("你手动修改过或点过「标为已审校」的段落数")))
-                        .child(tf!("已审校 {reviewed} / {total_units}", "Reviewed {reviewed} / {total_units}")),
-                );
+                (tf!("已审校 {reviewed} / {total_units}", "Reviewed {reviewed} / {total_units}"), format!("{reviewed} / {total_units}"), 0.)
+            } else {
+                (String::new(), String::new(), 0.)
             }
+        };
+        let export_name = t("导出译稿");
+        let need = |named: bool, brief: bool| {
+            let export = 14. + 16. + 4. + 10. + if named { 4. + wide(export_name, 12.) } else { 0. };
+            let words = if long.is_empty() { 0. } else { wide(if brief { &short } else { &long }, 11.) + 5. };
+            wide(t("译稿"), 11.) + 12. + 4. + wide(&language_name, 12.) + 11. + export + 24. + 4. * 4. + words + beside
+        };
+        let named = need(true, false) <= half;
+        let brief = !named && need(false, false) > half;
+        let said = if brief { short.clone() } else { long.clone() };
+        let mut status = div().flex().flex_1().min_w_0().items_center().justify_end().gap(px(5.)).overflow_hidden();
+        if run.is_some() {
+            status = status
+                .child(ui::spinner("write-translate-busy", 12., Theme::text_tertiary()))
+                .child(div().id("write-translate-progress").flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).when(brief, |d| d.tooltip(ui::tip(long.clone()))).child(said))
+                .child(ui::icon_action("write-translate-stop", "square", Theme::text_tertiary(), t("停下：已经译好的留着，其余的等你继续")).on_click(self.on(Cmd::Translate(Do::Stop), cx)));
+        } else if untranslated > 0 || changed > 0 {
+            status = status.child(div().id("write-translate-left").flex_none().text_size(text_px(11.)).text_color(Theme::text_secondary()).when(brief, |d| d.tooltip(ui::tip(long.clone()))).child(said));
+            status = status.child(ui::icon_action("write-translate-next", "chevron-down", Theme::text_secondary(), t("下一处要看的段落")).on_click(self.on(Cmd::Translate(Do::Next), cx)));
+            if translate.paused || untranslated > 0 {
+                status = status.child(ui::ghost_button("write-translate-retry", None, Some(t(if translate.paused { "继续" } else { "重试" }).into())).flex_none().h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).on_click(self.on(Cmd::Translate(Do::Retry), cx)))
+            }
+        } else if total_units > 0 {
+            status = status.child(
+                div()
+                    .id("write-translate-reviewed-count")
+                    .flex_none()
+                    .text_size(text_px(11.))
+                    .text_color(if reviewed == total_units { Theme::success() } else { Theme::text_tertiary() })
+                    .tooltip(ui::tip(if brief { format!("{long}\n{}", t("你手动修改过或点过「标为已审校」的段落数")) } else { t("你手动修改过或点过「标为已审校」的段落数").to_string() }))
+                    .child(said),
+            );
         }
-        let export = ui::ghost_button("write-translate-export", Some("export"), Some(t("导出译稿").into()))
+        let export = ui::ghost_button("write-translate-export", Some("export"), named.then(|| export_name.into()))
             .flex_none()
             .h(text_px(24.))
             .px(px(7.))
             .gap(px(4.))
             .text_size(text_px(12.))
             .text_color(Theme::accent())
-            .tooltip(ui::tip(t("导出当前译稿（Word / Markdown / 复制全文）或中英双语对照审阅稿")))
+            .tooltip(ui::tip(if named { t("导出当前译稿（Word / Markdown / 复制全文）或中英双语对照审阅稿").to_string() } else { format!("{export_name} — {}", t("导出当前译稿（Word / Markdown / 复制全文）或中英双语对照审阅稿")) }))
             .child(ui::icon("chevron-down", 10., Theme::accent()))
             .on_click(self.on_menu(MenuKind::TranslateExport, cx));
         let more = ui::icon_action("write-translate-more", "ellipsis", Theme::text_tertiary(), t("只看译稿、设为主稿、搁置的译文")).on_click(self.on_menu(MenuKind::TranslateMore, cx));

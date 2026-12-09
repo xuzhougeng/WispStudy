@@ -546,31 +546,35 @@ impl Workspace {
             .child(tab("write-mode-agent", "sparkle", "助手写", "和助手对话，由它查文献、动笔；稿件在右边，你看着它写，随时亲手改或换回早先的版本", on, true, self, cx))
     }
 
-    /// Over the manuscript beside the conversation: which version of the section is on show, and the way to the others.
-    pub(crate) fn render_version_stepper(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    /// Which version of the section is on show, and how many there are, while there are some to step through.
+    pub(crate) fn version_at(&self) -> Option<(usize, usize)> {
         let lib = self.lib.as_ref()?;
         let versions = &lib.writing.agent.versions;
         if lib.writing.reading || versions.kept.is_empty() { return None }
-        let (count, at) = (versions.kept.len() + 1, versions.at.unwrap_or(versions.kept.len()) + 1);
+        Some((versions.at.unwrap_or(versions.kept.len()) + 1, versions.kept.len() + 1))
+    }
+
+    /// Over the manuscript beside the conversation: which version of the section is on show, and the way to the others.
+    /// `short`, in a narrow bar: the numbers alone; the tooltip says what they are.
+    pub(crate) fn render_version_stepper(&self, at: usize, count: usize, short: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let versions = &self.lib.as_ref().unwrap().writing.agent.versions;
         let arrow = |id: &'static str, icon: &'static str, on: bool, later: bool, this: &Self, cx: &mut Context<Self>| {
             ui::ghost_button(id, Some(icon), None).size(px(22.)).min_w(px(22.)).when(!on, |d| d.opacity(0.35)).when(on, |d| d.on_click(this.on(Cmd::Agent(Do::Step(later)), cx)))
         };
-        Some(
-            div()
-                .id("agent-versions")
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(text_px(26.))
-                .px(px(2.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(if versions.at.is_some() { Theme::accent().opacity(0.45) } else { Theme::line() })
-                .tooltip(|_, cx| cx.new(|_| crate::write_assist::Tip(t("这一节的各个版本：助手每次动笔前、你停笔或离开时都会留一版。翻到早先的一版可以看，也可以恢复").to_string())).into())
-                .child(arrow("agent-version-earlier", "chevron-left", at > 1, false, self, cx))
-                .child(div().flex_none().px(px(4.)).text_size(text_px(12.)).text_color(if versions.at.is_some() { Theme::accent() } else { Theme::text_secondary() }).child(tf!("版本 {at}/{count}", "Version {at}/{count}")))
-                .child(arrow("agent-version-later", "chevron-right", at < count, true, self, cx)),
-        )
+        div()
+            .id("agent-versions")
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(text_px(26.))
+            .px(px(2.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(if versions.at.is_some() { Theme::accent().opacity(0.45) } else { Theme::line() })
+            .tooltip(|_, cx| cx.new(|_| crate::write_assist::Tip(t("这一节的各个版本：助手每次动笔前、你停笔或离开时都会留一版。翻到早先的一版可以看，也可以恢复").to_string())).into())
+            .child(arrow("agent-version-earlier", "chevron-left", at > 1, false, self, cx))
+            .child(div().flex_none().px(px(4.)).text_size(text_px(12.)).text_color(if versions.at.is_some() { Theme::accent() } else { Theme::text_secondary() }).child(crate::manuscripts::version_said(at, count, short)))
+            .child(arrow("agent-version-later", "chevron-right", at < count, true, self, cx))
     }
 
     /// A section the assistant wants to write anew, in the manuscript's place while its conversation waits for a yes:
