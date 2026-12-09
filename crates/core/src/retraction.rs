@@ -17,7 +17,7 @@ use crate::store::Store;
 use crate::time::now_iso;
 use anyhow::Result;
 use regex::Regex;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -213,7 +213,8 @@ static FAILED: LazyLock<Mutex<BTreeMap<PathBuf, i64>>> = LazyLock::new(Default::
 
 impl Store {
     pub fn notices(&self, paper_id: &str) -> Result<Vec<Notice>> {
-        Ok(self.all_notices()?.remove(paper_id).unwrap_or_default())
+        let json: Option<String> = self.db.query_row("SELECT n.notices_json FROM paper_notices n JOIN paper_identifiers i ON i.paper_id = n.paper_id AND i.namespace = 'doi' AND i.value = n.doi WHERE n.paper_id = ?1 AND n.notices_json <> '[]'", [paper_id], |r| r.get(0)).optional()?;
+        Ok(json.map(|json| serde_json::from_str(&json).unwrap_or_default()).unwrap_or_default())
     }
 
     /// The notices of every paper that has any, by its id; those asked for under a DOI it no longer has are left out.

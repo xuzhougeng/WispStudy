@@ -37,6 +37,8 @@ use wisp_core::time;
 
 pub use wisp_core::notebook::Kind;
 
+/// How long after the last letter typed into a paper's notes the library is read again (`Workspace::notes_typed`).
+const NOTES_SETTLED: std::time::Duration = std::time::Duration::from_millis(400);
 /// The height of a note's row: what it says, what was written on it, and where it is.
 const ROW_H: f32 = 76.;
 /// How wide the list of libraries is on the home page's list: 收藏's.
@@ -383,6 +385,37 @@ fn status(count: usize, total: usize, papers: usize, libraries: Option<usize>) -
 }
 
 impl Workspace {
+    /// A letter typed into a paper's notes: the paper is saved at once and stands in the list as it was saved. What
+    /// else is made of the papers (the list as filtered, 笔记's rows, the counts beside the views) is read again once
+    /// no letter came for `NOTES_SETTLED`, not with each of them: reading a library again costs by how many papers it
+    /// holds (`Library::reload`), which a letter should not.
+    pub(crate) fn notes_typed(&mut self, id: &str, text: String, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        // Notes written in stay open for the paper: what was just typed does not fold away when the field lets go.
+        lib.keep_open(id, crate::app::Fold::Notes);
+        let saved = lib.store.get_paper(id).and_then(|mut paper| {
+            paper.notes = text;
+            lib.store.save_paper(&mut paper)?;
+            Ok(paper)
+        });
+        cx.notify();
+        let paper = match saved {
+            Ok(paper) => paper,
+            Err(err) => return self.fail(format!("{err:#}"), cx),
+        };
+        if let Some(held) = lib.papers.iter_mut().chain(&mut lib.inbox).find(|held| held.id == paper.id) { *held = paper }
+        lib.notes_typed += 1;
+        let (typed, library) = (lib.notes_typed, lib.info.id.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTES_SETTLED).await;
+            this.update(cx, |this, cx| {
+                if this.lib.as_ref().is_some_and(|lib| lib.info.id == library && lib.notes_typed == typed) { this.change(cx, |_| Ok(())); }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn notebook_do(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
         match what {
             Do::Open => {

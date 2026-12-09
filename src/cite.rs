@@ -29,6 +29,9 @@ pub struct Citing {
     pub find: Entity<TextInput>,
     /// The keys papers were cited by (`Store::cite_keys`).
     pub kept: BTreeMap<String, String>,
+    /// The keys of every paper as last worked out (`index`), and the kept keys they were worked out with, as one
+    /// number. `Library::reload` empties it: the papers may be others, or read otherwise.
+    pub keyed: std::cell::RefCell<Option<(u64, std::sync::Arc<cite::Keyed>)>>,
     /// The reference list of the whole manuscript, not only of the part being written.
     pub whole: bool,
     /// What the manuscript cites, as worked out before the page was last drawn (`cite_refresh`).
@@ -161,14 +164,26 @@ impl Citing {
             InputEvent::Cancel => input.update(cx, |input, cx| input.set_text("", cx)),
             _ => {}
         }));
-        Citing { find, kept: store.cite_keys().unwrap_or_default(), whole: false, listed: Listed::default(), listed_from: 0, read_scroll: ScrollHandle::new(), sources: crate::write_source::Sourcing::new(store.passages(manuscript).unwrap_or_default()), read: Read::default() }
+        Citing { find, kept: store.cite_keys().unwrap_or_default(), keyed: Default::default(), whole: false, listed: Listed::default(), listed_from: 0, read_scroll: ScrollHandle::new(), sources: crate::write_source::Sourcing::new(store.passages(manuscript).unwrap_or_default()), read: Read::default() }
     }
 }
 
 /// Every paper of the open library, the trash's included, with its key.
 /// The papers a citation may name: the list's, those waiting in the inbox (a shared manuscript may cite one), and the trash's.
+///
+/// The keys are worked out once for the papers and the kept keys as they stand (`Citing::keyed`), not with every
+/// index: 写作 asks for one several times before each frame, and working the keys out goes through every paper of
+/// the library (a letter typed cost 26 ms in a library of ten thousand papers, 21 of them this).
 pub(crate) fn index(lib: &Library) -> Index<'_> {
-    Index::new(lib.papers.iter().chain(&lib.inbox), lib.trash.iter().map(|entry| &entry.paper), &lib.citing.kept)
+    let (papers, trashed) = (|| lib.papers.iter().chain(&lib.inbox), || lib.trash.iter().map(|entry| &entry.paper));
+    let from = crate::memo::key(&lib.citing.kept);
+    let ready = lib.citing.keyed.borrow().as_ref().filter(|(made_from, _)| *made_from == from).map(|(_, keyed)| keyed.clone());
+    let keyed = ready.unwrap_or_else(|| {
+        let keyed = std::sync::Arc::new(cite::Keyed::new(papers(), trashed(), &lib.citing.kept));
+        *lib.citing.keyed.borrow_mut() = Some((from, keyed.clone()));
+        keyed
+    });
+    Index::with(papers(), trashed(), keyed)
 }
 
 /// How the citations of the part being written read in the style kept under `key` (`Read::here`), and those of
