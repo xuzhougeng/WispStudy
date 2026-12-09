@@ -877,7 +877,7 @@ pub(crate) fn plain_docx<'a>(title: &str, language: &str, paragraphs: impl Itera
 }
 
 /// The Word file around a document's body: its styles and what a package needs.
-fn word_file(body: &str, language: &str) -> Vec<u8> {
+pub(crate) fn word_file(body: &str, language: &str) -> Vec<u8> {
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
     );
@@ -1005,6 +1005,10 @@ pub struct WordCites {
     pub bare: bool,
     /// The citation fields that stay as the file has them.
     pub left: usize,
+    /// EndNote's fields of the body it cannot read itself, their records cut by a program that wrote the file
+    /// (`restyle::unreadable_fields`): their words are citations typed by hand now, which the file's list names
+    /// (`link_citations`), and an export takes the fields out.
+    pub broken: usize,
     /// The file cites by number.
     pub numeric: bool,
 }
@@ -1107,10 +1111,12 @@ fn word_cites_of(bytes: &[u8], inspected: &restyle::Inspected) -> Option<WordCit
                 out.fields.extend_from_slice(found.fields());
                 out.cites.push(WordCite { paragraph: found.paragraph, range: found.range.clone(), works, raised: found.raised() });
             }
+            _ if cut => {}
             _ => out.left += 1,
         }
     }
     if out.cites.is_empty() { return None }
+    out.broken = restyle::unreadable_fields(bytes).map_or(0, |fields| fields.len());
     // And the fields aside that were not read at all (in a text box, without a record).
     let marks = docx::marks(bytes).ok()?;
     out.left += (marks.tabled + marks.noted).saturating_sub(inspected.citations.iter().filter(|found| !found.place.is_empty()).count());
@@ -4005,6 +4011,17 @@ mod tests {
         assert!(back.citations.iter().filter(|found| found.kind == "field").all(|found| found.problem.is_empty()), "{:?}", back.citations);
         assert_eq!(back.citations.iter().filter(|found| found.kind == "field").count(), 1);
         assert!(docx::read(&out.bytes).unwrap().paragraphs.iter().any(|p| p.text.contains("Soil matters [2].")));
+
+        // Linked by rule instead: each broken field's words are the entries of the list they name.
+        let mut store = Store::in_memory(&std::env::temp_dir().join(new_id("wisp-broken"))).unwrap();
+        for (title, authors, year) in [("Root hairs and water", "Zhang, Wei; Li, Qiang", 2024), ("Soil and roots", "Li, Qiang; Wang, Fang", 2019)] {
+            store.add_paper(Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: "Journal".into(), ..Default::default() }).unwrap();
+        }
+        let made = store.import_manuscript(&draft, "docx", "roots.docx", Some(&bytes)).unwrap();
+        let done = crate::compose::link_typed(&mut store, &made.id).unwrap();
+        assert_eq!((done.linking.places, done.linking.left.len(), done.linking.tally.linked.len()), (3, 0, 2), "{:?}", done.linking.left);
+        let body = store.manuscript(&made.id).unwrap().unwrap().sections[0].body.clone();
+        assert_eq!(body.matches("[@Zhang2024; @Li2019]").count() + body.matches("[@Li2019]").count(), 3, "{body}");
     }
 
     #[test]

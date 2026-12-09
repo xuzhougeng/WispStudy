@@ -103,6 +103,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("找到 {n} 处", "Found {0} {0|match|matches}"),
     ("{n} 句", "{0} {0|sentence|sentences}"),
     // What a call would change, for the card that asks (`tools::preview_call`).
+    ("《{}》：把 {n} 处手打的引用换成文献库的引用（{n} 篇文献，{n} 节），每节改动前的文字留作版本。", "“{0}”: {1} typed {1|citation becomes a citation|citations become citations} of the library ({2} {2|paper|papers}, {3} {3|section|sections}); each section’s text from before is kept as a version."),
+    ("{n} 处对不上的保持原样。", "{0} that {0|does|do} not match {0|stays|stay} as typed."),
     ("{}（最多取最新的 {n} 条）", "{0} (the latest {1} at most)"),
     ("{}（取回全部命中的记录）", "{0} (every one of its hits)"),
     ("《{}》的{}译稿「{}」：改 {n} 处", "“{2}” in the {1:t} version of “{0}”: {3} {3|edit|edits}"),

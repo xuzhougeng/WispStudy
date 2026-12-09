@@ -50,7 +50,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 40] = ["create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
+const WRITING: [&str; 41] = ["link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -60,7 +60,7 @@ const WRITING: [&str; 40] = ["create_citing_library", "check_retractions", "shar
 /// lose most of its words is asked about (`compose::Replacing::drops`). So are the two that write a version of a
 /// manuscript (`facing::WRITES`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 30] = ["create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const CONFIRMING: [&str; 31] = ["link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -656,9 +656,18 @@ pub fn catalog() -> Vec<ToolDef> {
             &["path"],
         ),
         scoped(
+            "link_citations",
+            "把手打的引用换成文献库的引用",
+            "把写作页一份稿件里手打的引用（[12]、[2, 4–6]、上标编号 ^61–63^、(Zhang et al., 2024)）就地换成稿件的引用 [@Key]，一次换完全稿。稿件要是从 Word 文件导入的：按那个文件的参考文献表认编号（[12] 是表里第 12 条），作者-年份只在表里恰好一条对得上时才算。只换所引的每一条都确定是文献库里某篇文献的引用：一组里有一条拿不准，这一组整个不动；不猜。范围展开成每一篇，上标连同 ^ 整个换掉，引用以外的文字一字不改；参考文献表那一节不动。每节改动前的文字留作版本；再调用一次不会多改。只认文献库现有的文献：表里的文献还不在库里时，先用 import_docx_references 收进来。结果只有数目和留下的：linked（换了几处、几篇、几节），left（保持原样的引用和原因），notInLibrary（还不在文献库里的条目），doubtful（库里题目相同、作者或年份对不上的条目），list（参考文献表共几条 entries、正文的引用已经指向的几条 cited、还是手打的条目号 stillTyped、正文没有引用的条目号 uncited），file（Word 文件的路径）。",
+            json!({
+                "manuscript": {"type": "string", "description": "稿件的 ID 或题目；写作页只有一份稿件时可以省略。"}
+            }),
+            &[],
+        ),
+        scoped(
             "import_manuscript",
             "导入稿件",
-            "把一个在别处写好的稿件文件导入写作页，成为一份新稿件，等同于用户在写作页点「导入」：Word（.docx）、Markdown（.md）或纯文本（.txt）。原文件不改。正文按文件的标题分节（Word 文件没有用标题样式时，按看起来像标题的段落分节，结果的 guessedHeadings 列出它们，用户可以在写作页调整）；Word 文件里的批注一起带进来，表格和图片留在文件的副本里，从写作页导出 Word 时还在原处。Markdown 文件里单独成行的图片（`![图注](figures/fig1.png)`，地址相对于这个文件）一起收进图片库，在稿件里还在原处；只收 PNG、JPEG 和 WebP，网上的图片、找不到的文件和别的格式留着原来那一行，结果的 figures.left 列出它们。Word 文件里 EndNote / Zotero / Mendeley 的引用域会成为稿件的引用（[@Key]），所引的文献随文件收进文献库（结果的 citations）；手打的引用（[1]、上标编号、作者-年份）保持文件里的写法，结果的 typedCitations 数出它们，要把文件参考文献表里的文献收进文献库，另用 import_docx_references。同一个文件已经是稿件时不会再导入一份（already 为 true）。导入后用 read_manuscript 读它、comment_manuscript 留审阅意见、edit_section 改它。",
+            "把一个在别处写好的稿件文件导入写作页，成为一份新稿件，等同于用户在写作页点「导入」：Word（.docx）、Markdown（.md）或纯文本（.txt）。原文件不改。正文按文件的标题分节（Word 文件没有用标题样式时，按看起来像标题的段落分节，结果的 guessedHeadings 列出它们，用户可以在写作页调整）；Word 文件里的批注一起带进来，表格和图片留在文件的副本里，从写作页导出 Word 时还在原处。Markdown 文件里单独成行的图片（`![图注](figures/fig1.png)`，地址相对于这个文件）一起收进图片库，在稿件里还在原处；只收 PNG、JPEG 和 WebP，网上的图片、找不到的文件和别的格式留着原来那一行，结果的 figures.left 列出它们。Word 文件里 EndNote / Zotero / Mendeley 的引用域会成为稿件的引用（[@Key]），所引的文献随文件收进文献库（结果的 citations）；手打的引用（[1]、上标编号、作者-年份）保持文件里的写法，结果的 typedCitations 数出它们；要换成稿件的引用，先用 import_docx_references 把文件参考文献表里的文献收进文献库，再用 link_citations。同一个文件已经是稿件时不会再导入一份（already 为 true）。导入后用 read_manuscript 读它、comment_manuscript 留审阅意见、edit_section 改它。",
             json!({
                 "path": {"type": "string", "description": "本机稿件文件的路径：.docx、.md、.markdown 或 .txt。也可以是一个文件夹（例如别的工具写稿和出图的项目文件夹）：里面或它的下一层只有一个 .docx / .md 时导入它，有几个时会列出来，请再指明其中一个。"}
             }),
@@ -1087,7 +1096,7 @@ pub const GROUPS: [Group; 7] = [
     Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
-    Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
+    Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "把一篇文献的笔记和问答整理成 Markdown，导出到本地或保存到 Notion", tools: &["list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "resolve_note_save"] },
     Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
     Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
@@ -1639,6 +1648,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "read_docx_citations" => local::read_docx_citations(store, args, fetch),
         "restyle_docx" => local::restyle_docx(store, info, args, fetch),
         "import_docx_references" => local::import_docx_references(store, args, fetch),
+        crate::compose::LINK => crate::compose::link(store, args),
         "import_manuscript" => local::import_manuscript(store, args),
         "make_slides" => local::make_slides(store, args),
         "read_slides" => local::read_slides(args),
@@ -2967,6 +2977,7 @@ pub fn preview_call(store: &Store, name: &str, args: &Value) -> Result<Vec<Strin
         "edit_section" | "write_section" | "set_outline" => crate::compose::preview(store, name, args).map_err(|e| format!("{e:#}")),
         "edit_translation" | "write_translation" => crate::facing::preview(store, name, args).map_err(|e| format!("{e:#}")),
         "import_manuscript" => local::preview_manuscript(store, args).map_err(|e| format!("{e:#}")),
+        crate::compose::LINK => crate::compose::link_preview(store, args).map_err(|e| format!("{e:#}")),
         _ => Ok(vec![]),
     }
 }
@@ -5027,7 +5038,7 @@ pub(crate) mod tests {
             // Only a tool that changes the library has anything to ask the person about.
             assert!(tool.writes || !tool.confirm, "{}", tool.name);
         }
-        assert_eq!(library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>().len(), 24);
+        assert_eq!(library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>().len(), 25);
         // The tools that write a manuscript, or a version of one, are asked about outside the conversation that writes it.
         assert!(MANUSCRIPT.iter().chain(&crate::facing::WRITES).all(|name| catalog().iter().any(|tool| tool.name == *name && tool.writes && tool.confirm)));
         assert!(catalog().iter().any(|tool| tool.name == "read_translation" && !tool.writes));
@@ -5286,6 +5297,8 @@ pub(crate) mod tests {
         let done = call(&root, "import_docx_references", &json!({"path": path, "lookup": false})).unwrap();
         assert_eq!((done["entries"].as_u64(), done["added"].as_u64(), done["skipped"].as_u64()), (Some(3), Some(1), Some(1)));
         assert_eq!((done["checkAgainst"][0]["n"].as_u64(), done["unresolved"][0]["n"].as_u64(), done["unresolved"][0]["text"].as_str()), (Some(2), Some(3), Some("[3] A note nobody can read.")));
+        // Each row says which entry of the list it is.
+        assert_eq!((done["skippedPapers"][0]["n"].as_u64(), done["addedPapers"][0]["n"].as_u64()), (Some(1), Some(2)));
         let papers = Store::open(&dir).unwrap().list_papers().unwrap();
         let taken = papers.iter().find(|paper| paper.title == "Lateral roots branch out").unwrap();
         assert_eq!((taken.authors.as_str(), taken.year, taken.journal.as_str(), taken.source.as_str()), ("Wang, F", Some(2019), "Nature", "导入 · thesis.docx"));

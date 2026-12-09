@@ -1361,8 +1361,16 @@ impl Workspace {
                     }))
                 }
                 // The note over a manuscript on what its file's citations became (cite_note.rs): `citenote:link` is its
-                // 让助手替换, `citenote:close` its ×.
-                "citenote" => Some(Cmd::CiteNote(if arg == "link" { crate::cite_note::Do::Link } else { crate::cite_note::Do::Close })),
+                // 换成文献库的引用, `citenote:go` and `citenote:cancel` the answers to what that asks, `citenote:undo` and
+                // `citenote:assist` the buttons once it is done, `citenote:close` its ×.
+                "citenote" => Some(Cmd::CiteNote(match arg {
+                    "link" => crate::cite_note::Do::Link,
+                    "go" => crate::cite_note::Do::Go,
+                    "cancel" => crate::cite_note::Do::Cancel,
+                    "undo" => crate::cite_note::Do::Undo,
+                    "assist" => crate::cite_note::Do::Assist,
+                    _ => crate::cite_note::Do::Close,
+                })),
                 // 修订模式 (tracking.rs): `track` / `track:on` is the manuscript's button turning it on, `track:off` turning it
                 // off (asking first while changes stand), `track:stop` the dialog's 全部接受并关闭; `track:go;<n>`, `track:next`,
                 // `track:prev`, `track:accept;<n>` / `track:reject;<n>` (the change looked at, from 0) and `track:accept` /

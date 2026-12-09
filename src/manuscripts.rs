@@ -126,6 +126,7 @@ pub(crate) fn snapshot_why(why: &str) -> &'static str {
         "split" => t("拆分前"),
         "merge" => t("并入前"),
         "assistant" => t("助手改动前"),
+        wisp_core::compose::LINKED => t("换成引用前"),
         "insert" => t("插入前"),
         _ => "",
     }
