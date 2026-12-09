@@ -192,6 +192,33 @@ location / {
 }
 ```
 
+### 放在 Cloudflare 上的中转服务器
+
+不想自己管一台服务器的话，可以把同一个中转服务器部署成你自己 Cloudflare 账号里的一个 Worker（仓库里的 `relay-worker/` 文件夹，英文说明在 `relay-worker/README.md`）。不用开着任何机器；一个人用，Cloudflare 的免费套餐就够。电脑上的 Wisp Study 和手机上的应用都不用改，把它的地址填进「设置 › 手机 › 中转服务器」就行。
+
+准备：一个 Cloudflare 账号（免费）；在中国大陆用的话，还要一个自己的域名，并把它的 DNS 交给 Cloudflare（见下面「用自己的域名」）。Cloudflare 给每个 Worker 的 `workers.dev` 地址在大陆经常连不上，只适合先试一试。
+
+**部署（用命令行）**：要装 Node.js 22.12 或更新的版本（nodejs.org 上的 LTS 安装包）。
+
+1. 取得这个文件夹：`git clone https://github.com/xuzhougeng/WispStudy.git`，或者在 GitHub 上 Code › Download ZIP 下载后解开。然后在终端里 `cd WispStudy/relay-worker`。
+2. `npm install`：把 Cloudflare 的工具 wrangler 装进这个文件夹（不装到全局）。在大陆如果很慢或失败，用 `npm install --registry https://registry.npmmirror.com`。
+3. `npx wrangler login`：会打开浏览器，登录 Cloudflare 并允许 wrangler 访问你的账号。
+4. `npx wrangler deploy`：第一次部署时可能会让你给账号起一个 `workers.dev` 子域名，随便起一个没人用的就行。最后会打出地址：`https://wisp-study-relay.<你的子域名>.workers.dev`。想换名字，部署前改 `wrangler.jsonc` 里的 `"name"`。
+
+也可以用 `relay-worker/README.md` 里的「Deploy to Cloudflare」按钮：它会把这个文件夹复制到你的 GitHub（或 GitLab）账号里的一个新仓库，再从那里部署，所以还要有 GitHub 或 GitLab 账号。
+
+**用自己的域名**：域名要先加到 Cloudflare（免费套餐即可），在域名注册商那里把 DNS 服务器改成 Cloudflare 给的两个，等控制台显示已生效。再选一个还没有 DNS 记录的名字，比如 `relay.example.com`，在 `wrangler.jsonc` 里加上 `"routes": [{ "pattern": "relay.example.com", "custom_domain": true }],` 后再 `npx wrangler deploy` 一次；或者在控制台 Workers & Pages › wisp-study-relay › Settings › Domains & Routes › Add › Custom Domain 里加。DNS 记录和证书由 Cloudflare 自己弄好。之后可以在 `wrangler.jsonc` 里写 `"workers_dev": false` 再部署一次，关掉 `workers.dev` 地址。某个网络里连不连得上 Cloudflare 的地址，这里保证不了：先用手机的移动数据试一试。
+
+**检查**：用浏览器打开这个地址，或者 `curl https://relay.example.com/`，答 `{"relay":"wisp-study","version":1}` 就是 Wisp Study 的中转服务器。然后在「设置 › 手机 › 中转服务器」里填这个地址（后面什么都不加），输入框下面会说它有没有回答；再「配对新手机」，配对码里带着这个地址。以前经别的中转服务器配对的手机要重新配对才会改用它。
+
+**删掉**：在这个文件夹里 `npx wrangler delete`，或者在控制台的 Worker 页面 Settings › Delete；加过域名的话，再看一眼 Domains & Routes 和 DNS 记录。然后清空「中转服务器」，经它配对的手机要重新配对。
+
+**花费**：Cloudflare 免费套餐每天有 10 万次 Worker 请求，Durable Object 每天 10 万次请求和 13,000 GB-s 的运行时长，00:00 UTC 重新计算（[Workers 价格](https://developers.cloudflare.com/workers/platform/pricing/)、[Durable Objects 价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)）。电脑开着 Wisp Study 时，每个配对一直挂着一个最长 25 秒的等待请求，一天最多 3,456 次；手机只在应用开着的时候等，一小时 144 次，iPhone 在显示电脑在不在的页面上每 15 秒再问一次。手机一天开一小时、问些问题看几篇 PDF，一个配对一天大约 4,500 次请求，十万次够二十来个配对。所有房间都在同一个 Durable Object 里，它被电脑的等待请求一直占着，一天的运行时长是 86,400 秒 × 128 MB ≈ 11,059 GB-s，不随配对数增加，在免费的 13,000 以内。超过免费额度时，Cloudflare 到 00:00 UTC 之前都会拒绝请求，手机会说连不上电脑。付费套餐每月 5 美元。
+
+**Cloudflare 看得到什么**：HTTPS 在 Cloudflare 那里解开，所以它看得到每个请求：路径里的房间号、令牌、每一帧的大小和时间、电脑和手机的 IP 地址。它读不出转交的内容：每一帧都用只有配对的电脑和手机才有的钥匙加了密，钥匙从不发出去；令牌也是从配对的秘密算出来的，但打不开帧。拿到令牌的人能往房间里放、取、删东西，所以 Cloudflare 能让传送中断或变慢（两边看到的就是中转服务器连不上），却伪造不了、也读不出一帧。这个 Worker 关掉了 Cloudflare 的 Workers Logs，你的账号里不留请求记录；`npx wrangler tail` 能实时看到它每个请求记的一行（方法、只留前 6 位房间号的路径、状态），不记令牌，不记内容。
+
+**和 `wisp relay` 不一样的地方**：内容只放在内存里，不写到 Cloudflare 的磁盘上；可是 Cloudflare 会在没人请求约两分钟后、以及每次部署或它更新运行环境时把它从内存里清掉，这时所有房间都没了，两边当作中转服务器重启过，自己重新开房间接着用。所以一边「取消配对」时另一边不在线，这个通知可能会丢：那边还列着这个配对的话，在那边也点一次「取消配对」。所有房间暂存的内容合起来最多 64 MB（`wisp relay` 是 2 GB）。
+
 ## MCP
 
 把 `wisp mcp` 配置给 AI 客户端，它就能通过 MCP（标准输入输出）使用同一组工具；`wisp mcp --read-only` 不提供会改动文献库的工具。提建议的两个工具 `suggest_screening` 和 `suggest_field` 也在其中：建议虽然不改变收录判断和词条，却要写进文献库，只读时同样不提供。配置如下：

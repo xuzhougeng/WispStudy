@@ -428,6 +428,8 @@ impl Workspace {
         // The column beside the conversation has them while it is open (`audit_desk.rs`), all but the two that turn the pages of a PDF beside it, and those too while a panel is picked.
         let beside = self.audit_has_page();
         if beside && (self.audit_choosing_tables() || self.picture_moves() || !matches!(nav, Nav::Left | Nav::Right)) { return self.audit_nav(nav, cx) }
+        // 笔记 of every library, over the home page: along its rows, the note beside them following.
+        if self.lib.is_none() && self.notebooks.is_some() && !self.home.open { return self.notebook_nav(nav, window, cx) }
         let Some(lib) = self.lib.as_ref() else { return };
         // A PDF on show: left and right turn its pages.
         let detail = lib.selected.is_some() && !matches!(lib.page, Page::Trash | Page::Sources | Page::Guide);
@@ -442,6 +444,8 @@ impl Workspace {
         // 提取 moves along its rows.
         if lib.page == Page::Extract { return self.extract_nav(nav, window, cx) }
         if lib.page == Page::Trash { return self.trash_nav(nav, window, cx) }
+        // 笔记 moves along its rows, and Enter goes to the one marked.
+        if lib.page == Page::Notes { return self.notebook_nav(nav, window, cx) }
         // The places found in the whole library, in the list's place.
         if lib.page == Page::Papers && lib.finding.open { return self.find_nav(nav, window, cx) }
         // 引文图 is no list: there is no next paper to go to.

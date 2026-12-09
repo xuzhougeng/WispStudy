@@ -9,10 +9,15 @@
 //!
 //! A library has the page in its sidebar (`Page::Notes`, state `Library::notebook`); the home page has the same
 //! list for every library on the shelf (`Workspace::notebooks`), a catalogue as 收藏's is (`collected.rs`): a row
-//! names its library and goes to it, at that note. Nothing is changed from either list: a note is written,
-//! changed and removed where it stands.
+//! names its library, and a click shows the note in full beside the list, the page staying as it is. Its library
+//! is gone to when the person means to: the button over the note, Enter, or a second click on the row. Nothing is
+//! changed from either list: a note is written, changed and removed where it stands.
+//!
+//! The arrow keys move along either list (`notebook_nav`): on the home page the note beside the list follows; in
+//! a library they move the row marked, and Enter goes to it as a click does.
 
 use crate::app::{Cmd, Library, Page, Tab, Workspace};
+use crate::context::Nav;
 use crate::figures::{collection_groove, collection_side};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
@@ -42,6 +47,13 @@ const OWNER_W: f32 = 200.;
 const COUNTED_W: f32 = 640.;
 /// Under this width the search field is a line of its own under the switch.
 const STACKED_W: f32 = 520.;
+/// The note shown in full beside the home page's list: this share of the page, between these widths, and never
+/// so wide that the list is left less than `LIST_MIN`.
+const BESIDE_SHARE: f32 = 0.42;
+const BESIDE_W: (f32, f32) = (320., 480.);
+const LIST_MIN: f32 = 300.;
+/// Under this width the way to the note's library is its icon alone.
+const BESIDE_WORDED_W: f32 = 360.;
 /// The ids of the switch's sides: every note, then each kind.
 const SIDES: [&str; 5] = ["notebook-all", "notebook-notes", "notebook-comments", "notebook-highlights", "notebook-underlines"];
 
@@ -56,7 +68,9 @@ pub enum Do {
     Show(Option<Kind>),
     /// The home page's list kept to one library, by its id; none is all of them.
     Library(Option<String>),
-    /// A row of the home page's list: to its library, at the note with this id.
+    /// A row of the home page's list, by its library and its id: the note in full beside the list. None puts it away.
+    Pick(Option<(String, String)>),
+    /// The way on from there: to its library, at the note with this id.
     Go(String, String),
     /// A row of a library's list: the place of the note with this id.
     At(String),
@@ -151,9 +165,44 @@ pub struct Notebooks {
     tally: [usize; 4],
     scroll: UniformListScrollHandle,
     side: ScrollHandle,
+    /// The note shown in full beside the list: its row is the one marked, and where the arrow keys go on from.
+    at: Option<Chosen>,
+    beside: ScrollHandle,
+}
+
+/// The note of the home page's list that is shown beside it.
+struct Chosen {
+    /// Its library's id and its own: what it is still known by when the libraries are read again.
+    library: String,
+    id: String,
+    /// Where it is in `held`, until the next reading.
+    place: (usize, usize),
+    /// The text marked as one paragraph, and what was written with a formula as words (as the note's card has
+    /// it): made when the note is chosen, not in a frame.
+    quote: SharedString,
+    note: SharedString,
 }
 
 impl Notebooks {
+    /// The note at this place of `held`, as the one shown beside the list.
+    fn chosen(&self, place: (usize, usize)) -> Option<Chosen> {
+        let one = self.held.get(place.0)?;
+        let entry = one.entries.get(place.1)?;
+        Some(Chosen { library: one.library.clone(), id: entry.id.clone(), place, quote: ui::one_line(&entry.quote).into(), note: wisp_core::math::worded(entry.note.trim()).to_string().into() })
+    }
+
+    /// Show the note of this row of the list beside it, from its top.
+    fn choose(&mut self, row: usize) {
+        let Some(&place) = self.shown.get(row) else { return };
+        (self.at, self.beside) = (self.chosen(place), ScrollHandle::new());
+    }
+
+    /// Which row of the list the note beside it is.
+    fn row(&self) -> Option<usize> {
+        let place = self.at.as_ref()?.place;
+        self.shown.iter().position(|&shown| shown == place)
+    }
+
     /// Which notes are on show, after a reading, or the kind, the library or the words changed.
     fn list(&mut self, cx: &App) {
         let words = search_words(self.search.read(cx).text());
@@ -163,8 +212,28 @@ impl Notebooks {
             Some(kind) => within.into_iter().filter(|&(library, at)| self.held[library].entries[at].kind == kind).collect(),
             None => within,
         };
+        // The note beside the list is the same one after a reading, wherever it is now; one no longer listed is put away.
+        let known = |&(library, at): &(usize, usize), chosen: &Chosen| self.held.get(library).is_some_and(|one| one.library == chosen.library && one.entries.get(at).is_some_and(|entry| entry.id == chosen.id));
+        self.at = self.at.take().and_then(|chosen| shown.iter().find(|place| known(place, &chosen)).and_then(|&place| self.chosen(place)));
         (self.shown, self.scroll) = (Rc::new(shown), UniformListScrollHandle::new());
     }
+}
+
+/// Where a key takes the row marked in a list of `count` rows: `at` is the one marked now, a `screenful` what
+/// Page Up and Page Down move by. Nothing when the key moves nothing; with no row marked yet, every key but End
+/// begins at the top, where the eye is.
+fn stepped(nav: Nav, at: Option<usize>, count: usize, screenful: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let to = match (nav, at) {
+        (Nav::Last, _) => last,
+        (Nav::First, _) | (Nav::Up | Nav::Down | Nav::PageUp | Nav::PageDown, None) => 0,
+        (Nav::Up, Some(at)) => at.saturating_sub(1),
+        (Nav::Down, Some(at)) => (at + 1).min(last),
+        (Nav::PageUp, Some(at)) => at.saturating_sub(screenful),
+        (Nav::PageDown, Some(at)) => (at + screenful).min(last),
+        _ => return None,
+    };
+    (Some(to) != at).then_some(to)
 }
 
 /// What the page is called: in English the list is 「Notes」, one of its kinds 「Note」.
@@ -332,7 +401,7 @@ impl Workspace {
                         if let Some(view) = this.notebooks.as_mut() { view.list(cx) }
                         cx.notify();
                     });
-                    self.notebooks = Some(Notebooks { held: vec![], order: vec![], failed: vec![], loaded: false, run: 0, kind: None, library: None, search, _typed: typed, shown: Rc::new(vec![]), tally: [0; 4], scroll: UniformListScrollHandle::new(), side: ScrollHandle::new() });
+                    self.notebooks = Some(Notebooks { held: vec![], order: vec![], failed: vec![], loaded: false, run: 0, kind: None, library: None, search, _typed: typed, shown: Rc::new(vec![]), tally: [0; 4], scroll: UniformListScrollHandle::new(), side: ScrollHandle::new(), at: None, beside: ScrollHandle::new() });
                 }
                 self.notebooks_read(cx);
                 window.focus(&self.focus);
@@ -357,6 +426,15 @@ impl Workspace {
                     view.library = library;
                     view.list(cx);
                 }
+            }
+            Do::Pick(note) => {
+                let Some(view) = self.notebooks.as_mut() else { return };
+                let Some((library, id)) = note else {
+                    view.at = None;
+                    return cx.notify();
+                };
+                let row = view.shown.iter().position(|&(of, at)| view.held.get(of).is_some_and(|one| one.library == library && one.entries.get(at).is_some_and(|entry| entry.id == id)));
+                if let Some(row) = row.filter(|&row| view.row() != Some(row)) { view.choose(row) }
             }
             Do::Go(library, id) => {
                 self.run(Cmd::OpenLibrary(library.clone()), window, cx);
@@ -444,7 +522,8 @@ impl Workspace {
     }
 
     /// What the debug step `notebook` stands for (`dev.rs`): the home page's list opened or closed, a kind or a
-    /// library shown, the n-th row on show clicked, a library's list kept to the paper on show.
+    /// library shown, the n-th row on show clicked (`pick`, which on the home page shows it beside the list) or gone
+    /// to (`go`), a library's list kept to the paper on show.
     #[cfg(debug_assertions)]
     pub(crate) fn notebook_step(&self, arg: &str) -> Option<Cmd> {
         let (what, n) = arg.split_once(':').map_or((arg, None), |(what, n)| (what, n.parse::<usize>().ok()));
@@ -456,12 +535,14 @@ impl Workspace {
             "library" => Do::Library(n.and_then(|n| self.notebooks.as_ref()?.held.iter().filter(|one| !one.entries.is_empty()).nth(n)).map(|one| one.library.clone())),
             "paper" => Do::Of(self.lib.as_ref()?.selected.clone()),
             "every" => Do::Of(None),
-            "go" => match (self.lib.as_ref(), self.notebooks.as_ref()) {
+            "pick" if n.is_none() => Do::Pick(None),
+            "go" | "pick" => match (self.lib.as_ref(), self.notebooks.as_ref()) {
                 (Some(lib), _) => Do::At(lib.notebook.entries.get(*lib.notebook.shown.get(n.unwrap_or(0))?)?.id.clone()),
                 (None, Some(view)) => {
                     let &(library, at) = view.shown.get(n.unwrap_or(0))?;
                     let one = view.held.get(library)?;
-                    Do::Go(one.library.clone(), one.entries.get(at)?.id.clone())
+                    let note = (one.library.clone(), one.entries.get(at)?.id.clone());
+                    if what == "go" { Do::Go(note.0, note.1) } else { Do::Pick(Some(note)) }
                 }
                 _ => return None,
             },
@@ -469,12 +550,46 @@ impl Workspace {
         }))
     }
 
+    /// An arrow key, Page Up or Down, Home, End or Enter on a list of notes (`Workspace::nav`). On the home page
+    /// the note beside the list is the row the keys move, so what is read follows them, and Enter goes to its
+    /// library. In a library they move the row marked and Enter goes to it, as a click does: a row gone to opens
+    /// its paper, and a paper's own notes take the keyboard, so the keys do not open one after another.
+    pub(crate) fn notebook_nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        // A screenful of rows, less one so that the eye keeps its place: the window less its strip, the head and the foot.
+        let room = f32::from(window.viewport_size().height) - ui::strip_h() - f32::from(ui::head_h()) - f32::from(text_px(30.));
+        let screenful = ((room / f32::from(text_px(ROW_H))).floor() as usize).max(2) - 1;
+        let way = |at: Option<usize>, to: usize| if at.is_some_and(|at| to < at) { ScrollStrategy::Top } else { ScrollStrategy::Bottom };
+        if let Some(lib) = self.lib.as_mut() {
+            let book = &mut lib.notebook;
+            let at = book.at.as_ref().and_then(|id| book.shown.iter().position(|&at| book.entries[at].id == *id));
+            if nav == Nav::Open {
+                let Some(id) = at.map(|row| book.entries[book.shown[row]].id.clone()) else { return };
+                return self.notebook_at(&id, window, cx);
+            }
+            let Some(to) = stepped(nav, at, book.shown.len(), screenful) else { return };
+            book.at = Some(book.entries[book.shown[to]].id.clone());
+            // Only as far as brings the row into view.
+            book.scroll.scroll_to_item(to, way(at, to));
+        } else if let Some(view) = self.notebooks.as_mut() {
+            let at = view.row();
+            if nav == Nav::Open {
+                let Some(go) = view.at.as_ref().map(|chosen| Do::Go(chosen.library.clone(), chosen.id.clone())) else { return };
+                return self.run(Cmd::Notebook(go), window, cx);
+            }
+            let Some(to) = stepped(nav, at, view.shown.len(), screenful) else { return };
+            view.choose(to);
+            view.scroll.scroll_to_item(to, way(at, to));
+        }
+        cx.notify();
+    }
+
     /// Esc on the home page's list, one layer at a time (design.md rule 53): the search field gives the keyboard
-    /// back, then what is typed in it goes, then the page.
+    /// back, then the note beside the list is put away, then what is typed in the field goes, then the page.
     pub(crate) fn notebooks_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.notebooks.as_ref() else { return };
+        let Some(view) = self.notebooks.as_mut() else { return };
         if view.search.focus_handle(cx).is_focused(window) {
             window.focus(&self.focus);
+        } else if view.at.take().is_some() {
         } else if !view.search.read(cx).text().is_empty() {
             view.search.update(cx, |input, cx| input.set_text("", cx));
         } else {
@@ -610,7 +725,7 @@ impl Workspace {
         let body = if !view.loaded {
             div().flex_1().into_any_element()
         } else if total == 0 {
-            ui::empty_state("notebook-text", t("还没有笔记"), t("在任何一个文献库里读 PDF 时加的高亮、下划线、便签和文本框，和写在文献「我的笔记」里的话，都列在这里，点一条回到它所在的文献库。")).into_any_element()
+            ui::empty_state("notebook-text", t("还没有笔记"), t("在任何一个文献库里读 PDF 时加的高亮、下划线、便签和文本框，和写在文献「我的笔记」里的话，都列在这里。点一条在旁边看它的全文，需要时再到它所在的文献库。")).into_any_element()
         } else if count == 0 {
             ui::empty_state("search", t("没有匹配的笔记"), if searching { t("换一个搜索词，或者点「全部」看所有笔记。") } else { t("点「全部」看所有笔记。") }).into_any_element()
         } else {
@@ -620,7 +735,7 @@ impl Workspace {
         let papers = shown.iter().filter_map(|&(library, at)| Some((library, view.held.get(library)?.entries.get(at)?.paper_id.as_str()))).collect::<std::collections::HashSet<_>>().len();
         let libraries = shown.iter().map(|&(library, _)| library).collect::<std::collections::HashSet<_>>().len();
         let failed = (!view.failed.is_empty()).then(|| tf!("没有读出来的文献库：{}", "Libraries that could not be read: {}", view.failed.join(if crate::i18n::is_english() { ", " } else { "、" })));
-        let foot = Self::notebook_foot(if view.loaded { status(count, total, papers, across.then_some(libraries)) } else { String::new() }, failed, t("点一条回到它所在的文献库，在那里查看和修改"));
+        let foot = Self::notebook_foot(if view.loaded { status(count, total, papers, across.then_some(libraries)) } else { String::new() }, failed, t("点一条在旁边看全文；双击或按 Enter 到它所在的文献库"));
         let content = div()
             .flex()
             .flex_col()
@@ -634,9 +749,72 @@ impl Workspace {
             .border_color(Theme::line())
             .child(ui::title_strip())
             .child(self.notebook_head(view.kind, view.tally, width, &view.search, window, cx))
-            .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+            // The head and the foot keep the page's width: the note takes its room from the rows only.
+            .child(div().flex().flex_1().min_h_0().child(div().flex().flex_col().flex_1().min_w_0().min_h_0().child(body)).children(self.notebooks_beside(view, width, cx)))
             .child(foot);
         div().flex().size_full().min_h_0().overflow_hidden().child(sidebar).child(content).into_any_element()
+    }
+
+    /// The note chosen in the home page's list, in full beside its rows: the text marked, what was written on it,
+    /// then whose it is and where. Nothing is changed here; the way to where it is, is the button over it (as
+    /// Enter and a second click on its row).
+    fn notebooks_beside(&self, view: &Notebooks, width: f32, cx: &mut Context<Self>) -> Option<Div> {
+        let chosen = view.at.as_ref()?;
+        let one = view.held.get(chosen.place.0)?;
+        let entry = one.entries.get(chosen.place.1)?;
+        let wide = (width * BESIDE_SHARE).clamp(BESIDE_W.0, BESIDE_W.1).min(width - LIST_MIN).max(240.);
+        let mut what = vec![kind_label(entry).to_string()];
+        what.extend(page_label(entry));
+        let go = ui::ghost_button("notebooks-go", Some("library"), (wide >= f32::from(text_px(BESIDE_WORDED_W))).then(|| t("到文献库里看").into()))
+            .tooltip(ui::tip(t("打开它所在的文献库，停在这一处（Enter，或双击这一行）")))
+            .on_click(self.on(Cmd::Notebook(Do::Go(one.library.clone(), entry.id.clone())), cx));
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(text_px(44.))
+            .pl(px(16.))
+            .pr(px(10.))
+            .child(row_mark(entry))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(what.join(" · ")))
+            .child(go)
+            .child(ui::icon_action("notebooks-beside-close", "x", Theme::text_secondary(), t("收起（Esc）")).on_click(self.on(Cmd::Notebook(Do::Pick(None)), cx)));
+        // The text marked stands behind a line of its mark's colour, as a quotation; what was written is plain.
+        let bar = match entry.mark {
+            Some(annotation::Kind::Highlight) => Theme::highlight_swatch(&entry.color),
+            Some(annotation::Kind::Underline) => Theme::underline_mark(),
+            _ => Theme::line_strong(),
+        };
+        let quote = (!chosen.quote.is_empty()).then(|| self.selectable(format!("notebooks-quote-{}-{}", one.library, entry.id), chosen.quote.clone(), cx).flex_none().pl(px(12.)).border_l_2().border_color(bar).line_height(relative(1.6)).when(!chosen.note.is_empty(), |d| d.text_color(Theme::text_secondary())));
+        let note = (!chosen.note.is_empty()).then(|| self.selectable(format!("notebooks-note-{}-{}", one.library, entry.id), chosen.note.clone(), cx).flex_none().line_height(relative(1.6)));
+        let paper = one.paper(&entry.paper_id);
+        let title = paper.map(|paper| ui::one_line(&paper.title)).filter(|title| !title.is_empty()).unwrap_or_else(|| if paper.is_some() { t("未命名文献") } else { t("文献已不在库里") }.to_string());
+        let mut by = paper.map(|paper| vec![crate::i18n::short_authors(paper), paper.year.map(|year| year.to_string()).unwrap_or_default(), ui::one_line(&paper.journal)]).unwrap_or_default();
+        by.retain(|part| !part.is_empty());
+        let whose = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(3.))
+            .pt(px(6.))
+            .text_size(text_px(12.))
+            .text_color(Theme::text_tertiary())
+            .child(div().text_size(text_px(13.)).text_color(Theme::text_secondary()).child(title))
+            .when(!by.is_empty(), |d| d.child(by.join(" · ")))
+            .child(format!("{} · {}", one.name, when(&entry.at)));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(px(wide))
+                .min_h_0()
+                .border_l_1()
+                .border_color(Theme::line())
+                .child(head)
+                .child(div().id("notebooks-beside").flex().flex_col().flex_1().min_h_0().gap(px(12.)).px(px(16.)).pb(px(20.)).overflow_y_scroll().track_scroll(&view.beside).children(quote).children(note).child(whose)),
+        )
     }
 
     /// The list down the left: back, all the libraries together, then each library that has notes.
@@ -689,11 +867,14 @@ impl Workspace {
 
     fn notebooks_rows(&mut self, range: Range<usize>, shown: &[(usize, usize)], across: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(view) = self.notebooks.as_ref() else { return vec![] };
+        let beside = view.at.as_ref().map(|chosen| chosen.place);
         range
-            .filter_map(|row| shown.get(row).and_then(|&(library, at)| view.held.get(library).and_then(|one| one.entries.get(at).map(|entry| (one, entry)))))
-            .map(|(one, entry)| {
-                note_row(SharedString::from(format!("notes-{}-{}", one.library, entry.id)), entry, Some(paper_line(one.paper(&entry.paper_id))), across.then(|| one.name.clone()), false)
-                    .on_click(self.on(Cmd::Notebook(Do::Go(one.library.clone(), entry.id.clone())), cx))
+            .filter_map(|row| shown.get(row).and_then(|&place| view.held.get(place.0).and_then(|one| one.entries.get(place.1).map(|entry| (place, one, entry)))))
+            .map(|(place, one, entry)| {
+                let (library, id) = (one.library.clone(), entry.id.clone());
+                note_row(SharedString::from(format!("notes-{}-{}", one.library, entry.id)), entry, Some(paper_line(one.paper(&entry.paper_id))), across.then(|| one.name.clone()), beside == Some(place))
+                    // A click reads the note where the list is; the second click of two goes to its library.
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.run(Cmd::Notebook(if event.click_count() >= 2 { Do::Go(library.clone(), id.clone()) } else { Do::Pick(Some((library.clone(), id.clone()))) }), window, cx)))
                     .into_any_element()
             })
             .collect()
@@ -703,7 +884,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{page_label, paper_line, row_lines, status};
+    use super::{page_label, paper_line, row_lines, status, stepped};
+    use crate::context::Nav;
     use wisp_core::model::Paper;
     use wisp_core::notebook::{Entry, Kind};
 
@@ -729,6 +911,26 @@ mod tests {
         let paper = Paper { authors: "Zhang Wei; Li Na; Wang Fang".into(), year: Some(2021), title: "Auxin and\n the root".into(), ..Default::default() };
         assert_eq!(paper_line(Some(&paper)), "Zhang Wei 等 · 2021 · Auxin and the root");
         assert_eq!(paper_line(None), "文献已不在库里");
+    }
+
+    #[test]
+    fn the_keys_move_the_row_marked() {
+        // Nothing marked yet: the first key begins at the top, End at the bottom.
+        assert_eq!(stepped(Nav::Down, None, 5, 3), Some(0));
+        assert_eq!(stepped(Nav::Up, None, 5, 3), Some(0));
+        assert_eq!(stepped(Nav::Last, None, 5, 3), Some(4));
+        assert_eq!(stepped(Nav::Down, Some(1), 5, 3), Some(2));
+        assert_eq!(stepped(Nav::Up, Some(1), 5, 3), Some(0));
+        assert_eq!(stepped(Nav::PageDown, Some(1), 5, 3), Some(4));
+        assert_eq!(stepped(Nav::PageDown, Some(0), 9, 3), Some(3));
+        assert_eq!(stepped(Nav::PageUp, Some(4), 9, 3), Some(1));
+        assert_eq!(stepped(Nav::First, Some(4), 9, 3), Some(0));
+        // At an end the key moves nothing, as do the keys that are not for a list, and any key in an empty one.
+        assert_eq!(stepped(Nav::Down, Some(4), 5, 3), None);
+        assert_eq!(stepped(Nav::Up, Some(0), 5, 3), None);
+        assert_eq!(stepped(Nav::Left, Some(2), 5, 3), None);
+        assert_eq!(stepped(Nav::Open, Some(2), 5, 3), None);
+        assert_eq!(stepped(Nav::Down, None, 0, 3), None);
     }
 
     #[test]

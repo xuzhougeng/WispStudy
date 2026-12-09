@@ -1,0 +1,25 @@
+// The relay of Wisp Study's phone apps as a Cloudflare Worker (README.md).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The address on workers.dev is https://wisp-study-relay.<your subdomain>.workers.dev; change the name to have
+  // another.
+  "name": "wisp-study-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Every room in one Durable Object, kept in memory. It is declared SQLite-backed because that is the kind the Free
+  // plan has; nothing is ever written to its storage.
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Rooms" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Rooms"] }],
+  // The quick try. For mainland China, where workers.dev is often not reached, add your own domain (README.md,
+  // "Your own domain"):
+  //   "routes": [{ "pattern": "relay.example.com", "custom_domain": true }],
+  // and then the workers.dev address may be turned off with "workers_dev": false.
+  "workers_dev": true,
+  // No logs kept by Cloudflare: a kept invocation log would hold each request's whole URL, the room's id with it.
+  // `npx wrangler tail` still shows the relay's own line a request, as it happens.
+  "observability": { "enabled": false },
+  // wrangler sends Cloudflare no usage statistics from this folder.
+  "send_metrics": false
+}
