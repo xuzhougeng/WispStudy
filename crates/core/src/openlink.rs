@@ -31,9 +31,10 @@ pub fn figure(library: &str, figure: &str) -> String {
     format!("{SCHEME}://open?library={}&figure={}", encode(library), encode(figure))
 }
 
-/// Whether an address is one of these, whatever it asks.
+/// Whether an address is one of these, whatever it asks. A file's path is asked too, so its first letters are taken
+/// with `get`: a Chinese letter across the scheme's length (`D:\abcd\张.pdf`) is no place to cut it.
 pub fn is_link(address: &str) -> bool {
-    address.len() > SCHEME.len() && address[..SCHEME.len()].eq_ignore_ascii_case(SCHEME) && address[SCHEME.len()..].starts_with(':')
+    address.get(..SCHEME.len()).is_some_and(|head| head.eq_ignore_ascii_case(SCHEME)) && address[SCHEME.len()..].starts_with(':')
 }
 
 /// What an address opens; `None` for one that is not of this scheme or names no library, or neither a paper nor a figure.
@@ -110,5 +111,9 @@ mod tests {
         assert_eq!(parse("wisp-study://open?library=L&paper=50%").unwrap().paper, "50%");
         assert_eq!(parse("wisp-study://open?library=L&paper=a%zz").unwrap().paper, "a%zz");
         assert!(is_link("wisp-study://x") && !is_link("wisp-study") && !is_link("/Users/a/wisp-study.pdf"));
+        // Paths whose first Chinese letter meets the scheme's tenth byte, as Explorer hands them over (#670).
+        for path in [r"D:\abcd\张.pdf", r"D:\paper\张.pdf", r"D:\ab\张三.pdf", "abcdefgh张", "wisp-stud张"] {
+            assert!(!is_link(path) && parse(path).is_none(), "{path}");
+        }
     }
 }
