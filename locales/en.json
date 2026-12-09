@@ -3835,5 +3835,10 @@
   "各节回到替换前的文字；收进文献库的文献留着": "Each section goes back to its text from before; the papers taken into the library stay",
   "让助手看剩下的": "Ask the assistant about the rest",
   "让助手对照上下文处理保持原样的引用：改稿件之前会先问你": "Have the assistant settle the citations that stayed, by their context: it asks before it changes the manuscript",
-  "参考文献表那一节不动。": "The reference list's section is left alone."
+  "参考文献表那一节不动。": "The reference list's section is left alone.",
+  "引用卡片": "Citation cards",
+  "左右对照": "Side by side",
+  "逐段交替": "Interleaved",
+  "写作语言…": "Writing language…",
+  "更多：引用卡片、预览、铺满、写作语言、历史、导出": "More: citation cards, preview, fill, writing language, history, export"
 }
