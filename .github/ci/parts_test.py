@@ -5,7 +5,7 @@ and printed there as a table. `python3 .github/ci/parts_test.py`"""
 import sys
 from parts import parts, TABLES
 
-ALL_CI = {"desktop", "android", "ios", "worker", "docs", "packaging"}
+ALL_CI = {"desktop", "android", "ios", "local", "worker", "docs", "packaging"}
 ALL_REHEARSAL = {"macos", "windows", "linux"}
 
 # (table, changed paths, the parts that run)
@@ -21,9 +21,11 @@ CASES = [
     ("ci", ["deploy/relay/Dockerfile"], {"docs"}),
     ("ci", ["android/app/src/main/kotlin/com/wisp/study/android/ui/Welcome.kt"], {"android"}),
     ("ci", ["android/README.md"], {"android", "docs"}),
-    ("ci", ["ios/WispStudy/Views/Shelf.swift"], {"ios"}),
-    ("ci", ["ios/WispStudy/Web/answer.css"], {"ios", "android"}),
-    ("ci", ["ios/Demo/fixtures/papers.json"], {"ios", "android"}),
+    # The iPhone's own code is tested on a Mac before it is pushed: no job ("local").
+    ("ci", ["ios/WispStudy/Views/Shelf.swift"], {"local"}),
+    ("ci", ["ios/project.yml", "ios/WispStudy/Localizable.xcstrings", "ios/README.md"], {"local", "docs"}),
+    ("ci", ["ios/WispStudy/Web/answer.css"], {"local", "android"}),
+    ("ci", ["ios/Demo/fixtures/papers.json"], {"local", "android"}),
     ("ci", ["crates/core/data/remote_vectors.json"], {"desktop", "android", "ios"}),
     ("ci", ["assets/branding/app-icon.png"], {"desktop", "android"}),
     ("ci", ["Cargo.toml"], {"desktop"}),

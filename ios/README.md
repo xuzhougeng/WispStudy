@@ -23,6 +23,9 @@ relay client against a relay played in memory with lost answers, repeated frames
 quotations against its PDF) and the UI test (`WispStudyUITests`: the demo from the welcome screen to a citation opening
 the PDF at its page). None of them needs the network.
 
+Run them before pushing a change here: CI does not run them for a change to `ios/` alone (only when the desktop changes
+the test vectors, `.github/ci/parts.py`). A run of `scripts/strings.py` after the build lists any text without English.
+
 There is no Apple Developer team in the project (`DEVELOPMENT_TEAM` is empty): it builds and tests for the simulator.
 To run it on a phone, set the team in Xcode's Signing & Capabilities, or `DEVELOPMENT_TEAM` in `project.yml`.
 
