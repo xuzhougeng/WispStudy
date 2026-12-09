@@ -58,9 +58,9 @@
     <string name="scan_to_pair">Scan to Pair</string>
     <string name="paste_link">Paste a Pairing Link</string>
     <string name="try_demo">Try the Demo</string>
-    <string name="update_offer">Wisp Study %s is out. The Android package is on the release page; download it and open it to install.</string>
+    <string name="update_offer">Wisp Study %s is out. Download the package and open it: the new version installs over this one and keeps the pairing and the cache.</string>
     <string name="update_later">Not Now</string>
-    <string name="update_open">Open Release Page</string>
+    <string name="update_open">Download</string>
     <string name="updates">Updates</string>
     <string name="check_updates">Check for a new version once a day</string>
     <string name="updates_note">When on, the app asks GitHub at most once a day which release is the latest, and sends nothing else. A new version is only offered; nothing is downloaded or installed by itself.</string>

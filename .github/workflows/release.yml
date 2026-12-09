@@ -13,12 +13,18 @@ name: Release
 #   (the portable package) and builds the setup from them (Inno Setup,
 #   scripts/wisp-study.iss), signed as well.
 # - Linux: a plain tar.gz, not signed.
+# - Android: WispStudy-<version>.apk (android/), signed with the project's own
+#   key as android/RELEASE.md says. The workflow checks the certificate against
+#   the key's fingerprint, so an APK signed with another key, which no installed
+#   copy would take as an update, is never published.
 #
 # A release is never published unsigned: with one of the secrets missing the
 # run stops before it builds anything. They carry the same names as in
 # BiblioCell, so the same certificates can be used:
 #   MAC_CERT_P12_BASE64, MAC_CERT_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD,
 #   ESIGNER_CREDENTIAL_ID, ESIGNER_USERNAME, ESIGNER_PASSWORD, ESIGNER_TOTP_SECRET, ESIGNER_PIN
+# and for Android the keystore (base64 of the file) and what opens it:
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #
 # A pull request that touches the packaging is a rehearsal: the packages are
 # built unsigned (no secret is used, no signature spent) and kept as artifacts
@@ -94,11 +100,16 @@ jobs:
           ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
           ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
           ESIGNER_PIN: ${{ secrets.ESIGNER_PIN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           missing=()
           for name in MAC_CERT_P12_BASE64 MAC_CERT_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD \
-                      ESIGNER_CREDENTIAL_ID ESIGNER_USERNAME ESIGNER_PASSWORD ESIGNER_TOTP_SECRET ESIGNER_PIN; do
+                      ESIGNER_CREDENTIAL_ID ESIGNER_USERNAME ESIGNER_PASSWORD ESIGNER_TOTP_SECRET ESIGNER_PIN \
+                      ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
           done
           if (( ${#missing[@]} > 0 )); then
@@ -403,9 +414,82 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  android:
+    name: Android APK
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SIGNED: ${{ needs.check.outputs.sign }}
+      # The release key's certificate, SHA-256 as apksigner prints it: what an
+      # installed copy was signed with, so the only key it takes an update from.
+      CERT_SHA256_BEGINS: 23bbb295
+      CERT_SHA256_ENDS: dad86a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REF }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # The SDK of the runner, with its licences accepted; Gradle fetches the
+      # platform and build tools the app names.
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: The release key
+        if: needs.check.outputs.sign == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          store="$RUNNER_TEMP/wisp-study-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
+          echo "WISP_ANDROID_KEYSTORE=$store" >> "$GITHUB_ENV"
+      # Without the key (a rehearsal) the release APK is built unsigned.
+      - name: Tests and the release APK
+        working-directory: android
+        env:
+          WISP_ANDROID_KEYSTORE_PASSWORD: ${{ needs.check.outputs.sign == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          WISP_ANDROID_KEY_ALIAS: ${{ needs.check.outputs.sign == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+          WISP_ANDROID_KEY_PASSWORD: ${{ needs.check.outputs.sign == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: ./gradlew --no-daemon :remote:test assembleRelease
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/release/WispStudy-$VERSION.apk"
+          test -f "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          "$tools/aapt2" dump badging "$apk" | sed -n 1p
+          mkdir -p dist
+          if [[ "$SIGNED" == true ]]; then
+            "$tools/apksigner" verify --print-certs "$apk" | tee certs.txt
+            digest=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' certs.txt)
+            echo "Certificate SHA-256: $(echo "$digest" | tr a-f A-F | sed 's/../&:/g; s/:$//')"
+            if [[ "$(grep -c '^Signer #[0-9]* certificate DN:' certs.txt)" != 1 || "$digest" != "$CERT_SHA256_BEGINS"*"$CERT_SHA256_ENDS" ]]; then
+              echo "::error::The APK is not signed with the release key alone (certificate SHA-256 $digest): an installed copy would refuse it as an update." >&2
+              exit 1
+            fi
+            cp "$apk" dist/
+          else
+            # A rehearsal: no key, so no signature; named so it is not taken for a release.
+            if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+              echo "::error::A rehearsal's APK is signed; it must be built without the release key." >&2
+              exit 1
+            fi
+            cp "$apk" "dist/WispStudy-$VERSION-unsigned.apk"
+          fi
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+          if-no-files-found: error
+
   publish:
     name: Publish the release
-    needs: [macos, windows, linux]
+    needs: [macos, windows, linux, android]
     if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-latest
     steps:
@@ -425,15 +509,15 @@ jobs:
           cd dist
           ls -la
           count() { find . -maxdepth 1 -type f -name "$1" | wc -l; }
-          if (( $(count '*-macos-arm64.dmg') != 1 || $(count '*-macos-x64.dmg') != 1 || $(count '*.dmg') != 2 || $(count '*.zip') != 1 || $(count '*-windows-x64-setup.exe') != 1 || $(count '*.exe') != 1 || $(count '*.tar.gz') != 1 )); then
-            echo "::error::Expected two DMGs (arm64, x64), one zip, one setup and one tar.gz" >&2
+          if (( $(count '*-macos-arm64.dmg') != 1 || $(count '*-macos-x64.dmg') != 1 || $(count '*.dmg') != 2 || $(count '*.zip') != 1 || $(count '*-windows-x64-setup.exe') != 1 || $(count '*.exe') != 1 || $(count '*.tar.gz') != 1 || $(count "WispStudy-${RELEASE_TAG#v}.apk") != 1 || $(count '*.apk') != 1 )); then
+            echo "::error::Expected two DMGs (arm64, x64), one zip, one setup, one tar.gz and WispStudy-${RELEASE_TAG#v}.apk" >&2
             exit 1
           fi
-          sha256sum *.dmg *.zip *.exe *.tar.gz > SHA256SUMS
+          sha256sum *.dmg *.zip *.exe *.tar.gz *.apk > SHA256SUMS
           cat SHA256SUMS
           cd ..
 
-          assets=(dist/*.dmg dist/*.zip dist/*.exe dist/*.tar.gz dist/SHA256SUMS)
+          assets=(dist/*.dmg dist/*.zip dist/*.exe dist/*.tar.gz dist/*.apk dist/SHA256SUMS)
           notes=".github/release-notes/${RELEASE_TAG}.md"
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_TAG}" "${assets[@]}" --clobber

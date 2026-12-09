@@ -6,7 +6,8 @@ import java.io.IOException
  * Whether a newer version was published, read as the desktop reads it (`wisp_net::latest_release`,
  * `wisp_core::update`): GitHub's `releases/latest` answers with a redirect to the newest release's page, and the
  * version is read off that address, so nothing about the person is sent. An APK installed from outside a store is
- * updated by nobody; the app only offers to open the release's page and never downloads or installs anything itself.
+ * updated by nobody; the app only offers the release's APK, which the browser downloads and the person opens, and
+ * never downloads or installs anything itself.
  */
 object Update {
     const val RELEASES_URL = "https://github.com/xuzhougeng/WispStudy/releases"
@@ -14,7 +15,17 @@ object Update {
     /** At most once a day. */
     const val EVERY_MS = 24L * 60 * 60 * 1000
 
-    data class Release(val version: String, val url: String)
+    /** A release: its version and its page. */
+    data class Release(val version: String, val url: String) {
+        /**
+         * The APK the release workflow attaches to it (`.github/workflows/release.yml`, job `android`): the same address
+         * with `download` for `tag` and the file's name, `WispStudy-<version>.apk`.
+         */
+        val apk: String get() = url.replaceFirst("/releases/tag/", "/releases/download/") + "/" + apkName(version)
+    }
+
+    /** The name of the APK a release carries. */
+    fun apkName(version: String) = "WispStudy-$version.apk"
 
     private fun parts(version: String): List<Long>? = version.split('.').map { it.toLongOrNull() ?: return null }
 
