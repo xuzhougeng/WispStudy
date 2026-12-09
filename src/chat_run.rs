@@ -127,6 +127,11 @@ struct Kept<'a> {
 /// the last end in tool calls. With the results before the last one the
 /// model is told to answer from what it has (`ai::LAST_STEP_NOTE`).
 const MAX_CHAT_STEPS: usize = 24;
+
+/// What 继续 tells the model when the answer it goes on with was cut off before this conversation was opened again: the
+/// steps it took then are not in what it is sent (a conversation taken up again is sent as its words), so it is told to
+/// look where things stand before it does more.
+const RESUME_NOTE: &str = "（上一个回答在中途断了：程序被关闭了，或者请求出了错，后面的步骤没有做。请接着把上一个问题做完。已经做完的不要重做：先弄清楚做到了哪里，例如看一下现在的稿件或文献库，再接着做剩下的。）";
 /// How often an answer being streamed is drawn, at most: thirty times a second reads as streaming.
 const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
@@ -144,6 +149,12 @@ const OFFER: &str = "offer_action";
 const TAKE_IN: &str = "import_manuscript";
 
 impl Workspace {
+    /// How many conversations are answering now: in the open library, set aside there (`Library::aside`), and in the
+    /// libraries left while they answered (`parked`). Quitting asks first while there is one (`background::quit`).
+    pub(crate) fn answering(&self) -> usize {
+        self.lib.iter().chain(&self.parked).map(|lib| [Talk::Library, Talk::Paper, Talk::Write].into_iter().filter(|&talk| lib.chat(talk).busy).count() + lib.aside.iter().filter(|(_, chat)| chat.busy).count()).sum()
+    }
+
     /// Run `f` with the conversation `key` in `talk`'s place of the open library: the one there, or one set aside while it
     /// was answering (`Library::aside`), exchanged with it for the call and back after. None when it is neither: it was
     /// stopped, removed or let go.
@@ -1043,6 +1054,8 @@ impl Workspace {
         let prompt = if decks.is_empty() { prompt } else { join_note(prompt, &wisp_core::slideref::note(&decks)) };
         let prompt = if pasted_notes.is_empty() { prompt } else { join_note(prompt, &wisp_core::pasted::note(&pasted_notes, question.is_empty() && words.is_empty() && decks.is_empty())) };
         let prompt = match reply { Some(reply) => join_note(prompt, reply), None => prompt };
+        // 继续 of an answer cut off: what it is for, said to the model after the words the bubble shows.
+        let prompt = if std::mem::take(&mut chat.resuming) { join_note(prompt, RESUME_NOTE) } else { prompt };
         // The pictures of the figures it names go after those it has; a question asked again has them already.
         let images = match again {
             Some(images) => images,
@@ -1073,6 +1086,8 @@ impl Workspace {
             if sent {
                 // What 撤回 took away is not put back after a question that followed it.
                 chat.retracted = None;
+                // Asked on, the answer that was cut off is left as it is.
+                chat.cut_off = false;
                 if !asked_again && waited.is_none() { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
             } else {
                 // Nothing was sent: the question stays in the box, its pictures beside it, to be asked again (one asked again goes back to its place, `regenerate`).
@@ -1195,12 +1210,21 @@ impl Workspace {
     /// 继续 after an error: the request the service failed is sent again as it stood, so the steps of the answer already
     /// taken (the tools run, what they said) stay done, and what came of the failed step before it broke is let go of.
     /// Where the conversation cannot go on from there (another protocol was chosen since, or the question never got
-    /// that far), the question is asked again, as 重试 does.
+    /// that far), the question is asked again, as 重试 does. A conversation opened again after its answer was cut off
+    /// (`Chat::cut_off`) is asked 「继续上次没做完的回答」 with `RESUME_NOTE`.
     pub(crate) fn continue_chat(&mut self, talk: Talk, cx: &mut Context<Self>) {
         let protocol = self.chat_profile(crate::mention::Place::Chat(talk)).protocol;
         let Some(lib) = self.lib.as_mut() else { return };
         let chat = chat_of!(lib, talk);
-        if chat.busy || chat.error.is_empty() { return }
+        if chat.busy { return }
+        // Cut off before it was opened again: what it did then is not in `wire`, so a question has the model go on.
+        if chat.error.is_empty() && chat.cut_off {
+            chat.resuming = true;
+            self.send_question(talk, Some((t("继续上次没做完的回答").into(), vec![], vec![])), None, cx);
+            if let Some(lib) = self.lib.as_mut() { chat_of!(lib, talk).resuming = false }
+            return;
+        }
+        if chat.error.is_empty() { return }
         match chat.stalled {
             Some(piece) if piece <= chat.messages.len() && chat.ctx.is_some() && chat.protocol == Some(protocol) && !chat.wire.is_empty() => {
                 chat.messages.truncate(piece);
@@ -2338,6 +2362,7 @@ pub(crate) fn fill_conversation(lib: &mut Library, talk: Talk, conversation: Con
     }
     chat.known = conversation.transcript.sources;
     chat.compacted = conversation.transcript.compacted.filter(|compacted| compacted.at <= chat.messages.len());
+    chat.cut_off = conversation.transcript.unfinished;
     (chat.id, chat.created_at) = (conversation.id, conversation.created_at);
     chat.kept = true;
     chat.scroll = ScrollHandle::new();

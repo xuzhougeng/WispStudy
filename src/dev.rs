@@ -2264,8 +2264,11 @@ impl Workspace {
                 "language" => Some(Cmd::SetLanguage(if arg == "en" { Language::En } else { Language::Zh })),
                 "record" => Some(Cmd::RecordShortcut(arg.to_string())),
                 "update" => Some(Cmd::CheckUpdate),
-                // The window's close button: put away while 设置 › 通用 › 后台 is on, else closed (and the app quits).
+                // The window's close button: put away while 设置 › 通用 › 后台 is on, else closed (and the app quits), after
+                // asking while an answer is under way (`background::ask_first`; the system's dialog, out of a `shot:`).
                 "close" => {
+                    let keep = crate::background::SUPPORTED && self.settings.keep_running;
+                    if !keep && crate::background::ask_first(self.answering(), window, cx, |cx| cx.quit()) { return }
                     if crate::background::close(self.settings.keep_running, window, cx) { window.remove_window() }
                     return;
                 }

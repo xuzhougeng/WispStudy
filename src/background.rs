@@ -5,8 +5,12 @@
 //! app is hidden and its Dock icon brings it back; on Windows the window is
 //! hidden and an icon in the notification area brings it back, restarts it or
 //! quits. ⌘Q (macOS) and the tray's 退出 quit. Elsewhere closing quits as before.
+//!
+//! Quitting while the assistant answers (closing the window without 后台, ⌘Q, the tray's 退出) asks first: the
+//! answer would be cut off. What it did is kept, and the conversation offers to go on when it is opened again.
 
 use gpui::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 actions!(app, [Quit, HideApp, HideOthers, ShowAll]);
 
@@ -15,7 +19,7 @@ pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows")
 
 /// The app-wide part, before any window opens: the app menu's actions.
 pub fn install(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| quit(cx, |cx| cx.quit()));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -56,12 +60,49 @@ pub fn watch(workspace: Entity<crate::app::Workspace>, window: &mut Window, cx: 
     set_menus(cx);
     #[cfg(target_os = "windows")]
     tray::start(window, cx);
+    cx.set_global(Main(workspace.downgrade()));
     window.on_window_should_close(cx, move |window, cx| {
         let keep = workspace.read(cx).settings.keep_running;
         // Put away, the window would come back on a PDF that was looked at and done with.
         if SUPPORTED && keep { workspace.update(cx, |workspace, cx| workspace.leave_glance(window, cx)) }
+        // Closed, the app quits: not before the person said so while an answer is under way.
+        if !(SUPPORTED && keep) && ask_first(workspace.read(cx).answering(), window, cx, |cx| cx.quit()) { return false }
         close(keep, window, cx)
     });
+}
+
+/// The workspace that quitting asks about, set once its window is there.
+struct Main(WeakEntity<crate::app::Workspace>);
+impl Global for Main {}
+
+/// Quit, by `then`, unless an answer is under way: then the person is asked first, and `then` runs on their word.
+pub fn quit(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    let Some(workspace) = cx.try_global::<Main>().and_then(|main| main.0.upgrade()) else { return then(cx) };
+    let (handle, answering) = (workspace.read(cx).main_window, workspace.read(cx).answering());
+    if answering == 0 || AGREED.load(Ordering::SeqCst) { return then(cx) }
+    // The window is the dialog's place; without one there is nobody to ask.
+    if handle.update(cx, |_, window, cx| ask_first(answering, window, cx, then)).is_err() { cx.quit() }
+}
+
+/// The person said to quit while an answer was under way: it is not asked again.
+static AGREED: AtomicBool = AtomicBool::new(false);
+
+/// While `answering` conversations answer, ask whether to quit all the same, and run `then` on a yes; true when asked.
+/// Answered yes once, quitting is not asked about again.
+pub fn ask_first(answering: usize, window: &mut Window, cx: &mut App, then: impl FnOnce(&mut App) + 'static) -> bool {
+    use crate::i18n::t;
+    if answering == 0 || AGREED.load(Ordering::SeqCst) { return false }
+    let message = if answering == 1 { t("助手还在回答，现在退出会中断它").to_string() } else { tf!("有 {answering} 个对话还在回答，现在退出会中断它们", "{answering} conversations are still answering; quitting now cuts them off") };
+    let detail = t("已经做完的步骤和写下的内容都会保留。下次打开这个对话时，可以从中断处继续。");
+    let answer = window.prompt(PromptLevel::Warning, &message, Some(detail), &[PromptButton::Cancel(t("取消").into()), PromptButton::Ok(t("仍然退出").into())], cx);
+    cx.spawn(async move |cx| {
+        if answer.await == Ok(1) {
+            AGREED.store(true, Ordering::SeqCst);
+            cx.update(then).ok();
+        }
+    })
+    .detach();
+    true
 }
 
 /// What the window's close button does; true lets the window close (and the app quit with it).
@@ -185,10 +226,10 @@ mod tray {
                     .update(|cx| match event {
                         Event::Show => show(cx),
                         Event::Restart => restart(cx),
-                        Event::Quit => {
+                        Event::Quit => super::quit(cx, |cx| {
                             std::fs::remove_file(marker()).ok();
                             cx.quit()
-                        }
+                        }),
                     })
                     .is_err();
                 if done { break }
