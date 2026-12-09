@@ -391,6 +391,13 @@ class RelayPeer(
                     RelayFailure.Gone -> { way.opened = false; synchronized(lock) { way.after = 0 } }
                     is RelayFailure.Busy -> delay((minOf(e.retryAfter, 30.0) * 1000).toLong())
                     RelayFailure.Unauthorized -> { set(Presence.UNPAIRED); throw PeerError(PeerError.Code.UNPAIRED) }
+                    RelayFailure.NotOpened -> {
+                        // Only the computer opens a room on this relay, and it has not yet: a request waiting for its
+                        // answer goes with the others once the poll finds the room open; one that does not is let go.
+                        notOpened(way)
+                        if (!answered) throw PeerError(PeerError.Code.AWAY)
+                        return
+                    }
                     is RelayFailure.OtherVersion -> throw PeerError(PeerError.Code.APP_TOO_OLD)
                     is RelayFailure.Network -> {
                         set(Presence.OFFLINE)
@@ -461,6 +468,10 @@ class RelayPeer(
                 failAll(PeerError(PeerError.Code.UNPAIRED))
                 synchronized(lock) { if (poll === me) poll = null }
                 return
+            } catch (e: RelayFailure.NotOpened) {
+                // The relay was restarted and keeps rooms for the computer to open: tried again, less and less often.
+                notOpened(way)
+                backoff.waitOnce()
             } catch (e: RelayFailure.OtherVersion) {
                 failAll(PeerError(PeerError.Code.APP_TOO_OLD))
                 backoff.waitOnce()
@@ -513,6 +524,17 @@ class RelayPeer(
         synchronized(lock) { waiting[re] }?.trySend(opened)
     }
 
+    /**
+     * A relay set up with a key answered that the room is not open, which only the computer may do (a 401 with code
+     * `key`): the computer is not there yet. The relay used now owes the room what it lost, sent once it is open.
+     */
+    private fun notOpened(way: Way) {
+        way.opened = false
+        synchronized(lock) { way.after = 0 }
+        set(Presence.AWAY)
+        if (this.way === way) owed = way
+    }
+
     private fun failAll(error: Throwable) {
         val all = synchronized(lock) { waiting.values.toList().also { waiting.clear(); pending.clear() } }
         for (channel in all) channel.close(error)
@@ -539,6 +561,8 @@ class RelayPeer(
                     way.opened = false
                 } catch (e: RelayFailure.Unauthorized) {
                     set(Presence.UNPAIRED)
+                } catch (e: RelayFailure.NotOpened) {
+                    set(Presence.AWAY)
                 } catch (e: Exception) {
                     set(Presence.OFFLINE)
                 }

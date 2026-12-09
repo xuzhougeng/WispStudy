@@ -43,11 +43,16 @@ class FakeRelay(secret: ByteArray, var desk: (Frame) -> List<Frame>) : Http {
     @Volatile var silentPosts = false
     /** How long `GET /` takes to answer. */
     @Volatile var greetDelayMs = 0L
+    /** The relay's key: when set, only a `PUT` that carries it opens a room; others are answered 401 with code `key`. */
+    @Volatile var key: String? = null
     /** Whether every `GET` asked to wait 25 seconds. */
     @Volatile var badWait = false
 
     fun restart() = synchronized(lock) { rooms.clear() }
     fun roomExists() = synchronized(lock) { rooms.containsKey(keys.room) }
+    /** The computer opens the room, with the relay's key, as it does on its `PUT`s. */
+    fun deskOpens() = deskOpensAs(keys.relayToken)
+    fun deskOpensAs(token: String) = synchronized(lock) { rooms.getOrPut(keys.room) { Room(token, clock++) }; Unit }
     val requests: List<String> get() = synchronized(lock) { log.toList() }
     val heads: List<kotlinx.serialization.json.JsonObject> get() = synchronized(lock) { asked.toList() }
 
@@ -68,7 +73,7 @@ class FakeRelay(secret: ByteArray, var desk: (Frame) -> List<Frame>) : Http {
         // `GET /` needs neither header nor token: whether a relay is there.
         if (request.method == "GET" && parts.isEmpty()) {
             delay(greetDelayMs)
-            return HttpResponse(200, emptyMap(), "{\"relay\":\"wisp-study\",\"version\":1}".toByteArray())
+            return HttpResponse(200, emptyMap(), "{\"relay\":\"wisp-study\",\"version\":1,\"key\":${key != null}}".toByteArray())
         }
         synchronized(lock) { log += "${request.method} /${parts.joinToString("/")}" }
         if (request.headers["Wisp-Relay"] != "1") return HttpResponse(426, emptyMap(), "Wisp-Relay 1 only".toByteArray())
@@ -85,7 +90,10 @@ class FakeRelay(secret: ByteArray, var desk: (Frame) -> List<Frame>) : Http {
             return synchronized(lock) {
                 val existing = rooms[roomId]
                 if (existing != null && existing.token != token) HttpResponse(401, emptyMap(), ByteArray(0))
-                else {
+                // A relay with a key opens a room only for the computer, which sends the key.
+                else if (existing == null && key != null && request.headers["Wisp-Relay-Key"] != key) {
+                    HttpResponse(401, emptyMap(), "{\"error\":\"这个中转服务器只为电脑开房间。\",\"code\":\"key\"}".toByteArray())
+                } else {
                     if (existing == null) rooms[roomId] = Room(token, clock++)
                     HttpResponse(200, emptyMap(), "{\"room\":\"$roomId\"}".toByteArray())
                 }
