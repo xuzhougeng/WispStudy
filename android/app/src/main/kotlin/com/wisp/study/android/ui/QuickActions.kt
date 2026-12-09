@@ -101,7 +101,7 @@ fun PaperActions(s: Screen, library: String, paper: JsonElement, close: () -> Un
     val id = paper.at("id").text
     val title = paper.at("title").text
     val doi = paper.at("doi").text
-    fun go(route: Route) { close(); s.nav.push(route) }
+    fun go(route: Route) { close(); s.open(route) }
     ActionSheet(title.ifEmpty { stringResource(R.string.untitled) }, close) {
         SheetHead(stringResource(R.string.quick_questions))
         for (quick in QuickQuestion.paper) {
@@ -132,7 +132,7 @@ fun PaperActions(s: Screen, library: String, paper: JsonElement, close: () -> Un
 fun LibraryActions(s: Screen, library: JsonElement, close: () -> Unit) {
     val id = library.at("id").text
     val name = library.at("name").text
-    fun go(route: Route) { close(); s.nav.push(route) }
+    fun go(route: Route) { close(); s.open(route) }
     ActionSheet(name, close) {
         SheetHead(stringResource(R.string.quick_questions))
         for (quick in QuickQuestion.library) {
@@ -150,7 +150,7 @@ fun LibraryActions(s: Screen, library: JsonElement, close: () -> Unit) {
 @Composable
 fun NoteActions(s: Screen, note: Notebook.Note, close: () -> Unit) {
     val context = LocalContext.current
-    fun go(route: Route) { close(); s.nav.push(route) }
+    fun go(route: Route) { close(); s.open(route) }
     ActionSheet(note.title, close) {
         if (note.copied.isNotEmpty()) SheetRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy)) { close(); copyText(context, note.copied) }
         SheetRow(Icons.Outlined.Description, stringResource(R.string.open_paper)) { go(Route.Paper(note.library, note.paper, note.title)) }

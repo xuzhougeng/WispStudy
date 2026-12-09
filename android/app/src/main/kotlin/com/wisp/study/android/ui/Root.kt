@@ -8,21 +8,31 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import com.wisp.study.android.AppState
 import com.wisp.study.android.R
 import com.wisp.study.remote.Peer
@@ -67,13 +77,53 @@ fun Shell(state: AppState, peer: Peer) {
     LaunchedEffect(nav) { snapshotFlow { nav.conversation }.collect { state.notices.showing = it } }
     Column(Modifier.fillMaxSize()) {
         if (peer.isDemo) DemoBanner { state.leaveDemo() }
-        AnimatedContent(
-            targetState = nav.top, label = "screen",
-            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(90)) },
-        ) { entry ->
-            key(entry) {
-                val ctx = Screen(state, peer, nav, entry)
-                when (val route = entry.route) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // One pane to a screen of a tri-fold: folded (a phone, about 340 dp) one; half open (about 680 dp, nearly
+            // square) two; all open (about 1060 dp) three, a third each, so the panes meet at the hinges. A phone on its
+            // side, which is low, stays one.
+            val panes = when {
+                maxHeight < 480.dp || maxWidth < 600.dp -> Panes.ONE
+                maxWidth < 900.dp -> Panes.TWO
+                else -> Panes.THREE
+            }
+            nav.panes = panes
+            if (panes == Panes.ONE) {
+                Pane(state, peer, nav, nav.top, Modifier.fillMaxSize())
+            } else {
+                Row(Modifier.fillMaxSize()) {
+                    Pane(state, peer, nav, nav.list, Modifier.weight(1f).fillMaxHeight())
+                    VerticalDivider(color = wisp.line, thickness = 0.5.dp)
+                    val opened = nav.opened
+                    // The third screen holds a PDF or figure beside what opened it; until there is one, what is open
+                    // has both.
+                    val wide = if (panes == Panes.THREE && !nav.beside) 2f else 1f
+                    when {
+                        opened == null -> Unopened(Modifier.weight(wide).fillMaxHeight())
+                        nav.beside -> {
+                            val under = nav.stack[nav.stack.size - 2]
+                            Pane(state, peer, nav, under, Modifier.weight(1f).fillMaxHeight(), closes = nav.stack.size - 2 == nav.split)
+                            VerticalDivider(color = wisp.line, thickness = 0.5.dp)
+                            Pane(state, peer, nav, opened, Modifier.weight(1f).fillMaxHeight(), closes = true)
+                        }
+                        else -> Pane(state, peer, nav, opened, Modifier.weight(wide).fillMaxHeight(), closes = nav.stack.size - 1 == nav.split)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One pane of the shell: the screen of [entry], faded in when another takes its place. */
+@Composable
+private fun Pane(state: AppState, peer: Peer, nav: Nav, entry: Entry, modifier: Modifier, closes: Boolean = false) {
+    AnimatedContent(
+        targetState = entry, label = "screen", modifier = modifier,
+        transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(90)) },
+    ) { shown ->
+        key(shown) {
+            CompositionLocalProvider(LocalCloses provides closes) {
+                val ctx = Screen(state, peer, nav, shown)
+                when (val route = shown.route) {
                     Route.Shelf -> ShelfScreen(ctx)
                     is Route.Library -> LibraryScreen(ctx, route)
                     is Route.Paper -> PaperScreen(ctx, route)
@@ -90,6 +140,14 @@ fun Shell(state: AppState, peer: Peer) {
     }
 }
 
+/** The right pane of a large screen with nothing open yet: a quiet line, no more. */
+@Composable
+private fun Unopened(modifier: Modifier) {
+    Box(modifier.background(wisp.ground), contentAlignment = Alignment.Center) {
+        Text(stringResource(R.string.nothing_open), style = MaterialTheme.typography.bodyMedium, color = wisp.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
+    }
+}
+
 /** The routes a notice opens from the shelf: the library, and in it the conversation when it has one. */
 fun noticeRoutes(notice: com.wisp.study.remote.Notice): List<Route> {
     val library = Route.Library(notice.library, notice.libraryName)
@@ -99,5 +157,12 @@ fun noticeRoutes(notice: com.wisp.study.remote.Notice): List<Route> {
 /** What every screen of the shell is given. */
 class Screen(val state: AppState, val peer: Peer, val nav: Nav, val entry: Entry) {
     fun <T : Any> keep(key: String, make: () -> T): T = entry.keep(key, make)
-    val back: () -> Unit = { nav.back() }
+    /** Back from this screen ([Nav.close]): on a large screen the list's back leaves the right pane as it is. */
+    val back: () -> Unit = { nav.close(entry) }
+
+    /** True for the list on the left of a large screen. */
+    val inList: Boolean get() = nav.panes != Panes.ONE && nav.stack.indexOf(entry) in 0 until nav.split
+
+    /** [route] opened from this screen ([Nav.push]). */
+    fun open(route: Route) = nav.push(route, from = entry)
 }

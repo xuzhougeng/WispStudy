@@ -96,6 +96,8 @@ private const val AWAY_DP = 70
  */
 @Composable
 fun AskButton(s: Screen, target: AskTarget, modifier: Modifier = Modifier) {
+    // On a large screen the list's button gives way while something is open beside it, which has its own.
+    if (s.inList && s.nav.opened != null) return
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -105,7 +107,7 @@ fun AskButton(s: Screen, target: AskTarget, modifier: Modifier = Modifier) {
     var cancelling by remember { mutableStateOf(false) }
     var refusal by remember { mutableStateOf<Refusal?>(null) }
     val now by rememberUpdatedState(target)
-    fun open(question: String?) = s.nav.push(Route.Assistant(now.library, now.paper, null, now.title, ask = question))
+    fun open(question: String?) = s.open(Route.Assistant(now.library, now.paper, null, now.title, ask = question))
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) refusal = Refusal(R.string.voice_needs_mic, settings = true)
     }

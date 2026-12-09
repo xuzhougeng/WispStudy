@@ -50,7 +50,8 @@ What to put in App Store Connect's review notes, and what a reviewer needs to kn
 ## Before submitting (the owner's part)
 
 - The Apple Developer team, the app's record (bundle id `com.wisp.study.ios`), the App Store icon (from
-  `assets/branding/app-icon.png`, already in the asset catalog) and screenshots (the demo shows every screen).
+  `assets/branding/app-icon.png`, already in the asset catalog) and screenshots for iPhone and for iPad, which the app
+  runs on natively with the list and what it opened side by side (the demo shows every screen).
 - The relay's public address (`remote::RELAY` on the desk), served over HTTPS.
 - A listing in mainland China needs an ICP filing number for the app.
 - The demo's article is a sample written for the project (`Demo/LICENSES.md`); replace it with a CC BY paper if a

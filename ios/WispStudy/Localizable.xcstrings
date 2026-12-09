@@ -2170,6 +2170,26 @@
           }
         }
       }
+    },
+    "关闭": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        }
+      }
+    },
+    "在左边选一篇文献，它会在这里打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a paper on the left and it opens here."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

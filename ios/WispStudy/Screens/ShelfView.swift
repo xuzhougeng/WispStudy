@@ -185,6 +185,7 @@ private struct NoticeRow: View {
 /// The ways into 笔记 the shelf keeps at hand: every library's notes, or those of one kind.
 private struct NotesShortcuts: View {
     @Environment(Router.self) private var router
+    @Environment(\.inList) private var inList
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
@@ -199,7 +200,7 @@ private struct NotesShortcuts: View {
 
     private func tile(_ kind: Notebook.Kind?, label: LocalizedStringKey, symbol: String) -> some View {
         // A button rather than a link: in a list a link draws its chevron beside each tile.
-        Button { router.path.append(.notes(NotesScope(library: nil, paper: nil, kind: kind))) } label: {
+        Button { router.push(.notes(NotesScope(library: nil, paper: nil, kind: kind)), fromList: inList) } label: {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .font(.body.weight(.medium))

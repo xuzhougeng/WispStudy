@@ -15,6 +15,7 @@ struct AskTarget: Equatable {
 struct AskButton: View {
     let target: AskTarget
     @Environment(Router.self) private var router
+    @Environment(\.inList) private var inList
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var listener = Listener()
     @State private var pressing = false
@@ -30,6 +31,15 @@ struct AskButton: View {
     private static let away: CGFloat = 70
 
     var body: some View {
+        // On a large screen the list's button gives way while something is open beside it, which has its own.
+        let aside = inList && router.split < router.path.count
+        button
+            .opacity(aside ? 0 : 1)
+            .allowsHitTesting(!aside)
+            .accessibilityHidden(aside)
+    }
+
+    private var button: some View {
         VStack(alignment: .trailing, spacing: 12) {
             if listener.listening {
                 Hearing(target: target, words: listener.words, cancelling: cancelling)
@@ -107,7 +117,7 @@ struct AskButton: View {
     }
 
     private func open(_ question: String?) {
-        router.path.append(.assistant(library: target.library, paper: target.paper, conversation: nil, title: target.title, ask: question))
+        router.push(.assistant(library: target.library, paper: target.paper, conversation: nil, title: target.title, ask: question), fromList: inList)
     }
 }
 

@@ -98,7 +98,7 @@ fun NotesScreen(s: Screen, route: Route.Notes) {
                     }
                     items(notes, key = { it.id }) { note ->
                         NoteRow(note, showsPaper = route.paper == null, showsLibrary = route.library == null, open = {
-                            s.nav.push(if (note.opensPaper) Route.Paper(note.library, note.paper, note.title) else Route.Pdf(PdfTarget(note.library, note.paper, note.file, note.title, note.page, note.quote)))
+                            s.open(if (note.opensPaper) Route.Paper(note.library, note.paper, note.title) else Route.Pdf(PdfTarget(note.library, note.paper, note.file, note.title, note.page, note.quote)))
                         }, hold = { held.value = note })
                     }
                     if (listed.marksOnly) item {

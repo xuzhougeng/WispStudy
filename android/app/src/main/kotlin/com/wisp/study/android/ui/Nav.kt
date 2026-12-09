@@ -17,6 +17,15 @@ sealed class Route {
     /** 笔记 of a library ([paper] null), of a paper, or of every library ([library] null); [kind] chosen at first. */
     data class Notes(val library: String?, val paper: String?, val title: String, val kind: String? = null) : Route()
     data object Settings : Route()
+
+    /**
+     * What a list leads to: on a large screen it stands in the pane on the right of the list (and so does everything
+     * opened from it), the shelf, a library, 笔记, 历史 and 设置 on the left.
+     */
+    val opened: Boolean get() = this is Paper || this is Pdf || this is Assistant || this is Conversation || this is Figure
+
+    /** A conversation a PDF or a figure can stand beside. */
+    val talk: Boolean get() = this is Assistant || this is Conversation
 }
 
 /** A PDF to open: a file of a paper, at a page, with a quotation to find on it. */
@@ -35,18 +44,75 @@ class Entry(val route: Route) {
     fun <T : Any> keep(key: String, make: () -> T): T = kept.getOrPut(key, make) as T
 }
 
-/** The stack of screens under the shelf: back goes one step. */
+/**
+ * How many panes the window gives the stack, one to each screen of a tri-fold phone (Huawei's Mate XT): folded one, half
+ * open two (a list and what it opened), all open three (a PDF or figure in a third beside what opened it). A book-style
+ * foldable and a tablet upright are given two, a tablet on its side three, by the same widths.
+ */
+enum class Panes { ONE, TWO, THREE }
+
+/**
+ * The stack of screens under the shelf: back goes one step. It is one stack however it is drawn: on a large screen
+ * (an unfolded phone, a tablet) the entries before the first [Route.opened] one are the list on the left, of which the
+ * top is shown, and from that one on the pane on the right ([Panes]).
+ */
 class Nav {
     val stack = mutableStateListOf(Entry(Route.Shelf))
+    /** Set by the shell from the window's size, before the screens are drawn. */
+    var panes = Panes.ONE
 
     val top: Entry get() = stack.last()
 
-    fun push(route: Route) { stack.add(Entry(route)) }
+    /** Where the right pane's entries begin: the first entry a list opened, or the end when nothing is open. */
+    val split: Int get() = stack.indexOfFirst { it.route.opened }.let { if (it < 0) stack.size else it }
+
+    /** The list on the left of a large screen. */
+    val list: Entry get() = stack[split - 1]
+
+    /** What stands on the right of the list, if anything. */
+    val opened: Entry? get() = if (split < stack.size) top else null
+
+    /** A PDF or a figure opened over a paper or a conversation, drawn beside it in the third pane ([Panes.THREE]). */
+    val beside: Boolean get() = panes == Panes.THREE && stack.size - 2 >= split && (top.route is Route.Pdf || top.route is Route.Figure)
+
+    /**
+     * [route] opened from the screen of [from]. On one pane it goes on top. With a list beside, a list goes on the
+     * left (what was open on the right stays), and what a list opens takes the place of what was open on the right.
+     */
+    fun push(route: Route, from: Entry? = null) {
+        if (panes == Panes.ONE || from == null || from.route.opened || stack.indexOf(from) >= split) {
+            stack.add(Entry(route))
+        } else if (route.opened) {
+            drop(split)
+            stack.add(Entry(route))
+        } else {
+            stack.add(split, Entry(route))
+        }
+    }
+
+    /** The entries from [at] on taken off, each stopped. */
+    private fun drop(at: Int) {
+        while (stack.size > at) stack.removeAt(stack.size - 1).closers.forEach { it() }
+    }
+
+    /**
+     * Back from the screen of [entry]: it leaves the stack with whatever was opened over it in its pane. The list's
+     * back on a large screen leaves what is open on the right as it is.
+     */
+    fun close(entry: Entry) {
+        val at = stack.indexOf(entry)
+        if (at <= 0) return
+        if (panes != Panes.ONE && at < split) {
+            stack.removeAt(at).closers.forEach { it() }
+        } else {
+            drop(at)
+        }
+    }
 
     /** Over whatever was open, the shelf and then [routes] (a notice opened: 接力). */
     fun reset(routes: List<Route>) {
-        while (stack.size > 1) stack.removeAt(stack.size - 1).closers.forEach { it() }
-        routes.forEach(::push)
+        drop(1)
+        routes.forEach { push(it) }
     }
 
     /** The conversation the top screen shows, read or asked in. */
@@ -62,8 +128,12 @@ class Nav {
         return true
     }
 
-    /** A citation touched in an answer: the paper's PDF at the page, or the paper when it names no file and no page. */
+    /**
+     * A citation touched in an answer: the paper's PDF at the page, or the paper when it names no file and no page.
+     * In the third pane it takes the place of the PDF or figure open there, so going back is to what opened it.
+     */
     fun open(link: OpenLink) {
+        if (beside) back()
         when {
             link.figure.isNotEmpty() -> push(Route.Figure(link.library, link.figure))
             link.file.isNotEmpty() || link.page > 0 -> push(Route.Pdf(PdfTarget(link.library, link.paper, link.file, page = link.page, quote = link.quote)))

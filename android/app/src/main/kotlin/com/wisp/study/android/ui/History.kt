@@ -73,7 +73,7 @@ fun HistoryScreen(s: Screen, route: Route.History) {
                 if (conversations.isEmpty()) Empty(Icons.Outlined.SearchOff, stringResource(R.string.search_nothing, query.value), null)
                 else LazyColumn(Modifier.fillMaxSize()) {
                     items(conversations) { hit ->
-                        Column(Modifier.fillMaxWidth().clickable { s.nav.push(Route.Conversation(route.library, hit.at("id").text, route.paper)) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.fillMaxWidth().clickable { s.open(Route.Conversation(route.library, hit.at("id").text, route.paper)) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(hit.at("title").text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(hit.at("excerpt").text, style = MaterialTheme.typography.bodySmall, color = wisp.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
@@ -86,7 +86,7 @@ fun HistoryScreen(s: Screen, route: Route.History) {
                 if (conversations.isEmpty()) Empty(Icons.Outlined.Forum, stringResource(R.string.no_conversations), stringResource(if (route.paper == null) R.string.no_conversations_library else R.string.no_conversations_paper))
                 else LazyColumn(Modifier.fillMaxSize().testTag("history-list"), state = list) {
                     items(conversations) { conversation ->
-                        ConversationRow(conversation) { s.nav.push(Route.Conversation(route.library, conversation.at("id").text, route.paper)) }
+                        ConversationRow(conversation) { s.open(Route.Conversation(route.library, conversation.at("id").text, route.paper)) }
                     }
                 }
             }
@@ -132,7 +132,7 @@ fun ConversationScreen(s: Screen, route: Route.Conversation) {
             Column {
                 HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
                 Button(
-                    onClick = { s.nav.push(Route.Assistant(route.library, answer.at("about").at("paperId").str ?: route.paper, route.id, answer.at("title").text)) },
+                    onClick = { s.open(Route.Assistant(route.library, answer.at("about").at("paperId").str ?: route.paper, route.id, answer.at("title").text)) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp).testTag("go-on"),
                     shape = RoundedCornerShape(14.dp),
                 ) {

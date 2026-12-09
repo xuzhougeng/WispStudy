@@ -88,10 +88,10 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Bar(route.name, onBack = s.back) {
-            IconButton(onClick = { s.nav.push(Route.Notes(route.id, null, route.name)) }, modifier = Modifier.testTag("notes")) {
+            IconButton(onClick = { s.open(Route.Notes(route.id, null, route.name)) }, modifier = Modifier.testTag("notes")) {
                 Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = stringResource(R.string.notes))
             }
-            IconButton(onClick = { s.nav.push(Route.History(route.id, null, route.name)) }, modifier = Modifier.testTag("history")) {
+            IconButton(onClick = { s.open(Route.History(route.id, null, route.name)) }, modifier = Modifier.testTag("history")) {
                 Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.history))
             }
         }
@@ -108,7 +108,7 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
                         Text(stringResource(R.string.papers_shown, total, papers.size), style = MaterialTheme.typography.bodySmall, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                     items(papers, key = { it.at("id").text }) { paper ->
-                        PaperRow(paper, hold = { held.value = paper }) { s.nav.push(Route.Paper(route.id, paper.at("id").text, paper.at("title").text)) }
+                        PaperRow(paper, hold = { held.value = paper }) { s.open(Route.Paper(route.id, paper.at("id").text, paper.at("title").text)) }
                         HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
                     }
                 }
