@@ -73,7 +73,18 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      # The runner's own Android SDK (ANDROID_HOME, cmdline-tools/latest), not
+      # an action: its licences accepted and exactly what the build names
+      # installed, compileSdk 36 and build tools 35.0.0 (AGP 8.11's own, where
+      # apksigner and aapt2 are). android-actions/setup-android asked for the
+      # SDK Tools package, which sdkmanager no longer offers.
+      - name: Android SDK
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "platforms;android-36" "build-tools;35.0.0" > /dev/null
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
       - uses: gradle/actions/setup-gradle@v4
       - name: Tests and the APKs
         working-directory: android
