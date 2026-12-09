@@ -26,10 +26,12 @@ use std::path::Path;
 /// real address once a relay runs there; `.invalid` is a name that is never anyone's.
 pub const RELAY: &str = "https://relay.example.invalid";
 /// Where the iPhone app is had (its TestFlight link now, the App Store's later), shown in 设置 › 手机 and 配对新手机.
-/// Empty until the owner sets it; an empty one is not shown.
-pub const IOS_APP: &str = "";
-/// Where the Android app is had (the page of its APK), shown as `IOS_APP` is. Empty until the owner sets it.
-pub const ANDROID_APP: &str = "";
+/// An empty one is not shown.
+pub const IOS_APP: &str = "https://testflight.apple.com/join/7JJQQ4c9";
+/// Where the Android app is had, shown as `IOS_APP` is: the latest release, which carries the APK beside the desktop's
+/// packages (`android/RELEASE.md`). The APK's file name changes with every version, so a window kept from an older
+/// release would point at an old APK; the latest release's page stays right, and the project page downloads from it too.
+pub const ANDROID_APP: &str = "https://github.com/xuzhougeng/WispStudy/releases/latest";
 
 /// The full instructions for running `wisp relay` on a server of one's own: `docs/CLI.md`'s section, as it is in the
 /// release of `version`.

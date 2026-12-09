@@ -3764,6 +3764,8 @@
   "用手机上的 Wisp Study 扫一个二维码。": "Scan a QR code with Wisp Study on the phone.",
   "手机连接关着，不会连接中转服务器。": "The phone connection is off; the relay is not contacted.",
   "手机上的 Wisp Study：": "Wisp Study for phones:",
+  "iPhone（测试版，经 TestFlight 安装）": "iPhone (beta, installed through TestFlight)",
+  "Android（APK 安装包）": "Android (APK to install)",
   "在家里或办公室：手机和这台电脑连着同一个网络（同一个 Wi-Fi）时直接连过来，不需要别的东西。": "At home or at work: a phone on the same network as this computer (the same Wi-Fi) connects straight to it, with nothing else needed.",
   "在哪里都连得到（可选）：经过你自己的中转服务器连到这台电脑。把它的地址填在这里。": "From anywhere (optional): a phone reaches this computer through a relay of your own. Enter its address here.",
   "在外面也能连": "From anywhere",
