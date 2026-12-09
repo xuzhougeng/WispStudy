@@ -505,7 +505,7 @@ fn the_computers_socket_is_opened_again_replaced_and_given_up_for_long_polls() {
     let until = Instant::now() + Duration::from_secs(30);
     let replaced = loop {
         assert!(Instant::now() < until, "the computer took its place back");
-        match other.next() {
+        match other.frames() {
             Ok(_) => {}
             Err(ended) => break ended,
         }
@@ -551,7 +551,7 @@ fn the_socket_goes_through_an_http_or_a_socks5_proxy() {
         let proxy = ureq::Proxy::new(&proxy.replace("{at}", &middle.at.to_string())).unwrap();
         let mut socket = wisp_net::socket::open(&relay.url(), &path, "t", Some(proxy)).unwrap_or_else(|refused| panic!("{refused:?}"));
         let frames = loop {
-            let frames = socket.next().unwrap();
+            let frames = socket.frames().unwrap();
             if !frames.is_empty() { break frames }
         };
         assert_eq!(frames[0].1, b"through");

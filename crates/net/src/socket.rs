@@ -318,12 +318,12 @@ impl Socket {
     /// The frames pushed since the last call, waiting at most about a second for some: none when none came. A `ping`
     /// goes every `PING_EVERY`, a protocol ping is answered, and no message within `PONG_WITHIN` of a `ping` is the
     /// connection dead.
-    pub fn next(&mut self) -> Result<Vec<(u64, Vec<u8>)>, Ended> {
+    pub fn frames(&mut self) -> Result<Vec<(u64, Vec<u8>)>, Ended> {
         let mut buffer = [0u8; 16 << 10];
         let mut read_once = false;
         loop {
             loop {
-                let message = self.decoder.next().map_err(|broken| {
+                let message = self.decoder.message().map_err(|broken| {
                     let _ = self.send(&Message::Close(Some(broken.code)));
                     Ended::Dead(broken.why.into())
                 })?;

@@ -113,7 +113,7 @@ impl Decoder {
     }
 
     /// The next whole message, `None` while it has not all come.
-    pub fn next(&mut self) -> Result<Option<Message>, Broken> {
+    pub fn message(&mut self) -> Result<Option<Message>, Broken> {
         loop {
             let Some((fin, op, payload, used)) = self.frame()? else { return Ok(None) };
             self.buffer.drain(..used);
@@ -213,10 +213,10 @@ mod tests {
                 for piece in encoded.chunks(7) {
                     assert!(got.is_none());
                     decoder.push(piece);
-                    got = decoder.next().unwrap();
+                    got = decoder.message().unwrap();
                 }
                 assert_eq!(got, Some(Message::Binary(bytes.clone())), "{length} bytes");
-                assert_eq!(decoder.next().unwrap(), None);
+                assert_eq!(decoder.message().unwrap(), None);
             }
         }
     }
@@ -228,10 +228,10 @@ mod tests {
         bytes.extend(encode(&Message::Close(Some(REPLACED)), Some([5, 5, 5, 5])));
         let mut decoder = Decoder::new(4096, true);
         decoder.push(&bytes);
-        assert_eq!(decoder.next().unwrap(), Some(Message::Text("{\"after\": 7}".into())));
-        assert_eq!(decoder.next().unwrap(), Some(Message::Ping(b"x".to_vec())));
-        assert_eq!(decoder.next().unwrap(), Some(Message::Close(Some(4409))));
-        assert_eq!(decoder.next().unwrap(), None);
+        assert_eq!(decoder.message().unwrap(), Some(Message::Text("{\"after\": 7}".into())));
+        assert_eq!(decoder.message().unwrap(), Some(Message::Ping(b"x".to_vec())));
+        assert_eq!(decoder.message().unwrap(), Some(Message::Close(Some(4409))));
+        assert_eq!(decoder.message().unwrap(), None);
     }
 
     #[test]
@@ -240,8 +240,8 @@ mod tests {
         let bytes = [&[0x01, 0x03, 0x48, 0x65, 0x6c][..], &[0x89, 0x00], &[0x80, 0x02, 0x6c, 0x6f]].concat();
         let mut decoder = Decoder::new(4096, false);
         decoder.push(&bytes);
-        assert_eq!(decoder.next().unwrap(), Some(Message::Ping(vec![])));
-        assert_eq!(decoder.next().unwrap(), Some(Message::Text("Hello".into())));
+        assert_eq!(decoder.message().unwrap(), Some(Message::Ping(vec![])));
+        assert_eq!(decoder.message().unwrap(), Some(Message::Text("Hello".into())));
     }
 
     #[test]
@@ -249,7 +249,7 @@ mod tests {
         let refused = |bytes: &[u8], from_client: bool, most: usize| {
             let mut decoder = Decoder::new(most, from_client);
             decoder.push(bytes);
-            decoder.next().unwrap_err()
+            decoder.message().unwrap_err()
         };
         // Unmasked from a client, masked from a server.
         assert_eq!(refused(&encode(&Message::Text("x".into()), None), true, 64).code, PROTOCOL);

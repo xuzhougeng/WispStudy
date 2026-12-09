@@ -446,7 +446,7 @@ impl Pairing {
                 socket.close();
                 return None;
             }
-            match socket.next() {
+            match socket.frames() {
                 Ok(frames) if frames.is_empty() => {}
                 Ok(frames) => {
                     for (seq, sealed) in frames {

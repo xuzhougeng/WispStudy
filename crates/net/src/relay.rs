@@ -260,7 +260,7 @@ fn reading(stream: &TcpStream, early: Vec<u8>, open: &relay::Socket, relay: &Rel
     let mut stream = stream;
     loop {
         loop {
-            match decoder.next() {
+            match decoder.message() {
                 Ok(None) => break,
                 Ok(Some(Message::Text(text))) if text.trim() == "ping" => { let _ = send(writer, &socket::encode(&Message::Text("pong".into()), None)); }
                 Ok(Some(Message::Text(text))) => if let Some(after) = relay::acknowledged(&text) { relay.acknowledge(open, after) },
