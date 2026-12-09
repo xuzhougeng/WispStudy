@@ -400,9 +400,10 @@ pub fn greet(relay: &str) -> Result<bool, Greet> {
 
 /// Whether the computer can use `relay` with `key` (empty: none): greeted, and on a relay set up with a key, the key
 /// tried by opening a room of its own and deleting it at once. That opening counts against what an address may open
-/// in an hour (`relay::OPENED_AN_HOUR`), so it is asked when the person takes the relay, not every while.
-pub fn greet_with_key(relay: &str, key: &str) -> Result<(), Greet> {
-    if !greet(relay)? { return Ok(()) }
+/// in an hour (`relay::OPENED_AN_HOUR`), so it is asked when the person takes the relay, not every while. `Ok(false)`:
+/// the relay wants no key, and none is to be kept for it (a key of another relay is not sent to this one).
+pub fn greet_with_key(relay: &str, key: &str) -> Result<bool, Greet> {
+    if !greet(relay)? { return Ok(false) }
     if key.trim().is_empty() { return Err(Greet::KeyWanted) }
     let mut drawn = [0u8; 32];
     getrandom::fill(&mut drawn).map_err(|err| Greet::Unreached(err.to_string()))?;
@@ -412,12 +413,12 @@ pub fn greet_with_key(relay: &str, key: &str) -> Result<(), Greet> {
     match client.open() {
         Ok(()) => {
             let _ = client.delete();
-            Ok(())
+            Ok(true)
         }
         Err(Trouble::Unopened(said)) => Err(Greet::KeyRefused(said)),
         Err(Trouble::Away(why)) => Err(Greet::Unreached(why)),
         // Busy or refused for something else: the key was not what was wrong.
-        Err(_) => Ok(()),
+        Err(_) => Ok(true),
     }
 }
 

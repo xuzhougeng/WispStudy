@@ -2007,7 +2007,8 @@ impl Workspace {
                     }
                 },
                 // 设置 › 手机 (`settings:phone`): `phone:on` and `phone:off` set 手机连接; `phone:relay=<url>` is typed into
-                // 中转服务器; `phone:pair` is 配对新手机, and `phone:pair=<file>` writes its link into that file too, for
+                // 中转服务器 and 使用 pressed (`phone:key=<key>` before it types the key,
+                // `phone:type=<url>` types the address alone, `phone:use` presses 使用); `phone:pair` is 配对新手机, and `phone:pair=<file>` writes its link into that file too, for
                 // `remote_phone`; `phone:unpair=<n>` is 取消配对 of the n-th phone listed (`submit` confirms it);
                 // `phone:near=on` and `phone:near=off` set 本机网络; `phone:how` opens 怎样得到一个中转.
                 "phone" => {
@@ -2021,6 +2022,15 @@ impl Workspace {
                             self.dev_phone_relay(value, cx);
                             None
                         }
+                        "key" => {
+                            self.dev_phone_key(value, cx);
+                            None
+                        }
+                        "type" => {
+                            self.dev_phone_type(value, cx);
+                            None
+                        }
+                        "use" => Some(Cmd::Phone(Do::UseRelay)),
                         "pair" => {
                             self.run(Cmd::Phone(Do::Pair), window, cx);
                             if let Some(link) = self.pairing_link().filter(|_| !value.is_empty()) && let Err(err) = std::fs::write(value, format!("{link}\n")) { self.fail(err.to_string(), cx) }

@@ -216,7 +216,10 @@ fn a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart(
     assert_eq!(wisp_net::relay::greet(&relay.url()), Ok(true));
     assert!(matches!(wisp_net::relay::greet_with_key(&relay.url(), "another"), Err(wisp_net::relay::Greet::KeyRefused(_))));
     assert_eq!(wisp_net::relay::greet_with_key(&relay.url(), ""), Err(wisp_net::relay::Greet::KeyWanted));
-    assert_eq!(wisp_net::relay::greet_with_key(&relay.url(), key), Ok(()));
+    assert_eq!(wisp_net::relay::greet_with_key(&relay.url(), key), Ok(true));
+    // A relay with no key is not given one meant for another.
+    let open = wisp_net::relay::start("127.0.0.1:0", quiet()).unwrap();
+    assert_eq!(wisp_net::relay::greet_with_key(&open.url(), key), Ok(false));
 
     // The relay restarts and forgets the room. The phone's PUT is refused for want of the key, and it waits; the
     // computer opens the room again, and the phone's request goes through.
