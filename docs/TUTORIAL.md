@@ -230,7 +230,7 @@
 - **整理**：标签、笔记、阅读状态；在左下角「自定义词条」里加上物种、器官、测序平台这样的字段，可以筛选，也可以作为表格的列。
 - **保持更新**：在「检索」页把自动更新设为每天或每周。
 - **导出**：当前列表导出为 BibTeX 或 CSV。
-- **在手机上看、在手机上问**：「设置 › 手机」里打开「手机连接」和「本机网络」，用手机上的 Wisp Study 扫二维码配对（iPhone 版在测试，经 [TestFlight](https://testflight.apple.com/join/7JJQQ4c9) 安装；Android 版是 GitHub [发布页](https://github.com/xuzhougeng/WispStudy/releases/latest)上的 APK）；手机和电脑连着同一个 Wi-Fi 时，就能在手机上翻这个文献库、读 PDF、问助手。出门在外也要连，就得有一个自己的中转服务器（自己的服务器上运行 `wisp relay`，或 Cloudflare 上的一个 Worker），「在外面也能连」下面的「怎样得到一个中转」写着两种各怎么做，从头到尾的步骤在教程[在外面也能用手机连到电脑](https://xuzhougeng.github.io/WispStudy/tutorials/phone.html)里；有了以后把地址（设了密钥的，连同密钥）填进去，按「使用」，连得上才换过去。见[功能详解 › 手机](FEATURES.md#手机在手机上看文献库问助手)。
+- **在手机上看、在手机上问**：「设置 › 手机」里打开「手机连接」和「本机网络」，用手机上的 Wisp Study 扫二维码配对（iPhone 版在测试，经 [TestFlight](https://testflight.apple.com/join/7JJQQ4c9) 安装；Android 版是 GitHub 上 [Android 版发布](https://github.com/xuzhougeng/WispStudy/releases?q=%22Wisp+Study+for+Android%22&expanded=true)里的 APK）；手机和电脑连着同一个 Wi-Fi 时，就能在手机上翻这个文献库、读 PDF、问助手。出门在外也要连，就得有一个自己的中转服务器（自己的服务器上运行 `wisp relay`，或 Cloudflare 上的一个 Worker），「在外面也能连」下面的「怎样得到一个中转」写着两种各怎么做，从头到尾的步骤在教程[在外面也能用手机连到电脑](https://xuzhougeng.github.io/WispStudy/tutorials/phone.html)里；有了以后把地址（设了密钥的，连同密钥）填进去，按「使用」，连得上才换过去。见[功能详解 › 手机](FEATURES.md#手机在手机上看文献库问助手)。
 - **交给外部的 AI 客户端**：`wisp mcp` 把同一个文献库提供给支持 MCP 的客户端，见[命令行与 MCP](CLI.md)。
 
 ## 几点提示

@@ -108,8 +108,10 @@ mod tests {
         let release = release_from_location("https://github.com/xuzhougeng/WispStudy/releases/tag/v0.2.0").unwrap();
         assert_eq!((release.version.as_str(), release.url.as_str()), ("0.2.0", "https://github.com/xuzhougeng/WispStudy/releases/tag/v0.2.0"));
         assert_eq!(release_from_location("https://github.com/xuzhougeng/WispStudy/releases/tag/1.3").unwrap().version, "1.3");
-        // No release yet, another project, a tag that is not a version.
-        for location in ["https://github.com/xuzhougeng/WispStudy/releases", "https://github.com/someone/else/releases/tag/v9.0.0", "https://github.com/xuzhougeng/WispStudy/releases/tag/nightly", "https://github.com/xuzhougeng/WispStudy/releases/tag/v1.0/../../x", ""] {
+        // No release yet, another project, a tag that is not a version. The Android app's releases
+        // (`android-v<version>`, `.github/workflows/android-release.yml`) are never made the latest; were one, it is
+        // not taken for a version of this app.
+        for location in ["https://github.com/xuzhougeng/WispStudy/releases", "https://github.com/someone/else/releases/tag/v9.0.0", "https://github.com/xuzhougeng/WispStudy/releases/tag/nightly", "https://github.com/xuzhougeng/WispStudy/releases/tag/v1.0/../../x", "https://github.com/xuzhougeng/WispStudy/releases/tag/android-v0.1.0", "https://github.com/xuzhougeng/WispStudy/releases/tag/android-v9.9.9", ""] {
             assert_eq!(release_from_location(location), None, "{location}");
         }
     }

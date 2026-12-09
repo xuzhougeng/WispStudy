@@ -1,0 +1,250 @@
+name: Android release
+
+# The Android app's own release, apart from the desktop's (release.yml): a tag
+# android-v<version> whose version is the one in android/app/build.gradle.kts
+# builds WispStudy-<version>.apk, signs it with the project's own key, checks
+# the signature and publishes it as the release of that tag, with its
+# SHA256SUMS. android/RELEASE.md has the steps and the key.
+#
+# The release is never made the repository's latest: the desktop app looks for
+# its update at releases/latest (wisp_net::latest_release), and the project
+# page's download buttons read it too. The Android app finds its own releases
+# by their tags (Update.check in android/remote).
+#
+# It is never published unsigned: with one of the secrets missing the run
+# stops before it builds anything:
+#   ANDROID_KEYSTORE_BASE64 (the keystore, base64 of the file),
+#   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#
+# A pull request that touches this workflow or how the APK is built (Gradle's
+# files) is a rehearsal: the release APK built without the key, checked to be
+# unsigned and kept as an artifact of the run. A manual run builds an existing
+# tag again, signed, and publishes only when asked to.
+on:
+  push:
+    tags: ["android-v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/android-release.yml"
+      - "android/**/*.kts"
+      - "android/**/*.pro"
+      - "android/gradle/**"
+      - "android/gradle.properties"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to build (it must exist, like android-v0.1.0)
+        required: true
+        type: string
+      publish:
+        description: Create or update the release (off keeps the signed APK as an artifact only)
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  # What is built: the tag a manual run names, else what the run was started for.
+  BUILD_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+  # The tag being released; empty in a rehearsal.
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
+
+jobs:
+  apk:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The release key's certificate, SHA-256 as apksigner prints it: what an
+      # installed copy was signed with, so the only key it takes an update from.
+      CERT_SHA256_BEGINS: 23bbb295
+      CERT_SHA256_ENDS: dad86a
+      # The build tools the APK is built with (AGP 8.11's default, which the
+      # build does not name) and whose aapt2 and apksigner check it. Never the
+      # highest the runner has: its 37.0.0 words apksigner's output otherwise
+      # ("V3.0 Signer: certificate …" for "Signer #1 certificate …"), which
+      # failed the check of a rightly signed APK in the desktop's v0.33.0 run.
+      BUILD_TOOLS: "35.0.0"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REF }}
+      - name: The tag is the version in build.gradle.kts
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^val wispVersion = "\([0-9][0-9.]*\)"$/\1/p' android/app/build.gradle.kts)
+          if [ -z "$version" ]; then
+            echo "::error::No version in android/app/build.gradle.kts (a line val wispVersion = \"<version>\")." >&2
+            exit 1
+          fi
+          if [ -n "$RELEASE_TAG" ] && [ "android-v$version" != "$RELEASE_TAG" ]; then
+            echo "::error::Tag $RELEASE_TAG does not match the app's version $version. Set it in android/app/build.gradle.kts and tag again." >&2
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then sign=false; else sign=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "SIGNED=$sign" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Wisp Study for Android $version, signed: $sign"
+      - name: Every signing secret is set
+        if: env.SIGNED == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::The APK is always published signed. Missing repository secrets: ${missing[*]}" >&2
+            exit 1
+          fi
+          echo "All signing secrets are set"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # The runner's own Android SDK (ANDROID_HOME, cmdline-tools/latest), not
+      # an action: its licences accepted and exactly what the build names
+      # installed, compileSdk 36 and $BUILD_TOOLS.
+      - name: Android SDK
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "platforms;android-36" "build-tools;$BUILD_TOOLS" > /dev/null
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: The release key
+        if: env.SIGNED == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          store="$RUNNER_TEMP/wisp-study-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
+          echo "WISP_ANDROID_KEYSTORE=$store" >> "$GITHUB_ENV"
+      # Without the key (a rehearsal) the release APK is built unsigned.
+      - name: Tests and the release APK
+        working-directory: android
+        env:
+          WISP_ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          WISP_ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
+          WISP_ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: ./gradlew --no-daemon :remote:test assembleRelease
+      # The rule: one certificate signs the APK, and it is the release key's.
+      # apksigner's whole output is shown before it is judged, and the
+      # certificate is read from every "… certificate SHA-256 digest: <hex>"
+      # line whatever comes before it ("Signer #1", "V3.0 Signer:", "Signer
+      # (minSdkVersion=…)"), a source stamp's left out: a stamp is not a signer.
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/release/WispStudy-$VERSION.apk"
+          test -f "$apk"
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          test -x "$tools/apksigner" && test -x "$tools/aapt2"
+          "$tools/aapt2" dump badging "$apk" | sed -n 1p
+          mkdir -p dist
+          verified=0
+          "$tools/apksigner" verify --print-certs "$apk" > certs.txt 2>&1 || verified=$?
+          echo "apksigner $BUILD_TOOLS verify --print-certs (exit $verified):"
+          sed 's/^/  /' certs.txt
+          if [[ "$SIGNED" == true ]]; then
+            if [[ "$verified" != 0 ]]; then
+              echo "::error::apksigner did not verify the APK (exit $verified): it is not signed, or not rightly." >&2
+              exit 1
+            fi
+            digests=$(grep -iv '^Source Stamp' certs.txt | sed -nE 's/^.*[Ss]igner.*certificate SHA-256 digest: *([0-9A-Fa-f]{64})[[:space:]]*$/\1/p' | tr 'A-F' 'a-f' | sort -u)
+            count=$(grep -c . <<< "$digests" || true)
+            digest=$(head -n 1 <<< "$digests")
+            echo "Certificates: $count; SHA-256 $(echo "$digest" | tr a-f A-F | sed 's/../&:/g; s/:$//')"
+            if [[ "$count" != 1 || "$digest" != "$CERT_SHA256_BEGINS"*"$CERT_SHA256_ENDS" ]]; then
+              echo "::error::The APK is not signed with the release key alone ($count certificates, SHA-256 ${digest:-none read}): an installed copy would refuse it as an update." >&2
+              exit 1
+            fi
+            cp "$apk" dist/
+          else
+            # A rehearsal: no key, so no signature; named so it is not taken for a release.
+            if [[ "$verified" == 0 ]]; then
+              echo "::error::A rehearsal's APK is signed; it must be built without the release key." >&2
+              exit 1
+            fi
+            cp "$apk" "dist/WispStudy-$VERSION-unsigned.apk"
+          fi
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: apk
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.apk.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REF }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: dist
+      # Never the latest release (--latest=false, on creating it and again on
+      # updating it): that one is the desktop's.
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          apk="dist/WispStudy-$VERSION.apk"
+          shopt -s nullglob
+          apks=(dist/*.apk)
+          if (( ${#apks[@]} != 1 )) || [[ ! -f "$apk" ]]; then
+            echo "::error::Expected exactly $apk" >&2
+            ls -la dist >&2
+            exit 1
+          fi
+          (cd dist && sha256sum "WispStudy-$VERSION.apk" > SHA256SUMS && cat SHA256SUMS)
+          notes="android/release-notes/${RELEASE_TAG}.md"
+          if [[ ! -f "$notes" ]]; then
+            notes="$RUNNER_TEMP/notes.md"
+            {
+              echo "Wisp Study 的 Android 版 $VERSION（Android 9 及以上）。"
+              echo
+              echo "下载 \`WispStudy-$VERSION.apk\`，在手机上打开它安装；已经装了的，直接装新版本覆盖，配对和设置都保留。第一次装时手机会问是否允许浏览器（或文件管理器）安装应用，允许即可。"
+              echo
+              echo "电脑上的 Wisp Study 在 [发布页](https://github.com/${GH_REPO}/releases/latest)。"
+            } > "$notes"
+          fi
+          title="Wisp Study for Android $VERSION"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$apk" dist/SHA256SUMS --clobber
+            gh release edit "$RELEASE_TAG" --latest=false
+          else
+            gh release create "$RELEASE_TAG" "$apk" dist/SHA256SUMS --verify-tag --latest=false --title "$title" --notes-file "$notes"
+          fi
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          echo "The repository's latest release: $latest"
+          if [[ "$latest" == android-v* ]]; then
+            echo "::error::$latest became the latest release: the desktop would not find its update. Mark the desktop's newest release as latest." >&2
+            exit 1
+          fi

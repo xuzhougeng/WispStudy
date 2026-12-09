@@ -28,10 +28,12 @@ pub const RELAY: &str = "https://relay.example.invalid";
 /// Where the iPhone app is had (its TestFlight link now, the App Store's later), shown in 设置 › 手机 and 配对新手机.
 /// An empty one is not shown.
 pub const IOS_APP: &str = "https://testflight.apple.com/join/7JJQQ4c9";
-/// Where the Android app is had, shown as `IOS_APP` is: the latest release, which carries the APK beside the desktop's
-/// packages (`android/RELEASE.md`). The APK's file name changes with every version, so a window kept from an older
-/// release would point at an old APK; the latest release's page stays right, and the project page downloads from it too.
-pub const ANDROID_APP: &str = "https://github.com/xuzhougeng/WispStudy/releases/latest";
+/// Where the Android app is had, shown as `IOS_APP` is: the project's releases searched for the title every Android
+/// release has, 「Wisp Study for Android <version>」 (`.github/workflows/android-release.yml`), newest first with
+/// their files. The app has releases of its own (`android-v<version>`), never the latest (that is the desktop's), and
+/// the APK's name changes with every version, so neither `releases/latest` nor a file's address would stay right; this
+/// does. GitHub's search reads the release notes too, and matches the phrase whole: no desktop release's notes may say it.
+pub const ANDROID_APP: &str = "https://github.com/xuzhougeng/WispStudy/releases?q=%22Wisp+Study+for+Android%22&expanded=true";
 
 /// The full instructions for running `wisp relay` on a server of one's own: `docs/CLI.md`'s section, as it is in the
 /// release of `version`.

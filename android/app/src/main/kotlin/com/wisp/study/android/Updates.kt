@@ -10,7 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
- * Whether a newer release was published, asked at most once a day as the desktop asks it (`Update.check`): nothing
+ * Whether a newer release of the app was published, asked at most once a day by its own tags (`Update.check`): nothing
  * updates an APK installed from outside a store, so the app says so and offers the release's page. It never
  * downloads or installs anything itself. Off in 设置 if the person wants no request but the relay's.
  */

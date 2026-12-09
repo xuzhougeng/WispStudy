@@ -6,7 +6,7 @@ import sys
 from parts import parts, TABLES
 
 ALL_CI = {"desktop", "android", "ios", "worker", "docs", "packaging"}
-ALL_REHEARSAL = {"macos", "windows", "linux", "android"}
+ALL_REHEARSAL = {"macos", "windows", "linux"}
 
 # (table, changed paths, the parts that run)
 CASES = [
@@ -26,7 +26,7 @@ CASES = [
     ("ci", ["ios/Demo/fixtures/papers.json"], {"ios", "android"}),
     ("ci", ["crates/core/data/remote_vectors.json"], {"desktop", "android", "ios"}),
     ("ci", ["assets/branding/app-icon.png"], {"desktop", "android"}),
-    ("ci", ["Cargo.toml"], {"desktop", "android"}),
+    ("ci", ["Cargo.toml"], {"desktop"}),
     ("ci", ["relay-worker/src/relay.ts", "relay-worker/package-lock.json"], {"worker"}),
     ("ci", ["scripts/linux-build-deps.sh"], {"desktop"}),
     ("ci", ["android/build.gradle.kts", "relay-worker/src/index.ts"], {"android", "worker"}),
