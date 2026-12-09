@@ -44,10 +44,6 @@ struct PaperView: View {
                         }
                         .accessibilityIdentifier("read-pdf")
                     }
-                    NavigationLink(value: Route.assistant(library: library, paper: paper, conversation: nil, title: record["title"].text)) {
-                        Label { Text("问这篇文献") } icon: { Image(systemName: "bubble.left.and.text.bubble.right") }
-                    }
-                    .accessibilityIdentifier("ask-paper")
                 }
                 if !record["journalMetrics"].isNull {
                     Section("期刊") { Metrics(metrics: record["journalMetrics"]) }
@@ -121,6 +117,8 @@ struct PaperView: View {
             .listStyle(.insetGrouped)
         }
         .refreshable { await reload() }
+        .contentMargins(.bottom, 88, for: .scrollContent)
+        .overlay(alignment: .bottomTrailing) { AskButton(target: AskTarget(library: library, paper: paper, title: load.value?.record["title"].text ?? title)) }
         .navigationTitle(Text("文献"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -24,10 +24,12 @@ enum Route: Hashable {
     case library(id: String, name: String)
     case paper(library: String, paper: String, title: String)
     case pdf(PDFTarget)
-    case assistant(library: String, paper: String?, conversation: String?, title: String)
+    /// `ask` is a question sent as soon as the conversation opens (a quick question of a long press).
+    case assistant(library: String, paper: String?, conversation: String?, title: String, ask: String? = nil)
     case history(library: String, paper: String?, title: String)
     case conversation(library: String, id: String, paper: String?)
     case figure(library: String, figure: String)
+    case notes(NotesScope)
 }
 
 /// A PDF to open: a file of a paper, at a page, with a quotation to find on it.

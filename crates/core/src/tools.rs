@@ -193,6 +193,19 @@ pub fn catalog() -> Vec<ToolDef> {
             &[],
         ),
         scoped(
+            "list_notes",
+            "笔记",
+            "一个文献库的笔记，一张列表，最近写的在前：每篇文献的「我的笔记」（kind 为 notes），和 PDF 上写了字或划出原文的标注——批注（comments：便签、文本框和写了字的方框）、高亮（highlights）、下划线（underlines）。每条有所在文献 paperId 和题目 title；标注还有附件 ID file、它是第几个附件 attachment（0 是正文）、1-based 页码 page、划出的原文 quote 和写的字 note、颜色 color 和时间 at。counts 是各类的条数。回收站中的文献不返回，还在「筛选」里等判断的也列出。",
+            json!({
+                "paperId": {"type": "string", "description": "只返回这篇文献的笔记。"},
+                "kind": {"type": "string", "enum": ["notes", "comments", "highlights", "underlines"], "description": "只返回这一类。"},
+                "query": {"type": "string", "description": "在笔记、原文，以及所属文献的题目、作者、期刊、年份和标签中搜索；空格分开的每个词都必须出现。"},
+                "limit": {"type": "integer", "description": "最多返回多少条，默认 100，最多 500。"},
+                "offset": {"type": "integer", "description": "跳过多少条，用于翻页。"},
+            }),
+            &[],
+        ),
+        scoped(
             "list_figures",
             "查询图片库",
             "查询图片库：用户收藏的图片，不是文献里有哪些图的清单（一篇文献在这里没有图片，只说明它的图没被收藏；文献自己的图见它的图注）。从文献 PDF 里截下来收藏的图片，各自的图号、图注、标签、备注，以及它出自哪篇文献的哪一页；drawn 为 true 的是生图模型按描述画的，uploaded 为 true 的是用户自己上传的（多半是自己的结果图，fileName 是原来的文件名），都不出自任何文献。file 是图片文件在本机的路径。address 是它在稿件里的地址：在稿件一节的正文里单独一行写 ![图注](address)，这张图就放在那里，导出 Word 时会嵌进文件；出自文献的图，图注里要引用那篇文献。回收站中文献的图片不返回。",
@@ -973,7 +986,7 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name));
+    tools.retain(|t| !["list_libraries", "create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name) && !PAGES.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
         looking_back(tool);
@@ -1010,6 +1023,11 @@ pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 /// contract with extensions (`OUTSIDE`).
 pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 
+/// The tools that hand a front end a list a person reads as a page of its own: 笔记 (`list_notes`), which the phone
+/// shows. An assistant reads the same through `get_paper` and `list_pdf_annotations`, so neither assistant of the
+/// window is given them and its requests stay as they were.
+pub const PAGES: [&str; 1] = ["list_notes"];
+
 /// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
 /// outside draws. MCP does not list them (`mcp::handle`).
 pub const WINDOW_ONLY: [&str; 1] = ["offer_action"];
@@ -1040,7 +1058,7 @@ pub const ACROSS: [&str; 13] = ["library_status", "list_papers", "get_paper", "s
 /// `library` on the tools of `ACROSS`, with which it reads the libraries on the shelf without changing them.
 pub fn draft_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
-    tools.retain(|t| !["create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name));
+    tools.retain(|t| !["create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name) && !PAGES.contains(&t.name));
     for tool in &mut tools {
         looking_back(tool);
         let Some(properties) = tool.input_schema["properties"].as_object_mut() else { continue };
@@ -1650,6 +1668,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "list_methods" => list_excerpts(store, info, crate::excerpt::METHOD, args),
         "list_introductions" => list_excerpts(store, info, crate::excerpt::INTRO, args),
         "list_pdf_annotations" => list_pdf_annotations(store, args),
+        "list_notes" => list_notes(store, info, args),
         "get_paper" => get_paper(store, args),
         "mind_map" => mind_map(store, args),
         "journal_metrics" => journal_metrics(store, args),
@@ -1924,6 +1943,30 @@ fn list_pdf_annotations(store: &Store, args: &Value) -> Result<Value> {
     let limit = number(args, "limit", 50, 500)?;
     let annotations: Vec<_> = annotations.into_iter().skip(offset).take(limit).collect();
     Ok(json!({"total": total, "offset": offset, "annotations": annotations}))
+}
+
+/// 笔记 as the window's page lists them (`notebook`): a paper's own notes and the marks with something to read.
+fn list_notes(store: &Store, info: &LibraryInfo, args: &Value) -> Result<Value> {
+    let kind = match text(args, "kind")? {
+        "" => None,
+        key => Some(crate::notebook::Kind::from_key(key).ok_or_else(|| anyhow!("不支持的笔记类型：{key}。可选 notes、comments、highlights、underlines。"))?),
+    };
+    let held = crate::notebook::Held::of(&info.id, &info.name, store)?;
+    let paper = text(args, "paperId")?;
+    let words = crate::figure::search_words(text(args, "query")?);
+    // The counts are of the paper and the words asked for, every kind, so a switch of kinds can say how many each has.
+    let all = crate::notebook::listed(&held.entries, |id| held.paper(id), None, Some(paper).filter(|id| !id.is_empty()), &words);
+    let counts = crate::notebook::counts(all.iter().map(|&at| &held.entries[at]));
+    let shown: Vec<usize> = all.into_iter().filter(|&at| kind.is_none_or(|kind| held.entries[at].kind == kind)).collect();
+    let (limit, offset) = (number(args, "limit", 100, 500)?, number(args, "offset", 0, usize::MAX)?);
+    let notes: Vec<Value> = shown.iter().skip(offset).take(limit).map(|&at| {
+        let entry = &held.entries[at];
+        let title = held.paper(&entry.paper_id).map(|paper| paper.title.as_str()).unwrap_or("");
+        json!({"kind": entry.kind.key(), "mark": entry.mark.map(|mark| mark.key()), "id": entry.id, "paperId": entry.paper_id, "title": title, "file": entry.file,
+            "attachment": entry.attachment, "page": entry.page, "quote": entry.quote, "note": entry.note, "color": entry.color, "at": entry.at})
+    }).collect();
+    let counts: serde_json::Map<String, Value> = crate::notebook::Kind::ALL.iter().map(|kind| (kind.key().to_string(), json!(counts[*kind as usize]))).collect();
+    Ok(json!({"total": shown.len(), "offset": offset, "counts": counts, "notes": notes}))
 }
 
 /// A journal's metrics from the table the app carries, by its name, its ISSN or a paper of it.
@@ -3363,6 +3406,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn notes_are_one_list_of_a_paper_s_own_notes_and_its_marks_with_something_to_read() {
+        use crate::annotation::Kind;
+        let (root, paper) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        let source = root.join("noted.pdf");
+        std::fs::write(&source, b"%PDF-1.4 noted").unwrap();
+        let file = store.import_file(&paper, &source, "fulltext").unwrap();
+        let mut record = store.get_paper(&paper).unwrap();
+        record.notes = "先看图 3".into();
+        store.save_paper(&mut record).unwrap();
+        let highlight = store.add_pdf_annotation(&paper, &file.id, 2, Kind::Highlight, "WOX5 maintains", &[[10., 20., 100., 30.]]).unwrap();
+        store.update_pdf_annotation_note(&file.id, &highlight.id, "和图 5 对照").unwrap();
+        store.add_pdf_annotation(&paper, &file.id, 3, Kind::Underline, "quiescent centre", &[[10., 40., 100., 50.]]).unwrap();
+        // A box with nothing written on it says nothing, and is no note.
+        store.add_pdf_shape(&paper, &file.id, 4, Kind::Box, [10., 60., 120., 90.], "").unwrap();
+        let all = call(&root, "list_notes", &json!({})).unwrap();
+        assert_eq!((&all["total"], &all["counts"]), (&json!(3), &json!({"notes": 1, "comments": 0, "highlights": 1, "underlines": 1})));
+        assert!(all["notes"].as_array().unwrap().iter().all(|note| note["paperId"] == paper.as_str() && note["title"] == "Root stem cell niche"));
+        let marked = call(&root, "list_notes", &json!({"kind": "highlights"})).unwrap();
+        assert_eq!((&marked["total"], &marked["notes"][0]["quote"], &marked["notes"][0]["note"], &marked["notes"][0]["page"], &marked["notes"][0]["file"]), (&json!(1), &json!("WOX5 maintains"), &json!("和图 5 对照"), &json!(2), &json!(file.id)));
+        // The counts stay those of every kind, for the switch; the words are found in the paper's record too.
+        assert_eq!(marked["counts"]["notes"], 1);
+        assert_eq!(call(&root, "list_notes", &json!({"query": "zhang 图"})).unwrap()["total"], 2);
+        assert_eq!(call(&root, "list_notes", &json!({"paperId": "missing"})).unwrap()["total"], 0);
+        assert_eq!(call(&root, "list_notes", &json!({"offset": 2, "limit": 5})).unwrap()["notes"].as_array().unwrap().len(), 1);
+        assert!(call(&root, "list_notes", &json!({"kind": "boxes"})).unwrap_err().contains("notes、comments"));
+        // A page for a front end: it reads, and neither assistant of the window is given it.
+        assert!(catalog().iter().any(|t| t.name == "list_notes" && !t.writes && !t.confirm));
+        assert!(!library_catalog().iter().any(|t| t.name == "list_notes") && !draft_catalog().iter().any(|t| t.name == "list_notes"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn pdf_annotations_are_readable_searchable_and_scoped_through_tools_and_mcp() {
         use crate::annotation::Kind;
         let (root, paper) = sample();
@@ -4317,7 +4394,7 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 5 - WINDOW_HAS.len() - OUTSIDE.len() - LOOK.len());
+        assert_eq!(inside.len(), catalog().len() - 5 - WINDOW_HAS.len() - OUTSIDE.len() - LOOK.len() - PAGES.len());
         assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
     }
 
@@ -4861,7 +4938,7 @@ pub(crate) mod tests {
             assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name), "{name}");
         }
         // The window's assistant is given exactly the table it had before these came.
-        assert_eq!(draft_catalog().len(), catalog().len() - 4 - OUTSIDE.len() - LOOK.len());
+        assert_eq!(draft_catalog().len(), catalog().len() - 4 - OUTSIDE.len() - LOOK.len() - PAGES.len());
     }
 
     #[test]

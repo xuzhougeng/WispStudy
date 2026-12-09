@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// A library's papers, with search; 历史 and the library's assistant in the toolbar.
+/// A library's papers, with search; 笔记 and 历史 in the toolbar, the library's assistant in the floating button; a long press on a paper
+/// offers quick questions and the ways to its PDF, notes and conversations (`paperActions`).
 struct LibraryView: View {
     let library: String
     let name: String
     @Environment(\.peer) private var peer
     @State private var load: Load<JSON> = .loading
     @State private var query = ""
+    /// The library last opened: the one the shelf's floating button asks.
+    @AppStorage("lastLibrary") private var lastLibrary = ""
 
     var body: some View {
         Loaded(load: load, retry: reload) { answer in
@@ -24,6 +27,7 @@ struct LibraryView: View {
                             NavigationLink(value: Route.paper(library: library, paper: paper["id"].text, title: paper["title"].text)) {
                                 PaperRow(paper: paper)
                             }
+                            .paperActions(library: library, paper: paper)
                         }
                     } header: {
                         if let total = answer["total"].int, total > papers.count {
@@ -34,27 +38,30 @@ struct LibraryView: View {
                 .listStyle(.plain)
             }
         }
-        .searchable(text: $query, prompt: Text("题目、作者、期刊、标签"))
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("题目、作者、期刊、标签"))
         .task(id: query) {
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
             await reload()
         }
         .refreshable { await reload() }
+        .contentMargins(.bottom, 88, for: .scrollContent)
+        .overlay(alignment: .bottomTrailing) { AskButton(target: AskTarget(library: library, title: name)) }
+        .onAppear { lastLibrary = library }
         .navigationTitle(Text(verbatim: name))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink(value: Route.notes(NotesScope(library: library, paper: nil, title: name))) {
+                    Image(systemName: "note.text")
+                }
+                .accessibilityLabel(Text("笔记"))
+                .accessibilityIdentifier("notes")
                 NavigationLink(value: Route.history(library: library, paper: nil, title: name)) {
                     Image(systemName: "clock.arrow.circlepath")
                 }
                 .accessibilityLabel(Text("历史"))
                 .accessibilityIdentifier("history")
-                NavigationLink(value: Route.assistant(library: library, paper: nil, conversation: nil, title: name)) {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
-                }
-                .accessibilityLabel(Text("问助手"))
-                .accessibilityIdentifier("ask-library")
             }
         }
     }

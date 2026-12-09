@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "\n我的笔记：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\nMy note: %@"
+          }
+        }
+      }
+    },
     "%@ 等 %lld 步": {
       "localizations": {
         "en": {
@@ -107,6 +117,16 @@
     "wisp-study://pair?…": {
       "shouldTranslate": false
     },
+    "「%@」里共有 %lld 篇，在文献库里搜看全部。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” has %2$lld in all: search in the library to see every one."
+          }
+        }
+      }
+    },
     "下划线": {
       "localizations": {
         "en": {
@@ -187,6 +207,16 @@
         }
       }
     },
+    "全部": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        }
+      }
+    },
     "全部 %lld 次对话": {
       "localizations": {
         "en": {
@@ -205,6 +235,26 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "全部笔记": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All notes"
+          }
+        }
+      }
+    },
+    "共 %lld 条，显示最近 %lld 条": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing the latest %2$lld of %1$lld"
           }
         }
       }
@@ -249,6 +299,16 @@
         }
       }
     },
+    "分享": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share"
+          }
+        }
+      }
+    },
     "助手": {
       "localizations": {
         "en": {
@@ -265,6 +325,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "History"
+          }
+        }
+      }
+    },
+    "历史对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversations"
           }
         }
       }
@@ -319,6 +389,16 @@
         }
       }
     },
+    "和库里的文献比": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare with the library"
+          }
+        }
+      }
+    },
     "和电脑的配对已经取消。": {
       "localizations": {
         "en": {
@@ -369,12 +449,32 @@
         }
       }
     },
+    "在听…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening…"
+          }
+        }
+      }
+    },
     "在对话里找": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Search conversations"
+          }
+        }
+      }
+    },
+    "在电脑上写下的笔记、批注、高亮和下划线会列在这里。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notes, comments, highlights and underlines made on the computer are listed here."
           }
         }
       }
@@ -429,6 +529,36 @@
         }
       }
     },
+    "复制": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        }
+      }
+    },
+    "复制 DOI": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy DOI"
+          }
+        }
+      }
+    },
+    "复制题目": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Title"
+          }
+        }
+      }
+    },
     "失败": {
       "localizations": {
         "en": {
@@ -475,6 +605,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Conversations"
+          }
+        }
+      }
+    },
+    "就这条问助手": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask About This"
           }
         }
       }
@@ -559,6 +699,46 @@
         }
       }
     },
+    "快捷提问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Questions"
+          }
+        }
+      }
+    },
+    "总结要点": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key Points"
+          }
+        }
+      }
+    },
+    "我对这篇文献记了这条笔记%@：\n「%@」\n结合原文看，它说得对吗？还有什么要补充的？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I wrote this note on the paper%1$@:\n“%2$@”\nReading the paper, is it right? What would you add?"
+          }
+        }
+      }
+    },
+    "我的笔记": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My Notes"
+          }
+        }
+      }
+    },
     "截图": {
       "localizations": {
         "en": {
@@ -589,6 +769,16 @@
         }
       }
     },
+    "打开设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        }
+      }
+    },
     "打开这个网址？": {
       "localizations": {
         "en": {
@@ -609,12 +799,42 @@
         }
       }
     },
+    "批注": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments"
+          }
+        }
+      }
+    },
     "找不到了": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Not found"
+          }
+        }
+      }
+    },
+    "按住说话，松开发送": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold to speak, release to send"
+          }
+        }
+      }
+    },
+    "换个词试试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try other words."
           }
         }
       }
@@ -635,6 +855,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Continue"
+          }
+        }
+      }
+    },
+    "搜所有文献库的文献": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search papers in every library"
           }
         }
       }
@@ -759,6 +989,16 @@
         }
       }
     },
+    "方法和数据": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Methods and Data"
+          }
+        }
+      }
+    },
     "更早的 %lld 个问题没有列出。": {
       "localizations": {
         "en": {
@@ -777,6 +1017,26 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "最近加的文献": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Added"
+          }
+        }
+      }
+    },
+    "最近加进这个文献库的文献有哪些？各用一两句话说说讲了什么。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which papers were added to this library recently? Say in a sentence or two what each is about."
           }
         }
       }
@@ -817,6 +1077,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unread"
+          }
+        }
+      }
+    },
+    "松开发送 · 上滑取消": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to send · slide up to cancel"
+          }
+        }
+      }
+    },
+    "松开就不发了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to discard"
           }
         }
       }
@@ -877,6 +1157,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not allowed"
+          }
+        }
+      }
+    },
+    "没有找到": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing Found"
           }
         }
       }
@@ -981,6 +1271,26 @@
         }
       }
     },
+    "用不了语音": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice unavailable"
+          }
+        }
+      }
+    },
+    "用几段话总结这篇文献：研究问题、方法、主要发现和局限。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarise this paper in a few paragraphs: the question, the methods, the main findings and the limitations."
+          }
+        }
+      }
+    },
     "电脑": {
       "localizations": {
         "en": {
@@ -997,6 +1307,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The computer removed the pairing. To connect again, pair anew on the computer."
+          }
+        }
+      }
+    },
+    "电脑上的 Wisp Study 更新后，这里也会列出「我的笔记」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once Wisp Study on the computer is updated, My Notes are listed here too."
           }
         }
       }
@@ -1181,6 +1501,16 @@
         }
       }
     },
+    "笔记、原文、文献题目": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notes, marked text, paper titles"
+          }
+        }
+      }
+    },
     "第 %lld / %lld 页": {
       "localizations": {
         "en": {
@@ -1197,6 +1527,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Page %lld"
+          }
+        }
+      }
+    },
+    "类型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kind"
           }
         }
       }
@@ -1231,12 +1571,52 @@
         }
       }
     },
+    "结论和证据": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conclusions and Evidence"
+          }
+        }
+      }
+    },
     "缓存": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Cache"
+          }
+        }
+      }
+    },
+    "自己提问…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask Something Else…"
+          }
+        }
+      }
+    },
+    "要在「设置 › Wisp Study」里允许使用麦克风，才能按住说话。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To hold and speak, allow the microphone in Settings › Wisp Study."
+          }
+        }
+      }
+    },
+    "要在「设置 › Wisp Study」里允许语音识别，才能按住说话。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To hold and speak, allow Speech Recognition in Settings › Wisp Study."
           }
         }
       }
@@ -1281,12 +1661,32 @@
         }
       }
     },
+    "还有哪些分歧": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Disagreements"
+          }
+        }
+      }
+    },
     "还没有对话": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No conversations yet"
+          }
+        }
+      }
+    },
+    "还没有笔记": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Notes Yet"
           }
         }
       }
@@ -1311,12 +1711,52 @@
         }
       }
     },
+    "这个库讲了什么": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What This Library Covers"
+          }
+        }
+      }
+    },
+    "这个文献库的文献主要研究了哪些问题？按主题归纳一下，每个主题举出代表文献。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What questions do the papers of this library study? Group them by theme, with representative papers for each."
+          }
+        }
+      }
+    },
     "这个文献库还是空的": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "This library is empty"
+          }
+        }
+      }
+    },
+    "这个文献库里有哪些文献和这篇相关？它们的结论有什么相同和不同？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which papers in this library relate to this one? How do their conclusions agree and differ?"
+          }
+        }
+      }
+    },
+    "这个文献库里的文献在哪些问题上结论不一致，或者还没有定论？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On which questions do the papers of this library disagree, or leave the answer open?"
           }
         }
       }
@@ -1361,12 +1801,52 @@
         }
       }
     },
+    "这篇文献用了哪些方法、材料和数据？关键的实验设计是什么？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What methods, materials and data does this paper use? What is the key experimental design?"
+          }
+        }
+      }
+    },
+    "这篇文献的主要结论是什么？各自由哪些结果支持，证据有多强？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What are the main conclusions of this paper? Which results support each, and how strong is the evidence?"
+          }
+        }
+      }
+    },
     "这篇文献的历史": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "History of this paper"
+          }
+        }
+      }
+    },
+    "这篇文献里的这段话%@是什么意思？结合上下文讲讲。\n「%@」%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What does this passage of the paper%1$@ mean? Explain it in its context.\n“%2$@”%3$@"
+          }
+        }
+      }
+    },
+    "这部手机现在听不了这种语言。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech recognition for this language is not available on this phone right now."
           }
         }
       }
@@ -1477,6 +1957,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The key in the link is incomplete. Please copy it again."
+          }
+        }
+      }
+    },
+    "问「%@」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask “%@”"
           }
         }
       }
@@ -1611,12 +2101,32 @@
         }
       }
     },
+    "麦克风没能打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone could not be started."
+          }
+        }
+      }
+    },
     "（无题）": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "(Untitled)"
+          }
+        }
+      }
+    },
+    "（第 %lld 页）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (page %lld)"
           }
         }
       }

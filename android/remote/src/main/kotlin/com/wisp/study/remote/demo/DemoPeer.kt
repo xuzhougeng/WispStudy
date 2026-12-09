@@ -57,6 +57,7 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
         args["library"].str?.let { library -> given = given + ("library" to JsonPrimitive(fixtures.libraryId(library) ?: library)) }
         when (tool) {
             "list_papers" -> return CallAnswer(fixtures.papers(given))
+            "list_notes" -> return CallAnswer(fixtures.notes(given))
             "list_note_sources" -> return CallAnswer(withAsked(fixtures.answer(tool, given) ?: jsonOf("conversations" to emptyList<Any>(), "saved" to emptyList<Any>()), given))
             "read_conversation" -> {
                 val id = given["id"].str

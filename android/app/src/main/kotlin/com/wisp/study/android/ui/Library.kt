@@ -1,10 +1,13 @@
 package com.wisp.study.android.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,9 +23,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Search
@@ -39,7 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -56,7 +62,8 @@ import com.wisp.study.remote.text
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 
-/** A library's papers, with search; 历史 and the library's assistant in the bar. */
+/** A library's papers, with search; 笔记 and 历史 in the bar, the library's assistant at the bottom right ([AskButton]); a long press on a paper offers
+ * quick questions and the ways to its PDF, notes and conversations ([PaperActions]). */
 @Composable
 fun LibraryScreen(s: Screen, route: Route.Library) {
     val load = s.keep("load") { Held<Load<JsonElement>>(Load.Loading) }
@@ -74,14 +81,18 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
     }
     val retry = s.keep("retry") { Held(0) }
     LaunchedEffect(retry.value) { if (retry.value > 0) { load.value = Load.Loading; reload() } }
+    val held = s.keep("held") { Held<JsonElement?>(null) }
+    val context = LocalContext.current
+    LaunchedEffect(route.id) { LastLibrary.set(context, route.id) }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Bar(route.name, onBack = s.back) {
+            IconButton(onClick = { s.nav.push(Route.Notes(route.id, null, route.name)) }, modifier = Modifier.testTag("notes")) {
+                Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = stringResource(R.string.notes))
+            }
             IconButton(onClick = { s.nav.push(Route.History(route.id, null, route.name)) }, modifier = Modifier.testTag("history")) {
                 Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.history))
-            }
-            IconButton(onClick = { s.nav.push(Route.Assistant(route.id, null, null, route.name)) }, modifier = Modifier.testTag("ask-library")) {
-                Icon(Icons.Outlined.Forum, contentDescription = stringResource(R.string.ask_assistant))
             }
         }
         SearchField(query.value, { query.value = it }, stringResource(R.string.search_papers), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -91,19 +102,22 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
                 if (query.value.isBlank()) Empty(Icons.Outlined.Description, stringResource(R.string.library_empty), stringResource(R.string.library_empty_why))
                 else Empty(Icons.Outlined.SearchOff, stringResource(R.string.search_nothing, query.value), null)
             } else {
-                LazyColumn(Modifier.fillMaxSize(), state = list) {
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = ASK_ROOM)) {
                     val total = answer.at("total").int
                     if (total != null && total > papers.size) item {
                         Text(stringResource(R.string.papers_shown, total, papers.size), style = MaterialTheme.typography.bodySmall, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                     items(papers, key = { it.at("id").text }) { paper ->
-                        PaperRow(paper) { s.nav.push(Route.Paper(route.id, paper.at("id").text, paper.at("title").text)) }
+                        PaperRow(paper, hold = { held.value = paper }) { s.nav.push(Route.Paper(route.id, paper.at("id").text, paper.at("title").text)) }
                         HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
                     }
                 }
             }
         }
     }
+    AskButton(s, AskTarget(route.id, null, route.name), Modifier.align(Alignment.BottomEnd))
+    }
+    held.value?.let { paper -> PaperActions(s, route.id, paper) { held.value = null } }
 }
 
 /** A field to search in: a grey pill with the magnifier, cleared by its ×. */
@@ -130,10 +144,13 @@ fun SearchField(value: String, onChange: (String) -> Unit, hint: String, modifie
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PaperRow(paper: JsonElement, open: () -> Unit) {
+fun PaperRow(paper: JsonElement, hold: (() -> Unit)? = null, open: () -> Unit) {
     val large = LocalDensity.current.fontScale > 1.4f
-    Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val haptics = LocalHapticFeedback.current
+    val press = if (hold == null) Modifier.clickable(onClick = open) else Modifier.combinedClickable(onClick = open, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); hold() })
+    Column(Modifier.fillMaxWidth().then(press).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(paper.at("title").text.ifEmpty { stringResource(R.string.untitled) }, style = MaterialTheme.typography.bodyLarge, maxLines = if (large) 8 else 3, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (paper.at("starred").bool == true) {

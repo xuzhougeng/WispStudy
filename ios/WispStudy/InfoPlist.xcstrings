@@ -37,6 +37,28 @@
           }
         }
       }
+    },
+    "NSMicrophoneUsageDescription": {
+      "comment": "Why the microphone is asked for",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While you hold the ask button, the microphone hears your question so it can be written as text; the sound is not kept."
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription": {
+      "comment": "Why speech recognition is asked for",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you say while holding the ask button is turned into text by the system’s speech recognition, on the phone itself where it can be; the text is sent as a question to Wisp Study on your computer."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

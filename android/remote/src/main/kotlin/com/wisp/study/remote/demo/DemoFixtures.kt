@@ -1,5 +1,6 @@
 package com.wisp.study.remote.demo
 
+import com.wisp.study.remote.Notebook
 import com.wisp.study.remote.at
 import com.wisp.study.remote.fields
 import com.wisp.study.remote.int
@@ -59,6 +60,18 @@ class DemoFixtures(private val read: (String) -> ByteArray?) {
             words.all { it in text }
         }
         return answer.with("papers", papers).with("total", papers.size)
+    }
+
+    /** `list_notes`, made here from what was kept of each paper (`get_paper`'s notes, `list_pdf_annotations`). */
+    fun notes(args: Map<String, JsonElement>): JsonElement {
+        val library = args["library"] ?: JsonNull
+        val papers = answer("list_papers", mapOf("library" to library)).at("papers").list
+        return Notebook.answer(
+            papers,
+            record = { id -> answer("get_paper", mapOf("library" to library, "id" to JsonPrimitive(id))) },
+            marks = { id -> answer("list_pdf_annotations", mapOf("library" to library, "paperId" to JsonPrimitive(id))).at("annotations").list },
+            args = args,
+        )
     }
 
     /** The conversations kept for a library, as `read_conversation` answered them. */
