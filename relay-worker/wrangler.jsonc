@@ -6,8 +6,8 @@
   "name": "wisp-study-relay",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  // Every room in one Durable Object, kept in memory. It is declared SQLite-backed because that is the kind the Free
-  // plan has; nothing is ever written to its storage.
+  // Every room in one Durable Object. Rooms and the frames not yet fetched are kept in its SQLite storage, since the
+  // object sleeps (hibernates) while the computer waits on its socket and forgets its memory then (README.md).
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "Rooms" }]
   },
@@ -20,6 +20,8 @@
   // No logs kept by Cloudflare: a kept invocation log would hold each request's whole URL, the room's id with it.
   // `npx wrangler tail` still shows the relay's own line a request, as it happens.
   "observability": { "enabled": false },
+  // A key, so that only your computer opens rooms on this relay, is a secret, not a line here:
+  //   npx wrangler secret put RELAY_KEY
   // wrangler sends Cloudflare no usage statistics from this folder.
   "send_metrics": false
 }

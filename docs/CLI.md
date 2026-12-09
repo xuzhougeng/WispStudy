@@ -190,6 +190,17 @@ location / {
 }
 ```
 
+### 用 Docker 运行（前面是 Caddy）
+
+仓库里的 `deploy/relay/` 用 Docker 在自己的服务器上跑 `wisp relay`，前面是 Caddy，它自己向 Let's Encrypt 申请和续期 HTTPS 证书（英文说明在 `deploy/relay/README.md`）。要有：一台一直开着、从外网连得到的服务器，装好 Docker 和它的 `compose` 插件；一个域名（或者域名下的一个名字），它的 DNS `A` 记录（用 IPv6 的话还有 `AAAA`）指向这台服务器；服务器的 80 和 443 端口对外开着。
+
+1. `git clone https://github.com/xuzhougeng/WispStudy.git`，然后 `cd WispStudy/deploy/relay`。
+2. `cp .env.example .env`，把 `.env` 里的 `DOMAIN` 改成你的名字，比如 `DOMAIN=relay.example.com`。
+3. `docker compose up -d --build`：第一次会从仓库编译 `wisp`（只编译不带窗口的部分），要几分钟。
+4. `curl https://relay.example.com/` 答 `{"relay":"wisp-study","version":1}` 就好了。把 `https://relay.example.com` 填进「设置 › 手机 › 中转服务器」，再「配对新手机」。
+
+更新：`git pull` 后再 `docker compose up -d --build`。停掉：`docker compose down`。中转服务器什么都不写到磁盘上，重启后两边自己重新开房间。中转服务器和 Caddy 共用一个网络（`network_mode: "service:caddy"`），只在里面的本机地址上监听：外面只能经过 Caddy 连到它，Caddy 的请求从本机来，`wisp relay` 才认它带的 `X-Real-IP`，按地址计的上限才算得对。`.env` 里写 `DOMAIN=http://localhost` 可以在一台电脑上用普通 HTTP 试（手机只在局域网地址上接受 `http`）。这套文件还没在装了 Docker 的机器上跑过，证书那一步要有真的域名才能试。
+
 ### 放在 Cloudflare 上的中转服务器
 
 不想自己管一台服务器的话，可以把同一个中转服务器部署成你自己 Cloudflare 账号里的一个 Worker（仓库里的 `relay-worker/` 文件夹，英文说明在 `relay-worker/README.md`）。不用开着任何机器；一个人用，Cloudflare 的免费套餐就够。电脑上的 Wisp Study 和手机上的应用都不用改，把它的地址填进「设置 › 手机 › 中转服务器」就行。
@@ -207,15 +218,22 @@ location / {
 
 **用自己的域名**：域名要先加到 Cloudflare（免费套餐即可），在域名注册商那里把 DNS 服务器改成 Cloudflare 给的两个，等控制台显示已生效。再选一个还没有 DNS 记录的名字，比如 `relay.example.com`，在 `wrangler.jsonc` 里加上 `"routes": [{ "pattern": "relay.example.com", "custom_domain": true }],` 后再 `npx wrangler deploy` 一次；或者在控制台 Workers & Pages › wisp-study-relay › Settings › Domains & Routes › Add › Custom Domain 里加。DNS 记录和证书由 Cloudflare 自己弄好。之后可以在 `wrangler.jsonc` 里写 `"workers_dev": false` 再部署一次，关掉 `workers.dev` 地址。某个网络里连不连得上 Cloudflare 的地址，这里保证不了：先用手机的移动数据试一试。
 
-**检查**：用浏览器打开这个地址，或者 `curl https://relay.example.com/`，答 `{"relay":"wisp-study","version":1}` 就是 Wisp Study 的中转服务器。然后在「设置 › 手机 › 中转服务器」里填这个地址（后面什么都不加），输入框下面会说它有没有回答；再「配对新手机」，配对码里带着这个地址。以前经别的中转服务器配对的手机要重新配对才会改用它。
+**检查**：用浏览器打开这个地址，或者 `curl https://relay.example.com/`，答 `{"relay":"wisp-study","version":1,"socket":true}` 就是 Wisp Study 的中转服务器（设了钥匙还会有 `"key":true`）。然后在「设置 › 手机 › 中转服务器」里填这个地址（后面什么都不加），输入框下面会说它有没有回答；再「配对新手机」，配对码里带着这个地址。以前经别的中转服务器配对的手机要重新配对才会改用它。
+
+**钥匙（可选）**：不设钥匙时，谁来都能在这个中转服务器上开房间（一个地址一小时最多十个）。设了钥匙，就只有带着钥匙的电脑能开新房间，手机只用电脑开好的房间。在这个文件夹里运行 `npx wrangler secret put RELAY_KEY`，按提示输入钥匙（一串够长的随机字符，比如 `openssl rand -base64 32` 打出来的），它作为加密的 secret 存在 Worker 上，不写进任何文件；`npx wrangler secret delete RELAY_KEY` 去掉。钥匙还要填进电脑上的 Wisp Study，可是桌面版现在还没有这一栏：在那之前先别设钥匙，不然电脑开不了房间。手机不需要钥匙。
 
 **删掉**：在这个文件夹里 `npx wrangler delete`，或者在控制台的 Worker 页面 Settings › Delete；加过域名的话，再看一眼 Domains & Routes 和 DNS 记录。然后清空「中转服务器」，经它配对的手机要重新配对。
 
-**花费**：Cloudflare 免费套餐每天有 10 万次 Worker 请求，Durable Object 每天 10 万次请求和 13,000 GB-s 的运行时长，00:00 UTC 重新计算（[Workers 价格](https://developers.cloudflare.com/workers/platform/pricing/)、[Durable Objects 价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)）。电脑开着 Wisp Study 时，每个配对一直挂着一个最长 25 秒的等待请求，一天最多 3,456 次；手机只在应用开着的时候等，一小时 144 次，iPhone 在显示电脑在不在的页面上每 15 秒再问一次。手机一天开一小时、问些问题看几篇 PDF，一个配对一天大约 4,500 次请求，十万次够二十来个配对。所有房间都在同一个 Durable Object 里，它被电脑的等待请求一直占着，一天的运行时长是 86,400 秒 × 128 MB ≈ 11,059 GB-s，不随配对数增加，在免费的 13,000 以内。超过免费额度时，Cloudflare 到 00:00 UTC 之前都会拒绝请求，手机会说连不上电脑。付费套餐每月 5 美元。
+**花费**：Cloudflare 免费套餐每天有 10 万次 Worker 请求；Durable Object 每天 10 万次请求、13,000 GB-s 的运行时长，它的 SQLite 存储每天读 500 万行、写 10 万行、共存 5 GB；00:00 UTC 重新计算（[Workers 价格](https://developers.cloudflare.com/workers/platform/pricing/)、[Durable Objects 价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)）。运行时长按醒着的时间算（128 MB × 秒），所以要看一直在等的那一边（电脑）怎么等：
+
+- 用 WebSocket 等（`docs/dev/mobile.md` 里的 A socket for the side that waits）：没有东西经过时，Durable Object 10 秒后就睡了，睡着不算运行时长；电脑每 30 秒发的 `ping` 由 Cloudflare 直接回答，不叫醒它；有一帧来了才醒，把它推给电脑。手机不开时一天几乎不花什么。
+- 用长轮询等：每个等待请求都让它醒着，电脑一直等，一天就是 86,400 秒 × 128 MB ≈ 11,059 GB-s，在免费的 13,000 以内。**桌面版现在还是这样等的**（还没用上 WebSocket），所以一个中转服务器在免费额度里够用；所有房间放在同一个 Durable Object 里，这部分不随配对数增加。
+
+手机总是用长轮询，只在应用开着的时候等：开一小时大约 460 GB-s，加上每小时 144 次等待请求，iPhone 在显示电脑在不在的页面上每 15 秒再问一次。请求次数：电脑长轮询时每个配对一天最多 3,456 次，用 WebSocket 时只有几次；问问题、看 PDF 再加一些。十万次够二十来个长轮询的配对。存储：每一帧大约写三行（存下、更新房间的计数、取走后删掉），一天远不到十万行。超过免费额度时，Cloudflare 到 00:00 UTC 之前都会拒绝请求，手机会说连不上电脑。付费套餐每月 5 美元。
 
 **Cloudflare 看得到什么**：HTTPS 在 Cloudflare 那里解开，所以它看得到每个请求：路径里的房间号、令牌、每一帧的大小和时间、电脑和手机的 IP 地址。它读不出转交的内容：每一帧都用只有配对的电脑和手机才有的钥匙加了密，钥匙从不发出去；令牌也是从配对的秘密算出来的，但打不开帧。拿到令牌的人能往房间里放、取、删东西，所以 Cloudflare 能让传送中断或变慢（两边看到的就是中转服务器连不上），却伪造不了、也读不出一帧。这个 Worker 关掉了 Cloudflare 的 Workers Logs，你的账号里不留请求记录；`npx wrangler tail` 能实时看到它每个请求记的一行（方法、只留前 6 位房间号的路径、状态），不记令牌，不记内容。
 
-**和 `wisp relay` 不一样的地方**：内容只放在内存里，不写到 Cloudflare 的磁盘上；可是 Cloudflare 会在没人请求约两分钟后、以及每次部署或它更新运行环境时把它从内存里清掉，这时所有房间都没了，两边当作中转服务器重启过，自己重新开房间接着用。所以一边「取消配对」时另一边不在线，这个通知可能会丢：那边还列着这个配对的话，在那边也点一次「取消配对」。所有房间暂存的内容合起来最多 64 MB（`wisp relay` 是 2 GB）。
+**和 `wisp relay` 不一样的地方**：房间和还没取走的内容存在这个 Durable Object 自己的 SQLite 存储里（Cloudflare 的磁盘上，加着密，最多留一天），所以它睡着、被清出内存、重新部署之后都还在；`wisp relay` 只放在内存里，重启就没了。等待的一边可以用 WebSocket（见上面的花费），也可以照旧长轮询。可以设钥匙，`wisp relay` 还不行。所有房间暂存的内容合起来最多 512 MB（`wisp relay` 是 2 GB）。
 
 ## MCP
 
