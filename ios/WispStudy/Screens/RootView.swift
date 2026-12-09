@@ -73,13 +73,14 @@ struct ShellView: View {
     }
 
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
 
     /// One stack on a phone; on a large screen the list on the left and what it opened on the right, or, when wide
     /// enough, a conversation and the PDF it opened side by side with the list out of the way until the PDF is closed.
     /// The right pane's stack stands at the same place in both, so a conversation keeps its answer when a PDF comes.
     private var stack: some View {
         GeometryReader { geometry in
-            let panes = Panes.of(geometry.size, regular: sizeClass == .regular)
+            let panes = Panes.of(width: geometry.size.width, regular: sizeClass == .regular && heightClass == .regular)
             Group {
                 if panes == .one {
                     NavigationStack(path: $router.path) {

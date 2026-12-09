@@ -63,11 +63,13 @@ extension Route {
 enum Panes {
     case one, two, wide
 
-    /// A large screen: a regular width (an iPad, not an iPhone turned on its side, which iOS calls compact; nor an
-    /// iPad's narrow window beside another app) of 700 points or more.
-    static func of(_ size: CGSize, regular: Bool) -> Panes {
-        guard regular, size.width >= 700, size.height >= 480 else { return .one }
-        return size.width < 900 ? .two : .wide
+    /// A large screen: regular both ways (an iPad, not an iPad's narrow window beside another app, which is compact
+    /// across, nor an iPhone on its side, compact up and down even where it is regular across) and 700 points wide or
+    /// more. Not the height: the keyboard takes about half of an iPad's on its side, and a height measured under it
+    /// made the panes one stack whenever the person typed a question.
+    static func of(width: CGFloat, regular: Bool) -> Panes {
+        guard regular, width >= 700 else { return .one }
+        return width < 900 ? .two : .wide
     }
 }
 
