@@ -1,7 +1,7 @@
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
+    LookUpEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, WhiteSpace, Window, WrappedLine, WrappedLineLayout,
     register_tooltip_mouse_handlers, set_tooltip_on_window,
 };
@@ -15,6 +15,23 @@ use std::{
     sync::Arc,
 };
 use util::ResultExt;
+
+/// quiet.md: how the word to look up is found around a byte of a line of text (`set_look_up_words`).
+static LOOK_UP_WORDS: std::sync::OnceLock<fn(&str, usize) -> Range<usize>> = std::sync::OnceLock::new();
+
+/// quiet.md: the rule a tap with three fingers finds the word under the pointer by, in any text drawn: the bytes of
+/// the word around byte `at` of a line. Without one, a run of letters and digits.
+pub fn set_look_up_words(words: fn(&str, usize) -> Range<usize>) {
+    let _ = LOOK_UP_WORDS.set(words);
+}
+
+fn letters_around(text: &str, at: usize) -> Range<usize> {
+    let wordy = |c: char| c.is_alphanumeric() || c == '_';
+    let at = (0..=at.min(text.len())).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0);
+    let start = text[..at].char_indices().rev().take_while(|(_, c)| wordy(*c)).last().map_or(at, |(i, _)| i);
+    let end = text[at..].char_indices().find(|(_, c)| !wordy(*c)).map_or(text.len(), |(i, _)| at + i);
+    start..end
+}
 
 impl Element for &'static str {
     type RequestLayoutState = TextLayout;
@@ -46,10 +63,10 @@ impl Element for &'static str {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self)
+        text_layout.prepaint(bounds, self, window)
     }
 
     fn paint(
@@ -112,10 +129,10 @@ impl Element for SharedString {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self.as_ref())
+        text_layout.prepaint(bounds, self.as_ref(), window)
     }
 
     fn paint(
@@ -279,10 +296,10 @@ impl Element for StyledText {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        self.layout.prepaint(bounds, &self.text)
+        self.layout.prepaint(bounds, &self.text, window)
     }
 
     fn paint(
@@ -320,6 +337,8 @@ struct TextLayoutInner {
     truncate_width: Option<Pixels>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
+    // quiet.md: where the text hears the system ask to look up the word under the pointer (macOS).
+    look_up: Option<Hitbox>,
 }
 
 impl TextLayout {
@@ -448,6 +467,7 @@ impl TextLayout {
                         truncate_width,
                         size: Some(Size::default()),
                         bounds: None,
+                        look_up: None,
                     });
                     return Size::default();
                 };
@@ -467,6 +487,7 @@ impl TextLayout {
                     truncate_width,
                     size: Some(size),
                     bounds: None,
+                    look_up: None,
                 });
 
                 size
@@ -474,13 +495,66 @@ impl TextLayout {
         })
     }
 
-    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str) {
+    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str, window: &mut Window) {
         let mut element_state = self.0.borrow_mut();
         let element_state = element_state
             .as_mut()
             .with_context(|| format!("measurement has not been performed on {text}"))
             .unwrap();
         element_state.bounds = Some(bounds);
+        // quiet.md: any text drawn answers a tap with three fingers on it (`LookUpEvent`); only macOS asks.
+        element_state.look_up = (cfg!(target_os = "macos") && element_state.len > 0)
+            .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+    }
+
+    /// quiet.md: the word drawn under `position`, by the rule `set_look_up_words` gave, and where it stands: the
+    /// left end of its baseline, and the size of its letters. None off the letters, or on spaces and marks.
+    pub fn word_drawn_at(&self, position: Point<Pixels>) -> Option<(String, Point<Pixels>, Pixels)> {
+        let at = self.index_for_position(position).ok()?;
+        let element_state = self.0.borrow();
+        let element_state = element_state.as_ref()?;
+        let bounds = element_state.bounds?;
+        let line_height = element_state.line_height;
+        let mut line_top = bounds.top();
+        let mut line_start = 0;
+        for line in &element_state.lines {
+            if at > line_start + line.len() {
+                line_top += line.size(line_height).height;
+                line_start += line.len() + 1;
+                continue;
+            }
+            let text = line.text.as_ref();
+            let words = LOOK_UP_WORDS.get().copied().unwrap_or(letters_around);
+            let range = words(text, at - line_start);
+            let word = text.get(range.clone())?;
+            if !word.chars().any(char::is_alphanumeric) {
+                return None;
+            }
+            // The row the pointer is on: a word cut at the end of a row is looked up from the row's start.
+            let here = line.position_for_index(at - line_start, line_height)?;
+            let start = line
+                .position_for_index(range.start, line_height)
+                .filter(|start| start.y == here.y)
+                .unwrap_or(crate::point(Pixels::ZERO, here.y));
+            let layout = &line.unwrapped_layout;
+            let baseline = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+            return Some((
+                word.to_string(),
+                crate::point(bounds.left() + start.x, line_top + start.y + baseline),
+                layout.font_size,
+            ));
+        }
+        None
+    }
+
+    /// quiet.md: the system's definition of the word drawn under `position` (`Window::show_definition`). False
+    /// when there is no word there.
+    pub fn look_up(&self, position: Point<Pixels>, window: &mut Window) -> bool {
+        let Some((word, origin, font_size)) = self.word_drawn_at(position) else {
+            return false;
+        };
+        window.show_definition(&word, origin, font_size);
+        true
     }
 
     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
@@ -493,6 +567,19 @@ impl TextLayout {
             .bounds
             .with_context(|| format!("prepaint has not been performed on {text}"))
             .unwrap();
+
+        // quiet.md: a tap with three fingers on the text looks up the word under it.
+        if let Some(hitbox) = element_state.look_up.clone() {
+            let layout = self.clone();
+            window.on_mouse_event(move |event: &LookUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && hitbox.is_hovered(window)
+                    && layout.look_up(event.position, window)
+                {
+                    cx.stop_propagation();
+                }
+            });
+        }
 
         let line_height = element_state.line_height;
         let mut line_origin = bounds.origin;

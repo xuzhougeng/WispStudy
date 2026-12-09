@@ -497,6 +497,25 @@ impl InputEvent for MouseExitEvent {
 }
 impl MouseEvent for MouseExitEvent {}
 
+/// quiet.md: the system asked to look up what is under the pointer (on macOS a tap with three fingers or a
+/// force click, `quickLookWithEvent:`). An element that knows the word there answers with
+/// [`Window::show_definition`](crate::Window::show_definition).
+#[derive(Clone, Debug, Default)]
+pub struct LookUpEvent {
+    /// The position of the pointer on the window.
+    pub position: Point<Pixels>,
+    /// The modifiers that were held down.
+    pub modifiers: Modifiers,
+}
+
+impl Sealed for LookUpEvent {}
+impl InputEvent for LookUpEvent {
+    fn to_platform_input(self) -> PlatformInput {
+        PlatformInput::LookUp(self)
+    }
+}
+impl MouseEvent for LookUpEvent {}
+
 impl Deref for MouseExitEvent {
     type Target = Modifiers;
 
@@ -581,6 +600,8 @@ pub enum PlatformInput {
     ScrollWheel(ScrollWheelEvent),
     /// Files were dragged and dropped onto the window.
     FileDrop(FileDropEvent),
+    /// quiet.md: the system asked to look up what is under the pointer.
+    LookUp(LookUpEvent),
 }
 
 impl PlatformInput {
@@ -595,6 +616,7 @@ impl PlatformInput {
             PlatformInput::MouseExited(event) => Some(event),
             PlatformInput::ScrollWheel(event) => Some(event),
             PlatformInput::FileDrop(event) => Some(event),
+            PlatformInput::LookUp(event) => Some(event),
         }
     }
 
@@ -609,6 +631,7 @@ impl PlatformInput {
             PlatformInput::MouseExited(_) => None,
             PlatformInput::ScrollWheel(_) => None,
             PlatformInput::FileDrop(_) => None,
+            PlatformInput::LookUp(_) => None,
         }
     }
 }

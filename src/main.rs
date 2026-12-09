@@ -167,6 +167,9 @@ fn main() {
     #[cfg(target_os = "windows")]
     if background::hand_over() { return }
     let app = Application::new().with_assets(assets::Assets);
+    // 查询 (macOS: a tap with three fingers, or a force click) finds the word under the pointer in any text as a
+    // text being written is cut, so a run of Chinese comes apart into its words.
+    gpui::set_look_up_words(wisp_core::selection::word);
     background::on_reopen(&app);
     // macOS hands a file over (打开方式 › Wisp Study, a PDF dropped on the Dock icon) as an address, maybe
     // before the window is there: it waits in the channel until the workspace listens (`open_file.rs`). So does a

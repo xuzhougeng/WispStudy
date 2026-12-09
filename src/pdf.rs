@@ -3790,6 +3790,36 @@ impl PdfView {
         Some(unturned_point(self.turn_of(page), self.page_size(page), shown))
     }
 
+    /// A point of a page, in its own points, in the window: where the page stands in that view (`point_on` undone).
+    fn window_point(&self, pane: usize, page: usize, (x, y): (f32, f32)) -> Option<Point<Pixels>> {
+        let bounds = self.item_bounds(pane, page)?;
+        if page >= self.sizes.len() { return None }
+        let scale = self.scale_of(page);
+        let left = f32::from(bounds.left()) + self.sheet_left(pane, self.shown_size(page).0 * scale);
+        let (x, y) = turned_point(self.turn_of(page), self.page_size(page), (x, y));
+        Some(point(px(left + x * scale), bounds.top() + px(y * scale)))
+    }
+
+    /// 查询 (macOS: a tap with three fingers, or a force click): the system's dictionary over the word of the page
+    /// under the pointer, as a text being written is cut. False off the words.
+    fn look_up(&self, position: Point<Pixels>, window: &mut Window) -> bool {
+        let Some(pane) = self.pane_under(position) else { return false };
+        let Some((page, x, y)) = self.locate(pane, position) else { return false };
+        let Some(marks) = self.marks.get(&page) else { return false };
+        let Some(at) = pdftext::mark_at(marks, x, y) else { return false };
+        // On the glyph, not the nearest one in the margin.
+        let [x0, y0, x1, y1] = pdftext::mark_box(&marks[at]);
+        if x < x0 - 1. || x > x1 + 1. || y < y0 - 1. || y > y1 + 1. { return false }
+        let (first, last) = pdftext::look_up_marks(marks, at);
+        let word = pdftext::marks_text(&marks[first..=last]);
+        let word = word.trim();
+        if !word.chars().any(char::is_alphanumeric) { return false }
+        let mark = &marks[first];
+        let Some(origin) = self.window_point(pane, page, (mark.x0, mark.y)) else { return false };
+        window.show_definition(word, origin, px(mark.size * self.scale_of(page)));
+        true
+    }
+
     /// The page under a point of the window in one of the views, and the point in that page's own points.
     fn locate(&self, pane: usize, position: Point<Pixels>) -> Option<(usize, f32, f32)> {
         let top = self.panes[pane].list.logical_scroll_top().item_ix;
@@ -5753,6 +5783,7 @@ impl Render for PdfView {
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &FindInPdf, window, cx| this.open_finder(None, false, window, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_look_up(cx.listener(|this, event: &LookUpEvent, window, cx| if this.look_up(event.position, window) { cx.stop_propagation() }))
             // The middle button holds the pages whatever the tool, as in a browser.
             .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 let Some(pane) = this.pane_under(event.position) else { return };

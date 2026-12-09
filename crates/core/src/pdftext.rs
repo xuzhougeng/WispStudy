@@ -344,7 +344,7 @@ pub(crate) fn starts_line(last: &Mark, next: &Mark) -> bool {
 }
 
 /// The box a mark takes on the page: from above its capitals to below its descenders.
-pub(crate) fn mark_box(mark: &Mark) -> [f32; 4] {
+pub fn mark_box(mark: &Mark) -> [f32; 4] {
     [mark.x0, mark.y - mark.size * 0.8, mark.x1, mark.y + mark.size * 0.25]
 }
 
@@ -727,6 +727,17 @@ pub(crate) fn spaced(last: &Mark, next: &Mark) -> bool {
 /// The first and last mark of the word mark `at` is in, by the rule of a
 /// double click in any text (`selection::word_at`). A word ends with its line.
 pub fn word_marks(marks: &[Mark], at: usize) -> (usize, usize) {
+    marks_around(marks, at, crate::selection::word_at)
+}
+
+/// The marks of the word a tap with three fingers looks up at mark `at` (macOS's 查询): cut as a text being
+/// written is (`selection::word`), so a run of Chinese comes apart into its words.
+pub fn look_up_marks(marks: &[Mark], at: usize) -> (usize, usize) {
+    marks_around(marks, at, crate::selection::word)
+}
+
+/// The marks whose text the word `words` finds around mark `at` touches, first and last.
+fn marks_around(marks: &[Mark], at: usize, words: fn(&str, usize) -> std::ops::Range<usize>) -> (usize, usize) {
     let mut text = String::new();
     let mut starts = Vec::with_capacity(marks.len());
     for (i, mark) in marks.iter().enumerate() {
@@ -735,7 +746,7 @@ pub fn word_marks(marks: &[Mark], at: usize) -> (usize, usize) {
         text.push_str(&mark.text);
     }
     let Some(&start) = starts.get(at) else { return (at, at) };
-    let word = crate::selection::word_at(&text, start);
+    let word = words(&text, start);
     // The marks whose text the word touches.
     let first = starts.partition_point(|s| *s <= word.start).saturating_sub(1);
     let last = starts.partition_point(|s| *s < word.end).saturating_sub(1).max(first);
@@ -1152,6 +1163,20 @@ mod tests {
         assert_eq!(word(20), "Single-cell");
         assert_eq!(word(marks.len() - 1), "roots");
         assert_eq!(word_marks(&marks, 99), (99, 99));
+    }
+
+    #[test]
+    fn a_word_looked_up_on_a_page() {
+        let mut marks = set("单细胞测序的结果", 50., 100., 10., false);
+        marks.extend(set("Single-cell", 160., 100., 10., false));
+        let word = |at: usize| { let (a, b) = look_up_marks(&marks, at); marks_text(&marks[a..=b]) };
+        // A double click takes the run of Chinese; a tap with three fingers, the word of it.
+        let (a, b) = word_marks(&marks, 1);
+        assert_eq!(marks_text(&marks[a..=b]), "单细胞测序的结果");
+        assert_eq!(word(6), "结果");
+        assert!(["单细胞", "细胞"].contains(&word(1).as_str()), "{}", word(1));
+        // Words of letters come apart where a hyphen joins them, as the system's dictionary looks them up.
+        assert_eq!(word(marks.len() - 2), "cell");
     }
 
     #[test]

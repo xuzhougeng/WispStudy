@@ -546,6 +546,9 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn request_decorations(&self, _decorations: WindowDecorations) {}
     fn show_window_menu(&self, _position: Point<Pixels>) {}
     fn start_window_move(&self) {}
+    /// quiet.md: show the system's definition of `text`, drawn from `origin` (the left end of its baseline, in
+    /// the window) at `font_size`. Only macOS has one.
+    fn show_definition(&self, _text: &str, _origin: Point<Pixels>, _font_size: Pixels) {}
     fn start_window_resize(&self, _edge: ResizeEdge) {}
     fn window_decorations(&self) -> Decorations {
         Decorations::Server
