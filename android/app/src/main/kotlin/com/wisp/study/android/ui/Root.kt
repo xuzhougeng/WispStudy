@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -80,9 +81,11 @@ fun Shell(state: AppState, peer: Peer) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // One pane to a screen of a tri-fold: folded (a phone, about 340 dp) one; half open (about 680 dp, nearly
             // square) two; all open (about 1060 dp) three, a third each, so the panes meet at the hinges. A phone on its
-            // side, which is low, stays one.
+            // side, which is low, stays one. Low is the window's height, not what the keyboard leaves of it
+            // (safeDrawing pads this box by the keyboard): typing a question in all open would make it one.
+            val low = LocalConfiguration.current.screenHeightDp < 480
             val panes = when {
-                maxHeight < 480.dp || maxWidth < 600.dp -> Panes.ONE
+                low || maxWidth < 600.dp -> Panes.ONE
                 maxWidth < 900.dp -> Panes.TWO
                 else -> Panes.THREE
             }
