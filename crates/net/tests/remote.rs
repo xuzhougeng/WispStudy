@@ -1,5 +1,9 @@
 //! A relay, a desk on a library and a phone, in one process and over HTTP on this computer: what passes between a
 //! phone and the computer, through a restart of the relay (`docs/dev/mobile.md`).
+//!
+//! The relay is one this test runs, unless `WISP_TEST_RELAY` names another (the Cloudflare Worker of `relay-worker/`
+//! under `wrangler dev`), with `WISP_TEST_RELAY_RESTART` a command that stops it and starts it again; run so with
+//! `--test-threads=1`, since a restart is felt by both tests (`relay-worker/scripts/dev.sh across`).
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -80,11 +84,51 @@ fn waited_for(told: &Mutex<Vec<String>>, what: &str) -> bool {
     false
 }
 
+/// The far relay: one this test runs, or the one `WISP_TEST_RELAY` names.
+enum Far {
+    Here(wisp_net::relay::Running),
+    There(String),
+}
+
+impl Far {
+    fn start() -> Far {
+        match std::env::var("WISP_TEST_RELAY") {
+            Ok(url) if !url.trim().is_empty() => Far::There(url.trim().trim_end_matches('/').to_string()),
+            _ => Far::Here(wisp_net::relay::start("127.0.0.1:0", quiet()).unwrap()),
+        }
+    }
+
+    fn url(&self) -> String {
+        match self {
+            Far::Here(relay) => relay.url(),
+            Far::There(url) => url.clone(),
+        }
+    }
+
+    /// Stopped and started again, every room it held gone: one of this test's on the same port, another by
+    /// `WISP_TEST_RELAY_RESTART` (nothing when that is not given).
+    fn restart(self) -> Far {
+        match self {
+            Far::Here(relay) => {
+                let address = relay.address();
+                drop(relay);
+                Far::Here(wisp_net::relay::start(&address.to_string(), quiet()).unwrap())
+            }
+            Far::There(url) => {
+                if let Ok(command) = std::env::var("WISP_TEST_RELAY_RESTART") && !command.trim().is_empty() {
+                    let status = std::process::Command::new("sh").args(["-c", &command]).status().unwrap();
+                    assert!(status.success(), "{command}: {status}");
+                }
+                Far::There(url)
+            }
+        }
+    }
+}
+
 #[test]
 fn a_phone_reads_a_library_through_the_relay() {
     let (root, library, paper, pdf) = library(700 << 10);
-    let relay = wisp_net::relay::start("127.0.0.1:0", Arc::new(|_: &str, _: &str, _: u16| {})).unwrap();
-    let address = relay.address();
+    let relay = Far::start();
     let link = Link::new(&relay.url(), "书房的电脑").unwrap();
     // What the window does with a new pairing: keep it, and answer it.
     let (desk, hear) = Desk::start(Config { root: root.clone(), name: "书房的电脑".into(), app: "0.32.0".into(), around: Arc::new(|work| work()) });
@@ -149,8 +193,7 @@ fn a_phone_reads_a_library_through_the_relay() {
     assert!(phone.next(&id, Duration::from_secs(3)).is_err());
 
     // The relay restarts: both sides open the room anew and go on.
-    drop(relay);
-    let relay = wisp_net::relay::start(&address.to_string(), Arc::new(|_: &str, _: &str, _: u16| {})).unwrap();
+    let relay = relay.restart();
     let (listed, _) = phone.call("list_libraries", json!({})).unwrap();
     assert_eq!(listed["libraries"][0]["id"], library);
 
@@ -196,7 +239,7 @@ fn quiet() -> wisp_net::relay::Heard {
 #[test]
 fn a_phone_takes_the_computers_own_relay_and_falls_back_to_the_far_one() {
     let (root, library, paper, _) = library(64 << 10);
-    let far = wisp_net::relay::start("127.0.0.1:0", quiet()).unwrap();
+    let far = Far::start();
     let (desk, hear) = Desk::start(Config { root: root.clone(), name: "书房的电脑".into(), app: "0.32.0".into(), around: Arc::new(|work| work()) });
     let near = wisp_net::relay::start_own("127.0.0.1:0", desk.opens(), quiet()).unwrap();
     desk.set_near(Some(&near.url()));
