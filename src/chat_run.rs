@@ -512,7 +512,7 @@ impl Workspace {
     }
 
     /// Which assistant box is on screen right now to receive a pasted picture when the text box itself does not hold focus.
-    fn active_chat_place(&self) -> Option<crate::mention::Place> {
+    pub(crate) fn active_chat_place(&self) -> Option<crate::mention::Place> {
         if self.lib.is_none() {
             return (self.home.open && self.home.exploring.is_none() && self.home.refereeing.is_none()).then_some(crate::mention::Place::Home);
         }
@@ -1192,6 +1192,40 @@ impl Workspace {
         }
     }
 
+    /// 继续 after an error: the request the service failed is sent again as it stood, so the steps of the answer already
+    /// taken (the tools run, what they said) stay done, and what came of the failed step before it broke is let go of.
+    /// Where the conversation cannot go on from there (another protocol was chosen since, or the question never got
+    /// that far), the question is asked again, as 重试 does.
+    pub(crate) fn continue_chat(&mut self, talk: Talk, cx: &mut Context<Self>) {
+        let protocol = self.chat_profile(crate::mention::Place::Chat(talk)).protocol;
+        let Some(lib) = self.lib.as_mut() else { return };
+        let chat = chat_of!(lib, talk);
+        if chat.busy || chat.error.is_empty() { return }
+        match chat.stalled {
+            Some(piece) if piece <= chat.messages.len() && chat.ctx.is_some() && chat.protocol == Some(protocol) && !chat.wire.is_empty() => {
+                chat.messages.truncate(piece);
+                (chat.error, chat.note) = (String::new(), String::new());
+                chat.retracted = None;
+                chat.started = Some(Instant::now());
+                if !self.chat_step(talk, cx) && let Some(lib) = self.lib.as_mut() && lib.chat(talk).error.is_empty() {
+                    // Not sent and no word why (no context any more): the question is asked again.
+                    let chat = chat_of!(lib, talk);
+                    chat.started = None;
+                    let last = chat.messages.len() - 1;
+                    self.regenerate(talk, last, cx);
+                }
+                self.save_chat(talk, cx);
+                cx.notify();
+            }
+            // The question has no answer at all: it is asked again.
+            _ if matches!(chat.messages.last(), Some(ChatItem::User { .. })) || chat.stalled.is_some() => {
+                let last = chat.messages.len() - 1;
+                self.regenerate(talk, last, cx);
+            }
+            _ => {}
+        }
+    }
+
     /// The question under way, whose first request was refused as too long, is asked again with its context built for the
     /// window the model is now known to have (`Settings::learn_context`). The papers are those it was asked about.
     fn ask_anew(&mut self, talk: Talk, cx: &mut Context<Self>) {
@@ -1321,6 +1355,9 @@ impl Workspace {
         // What it holds by part, as the next request will be measured: corrected by the service's count when that comes (`ChatEvent::Used`).
         let scaled = |tokens: usize| (tokens as f32 * chat.calibration) as usize;
         chat.held = Some(usage::Held::estimated(scaled(chat.sent_estimate), scaled(compact::tokens(&request.body["tools"])), scaled(compact::wire_tokens(&chat.wire))));
+        // Where this step's answer begins: a failed request leaves it there to be taken again (`Chat::stalled`).
+        let piece = chat.messages.len();
+        chat.stalled = None;
         chat.messages.push(ChatItem::Answer(String::new()));
         chat.busy = true;
         chat.steps += 1;
@@ -1417,6 +1454,7 @@ impl Workspace {
                                     error
                                 };
                                 chat.end_run();
+                                chat.stalled = Some(piece);
                                 false
                             }
                             ChatEvent::Done(turn) => {
@@ -1794,6 +1832,7 @@ impl Workspace {
         let at = chat.messages.len();
         chat.messages.push(ChatItem::Tool { call: line, result: None, images: vec![], input: tools::kept_input(&args_kept), output: String::new() });
         chat.busy = true;
+        chat.stalled = None;
         chat.steps = 0;
         chat.started = Some(Instant::now());
         chat.scroll.scroll_to_bottom();
@@ -1934,6 +1973,8 @@ impl Workspace {
         let request = ai::plain_request(&profile, compact::SUMMARY_SYSTEM, &prompt);
         chat.busy = true;
         chat.compacting = true;
+        // A summary the person asked for is not a step of an answer to go on from.
+        if manual { chat.stalled = None }
         chat.history = None;
         chat.scroll.scroll_to_bottom();
         let (generation, key, protocol) = (chat.generation, chat.key, profile.protocol);

@@ -2141,15 +2141,19 @@ impl Workspace {
             );
         }
         if !chat.error.is_empty() {
-            if !chat.busy && matches!(chat.messages.last(), Some(ChatItem::User { .. })) {
-                let last = chat.messages.len() - 1;
+            // 继续 takes the failed step again with the steps before it kept; a question with no answer yet is asked again (重试).
+            let unanswered = matches!(chat.messages.last(), Some(ChatItem::User { .. }));
+            if !chat.busy && (unanswered || chat.stalled.is_some()) {
+                let label = if unanswered { t("重试") } else { t("继续") };
+                let key = crate::shortcuts::shown("continue", cx);
+                let tip = if key.is_empty() { label.to_string() } else { format!("{label} {key}") };
                 items.push(
                     div()
                         .flex()
                         .items_start()
                         .gap(px(8.))
                         .child(div().flex_1().min_w_0().child(ui::error_line(&chat.error)))
-                        .child(ui::secondary_button(SharedString::from(format!("chat-retry-{side}")), t("重试")).h(text_px(28.)).px(px(10.)).flex_none().on_click(self.on(Cmd::Regenerate(talk, last), cx)))
+                        .child(ui::secondary_button(SharedString::from(format!("chat-retry-{side}")), label).h(text_px(28.)).px(px(10.)).flex_none().tooltip(ui::tip(tip)).on_click(self.on(Cmd::ContinueChat(talk), cx)))
                         .into_any_element(),
                 );
             } else {

@@ -280,6 +280,9 @@ pub struct Chat {
     pub(crate) phone: Option<crate::remote::Asked>,
     /// Requests made for the question being answered.
     pub steps: usize,
+    /// The step whose request the service failed, by where its answer piece stood among `messages`: everything before it is
+    /// in `wire`, so 继续 sends the request again from there and the calls already run stay done (`Workspace::continue_chat`).
+    pub(crate) stalled: Option<usize>,
     /// What the model was given, built with the first question.
     pub ctx: Option<ai::Context>,
     /// The tools its requests carry, settled when a question is asked and the same for every step of its answer
@@ -507,6 +510,7 @@ impl Chat {
             wire: vec![],
             protocol: None,
             steps: 0,
+            stalled: None,
             ctx: None,
             table: ai::Table::default(),
             busy: false,
@@ -660,6 +664,7 @@ impl Chat {
         self.history = None;
         self.wire.clear();
         self.protocol = None;
+        self.stalled = None;
         self.held = None;
         // A summary that stood for more than is left stands for nothing: what is left is sent as it was said.
         if self.compacted.as_ref().is_some_and(|compacted| compacted.at > at) {
@@ -711,6 +716,7 @@ impl Chat {
         self.wire.clear();
         self.protocol = None;
         self.steps = 0;
+        self.stalled = None;
         self.ctx = None;
         self.busy = false;
         self.error.clear();

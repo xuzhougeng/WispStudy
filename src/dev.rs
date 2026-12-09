@@ -1889,9 +1889,10 @@ impl Workspace {
                     Some(Cmd::Ask(Talk::Library))
                 }
                 // The library's conversation, by places from 0: `retract:<n>` takes back the n-th question, `unretract` puts it back,
-                // `regenerate` asks for the last answer again, `fork:<n>` branches after the n-th answer.
+                // `regenerate` asks for the last answer again, `continue` goes on from an answer an error broke off (继续 / 重试),
+                // `fork:<n>` branches after the n-th answer.
                 // `paper` first in the argument is the paper's conversation instead: `retract:paper;0`, `regenerate:paper`.
-                "retract" | "regenerate" | "fork" | "unretract" => self.lib.as_ref().and_then(|lib| {
+                "retract" | "regenerate" | "continue" | "fork" | "unretract" => self.lib.as_ref().and_then(|lib| {
                     let (talk, arg) = match arg.strip_prefix("paper") { Some(rest) => (Talk::Paper, rest.trim_start_matches(';')), None => (Talk::Library, arg) };
                     let messages = &lib.chat(talk).messages;
                     let n: usize = arg.parse().unwrap_or(0);
@@ -1900,6 +1901,7 @@ impl Workspace {
                     match name {
                         "retract" => messages.iter().enumerate().filter(|(_, item)| matches!(item, ChatItem::User { .. })).nth(n).map(|(at, _)| Cmd::Retract(talk, at)),
                         "regenerate" => Some(Cmd::Regenerate(talk, messages.len().checked_sub(1)?)),
+                        "continue" => Some(Cmd::ContinueChat(talk)),
                         "fork" => answer_ends.get(n).map(|&at| Cmd::Fork(talk, at)),
                         _ => Some(Cmd::Unretract(talk)),
                     }
