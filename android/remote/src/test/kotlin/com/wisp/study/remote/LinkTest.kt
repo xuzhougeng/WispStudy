@@ -75,6 +75,7 @@ class LinkTest {
     @Test
     fun theUpdateIsReadOffTheRedirect() {
         assertEquals(Update.Release("0.33.0", "https://github.com/xuzhougeng/WispStudy/releases/tag/v0.33.0"), Update.releaseFromLocation("https://github.com/xuzhougeng/WispStudy/releases/tag/v0.33.0"))
+        assertEquals("https://github.com/xuzhougeng/WispStudy/releases/download/v0.33.0/WispStudy-0.33.0.apk", Update.releaseFromLocation("https://github.com/xuzhougeng/WispStudy/releases/tag/v0.33.0")?.apk)
         assertEquals("1.3", Update.releaseFromLocation("https://github.com/xuzhougeng/WispStudy/releases/tag/1.3")?.version)
         for (location in listOf("https://github.com/xuzhougeng/WispStudy/releases", "https://example.com/releases/tag/v9.9.9", "https://github.com/xuzhougeng/WispStudy/releases/tag/nightly", "https://github.com/xuzhougeng/WispStudy/releases/tag/v1/x")) {
             assertNull(location, Update.releaseFromLocation(location))

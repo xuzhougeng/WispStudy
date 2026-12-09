@@ -101,7 +101,7 @@ private fun Way(icon: ImageVector, label: String, primary: Boolean = false, tag:
     else OutlinedButton(onClick, modifier, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = wisp.ink)) { content() }
 }
 
-/** A newer release, offered on the welcome screen and the shelf: the release's page, or set aside. */
+/** A newer release, offered on the welcome screen and the shelf: its APK, which the browser downloads, or set aside. */
 @Composable
 fun UpdateNote(state: AppState, modifier: Modifier = Modifier) {
     val release = state.updates.offered ?: return
@@ -109,7 +109,7 @@ fun UpdateNote(state: AppState, modifier: Modifier = Modifier) {
     Note(stringResource(R.string.update_offer, release.version), modifier.testTag("update")) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { state.updates.setAside() }) { Text(stringResource(R.string.update_later)) }
-            TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url))) }) { Text(stringResource(R.string.update_open)) }
+            TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.apk))) }) { Text(stringResource(R.string.update_open)) }
         }
     }
 }
