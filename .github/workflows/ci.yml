@@ -1,13 +1,26 @@
 name: CI
 
+# Each job is one part of the repository, and runs only when a change touches
+# that part: .github/ci/parts.py says which (its table is the whole rule, and
+# its tests run first). A job a change leaves alone shows as skipped.
+#
+# - A pull request: what it changes against its base (base...head).
+# - A push to main: what that push brought (before..after), so a merged pull
+#   request's parts are tested once more on main, together with what merged
+#   before it, and a merge of docs alone builds nothing. Runs on main are never
+#   cancelled: a later push tests only its own parts, so a cancelled run would
+#   leave the earlier push's parts untested.
+# - A manual run, a new branch, or a diff that cannot be read: everything.
+# Tags are the release's (release.yml), which always builds everything.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -16,6 +29,8 @@ jobs:
   # The whole workspace, window included, on every system a package is built for.
   check:
     name: ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -37,26 +52,40 @@ jobs:
       - name: Tests
         run: cargo test
 
-  # Whether the Android app or what it takes from elsewhere changed: the page an
-  # answer is drawn in and the demo's fixtures (ios/), the icon, the version.
+  # Which parts this change touches (.github/ci/parts.py), after the rule's own
+  # tests. Every other job waits for it and reads its outputs.
   changes:
     name: What changed
     runs-on: ubuntu-latest
     outputs:
-      android: ${{ steps.filter.outputs.android }}
+      desktop: ${{ steps.parts.outputs.desktop }}
+      android: ${{ steps.parts.outputs.android }}
+      ios: ${{ steps.parts.outputs.ios }}
+      worker: ${{ steps.parts.outputs.worker }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
-        id: filter
         with:
-          filters: |
-            android:
-              - "android/**"
-              - "ios/WispStudy/Web/**"
-              - "ios/Demo/fixtures/**"
-              - "assets/branding/app-icon.png"
-              - "Cargo.toml"
-              - ".github/workflows/ci.yml"
+          fetch-depth: 0
+      - name: The rule's tests
+        run: python3 .github/ci/parts_test.py
+      - name: The parts
+        id: parts
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          # base...head for a pull request (from where it left its base), before..after for a push.
+          RANGE: ${{ github.event_name == 'pull_request' && '...' || '..' }}
+        run: |
+          set -euo pipefail
+          changed="$RUNNER_TEMP/changed"
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]] && git diff --name-only "$BASE$RANGE$HEAD" > "$changed"; then
+            echo "Changed ($BASE$RANGE$HEAD): $(wc -l < "$changed") files"
+            sed 's/^/  /' "$changed"
+            python3 .github/ci/parts.py ci < "$changed" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "No diff to read ($GITHUB_EVENT_NAME): everything runs"
+            python3 .github/ci/parts.py ci --all | tee -a "$GITHUB_OUTPUT"
+          fi
 
   # The protocol's JVM tests, the debug APK and the release APK built as a
   # release builds it (R8 included) but without the key, so a change that would
@@ -89,3 +118,79 @@ jobs:
       - name: Tests and the APKs
         working-directory: android
         run: ./gradlew --no-daemon :remote:test assembleDebug assembleRelease
+
+  # The iPhone app: its project made by XcodeGen, then the scheme's tests (the
+  # protocol against crates/core/data/remote_vectors.json, the demo's library,
+  # and the UI test of the demo) on a simulator. The newest Xcode on the image
+  # and the newest iPhone it has a simulator of are found, not named, so an
+  # image's update does not break the job.
+  ios:
+    name: iPhone
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode and a simulator
+        id: xcode
+        run: |
+          set -euo pipefail
+          # The newest Xcode that is not a beta (Xcode_27.2.app, not Xcode_27.3_beta.app).
+          xcode=$(for app in /Applications/Xcode_*.app; do [[ "$app" =~ /Xcode_[0-9.]+\.app$ ]] && echo "$app"; done | sort -V | tail -n 1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          # The newest iOS it has a simulator of, a plain "iPhone NN" on it if there is one.
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          found = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+              for d in devices if m else []:
+                  if d["name"].startswith("iPhone"):
+                      found.append(((int(m[1]), int(m[2])), bool(re.fullmatch(r"iPhone \d+", d["name"])), d["name"], d["udid"]))
+          version, _, name, udid = max(found)
+          print(f"{name}, iOS {version[0]}.{version[1]}", file=sys.stderr)
+          print(udid)')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - name: Tests
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild test -project WispStudy.xcodeproj -scheme WispStudy \
+            -destination "platform=iOS Simulator,id=${{ steps.xcode.outputs.udid }}" \
+            -derivedDataPath build -resultBundlePath "$RUNNER_TEMP/WispStudy.xcresult" -quiet
+      - name: The test results, when they failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-xcresult
+          path: ${{ runner.temp }}/WispStudy.xcresult
+          retention-days: 7
+
+  # The relay as a Cloudflare Worker (relay-worker/): its own package, typed
+  # and tested in workerd as its README says.
+  worker:
+    name: Worker
+    needs: changes
+    if: needs.changes.outputs.worker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: relay-worker/package-lock.json
+      - run: npm ci
+      - name: Types
+        run: npm run check
+      - name: Tests
+        run: npm test

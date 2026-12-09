@@ -28,13 +28,16 @@ name: Release
 #
 # A pull request that touches the packaging is a rehearsal: the packages are
 # built unsigned (no secret is used, no signature spent) and kept as artifacts
-# of the run. A manual run builds an existing tag again, signed; it publishes
+# of the run. Only the packages whose scripts it changes are built: the
+# rehearsal table of .github/ci/parts.py says which, and a change to this
+# workflow, to that rule or to a script it does not name builds all four. A
+# tag or a manual run always builds all four. A manual run builds an existing tag again, signed; it publishes
 # only when asked to, so it can be used to look at the signatures first.
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml", "scripts/**"]
+    paths: [".github/workflows/release.yml", ".github/ci/**", "scripts/**"]
   workflow_dispatch:
     inputs:
       tag:
@@ -69,10 +72,16 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       sign: ${{ steps.version.outputs.sign }}
+      macos: ${{ steps.parts.outputs.macos }}
+      windows: ${{ steps.parts.outputs.windows }}
+      linux: ${{ steps.parts.outputs.linux }}
+      android: ${{ steps.parts.outputs.android }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.BUILD_REF }}
+          # A rehearsal reads what it changes against its base; a release needs no history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - name: The tag is the version in Cargo.toml
         id: version
         run: |
@@ -87,6 +96,24 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then sign=false; else sign=true; fi
           echo "sign=$sign" >> "$GITHUB_OUTPUT"
           echo "Wisp Study $version, signed: $sign"
+      - name: The packages to build
+        id: parts
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # A tag or a manual run builds every package, and does not ask the rule: a
+          # manual run may build a tag older than .github/ci/.
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            printf '%s=true\n' macos windows linux android | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 .github/ci/parts_test.py
+          changed="$RUNNER_TEMP/changed"
+          git diff --name-only "$BASE...$HEAD" > "$changed"
+          sed 's/^/  /' "$changed"
+          python3 .github/ci/parts.py rehearsal < "$changed" | tee -a "$GITHUB_OUTPUT"
       - name: Every signing secret is set
         if: steps.version.outputs.sign == 'true'
         env:
@@ -121,6 +148,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.arch }}
     needs: check
+    if: needs.check.outputs.macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 90
     strategy:
@@ -272,6 +300,7 @@ jobs:
   windows:
     name: Windows x64
     needs: check
+    if: needs.check.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -388,6 +417,7 @@ jobs:
   linux:
     name: Linux x64
     needs: check
+    if: needs.check.outputs.linux == 'true'
     # An older Ubuntu, so the binaries also start on systems with an older glibc.
     runs-on: ubuntu-22.04
     env:
@@ -417,6 +447,7 @@ jobs:
   android:
     name: Android APK
     needs: check
+    if: needs.check.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
