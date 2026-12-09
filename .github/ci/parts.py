@@ -24,14 +24,20 @@ import sys
 # whole path: `*` crosses `/`, so "android/*" is everything under android/.
 CI = {
     # The three Rust jobs (Windows, macOS, Linux). What the Rust build reads from
-    # outside crates/ and src/ is here too: the tutorials are compiled into the
-    # app (wisp_core::tutorial), assets/ by build.rs, the locales by i18n, and
-    # Linux's job runs scripts/linux-build-deps.sh.
+    # outside crates/ and src/ is here too: assets/ by build.rs, the locales by
+    # i18n, and Linux's job runs scripts/linux-build-deps.sh.
     "desktop": [
         "crates/*", "src/*", "vendor/*", "assets/*", "locales/*",
         "Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", ".cargo/*",
-        "site/tutorials/*", "site/en/tutorials/*",
         "scripts/linux-build-deps.sh",
+    ],
+    # The tutorials: compiled into the app as text (include_str! in
+    # wisp_core::tutorial) and read there at run time, so what can break is
+    # what wisp_core's tutorial tests hold them to (every page in PAGES, the
+    # shelf, sections and links), on any system alike. One Linux job runs those
+    # tests, without the window; when the desktop runs, it runs them too.
+    "tutorials": [
+        "site/tutorials/*", "site/en/tutorials/*",
     ],
     # The Android app: android/, and what its Gradle build takes from elsewhere
     # (android/app/build.gradle.kts, android/remote/build.gradle.kts): the page
@@ -56,8 +62,8 @@ CI = {
     "worker": [
         "relay-worker/*",
     ],
-    # Read by people only, or by nothing CI runs: no job. The tutorials are not
-    # here (they are compiled into the app, above); deploy/ is the relay's
+    # Read by people only, or by nothing CI runs: no job. The tutorials are
+    # under site/ too, and also in their own table above; deploy/ is the relay's
     # Docker files, which no job builds; the release notes are read by the
     # release's publish job only. A Markdown file a build reads (a plugin's
     # README in crates/) is also in that build's table, so it still runs it.

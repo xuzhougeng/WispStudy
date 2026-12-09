@@ -6,7 +6,8 @@ CI (`.github/workflows/ci.yml`) is one job per part of the repository, and a job
 
 | Part | Its jobs | Its paths (`.github/ci/parts.py` has them all) |
 |---|---|---|
-| desktop | Windows, macOS, Linux: clippy with `-D warnings` and `cargo test` | `crates/`, `src/`, `vendor/`, `assets/`, `locales/`, the manifests, `build.rs`, the toolchain, the tutorials (`site/tutorials/`, `site/en/tutorials/`: compiled into the app), `scripts/linux-build-deps.sh` |
+| desktop | Windows, macOS, Linux: clippy with `-D warnings` and `cargo test` | `crates/`, `src/`, `vendor/`, `assets/`, `locales/`, the manifests, `build.rs`, the toolchain, `scripts/linux-build-deps.sh` |
+| tutorials | Tutorials, on Linux: `cargo test -p wisp_core --lib tutorial::`, the tests that read every page (in `PAGES`, on the shelf, its sections and links), without the window; skipped when the desktop runs, whose `cargo test` has them | `site/tutorials/`, `site/en/tutorials/` (compiled into `wisp_core` as text; a new page is also an entry in `PAGES`, Rust, so it runs the desktop as well) |
 | android | Android: the JVM tests, the debug and the unsigned release build (`android/RELEASE.md`, "In the workflows") | `android/`, what its build takes from elsewhere (`ios/WispStudy/Web/`, `ios/Demo/fixtures/`, the icon), the test vectors |
 | local | none: tested on a Mac in the simulator by whoever changes it, before pushing (`ios/README.md`), and the unit tests run in `ios/scripts/archive.sh` before every TestFlight upload | `ios/` (what the Android build takes from it still runs Android) |
 | worker | Worker: `npm ci`, `npm run check`, `npm test` in `relay-worker/` | `relay-worker/` |
