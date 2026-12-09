@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/phone.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/phone.html">
+<title>在外面也能用手机连到电脑 · Wisp Study 教程</title>
+<meta name="description" content="搭一个你自己的中转服务器：部署到 Cloudflare，或者在自己的服务器上用 Docker 运行；把地址和密钥填进「设置 › 手机」，再配对手机。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/phone.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>跟进</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 30　·　跟进</p>
+    <h1>在外面也能用手机连到电脑</h1>
+    <p class="lead">手机上的 Wisp Study 看的、问的，都来自家里或办公室那台电脑。在同一个 Wi-Fi 里，手机直接连过去；出了门，两边中间要有一个都连得到的中转服务器。没有公用的中转，这一篇带你搭一个自己的：部署到 Cloudflare，或者在自己的服务器上用 Docker 运行，再把它填进电脑，配对手机。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>在路上或在会场，用手机的流量翻电脑上「植物单细胞转录组」里的文献，向电脑上的助手问一句。</dd></div>
+      <div><dt>需要</dt><dd>电脑上的 Wisp Study 开着；手机上装好 Wisp Study（iPhone 或 Android）。再加上一个 Cloudflare 账号（免费的就够），或者一台一直开着的服务器和一个域名。</dd></div>
+      <div><dt>用时</dt><dd>约 20 分钟，其中大半是部署。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">两种连法</a></li>
+        <li><a href="#s2">选一种中转</a></li>
+        <li><a href="#cloudflare">部署到 Cloudflare</a></li>
+        <li><a href="#server">或者：自己的服务器上用 Docker</a></li>
+        <li><a href="#s5">把地址和密钥填进电脑</a></li>
+        <li><a href="#s6">配对手机</a></li>
+        <li><a href="#s7">平时用：花费、安全、出了问题</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>两种连法</h2>
+        <p>打开「设置」，进入「手机」，打开「手机连接」。下面是两种让手机找到这台电脑的办法：</p>
+        <ul>
+          <li>「本机网络」：手机和电脑连着同一个网络（同一个 Wi-Fi）时，手机直接连到电脑上。在家里或办公室用，打开它就够了，什么都不用搭。</li>
+          <li>「在外面也能连」：手机在哪里都连得到这台电脑，经过一个中转服务器。它是可选的，要你自己来运行。</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../img/t/phone-01-settings.jpg" width="1372" height="870" loading="lazy" alt="设置里的「手机」页。手机连接和本机网络都打开了；下面一组叫「在外面也能连」，有「中转服务器」和「密钥」两个输入框，都空着；再下面一行「使用这个中转」，带着蓝色的「怎样得到一个中转」和右边的「使用」按钮。">
+          <figcaption><b>图 1</b>　「手机」页：本机网络管家里，「在外面也能连」管出门。</figcaption>
+        </figure>
+
+        <p>两样可以都开：在家时手机走本机网络，出门自己换到中转上，不用你管。中转服务器只转交加了密的内容，钥匙只在配对的手机和电脑上，它读不出转交的是什么。</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>选一种中转</h2>
+        <p>点「使用这个中转」下面的「怎样得到一个中转」，窗口把两种办法并排列出来，各四步，先说要准备什么。</p>
+
+        <figure class="shot">
+          <img src="../img/t/phone-02-how.jpg" width="1372" height="870" loading="lazy" alt="「怎样得到一个中转」对话框，左右两栏。左边「自己的服务器」：要一台一直开着的服务器、一个域名和 HTTPS，四步，下面是「完整的说明」。右边「Cloudflare Worker」：要一个 Cloudflare 账号，在中国大陆还要一个自己的域名，四步，下面也是「完整的说明」。">
+          <figcaption><b>图 2</b>　两种办法，各要准备什么。右边的「完整的说明」就是这一篇。</figcaption>
+        </figure>
+
+        <div class="scroll">
+          <table>
+            <caption><b>表 1</b>　两种中转比一比。</caption>
+            <thead><tr><th></th><th>Cloudflare Worker</th><th>自己的服务器</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">要准备</th><td>一个 Cloudflare 账号；在中国大陆，一个自己的域名</td><td>一台一直开着、外面连得到的服务器，一个域名</td></tr>
+              <tr><th scope="row">要开着的机器</th><td>没有</td><td>那台服务器</td></tr>
+              <tr><th scope="row">花费</th><td>一个人用，免费套餐够了</td><td>服务器的钱</td></tr>
+              <tr><th scope="row">还没取走的内容</th><td>加着密存在 Cloudflare 上，取走就删，最多一天</td><td>只放在内存里，重启就没了</td></tr>
+              <tr><th scope="row">密钥</th><td>可以设</td><td>可以设</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>没有服务器、也不想管服务器，选 Cloudflare，看第 3 节；已经有一台云服务器，选自己的，看第 4 节。两种都一样用，电脑和手机分不出来。</p>
+      </section>
+
+      <section id="cloudflare">
+        <h2><i>3</i>部署到 Cloudflare</h2>
+        <p>中转做成了一个 Cloudflare Worker，在仓库的 <code>relay-worker</code> 文件夹里。部署到你自己的账号上，不用开着任何机器。先在 <a href="https://dash.cloudflare.com/sign-up">dash.cloudflare.com</a> 注册一个账号，电脑上装好 Node.js（nodejs.org 的 LTS 安装包，22.12 或更新）。然后在终端里：</p>
+
+        <figure class="code">
+          <figcaption>终端</figcaption>
+<pre><code><span class="p">$</span> git clone https://github.com/xuzhougeng/WispStudy.git   <span class="c"># 或者在 GitHub 上 Code › Download ZIP</span>
+<span class="p">$</span> cd WispStudy/relay-worker
+<span class="p">$</span> npm install                <span class="c"># 在大陆很慢时加 --registry https://registry.npmmirror.com</span>
+<span class="p">$</span> npx wrangler login         <span class="c"># 打开浏览器，登录 Cloudflare，允许 wrangler 访问账号</span>
+<span class="p">$</span> npx wrangler deploy</code></pre>
+        </figure>
+
+        <p><code>npm install</code> 把 Cloudflare 的工具 wrangler 装进这个文件夹，不装到全局。第一次部署时可能让你给账号起一个 <code>workers.dev</code> 子域名，随便起一个没人用的。部署完，最后一行是它的地址：<code>https://wisp-study-relay.&lt;你的子域名&gt;.workers.dev</code>。</p>
+
+        <h3>设一个密钥</h3>
+        <p>不设密钥，谁知道了地址都能在上面开房间（他读不到你的内容，但用的是你的免费额度）。只给自己用，就设一个：</p>
+
+        <figure class="code">
+          <figcaption>终端，还在 relay-worker 文件夹里</figcaption>
+<pre><code><span class="p">$</span> openssl rand -hex 24              <span class="c"># 生成一串随机字符当密钥，记下来</span>
+<span class="p">$</span> npx wrangler secret put RELAY_KEY  <span class="c"># 按提示粘贴进去</span></code></pre>
+        </figure>
+
+        <p>密钥作为加密的 secret 存在 Worker 上，不写进任何文件。之后只有带着它的电脑能在上面开房间；手机不需要它。</p>
+
+        <h3>在中国大陆：绑上自己的域名</h3>
+        <p><code>workers.dev</code> 的地址在大陆常常连不上，用它时窗口也会提醒一句。要稳，给 Worker 绑一个你自己的域名：</p>
+        <ol>
+          <li>在 Cloudflare 控制台里添加你的域名（免费套餐即可），到域名注册商那里把 DNS 服务器改成 Cloudflare 给的两个，等控制台显示已生效。</li>
+          <li>选一个还没有 DNS 记录的名字，比如 <code>relay.example.com</code>。在 Workers &amp; Pages › wisp-study-relay › Settings › Domains &amp; Routes 里 Add › Custom Domain，填上它。DNS 记录和证书由 Cloudflare 自己弄好。</li>
+          <li>用手机的移动数据打开 <code>https://relay.example.com/</code> 试一下，连得上再往下走。</li>
+        </ol>
+
+        <p>部署好了，检查一下：</p>
+        <figure class="code">
+          <figcaption>终端</figcaption>
+<pre><code><span class="p">$</span> curl https://relay.example.com/
+{"relay":"wisp-study","version":1,"socket":true,"key":true}</code></pre>
+        </figure>
+        <p>答出 <code>"relay":"wisp-study"</code> 就是 Wisp Study 的中转；设了密钥，后面还有 <code>"key":true</code>。</p>
+
+        <aside class="note"><b>提示</b>不想用命令行，<code>relay-worker</code> 的说明里有一个「Deploy to Cloudflare」按钮：它把这个文件夹复制到你的 GitHub 账号里再部署，所以还要一个 GitHub 账号。部署后设密钥，在 Worker 页面的 Settings › Variables and Secrets 里加一个叫 <code>RELAY_KEY</code> 的 Secret。</aside>
+      </section>
+
+      <section id="server">
+        <h2><i>4</i>或者：自己的服务器上用 Docker</h2>
+        <p>已经有一台一直开着的服务器（比如一台云服务器），就在上面运行 <code>wisp relay</code>，前面放 Caddy 加 HTTPS。仓库的 <code>deploy/relay</code> 把这两样写成了一个 Docker Compose。要准备：服务器上装好 Docker；一个域名，它的 DNS <code>A</code> 记录指向这台服务器；服务器的 80 和 443 端口对外开着，Caddy 用它们申请证书。</p>
+
+        <figure class="code">
+          <figcaption>服务器的终端</figcaption>
+<pre><code><span class="p">$</span> git clone https://github.com/xuzhougeng/WispStudy.git
+<span class="p">$</span> cd WispStudy/deploy/relay
+<span class="p">$</span> cp .env.example .env
+<span class="p">$</span> nano .env                    <span class="c"># DOMAIN=relay.example.com，WISP_RELAY_KEY=你的密钥</span>
+<span class="p">$</span> docker compose up -d --build <span class="c"># 第一次要编译几分钟</span>
+<span class="p">$</span> curl https://relay.example.com/</code></pre>
+        </figure>
+
+        <p>密钥照样用 <code>openssl rand -hex 24</code> 生成，写在 <code>.env</code> 的 <code>WISP_RELAY_KEY</code> 里；<code>wisp relay</code> 从环境变量读它，不出现在命令行里，也不记进日志。以后更新：<code>git pull</code> 再 <code>docker compose up -d --build</code>。</p>
+        <p>不用 Docker 也行：把 <code>wisp</code> 放到服务器上运行 <code>wisp relay</code>，前面放 nginx 或 Caddy。nginx 的设置见<a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/CLI.md#手机的中转服务器">命令行说明里的「手机的中转服务器」</a>。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>把地址和密钥填进电脑</h2>
+        <p>回到电脑上的「设置 › 手机」。在「在外面也能连」里把地址填进「中转服务器」，<code>https://</code> 开头，后面什么都不加。只填地址就按「使用」，窗口会先检查它：</p>
+
+        <figure class="shot">
+          <img src="../img/t/phone-03-key-wanted.jpg" width="1372" height="870" loading="lazy" alt="「中转服务器」里填了地址，「密钥」还空着。地址下面一行写着：这个中转服务器设了密钥：把它的密钥填在下面。">
+          <figcaption><b>图 3</b>　中转连得上，但它设了密钥，窗口说要先填密钥。</figcaption>
+        </figure>
+
+        <p>把部署时设的密钥填进「密钥」，再按「使用」。连得上、密钥也对，窗口才换过去，提示「已换成这个中转：以后配对的手机经过它连到这台电脑。」在那之前什么都不变：填错了，原来的设置照旧。</p>
+
+        <figure class="shot">
+          <img src="../img/t/phone-04-taken.jpg" width="1372" height="870" loading="lazy" alt="地址和密钥都填好了，「中转服务器」下面写着绿色的「连得上。」，「使用」按钮变灰：现在用的就是它。">
+          <figcaption><b>图 4</b>　连得上，换过去了；「使用」变灰，因为填的就是现在用的。</figcaption>
+        </figure>
+
+        <ul>
+          <li>密钥不对：「中转服务器没有接受这个密钥：看看是不是和运行它时设的一样。」</li>
+          <li>连不上：地址下面写着网络的原话，窗口过一会儿再试。先用浏览器打开这个地址看看。</li>
+          <li>答话的不是中转（填错了地址，或者是个网站）：窗口会说它不是 Wisp Study 的中转。</li>
+        </ul>
+        <p>密钥只留在这台电脑上：配对的二维码里没有它，手机也不知道它。</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>配对手机</h2>
+        <p>点「配对新手机」，用手机上的 Wisp Study 扫二维码。二维码 10 分钟内有效，只能配对一台手机。它里面带着中转的地址，所以手机上不用再填什么。</p>
+
+        <figure class="shot">
+          <img src="../img/t/phone-05-pair.jpg" width="1372" height="870" loading="lazy" alt="「配对新手机」对话框：一个二维码，上面一行「在手机上打开 Wisp Study，扫这个二维码。」，下面说明配对后手机能做什么、内容经过加密、中转只负责转交，最下面是二维码的有效期和以 wisp-study:/ 开头的配对链接，链接里有中转的地址，没有密钥。">
+          <figcaption><b>图 5</b>　配对的二维码带着中转的地址，不带密钥。</figcaption>
+        </figure>
+
+        <p>手机扫过、说了一声，对话框自己关上，这台手机列在「手机」页的下面。之后手机关掉 Wi-Fi、用流量，照样看得到电脑上的文献库，问得到电脑上的助手。</p>
+
+        <figure class="shot">
+          <img src="../img/t/phone-06-paired.jpg" width="1372" height="870" loading="lazy" alt="「手机」页的「配对」下面多了一行配对过的手机 remote_phone，写着最近使用的时间，右边是「取消配对」。">
+          <figcaption><b>图 6</b>　配对好的手机列在这里；不要它了，点那一行的「取消配对」。</figcaption>
+        </figure>
+
+        <aside class="note"><b>提示</b>中转换了地址，已经配对的手机不会跟着换，还走配对时那个。窗口在换之前会说有几台，要它们改走新的，在手机上取消配对再扫一次。</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>平时用：花费、安全、出了问题</h2>
+        <ul>
+          <li><strong>电脑要开着</strong>：手机上看到的都来自这台电脑，它要开着、没有睡眠，并且打开着 Wisp Study。</li>
+          <li><strong>花费</strong>：Cloudflare 的免费套餐每天 10 万次请求、13,000 GB-s 的运行时长，一个人用够了；超了，到北京时间早上 8 点（00:00 UTC）之前手机会说连不上电脑。付费套餐每月 5 美元。自己的服务器，花的就是服务器的钱。</li>
+          <li><strong>中转看得到什么</strong>：每个请求的时间、大小和两边的 IP 地址；读不出内容。Cloudflare 的那种把还没取走的内容加着密暂存，取走就删，最多一天。</li>
+          <li><strong>中转重启了</strong>：电脑会带着密钥重新开房间，手机等它开好接着用，这中间手机上写「电脑不在」。</li>
+          <li><strong>不要它了</strong>：Cloudflare 上在 <code>relay-worker</code> 文件夹里 <code>npx wrangler delete</code>；Docker 上 <code>docker compose down</code>。再清空电脑上的「中转服务器」。</li>
+        </ul>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>在家里用「本机网络」就够了；出门要一个自己的中转服务器。</li>
+          <li>没有服务器，把 <code>relay-worker</code> 部署到自己的 Cloudflare 账号；在大陆给它绑一个自己的域名。有服务器，用 <code>deploy/relay</code> 的 Docker Compose。</li>
+          <li>设一个密钥，只有你的电脑能在上面开房间。</li>
+          <li>地址和密钥填进「设置 › 手机 › 在外面也能连」，按「使用」：连得上才换过去。</li>
+          <li>「配对新手机」，手机扫码，之后在哪里都连得到这台电脑。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="memory.html"><small>上一篇 · 29</small><strong>让助手记住你的习惯</strong></a>
+    <a class="next" href="index.html"><small>回到</small><strong>全部教程</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/relay-worker/README.md">relay-worker：Cloudflare 上的中转（英文）</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/deploy/relay/README.md">deploy/relay：Docker 与 Caddy（英文）</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/CLI.md#手机的中转服务器">命令行说明：手机的中转服务器</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图来自 2026 年 12 月在 macOS 上用 v0.32.0 之后的开发版本的一次实际操作（这些功能随下一个版本发布）。中转是 <code>relay-worker</code> 在本机用 <code>wrangler dev</code> 运行的，设了密钥，所以图里的地址是 <code>http://127.0.0.1:4898</code>；你填的会是 <code>https://</code> 开头的地址。配对那一头是仓库里代替手机的命令行程序 <code>remote_phone</code>，所以图 6 里手机的名字是它；图 5、6 里本机网络关着，好让这次配对只走中转。图 5 的配对链接是这次操作用过就作废的。Cloudflare 账号上的部署、自己的域名和 Docker 那一节没有在这次操作里跑，步骤照 Cloudflare 和 Docker 的文档写成。</p>
+      <p><b>数字会变</b>　Cloudflare 的免费额度和价格以它自己的页面为准。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>

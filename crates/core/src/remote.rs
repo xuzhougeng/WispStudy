@@ -30,9 +30,6 @@ pub const RELAY: &str = "https://relay.example.invalid";
 pub const IOS_APP: &str = "";
 /// Where the Android app is had (the page of its APK), shown as `IOS_APP` is. Empty until the owner sets it.
 pub const ANDROID_APP: &str = "";
-/// The full instructions for running the relay as a Cloudflare Worker on one's own account (`relay-worker/README.md`),
-/// linked from 设置 › 手机's 怎样得到一个中转. Empty until they are in a release; then no link is shown.
-pub const WORKER_GUIDE: &str = "";
 
 /// The full instructions for running `wisp relay` on a server of one's own: `docs/CLI.md`'s section, as it is in the
 /// release of `version`.
