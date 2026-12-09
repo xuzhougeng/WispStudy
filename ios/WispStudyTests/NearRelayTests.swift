@@ -241,7 +241,9 @@ final class NearRelayTests: XCTestCase {
         near.down = true
         do { _ = try await peer.call("gone", [:]); XCTFail() } catch let error as PeerError {
             XCTAssertEqual(error.code, .offline)
-            XCTAssertTrue(error.message.contains("本地网络"), error.message)
+            // The message of the near relay, in whatever language the phone speaks: not the far relay's.
+            XCTAssertEqual(error.message, PeerError.offlineNear().message)
+            XCTAssertNotEqual(error.message, PeerError.offline().message)
         }
     }
 
