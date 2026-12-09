@@ -2,14 +2,15 @@
 //! relay, and the phone's side of the same wire, which the tests and the `remote_phone` example speak.
 //!
 //! The window holds one `Desk` and hands it the phones of `Settings::phones` (`Desk::pair`). Each pairing has a thread
-//! that waits at the relay for what the phone sends (`GET … wait=25`), opens it, and hands `hello`, `call` and `file`
+//! that waits at the relay for what the phone sends (on the relay's socket where it offers one, `GET … wait=25`
+//! otherwise: `Pairing::fetching`), opens it, and hands `hello`, `call` and `file`
 //! to the engine (`wisp_core::remote::answer`) on a worker of their own; and a thread that seals what goes back and
 //! posts it, in order. Both wait a while when the relay is not there (`Backoff`), and open the room anew when the relay
 //! forgot it. What is the window's comes over the channel `Desk::start` gives (`Heard`): a phone that said hello, a
 //! question for the assistant with the `Reply` its events go back through, a `stop`, a pairing ended.
 //!
 //! Dropped, a `Desk` stops every pairing: nothing more is answered or sent. A thread waiting at the relay ends when
-//! its wait does, within `relay::WAIT_MOST` seconds, without doing anything more.
+//! its wait does, within `relay::WAIT_MOST` seconds (a second on a socket), without doing anything more.
 
 use crate::mcp_serve::Around;
 use crate::relay::{Backoff, Client, Trouble};
@@ -29,6 +30,12 @@ pub const WAIT: u64 = relay::WAIT_MOST;
 pub const WORKERS_MOST: usize = 4;
 /// How many bytes wait to be posted before a worker making more waits: a file is read no faster than it goes out.
 const OUTBOX_MOST: usize = 2 << 20;
+/// After the socket was refused for a reason a long poll is not (point 9: a proxy that does not pass it), how long the
+/// computer long-polls before it tries the socket again.
+const SOCKET_AGAIN: Duration = Duration::from_secs(3600);
+/// A socket that stayed open this long was the relay reached: the backoff starts again from its first wait.
+const SOCKET_HELD: Duration = Duration::from_secs(60);
+
 /// How often a phone asking is told the window (`Heard::Seen`), at the most.
 const SEEN_EVERY: Duration = Duration::from_secs(60);
 
@@ -370,24 +377,49 @@ impl Pairing {
         for via in &self.vias { let _ = via.client.delete(); }
     }
 
-    /// Wait for what the phone sends by the relay `via`, and answer it, until the pairing stops.
+    /// Wait for what the phone sends by the relay `via`, and answer it, until the pairing stops: on the relay's socket
+    /// where it offers one (`GET /` says `"socket": true`), by long polls where it does not or where the socket cannot
+    /// be had (`docs/dev/mobile.md`, "A socket for the side that waits", 8 and 9). `after` is the last frame handled
+    /// either way, so a change between them loses nothing.
     fn fetching(self: Arc<Self>, via: usize) {
         let (client, outbox) = (&self.vias[via].client, &self.vias[via].outbox);
         let mut after = 0;
         let mut backoff = Backoff::default();
         let mut opened = client.open().is_ok();
-        while !self.stopped.load(Ordering::SeqCst) && !self.stopped_fetching.load(Ordering::SeqCst) {
-            if via == 0 && self.device().is_empty() && self.phone.expired() {
-                self.delete_rooms();
-                self.end(None);
-                self.tell(Heard::Expired { secret: self.secret.clone() });
-                return;
-            }
+        // When the socket is to be tried: now, or after a while of long polls.
+        let mut socket_at = Instant::now();
+        while !self.stopping() {
+            if self.expired(via) { return }
             if !opened {
                 match client.open() {
                     Ok(()) => (opened, after) = (true, 0),
                     Err(Trouble::Later(wait)) => outbox.nap(wait, &self.stopped),
                     Err(_) => outbox.nap(backoff.wait(), &self.stopped),
+                }
+                continue;
+            }
+            if Instant::now() >= socket_at {
+                if !client.offers_socket() {
+                    socket_at = Instant::now() + SOCKET_AGAIN;
+                    continue;
+                }
+                match client.socket(Side::Desk, after) {
+                    Ok(socket) => {
+                        let since = Instant::now();
+                        let ended = self.socket_held(via, socket, &mut after);
+                        if since.elapsed() >= SOCKET_HELD { backoff.reset() }
+                        match ended {
+                            None => return,
+                            // The room gone: opened anew, from `after=0`.
+                            Some(crate::socket::Ended::Closed(Some(wisp_core::socket::GONE))) => opened = false,
+                            // Another took its place (4409) or it broke: again after the backoff.
+                            Some(_) => outbox.nap(backoff.wait(), &self.stopped),
+                        }
+                    }
+                    Err(crate::socket::Refused::Trouble(Trouble::Gone)) => opened = false,
+                    Err(crate::socket::Refused::Trouble(Trouble::Later(wait))) => outbox.nap(wait, &self.stopped),
+                    Err(crate::socket::Refused::Trouble(_)) => outbox.nap(backoff.wait(), &self.stopped),
+                    Err(crate::socket::Refused::Fallback(_)) => socket_at = Instant::now() + SOCKET_AGAIN,
                 }
                 continue;
             }
@@ -405,6 +437,43 @@ impl Pairing {
                 Err(Trouble::Away(_) | Trouble::Refused(_) | Trouble::Unopened(_)) => outbox.nap(backoff.wait(), &self.stopped),
             }
         }
+    }
+
+    /// What comes on a socket, handled and acknowledged, until it ends (how, `None` when the pairing stopped or ran out).
+    fn socket_held(self: &Arc<Self>, via: usize, mut socket: crate::socket::Socket, after: &mut u64) -> Option<crate::socket::Ended> {
+        loop {
+            if self.stopping() || self.expired(via) {
+                socket.close();
+                return None;
+            }
+            match socket.next() {
+                Ok(frames) if frames.is_empty() => {}
+                Ok(frames) => {
+                    for (seq, sealed) in frames {
+                        if self.stopped.load(Ordering::SeqCst) { return None }
+                        self.heard(via, &sealed);
+                        *after = (*after).max(seq);
+                    }
+                    if let Err(ended) = socket.acknowledge(*after) { return Some(ended) }
+                }
+                Err(ended) => return Some(ended),
+            }
+        }
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst) || self.stopped_fetching.load(Ordering::SeqCst)
+    }
+
+    /// The pairing's link ran out before a phone used it: its rooms are deleted and the window told.
+    fn expired(&self, via: usize) -> bool {
+        if via == 0 && self.device().is_empty() && self.phone.expired() {
+            self.delete_rooms();
+            self.end(None);
+            self.tell(Heard::Expired { secret: self.secret.clone() });
+            return true;
+        }
+        false
     }
 
     fn device(&self) -> String {

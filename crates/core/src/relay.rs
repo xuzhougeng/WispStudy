@@ -8,6 +8,8 @@
 //! - `POST /v1/rooms/<room>/<side>`: one sealed frame for `<side>` (`desk` or `phone`), at most `FRAME_MOST`.
 //! - `GET /v1/rooms/<room>/<side>?after=<n>&wait=<secs>`: the frames for `<side>` up to `n` are forgotten (received),
 //!   `<side>` is marked as seen, and the frames after `n` are answered, waiting up to `wait` (at most `WAIT_MOST`) for one.
+//! - `GET /v1/rooms/<room>/<side>/socket?after=<n>`: a WebSocket for the side that waits, instead of `GET`s: the frames
+//!   after `n` pushed down it as they come, acknowledged by the client's `{"after": n}` (`Relay::socket`).
 //! - `GET /v1/rooms/<room>`: how long ago each side was seen. `DELETE /v1/rooms/<room>`: the room is gone.
 //!
 //! A room unknown here is a 404 to all but `PUT`: the relay was restarted, or the pairing ended. A side that still holds
@@ -19,6 +21,7 @@ use crate::serve::Response;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -80,6 +83,9 @@ pub struct Request {
     pub key: Option<String>,
     /// Who asked: the address a room opened is counted against (`OPENED_AN_HOUR`).
     pub address: String,
+    /// Whether it asks for a WebSocket (`Upgrade: websocket`), and its `Sec-WebSocket-Key`.
+    pub upgrade: bool,
+    pub socket_key: String,
     pub body: Vec<u8>,
 }
 
@@ -125,6 +131,8 @@ enum Asked {
     Root,
     Room(String),
     Side(String, Side),
+    /// `/v1/rooms/<room>/<side>/socket`.
+    Socket(String, Side),
 }
 
 fn asked(path: &str) -> Option<Asked> {
@@ -132,9 +140,11 @@ fn asked(path: &str) -> Option<Asked> {
     let rest = path.strip_prefix("/v1/rooms/")?;
     let (room, side) = rest.split_once('/').map_or((rest, None), |(room, side)| (room, Some(side)));
     if room.len() != 32 || !room.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return None }
-    match side {
+    match side.map(|side| side.split_once('/').map_or((side, None), |(side, rest)| (side, Some(rest)))) {
         None => Some(Asked::Room(room.to_string())),
-        Some(side) => Side::of(side).map(|side| Asked::Side(room.to_string(), side)),
+        Some((side, None)) => Side::of(side).map(|side| Asked::Side(room.to_string(), side)),
+        Some((side, Some("socket"))) => Side::of(side).map(|side| Asked::Socket(room.to_string(), side)),
+        Some(_) => None,
     }
 }
 
@@ -222,7 +232,11 @@ struct Room {
     /// When anybody last asked about it.
     asked: Instant,
     seen: [Option<Instant>; 2],
+    /// The `GET`s waiting and the sockets open, on each side.
     waiting: [usize; 2],
+    /// The number of the socket open on each side (`Relay::socket`), 0 for none: a socket whose number is no longer
+    /// this one was replaced by another.
+    sockets: [u64; 2],
     /// When its day began, and the bytes it was sent since.
     day: Instant,
     carried: u64,
@@ -237,8 +251,10 @@ struct Rooms {
     opened: HashMap<String, VecDeque<Instant>>,
     /// The bytes waiting in all rooms.
     held: usize,
-    /// The `GET`s waiting in all rooms.
+    /// The `GET`s waiting and the sockets open in all rooms (`WAITING_MOST`).
     waiting: usize,
+    /// The sockets opened so far, each given the next number.
+    sockets: u64,
     swept: Option<Instant>,
 }
 
@@ -255,6 +271,32 @@ pub struct Relay {
     only: Option<Opens>,
     /// The hash of the key a room is opened with (`Relay::keyed`). `None`: anyone opens one.
     key: Option<[u8; 32]>,
+    /// Whether it offers no socket, long polls only (`Relay::long_polls_only`).
+    no_socket: bool,
+}
+
+/// A socket open on a side of a room (`Relay::socket`), as the listener holds it: which it is, and the last frame sent
+/// down it.
+pub struct Socket {
+    room: String,
+    side: Side,
+    number: u64,
+    sent: u64,
+    /// Set when the socket's connection ended (`Relay::closed`): the one waiting for frames to push stops.
+    ended: Arc<AtomicBool>,
+}
+
+/// What a socket is to send next (`Relay::push`).
+#[derive(Debug, PartialEq)]
+pub enum Pushed {
+    /// Frames, each a binary message: its `u64` seq, its `u32` length (both big-endian) and its bytes, as in a `GET`'s
+    /// answer.
+    Frames(Vec<Vec<u8>>),
+    /// Nothing came within the wait.
+    Quiet,
+    /// The socket is to close with this code: `socket::GONE` (the room gone), `socket::REPLACED` (another socket took
+    /// its place), `socket::NORMAL` (its connection ended).
+    Close(u16),
 }
 
 impl Relay {
@@ -278,6 +320,18 @@ impl Relay {
     /// Whether a room is opened only with the key.
     pub fn wants_key(&self) -> bool {
         self.key.is_some()
+    }
+
+    /// The relay without the socket: `GET /` does not say `"socket": true`, and an upgrade is answered 404 as by a relay
+    /// of a build before it. What the tests of a long-polling side run.
+    pub fn long_polls_only(mut self) -> Relay {
+        self.no_socket = true;
+        self
+    }
+
+    /// Whether it offers a socket for the side that waits.
+    pub fn offers_socket(&self) -> bool {
+        !self.no_socket
     }
 
     fn rooms(&self) -> MutexGuard<'_, Rooms> {
@@ -305,17 +359,21 @@ impl Relay {
     /// nothing of a body is read for a request of another version, without a token, with a token that is not the
     /// room's, or longer than a frame may be.
     pub fn admit(&self, head: &Request, length: usize) -> Result<(), Response> {
-        let Some(asked) = asked(&head.path) else { return Err(said(404, "中转服务器上没有这个地址。")) };
+        let Some(asked) = asked(&head.path).filter(|asked| !(self.no_socket && matches!(asked, Asked::Socket(..)))) else { return Err(said(404, "中转服务器上没有这个地址。")) };
         if asked == Asked::Root { return if length == 0 { Ok(()) } else { Err(said(413, "请求太大。")) } }
         if head.version.as_deref().map(str::trim) != Some(&VERSION.to_string()) {
             return Err(said(426, &format!("这个中转服务器用的是 Wisp Study 手机连接协议第 {VERSION} 版，请求说的是「{}」：请把手机上的应用和电脑上的 Wisp Study 升级到最新版本。", head.version.as_deref().unwrap_or("没有说"))));
         }
         if head.token.is_empty() { return Err(said(401, "请求没有带令牌。")) }
+        if matches!(asked, Asked::Socket(..)) {
+            if head.method != "GET" { return Err(said(405, &format!("这个地址不收 {} 请求。", head.method))) }
+            if !head.upgrade { return Err(said(400, "这个地址要用 WebSocket 连接（Upgrade: websocket）。")) }
+        }
         let most = if matches!(asked, Asked::Side(..)) && head.method == "POST" { FRAME_MOST } else { 0 };
         if length > most { return Err(said(413, &format!("请求太大：一帧最多 {} KB。", FRAME_MOST >> 10))) }
         let room = match &asked {
             Asked::Root => return Ok(()),
-            Asked::Room(room) | Asked::Side(room, _) => room,
+            Asked::Room(room) | Asked::Side(room, _) | Asked::Socket(room, _) => room,
         };
         let rooms = self.rooms();
         match rooms.rooms.get(room) {
@@ -338,7 +396,12 @@ impl Relay {
         if rooms.swept.is_none_or(|swept| now.saturating_duration_since(swept) >= SWEEP) { sweep(&mut rooms, now) }
         let Some(asked) = asked(&request.path) else { return said(404, "中转服务器上没有这个地址。") };
         match (request.method.as_str(), asked) {
-            ("GET", Asked::Root) => json_response(200, if self.wants_key() { json!({"relay": "wisp-study", "version": VERSION, "key": true}) } else { json!({"relay": "wisp-study", "version": VERSION}) }),
+            ("GET", Asked::Root) => {
+                let mut said = json!({"relay": "wisp-study", "version": VERSION});
+                if self.wants_key() { said["key"] = json!(true) }
+                if self.offers_socket() { said["socket"] = json!(true) }
+                json_response(200, said)
+            }
             ("PUT", Asked::Room(room)) => open(&mut rooms, &room, request, now),
             ("GET", Asked::Room(room)) => {
                 let Some(room) = rooms.rooms.get_mut(&room) else { return gone() };
@@ -354,6 +417,8 @@ impl Relay {
                 nothing(204)
             }
             ("POST", Asked::Side(room, side)) => post(&mut rooms, &room, side, &request.body, now),
+            // A socket is opened by the listener through `Relay::socket`, never answered as a request.
+            (_, Asked::Socket(..)) => said(400, "这个地址要用 WebSocket 连接（Upgrade: websocket）。"),
             ("GET", Asked::Side(room, side)) => {
                 let (after, wait) = query(&request.query);
                 drop(rooms);
@@ -406,6 +471,99 @@ impl Relay {
     }
 }
 
+impl Relay {
+    /// A socket opened on a side of a room, for an admitted upgrade (`admit` said yes from its head): the frames up to
+    /// its `after` are forgotten as a `GET`'s are, it counts among `WAITING_MOST`, and it takes the place of the socket
+    /// open on that side before it, which `push` then closes with `socket::REPLACED`. The listener answers 101, then
+    /// sends what `push` gives and tells `acknowledge` and `closed` what the client says and when it is gone.
+    pub fn socket(&self, request: &Request) -> Result<Socket, Response> {
+        self.admit(request, 0)?;
+        let Some(Asked::Socket(room, side)) = asked(&request.path) else { return Err(said(404, "中转服务器上没有这个地址。")) };
+        let (after, _) = query(&request.query);
+        let mut rooms = self.rooms();
+        let now = self.now();
+        if rooms.swept.is_none_or(|swept| now.saturating_duration_since(swept) >= SWEEP) { sweep(&mut rooms, now) }
+        if rooms.waiting >= WAITING_MOST { return Err(later(503, "中转服务器正忙：等待的连接太多。", RETRY_SECS)) }
+        rooms.sockets += 1;
+        let number = rooms.sockets;
+        let Rooms { rooms: all, held, waiting, .. } = &mut *rooms;
+        let Some(open) = all.get_mut(&room) else { return Err(gone()) };
+        *held -= open.queues[side.at()].forget(after, now);
+        (open.asked, open.seen[side.at()]) = (now, Some(now));
+        open.sockets[side.at()] = number;
+        open.waiting[side.at()] += 1;
+        *waiting += 1;
+        // The socket it replaces hears of it now, not at its next frame.
+        open.woken.notify_all();
+        Ok(Socket { room, side, number, sent: after, ended: Arc::default() })
+    }
+
+    /// What `socket` is to send next: the frames after the last sent, at most `ANSWER_MOST` (or one frame) at a time,
+    /// waiting up to `wait` for one; or that it is to close.
+    pub fn push(&self, socket: &mut Socket, wait: Duration) -> Pushed {
+        let mut rooms = self.rooms();
+        let until = self.now() + wait;
+        loop {
+            if socket.ended.load(Ordering::SeqCst) { return Pushed::Close(crate::socket::NORMAL) }
+            let Some(open) = rooms.rooms.get(&socket.room) else { return Pushed::Close(crate::socket::GONE) };
+            if open.sockets[socket.side.at()] != socket.number { return Pushed::Close(crate::socket::REPLACED) }
+            let (mut frames, mut size, after) = (vec![], 0, socket.sent);
+            for frame in open.queues[socket.side.at()].frames.iter().filter(|frame| frame.seq > after) {
+                if !frames.is_empty() && size + 12 + frame.bytes.len() > ANSWER_MOST { break }
+                let mut message = Vec::with_capacity(12 + frame.bytes.len());
+                message.extend_from_slice(&frame.seq.to_be_bytes());
+                message.extend_from_slice(&(frame.bytes.len() as u32).to_be_bytes());
+                message.extend_from_slice(&frame.bytes);
+                size += message.len();
+                frames.push(message);
+                socket.sent = frame.seq;
+            }
+            if !frames.is_empty() { return Pushed::Frames(frames) }
+            let now = self.now();
+            if now >= until { return Pushed::Quiet }
+            let woken = open.woken.clone();
+            rooms = woken.wait_timeout(rooms, until - now).map_or_else(|poisoned| poisoned.into_inner().0, |(rooms, _)| rooms);
+        }
+    }
+
+    /// The client said it handled the frames up to `after`: they are forgotten, and its side was seen now.
+    pub fn acknowledge(&self, socket: &Socket, after: u64) {
+        let mut rooms = self.rooms();
+        let now = self.now();
+        let Rooms { rooms: all, held, .. } = &mut *rooms;
+        let Some(open) = all.get_mut(&socket.room) else { return };
+        if open.sockets[socket.side.at()] != socket.number { return }
+        *held -= open.queues[socket.side.at()].forget(after, now);
+        (open.asked, open.seen[socket.side.at()]) = (now, Some(now));
+    }
+
+    /// The socket's connection ended, however it did: it no longer counts among those waiting, its side was last seen
+    /// now, and `push` stops. Told once a socket.
+    pub fn closed(&self, socket: &Socket) {
+        if socket.ended.swap(true, Ordering::SeqCst) { return }
+        let mut rooms = self.rooms();
+        let now = self.now();
+        rooms.waiting -= 1;
+        let Some(open) = rooms.rooms.get_mut(&socket.room) else { return };
+        open.waiting[socket.side.at()] -= 1;
+        open.seen[socket.side.at()] = Some(now);
+        if open.sockets[socket.side.at()] == socket.number { open.sockets[socket.side.at()] = 0 }
+        open.woken.notify_all();
+    }
+}
+
+impl Socket {
+    /// A handle that ends the socket (`Relay::closed`) from the thread reading the client while another waits in `push`.
+    pub fn twin(&self) -> Socket {
+        Socket { room: self.room.clone(), side: self.side, number: self.number, sent: self.sent, ended: self.ended.clone() }
+    }
+
+    /// The side it waits for.
+    pub fn side(&self) -> Side {
+        self.side
+    }
+}
+
 fn gone() -> Response {
     said(404, "中转服务器上没有这个房间：服务器重启过，或者配对已经取消。")
 }
@@ -438,7 +596,7 @@ fn open(rooms: &mut Rooms, room: &str, request: &Request, now: Instant) -> Respo
         return later(429, "这个地址一小时里开的房间太多了，请稍后再试。", wait);
     }
     opened.push_back(now);
-    rooms.rooms.insert(room.to_string(), Room { token, queues: [Queue::new(), Queue::new()], asked: now, seen: [None, None], waiting: [0, 0], day: now, carried: 0, woken: Arc::new(Condvar::new()) });
+    rooms.rooms.insert(room.to_string(), Room { token, queues: [Queue::new(), Queue::new()], asked: now, seen: [None, None], waiting: [0, 0], sockets: [0, 0], day: now, carried: 0, woken: Arc::new(Condvar::new()) });
     json_response(200, json!({"room": room}))
 }
 
@@ -472,6 +630,7 @@ fn sweep(rooms: &mut Rooms, now: Instant) {
     rooms.swept = Some(now);
     let Rooms { rooms: all, opened, held, .. } = rooms;
     all.retain(|_, room| {
+        // A room with a socket open on it is asked about as long as it is open.
         let keep = room.waiting.iter().sum::<usize>() > 0 || now.saturating_duration_since(room.asked) < IDLE;
         if !keep { *held -= room.queues.iter().map(|queue| queue.bytes).sum::<usize>() }
         keep
@@ -504,6 +663,17 @@ pub fn greeting(status: u16, said: &Value) -> Greeting {
     }
 }
 
+/// Whether a relay's `GET /` said it offers a socket for the side that waits (`"socket": true`).
+pub fn offers_socket(said: &Value) -> bool {
+    said["socket"] == true
+}
+
+/// What a client said on a socket: the last frame it handled (`{"after": n}`), `None` for anything else (`ping` among
+/// them).
+pub fn acknowledged(text: &str) -> Option<u64> {
+    serde_json::from_str::<Value>(text).ok()?["after"].as_u64()
+}
+
 /// The frames of a `GET`'s answer: each as its sequence number and its bytes. `None` for a body that is not one.
 pub fn frames(body: &[u8]) -> Option<Vec<(u64, Vec<u8>)>> {
     let mut out = vec![];
@@ -526,7 +696,7 @@ mod tests {
     const ROOM: &str = "2352596c5409e811f36b67fe5b41b6c7";
 
     fn ask(method: &str, path: &str, query: &str, token: &str, body: &[u8]) -> Request {
-        Request { method: method.into(), path: path.into(), query: query.into(), token: token.into(), version: Some("1".into()), address: "10.0.0.1".into(), body: body.to_vec(), key: None }
+        Request { method: method.into(), path: path.into(), query: query.into(), token: token.into(), version: Some("1".into()), address: "10.0.0.1".into(), body: body.to_vec(), ..Default::default() }
     }
 
     fn body(response: &Response) -> Value {
@@ -720,6 +890,118 @@ mod tests {
         assert_eq!(relay.rooms().waiting, 0);
     }
 
+    fn upgrade(side: &str, after: u64, token: &str) -> Request {
+        Request { upgrade: true, socket_key: "dGhlIHNhbXBsZSBub25jZQ==".into(), ..ask("GET", &format!("/v1/rooms/{ROOM}/{side}/socket"), &format!("after={after}"), token, b"") }
+    }
+
+    /// The seq of each frame a push gave.
+    fn pushed(pushed: Pushed) -> Vec<(u64, Vec<u8>)> {
+        let Pushed::Frames(messages) = pushed else { panic!("{pushed:?}") };
+        messages.iter().flat_map(|message| frames(message).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_socket_is_sent_the_frames_after_its_after_and_each_as_it_comes_once() {
+        let relay = Arc::new(Relay::new());
+        assert_eq!(body(&relay.handle(&ask("GET", "/", "", "", b"")))["socket"], true);
+        opened(&relay, ROOM, "t");
+        let first = body(&post(&relay, "desk", "t", b"one"))["seq"].as_u64().unwrap();
+        post(&relay, "desk", "t", b"two");
+        // Opened from `first`: only what came after it, and `first` forgotten as a `GET` forgets it.
+        let mut socket = relay.socket(&upgrade("desk", first, "t")).unwrap();
+        assert_eq!(pushed(relay.push(&mut socket, Duration::ZERO)).iter().map(|(_, bytes)| bytes.as_slice()).collect::<Vec<_>>(), [b"two"]);
+        assert_eq!(relay.rooms().rooms[ROOM].queues[0].frames.len(), 1);
+        // Sent once: nothing again until a frame comes, and the frame wakes the push at once.
+        assert_eq!(relay.push(&mut socket, Duration::from_millis(50)), Pushed::Quiet);
+        let started = Instant::now();
+        let waiting = std::thread::spawn({
+            let relay = relay.clone();
+            move || {
+                let got = pushed(relay.push(&mut socket, Duration::from_secs(10)));
+                relay.closed(&socket);
+                got
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        // Seen while it is open, as a `GET` waiting is.
+        assert_eq!(body(&relay.handle(&ask("GET", &format!("/v1/rooms/{ROOM}"), "", "t", b""))), json!({"desk": 0, "phone": null}));
+        post(&relay, "desk", "t", b"three");
+        let got = waiting.join().unwrap();
+        assert_eq!(got[0].1, b"three");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Acknowledged: forgotten. A frame for the other side is not its.
+        let socket = relay.socket(&upgrade("desk", got[0].0, "t")).unwrap();
+        relay.acknowledge(&socket, got[0].0);
+        assert_eq!(relay.rooms().rooms[ROOM].queues[0].frames.len(), 0);
+        post(&relay, "phone", "t", b"for the phone");
+        let mut socket = socket;
+        assert_eq!(relay.push(&mut socket, Duration::ZERO), Pushed::Quiet);
+        relay.closed(&socket);
+        relay.closed(&socket);
+        assert_eq!(relay.rooms().waiting, 0);
+        assert_eq!(body(&relay.handle(&ask("GET", &format!("/v1/rooms/{ROOM}"), "", "t", b"")))["desk"], 0, "seen when it closed, a moment ago");
+    }
+
+    #[test]
+    fn a_second_socket_takes_the_first_ones_place_and_a_room_gone_closes_it() {
+        let relay = Arc::new(Relay::new());
+        opened(&relay, ROOM, "t");
+        let mut first = relay.socket(&upgrade("desk", 0, "t")).unwrap();
+        let waiting = std::thread::spawn({
+            let relay = relay.clone();
+            move || {
+                let pushed = relay.push(&mut first, Duration::from_secs(10));
+                relay.closed(&first);
+                pushed
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        let mut second = relay.socket(&upgrade("desk", 0, "t")).unwrap();
+        assert_eq!(waiting.join().unwrap(), Pushed::Close(crate::socket::REPLACED));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // The first one's end does not take the second's place away.
+        post(&relay, "desk", "t", b"for the second");
+        assert_eq!(pushed(relay.push(&mut second, Duration::ZERO))[0].1, b"for the second");
+        assert_eq!(relay.rooms().waiting, 1);
+        relay.handle(&ask("DELETE", &format!("/v1/rooms/{ROOM}"), "", "t", b""));
+        assert_eq!(relay.push(&mut second, Duration::from_secs(10)), Pushed::Close(crate::socket::GONE));
+        relay.closed(&second);
+        assert_eq!(relay.rooms().waiting, 0);
+        // A socket ended by the thread reading its client stops the one pushing to it.
+        opened(&relay, ROOM, "t");
+        let mut third = relay.socket(&upgrade("desk", 0, "t")).unwrap();
+        relay.closed(&third.twin());
+        assert_eq!(relay.push(&mut third, Duration::from_secs(10)), Pushed::Close(crate::socket::NORMAL));
+        assert_eq!(relay.rooms().waiting, 0);
+    }
+
+    #[test]
+    fn an_upgrade_is_refused_as_a_get_is_and_sockets_count_among_those_waiting() {
+        let relay = Relay::new();
+        opened(&relay, ROOM, "t");
+        let status = |request: Request| relay.socket(&request).err().map_or(101, |refused| refused.status);
+        assert_eq!(status(upgrade("desk", 0, "t")), 101);
+        assert_eq!(status(Request { version: Some("2".into()), ..upgrade("desk", 0, "t") }), 426);
+        assert_eq!(status(upgrade("desk", 0, "")), 401);
+        assert_eq!(status(upgrade("desk", 0, "another")), 401);
+        assert_eq!(status(Request { upgrade: false, ..upgrade("desk", 0, "t") }), 400);
+        assert_eq!(status(Request { method: "POST".into(), ..upgrade("desk", 0, "t") }), 405);
+        assert_eq!(status(Request { path: format!("/v1/rooms/{}/desk/socket", "a".repeat(32)), ..upgrade("desk", 0, "t") }), 404);
+        assert_eq!(status(Request { path: format!("/v1/rooms/{ROOM}/desk/other"), ..upgrade("desk", 0, "t") }), 404);
+        // Not answered as a request.
+        assert_eq!(relay.handle(&upgrade("desk", 0, "t")).status, 400);
+        relay.rooms().waiting = WAITING_MOST;
+        let refused = relay.socket(&upgrade("phone", 0, "t")).err().unwrap();
+        assert_eq!((refused.status, body(&refused)["retryAfter"].as_u64()), (503, Some(RETRY_SECS)));
+        // A relay of long polls only says nothing of a socket and has no such address.
+        let older = Relay::new().long_polls_only();
+        assert!(body(&older.handle(&ask("GET", "/", "", "", b"")))["socket"].is_null());
+        opened(&older, ROOM, "t");
+        assert_eq!(older.socket(&upgrade("desk", 0, "t")).err().unwrap().status, 404);
+        assert_eq!((acknowledged("{\"after\": 42}"), acknowledged("ping"), acknowledged("{}")), (Some(42), None, None));
+    }
+
     #[test]
     fn an_answer_holds_a_megabyte_or_one_frame() {
         let relay = Relay::new();
@@ -781,7 +1063,7 @@ mod tests {
         // In all.
         {
             let mut rooms = relay.rooms();
-            for n in 0..ROOMS_MOST { rooms.rooms.insert(room(1000 + n), Room { token: hashed("t"), queues: [Queue::new(), Queue::new()], asked: Instant::now(), seen: [None, None], waiting: [0, 0], day: Instant::now(), carried: 0, woken: Arc::default() }); }
+            for n in 0..ROOMS_MOST { rooms.rooms.insert(room(1000 + n), Room { token: hashed("t"), queues: [Queue::new(), Queue::new()], asked: Instant::now(), seen: [None, None], waiting: [0, 0], sockets: [0, 0], day: Instant::now(), carried: 0, woken: Arc::default() }); }
         }
         let mut full = ask("PUT", &format!("/v1/rooms/{}", room(101)), "", "t", b"");
         full.address = "10.0.0.3".into();

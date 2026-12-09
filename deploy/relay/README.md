@@ -49,7 +49,9 @@ Not tried: Docker was not installed on the Mac this folder was written on, so ne
 
 ## A key
 
-`docs/dev/mobile.md`, "A key on the relay": a relay may open rooms only for a computer that sends its key. The Cloudflare Worker has it; `wisp relay` does not take a key yet, so `.env.example` only leaves a place for it.
+`docs/dev/mobile.md`, "A key on the relay": a relay may open rooms only for a computer that sends its key. Set `WISP_RELAY_KEY` in `.env` (`openssl rand -base64 32` makes one); `docker-compose.yml` passes it to `wisp relay`, and it goes into 设置 › 手机 › 密钥 on the computer, never on a phone.
+
+The computer waits on a WebSocket where the relay offers one ("A socket for the side that waits"), which `wisp relay` does. Caddy's `reverse_proxy` passes the upgrade by itself; behind nginx it needs the lines in `docs/CLI.md`. Without them the upgrade fails and the computer long-polls as before.
 
 ## A published image (not set up)
 

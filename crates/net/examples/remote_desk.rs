@@ -15,8 +15,8 @@
 //! name>.local:<port>` (`--near-host <host>` for another, such as `127.0.0.1` on one computer). With `--relay` the link
 //! carries both (`near=`); without, its own is the link's only relay and no other is started.
 //!
-//! `--relay-key <key>` is the key of a relay set up with one (`wisp relay --key`, `docs/dev/mobile.md` "A relay with a
-//! key"): sent with every `PUT` that opens the room there, never in the link. Without `--relay`, its own relay is then
+//! `--relay-key <key>` is the key of a relay set up with one (`wisp relay --key`, `docs/dev/mobile.md` "A key on the
+//! relay"): sent with every `PUT` that opens the room there, never in the link. Without `--relay`, its own relay is then
 //! set up with that key.
 
 use std::collections::HashMap;

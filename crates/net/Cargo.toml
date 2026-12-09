@@ -11,6 +11,10 @@ serde_json = "1"
 # The engine's errors, which `serve::Carrier` answers in (already in the tree through it).
 anyhow = "1"
 ureq = { version = "3", features = ["json", "socks-proxy"] }
+# The computer's socket to a relay (`socket`): TLS as ureq does it, the same rustls on ring with the same roots. Already
+# in the tree through ureq, these features included.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = { version = "1", default-features = false }
 async-channel = "2"
 # The code verifier and state of a browser sign-in (`oauth`).
 getrandom = "0.3"

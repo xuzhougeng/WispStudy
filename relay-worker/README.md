@@ -96,7 +96,7 @@ npx wrangler secret put RELAY_KEY
 
 asks for the key (any long random string, for example the output of `openssl rand -base64 32`) and stores it as an encrypted secret of the Worker; the dashboard has the same under Settings › Variables and Secrets. `npx wrangler secret delete RELAY_KEY` takes it away again. The key is not in `wrangler.jsonc` and never in a file of this folder.
 
-The key then goes into Wisp Study on the computer, beside the relay's address. The desktop app does not have that field yet: until it does, leave the relay without a key, since a relay with one opens no room for a computer that does not send it. The phones need nothing: a phone never has the key, and when it finds the room not opened yet it waits for the computer.
+The key then goes into Wisp Study on the computer, beside the relay's address (设置 › 手机 › 密钥); a relay with a key opens no room for a computer that does not send it. The phones need nothing: a phone never has the key, and when it finds the room not opened yet it waits for the computer.
 
 ## Use it in Wisp Study
 
@@ -119,7 +119,7 @@ Cloudflare's free plan, per day: 100,000 Worker requests ([Workers pricing](http
 **Duration** is what a relay pays for waiting, and it depends on how the side that waits all day, the computer, waits.
 
 - On a socket (`GET …/desk/socket`, "A socket for the side that waits" in `docs/dev/mobile.md`): the object holds it through Cloudflare's WebSocket Hibernation API and goes to sleep 10 s after the last thing that happened. Asleep it pays no duration; the computer's `ping` every 30 s is answered by Cloudflare without waking it ([WebSocket hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)). A frame posted wakes it, and it is pushed down the socket. Opening the socket is one request; messages the computer sends count as one request per 20, messages pushed to it are free ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)). With the phone closed, a day costs next to nothing.
-- On long polls: each poll keeps the object awake while it waits, so a computer polling all day keeps it awake all day: 86,400 s × 0.128 GB = 11,059 GB-s, under the 13,000 free. This is how Wisp Study's desktop waits today: it does not use the socket yet. One relay fits in the free plan this way; it is the reason every room is in one object (one object a room would cost that much per pairing).
+- On long polls: each poll keeps the object awake while it waits, so a computer polling all day keeps it awake all day: 86,400 s × 0.128 GB = 11,059 GB-s, under the 13,000 free. Wisp Study's desktop waits this way only where the socket cannot be had (through an HTTPS proxy, say). One relay fits in the free plan this way; it is the reason every room is in one object (one object a room would cost that much per pairing).
 
 The phone always long-polls, and only while its app is open: about 0.128 GB × 3,600 s = 460 GB-s an hour of the app open, plus 144 polls an hour and, on the iPhone, a question every 15 s whether the computer is there while a screen shows it (240 an hour). With the computer on a socket, an hour of the phone a day is about 460 GB-s and 400 requests.
 
@@ -148,8 +148,8 @@ Where it is not `wisp relay`:
 | | `wisp relay` | this Worker |
 |---|---|---|
 | Rooms and frames | in memory, gone when it restarts | in the object's storage, kept through sleep, eviction, deploys |
-| A socket for the side that waits | no: long polls only | yes, beside the long poll |
-| A key for opening rooms | not yet | `RELAY_KEY` |
+| A socket for the side that waits | yes, beside the long poll (a connection and two threads a socket) | yes, beside the long poll |
+| A key for opening rooms | `--key` or `WISP_RELAY_KEY` | `RELAY_KEY` |
 | Bytes waiting in all rooms (`HELD_MOST`) | 2 GB | 512 MB, in storage (1 GB an object on the Free plan) |
 | A body sent with a token that is not the room's | refused before the body is read | read, then refused (Cloudflare has received it at its edge either way) |
 | The address bounds count by | the peer, or `X-Real-IP` from a proxy on the same computer | `CF-Connecting-IP` |

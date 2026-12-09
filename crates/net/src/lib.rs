@@ -15,6 +15,7 @@ pub mod relay;
 pub mod remote;
 pub mod serve;
 pub mod sight;
+pub mod socket;
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
