@@ -1254,7 +1254,7 @@ impl Workspace {
             "Cloudflare Worker",
             [
                 "注册一个 Cloudflare 账号，免费的就够。",
-                "照着说明，把 Wisp Study 的中转部署成你账号上的一个 Worker。",
+                "照着说明，把 Wisp Study 的中转部署成你账号上的一个 Worker，可以给它设一个密钥。",
                 "在中国大陆用：把你自己的域名加到 Cloudflare，给这个 Worker 绑上它。",
                 "把 https:// 开头的地址（和密钥，如果设了）填到「在外面也能连」里，按「使用」。",
             ],

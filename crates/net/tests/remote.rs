@@ -85,24 +85,55 @@ fn waited_for(told: &Mutex<Vec<String>>, what: &str) -> bool {
     false
 }
 
-/// The far relay: one this test runs, or the one `WISP_TEST_RELAY` names.
+/// The requests a relay of this test heard, each `METHOD path status`.
+type Log = Arc<Mutex<Vec<String>>>;
+
+fn logged(log: &Log) -> wisp_net::relay::Heard {
+    let log = log.clone();
+    Arc::new(move |method: &str, path: &str, status: u16| log.lock().unwrap().push(format!("{method} {path} {status}")))
+}
+
+/// How the computer waited at a relay of this test, read off its log: on a socket, by long polls, or both.
+fn waited_by(log: &Log) -> (bool, bool) {
+    let log = log.lock().unwrap();
+    (log.iter().any(|line| line.starts_with("GET ") && line.contains("/desk/socket 101")), log.iter().any(|line| line.starts_with("GET ") && line.contains("/desk 2")))
+}
+
+/// The far relay: one this test runs (with the socket or long polls only), or the one `WISP_TEST_RELAY` names.
 enum Far {
-    Here(wisp_net::relay::Running),
+    Here(wisp_net::relay::Running, Log, bool),
     There(String),
 }
 
 impl Far {
     fn start() -> Far {
+        Far::started(true)
+    }
+
+    fn started(socket: bool) -> Far {
         match std::env::var("WISP_TEST_RELAY") {
             Ok(url) if !url.trim().is_empty() => Far::There(url.trim().trim_end_matches('/').to_string()),
-            _ => Far::Here(wisp_net::relay::start("127.0.0.1:0", quiet()).unwrap()),
+            _ => Far::here("127.0.0.1:0", Log::default(), socket),
         }
+    }
+
+    fn here(address: &str, log: Log, socket: bool) -> Far {
+        let relay = if socket { wisp_net::relay::start(address, logged(&log)) } else { wisp_net::relay::start_long_polls(address, logged(&log)) };
+        Far::Here(relay.unwrap(), log, socket)
     }
 
     fn url(&self) -> String {
         match self {
-            Far::Here(relay) => relay.url(),
+            Far::Here(relay, ..) => relay.url(),
             Far::There(url) => url.clone(),
+        }
+    }
+
+    /// How the computer waited here, `None` for a relay not of this test.
+    fn waited_by(&self) -> Option<(bool, bool)> {
+        match self {
+            Far::Here(_, log, _) => Some(waited_by(log)),
+            Far::There(_) => None,
         }
     }
 
@@ -110,10 +141,10 @@ impl Far {
     /// `WISP_TEST_RELAY_RESTART` (nothing when that is not given).
     fn restart(self) -> Far {
         match self {
-            Far::Here(relay) => {
+            Far::Here(relay, log, socket) => {
                 let address = relay.address();
                 drop(relay);
-                Far::Here(wisp_net::relay::start(&address.to_string(), quiet()).unwrap())
+                Far::here(&address.to_string(), log, socket)
             }
             Far::There(url) => {
                 if let Ok(command) = std::env::var("WISP_TEST_RELAY_RESTART") && !command.trim().is_empty() {
@@ -126,10 +157,23 @@ impl Far {
     }
 }
 
+/// The computer waits on the relay's socket; the phone long-polls.
 #[test]
 fn a_phone_reads_a_library_through_the_relay() {
+    let relay = reads_a_library(Far::started(true));
+    if let Some(waited) = relay.waited_by() { assert_eq!(waited, (true, false), "the computer waited on the socket alone") }
+}
+
+/// The same with a relay of long polls only, as one of a build before the socket: the computer long-polls too.
+#[test]
+fn a_phone_reads_a_library_through_a_relay_of_long_polls() {
+    if std::env::var("WISP_TEST_RELAY").is_ok_and(|url| !url.trim().is_empty()) { return }
+    let relay = reads_a_library(Far::started(false));
+    assert_eq!(relay.waited_by(), Some((false, true)), "the computer long-polled");
+}
+
+fn reads_a_library(relay: Far) -> Far {
     let (root, library, paper, pdf) = library(700 << 10);
-    let relay = Far::start();
     let link = Link::new(&relay.url(), "书房的电脑").unwrap();
     // What the window does with a new pairing: keep it, and answer it.
     let (desk, hear) = Desk::start(Config { root: root.clone(), name: "书房的电脑".into(), app: "0.32.0".into(), around: Arc::new(|work| work()) });
@@ -227,15 +271,16 @@ fn a_phone_reads_a_library_through_the_relay() {
     assert!(waited_for(&told, "unpaired"));
     assert!(desk.paired().is_empty());
     assert_eq!(phone.dropped, 0);
-    drop(relay);
     std::fs::remove_dir_all(root).ok();
+    relay
 }
 
 #[test]
 fn a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart() {
     let (root, library, _, _) = library(10 << 10);
     let key = "a key of the owner's";
-    let relay = wisp_net::relay::start_keyed("127.0.0.1:0", key, quiet()).unwrap();
+    let log = Log::default();
+    let relay = wisp_net::relay::start_keyed("127.0.0.1:0", key, logged(&log)).unwrap();
     let address = relay.address();
     // The link names the relay and never the key; the computer keeps the key with its pairing.
     let link = Link::new(&relay.url(), "书房的电脑").unwrap();
@@ -250,6 +295,8 @@ fn a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart(
     let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
     assert_eq!(phone.hello(&device).unwrap()["name"], "书房的电脑");
     assert!(waited_for(&told, "hello D-phone true"));
+    // The computer waits on the socket: the room opened with the key, the socket by the token alone.
+    assert_eq!(waited_by(&log), (true, false));
     // Without the key no room is opened, by a phone or by a computer with another key.
     let stranger = "00000000000000000000000000000001";
     let refused = wisp_net::relay::Client::new(&relay.url(), stranger, "t").unwrap().open();
@@ -271,7 +318,14 @@ fn a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart(
     std::thread::sleep(Duration::from_millis(1100));
     drop(relay);
     let puts = Arc::new(Mutex::new(Vec::<u16>::new()));
-    let heard: wisp_net::relay::Heard = { let puts = puts.clone(); Arc::new(move |method: &str, _: &str, status: u16| if method == "PUT" { puts.lock().unwrap().push(status) }) };
+    let log = Log::default();
+    let heard: wisp_net::relay::Heard = {
+        let (puts, log) = (puts.clone(), log.clone());
+        Arc::new(move |method: &str, path: &str, status: u16| {
+            if method == "PUT" { puts.lock().unwrap().push(status) }
+            log.lock().unwrap().push(format!("{method} {path} {status}"));
+        })
+    };
     let relay = wisp_net::relay::start_keyed(&address.to_string(), key, heard).unwrap();
     let keys = Link::parse(&link.url()).unwrap().keys();
     // What the phone's PUT gets until the computer is back: refused for want of the key, or let in once it is.
@@ -279,8 +333,10 @@ fn a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart(
     assert!(matches!(phone_put, Err(Trouble::Unopened(_)) | Ok(())), "{phone_put:?}");
     let (listed, _) = phone.call("list_libraries", json!({})).unwrap();
     assert_eq!(listed["libraries"][0]["id"], library);
-    // The room the phone was answered in was opened by a PUT that carried the key: the computer's.
+    // The room the phone was answered in was opened by a PUT that carried the key: the computer's, which waits on a
+    // socket again.
     assert!(puts.lock().unwrap().contains(&200), "{:?}", puts.lock().unwrap());
+    assert_eq!(waited_by(&log), (true, false));
 
     phone.unpair().unwrap();
     assert!(waited_for(&told, "unpaired"));
@@ -290,6 +346,223 @@ fn a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart(
 
 fn quiet() -> wisp_net::relay::Heard {
     Arc::new(|_: &str, _: &str, _: u16| {})
+}
+
+/// What stands between the computer and a relay in these tests.
+#[derive(Clone, Copy, PartialEq)]
+enum Between {
+    /// Passes every connection on as it is.
+    Passes,
+    /// Passes requests on and answers an upgrade 502, as a proxy that does not pass WebSockets.
+    RefusesUpgrades,
+    /// An HTTP proxy: `CONNECT`, then the bytes either way.
+    Connect,
+    /// A SOCKS5 proxy, without a login.
+    Socks5,
+}
+
+/// A man in the middle of this test: it passes connections on to `to`, keeps what it was asked, and can cut every
+/// connection it holds (`cut`).
+struct Middle {
+    at: std::net::SocketAddr,
+    held: Arc<Mutex<Vec<std::net::TcpStream>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Middle {
+    fn start(to: &str, between: Between) -> Middle {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        let to = to.trim_start_matches("http://").to_string();
+        let (held, asked): (Arc<Mutex<Vec<std::net::TcpStream>>>, Arc<Mutex<Vec<String>>>) = Default::default();
+        let middle = Middle { at, held: held.clone(), asked: asked.clone() };
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (to, held, asked) = (to.clone(), held.clone(), asked.clone());
+                std::thread::spawn(move || { let _ = Middle::one(stream, &to, between, &held, &asked); });
+            }
+        });
+        middle
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}", self.at)
+    }
+
+    fn one(mut client: std::net::TcpStream, to: &str, between: Between, held: &Mutex<Vec<std::net::TcpStream>>, asked: &Mutex<Vec<String>>) -> std::io::Result<()> {
+        use std::io::{Read, Write};
+        let head = |stream: &mut std::net::TcpStream| -> std::io::Result<Vec<u8>> {
+            let mut bytes = vec![];
+            let mut byte = [0u8];
+            while !bytes.ends_with(b"\r\n\r\n") {
+                if stream.read(&mut byte)? == 0 { return Err(std::io::ErrorKind::UnexpectedEof.into()) }
+                bytes.push(byte[0]);
+            }
+            Ok(bytes)
+        };
+        let (target, first) = match between {
+            Between::Passes | Between::RefusesUpgrades => {
+                let first = head(&mut client)?;
+                let text = String::from_utf8_lossy(&first).to_ascii_lowercase();
+                asked.lock().unwrap().push(text.lines().next().unwrap_or_default().to_string());
+                if between == Between::RefusesUpgrades && text.contains("upgrade: websocket") {
+                    client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+                    return Ok(());
+                }
+                (to.to_string(), first)
+            }
+            Between::Connect => {
+                let first = head(&mut client)?;
+                let text = String::from_utf8_lossy(&first).to_string();
+                asked.lock().unwrap().push(text.lines().filter(|line| line.starts_with("CONNECT") || line.starts_with("Proxy-Authorization")).collect::<Vec<_>>().join(" | "));
+                let target = text.split_whitespace().nth(1).unwrap_or_default().to_string();
+                client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")?;
+                (target, vec![])
+            }
+            Between::Socks5 => {
+                let mut greeting = [0u8; 2];
+                client.read_exact(&mut greeting)?;
+                let mut methods = vec![0u8; greeting[1] as usize];
+                client.read_exact(&mut methods)?;
+                client.write_all(&[5, 0])?;
+                let mut ask = [0u8; 4];
+                client.read_exact(&mut ask)?;
+                let host = match ask[3] {
+                    1 => { let mut ip = [0u8; 4]; client.read_exact(&mut ip)?; std::net::Ipv4Addr::from(ip).to_string() }
+                    3 => { let mut length = [0u8]; client.read_exact(&mut length)?; let mut name = vec![0u8; length[0] as usize]; client.read_exact(&mut name)?; String::from_utf8_lossy(&name).to_string() }
+                    _ => return Ok(()),
+                };
+                let mut port = [0u8; 2];
+                client.read_exact(&mut port)?;
+                let target = format!("{host}:{}", u16::from_be_bytes(port));
+                asked.lock().unwrap().push(format!("SOCKS5 {target}"));
+                client.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])?;
+                (target, vec![])
+            }
+        };
+        let mut server = std::net::TcpStream::connect(&target)?;
+        server.write_all(&first)?;
+        held.lock().unwrap().extend([client.try_clone()?, server.try_clone()?]);
+        let (mut client_in, mut server_out) = (client.try_clone()?, server.try_clone()?);
+        let up = std::thread::spawn(move || { let _ = std::io::copy(&mut client_in, &mut server_out); let _ = server_out.shutdown(std::net::Shutdown::Write); });
+        let _ = std::io::copy(&mut server, &mut client);
+        let _ = client.shutdown(std::net::Shutdown::Both);
+        let _ = up.join();
+        Ok(())
+    }
+
+    /// Every connection it holds, cut at once.
+    fn cut(&self) {
+        for stream in self.held.lock().unwrap().drain(..) { let _ = stream.shutdown(std::net::Shutdown::Both); }
+    }
+}
+
+/// The computer's socket cut mid-answer and opened again from the last frame it handled; another socket taking its
+/// place; and an upgrade refused, after which the computer long-polls.
+#[test]
+fn the_computers_socket_is_opened_again_replaced_and_given_up_for_long_polls() {
+    let (root, library, _, _) = library(10 << 10);
+    let log = Log::default();
+    let relay = wisp_net::relay::start("127.0.0.1:0", logged(&log)).unwrap();
+    // The computer and the phone both reach the relay through the middle, which this test can cut.
+    let middle = Middle::start(&relay.url(), Between::Passes);
+    let link = Link::new(&middle.url(), "书房的电脑").unwrap();
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name: "书房的电脑".into(), app: "0.32.0".into(), around: Arc::new(|work| work()) });
+    desk.pair(&Phone::waiting(&link)).unwrap();
+    let told = window(hear, root.clone());
+    let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
+    phone.open().unwrap();
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
+    phone.hello(&device).unwrap();
+    assert!(waited_for(&told, "hello D-phone true"));
+    let sockets = || log.lock().unwrap().iter().filter(|line| line.contains("/desk/socket 101")).count();
+    assert_eq!((sockets(), waited_by(&log).1), (1, false));
+
+    // Mid-answer the connection is cut: what the phone says next (its `stop`) waits on the relay, unacknowledged, and
+    // comes down the socket opened again from the last frame handled. The answer ends stopped, as it would have.
+    let (id, sealed) = phone.seal(json!({"do": "ask", "library": library, "paper": null, "conversation": null, "text": "Stop me"}));
+    phone.post(&sealed).unwrap();
+    phone.next(&id, Duration::from_secs(30)).unwrap();
+    middle.cut();
+    let stop = phone.send(json!({"do": "stop", "ask": id})).unwrap();
+    assert!(phone.answer(&stop, Duration::from_secs(30)).unwrap().head["ok"].is_object());
+    let ended = loop {
+        let frame = phone.next(&id, Duration::from_secs(30)).unwrap();
+        if frame.head["event"]["kind"] == "done" { break frame }
+    };
+    assert_eq!(ended.head["event"]["stopped"], true);
+    assert_eq!(sockets(), 2, "opened again once");
+    // Asked again by the phone (a repeat the relay hands over), answered once.
+    let (listed, _) = phone.call("list_libraries", json!({})).unwrap();
+    assert_eq!(listed["libraries"][0]["id"], library);
+
+    // Another socket on the computer's side takes the place of the computer's (4409), which waits its backoff and then
+    // takes it back: the other one is closed 4409 in turn, and the phone is answered throughout.
+    let keys = Link::parse(&link.url()).unwrap().keys();
+    let client = wisp_net::relay::Client::new(&relay.url(), &keys.room, &keys.token).unwrap();
+    assert!(client.offers_socket());
+    let mut other = client.socket(wisp_core::relay::Side::Desk, 0).unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    let replaced = loop {
+        assert!(Instant::now() < until, "the computer took its place back");
+        match other.frames() {
+            Ok(_) => {}
+            Err(ended) => break ended,
+        }
+    };
+    assert_eq!(replaced, wisp_net::socket::Ended::Closed(Some(wisp_core::socket::REPLACED)));
+    let (listed, _) = phone.call("list_libraries", json!({})).unwrap();
+    assert_eq!(listed["libraries"][0]["id"], library);
+    assert!(sockets() >= 3);
+
+    // Through a middle that answers an upgrade 502 (a proxy that does not pass WebSockets): no socket, long polls.
+    let refusing = Middle::start(&relay.url(), Between::RefusesUpgrades);
+    let refused = wisp_net::relay::Client::new(&refusing.url(), &keys.room, &keys.token).unwrap().socket(wisp_core::relay::Side::Desk, 0).err().unwrap();
+    assert!(matches!(refused, wisp_net::socket::Refused::Fallback(_)), "{refused:?}");
+    let elsewhere = Link::new(&refusing.url(), "书房的电脑").unwrap();
+    desk.pair(&Phone::waiting(&elsewhere)).unwrap();
+    let mut second = PhoneSide::new(&Link::parse(&elsewhere.url()).unwrap()).unwrap();
+    second.open().unwrap();
+    second.hello(&Device { id: "D-second".into(), ..device.clone() }).unwrap();
+    assert!(waited_for(&told, "hello D-second true"));
+    let asked = refusing.asked.lock().unwrap().clone();
+    assert!(asked.iter().any(|line| line.ends_with("/socket?after=0 http/1.1")), "{asked:?}");
+    assert!(asked.iter().any(|line| line.starts_with("get ") && line.contains("/desk?after=")), "the computer long-polled: {asked:?}");
+
+    phone.unpair().unwrap();
+    second.unpair().unwrap();
+    drop(relay);
+    std::fs::remove_dir_all(root).ok();
+}
+
+/// The socket through the proxies that can carry it: HTTP `CONNECT` (with a login, sent as `Proxy-Authorization`) and
+/// SOCKS5h; and refused for long polls through one that cannot (an HTTPS proxy).
+#[test]
+fn the_socket_goes_through_an_http_or_a_socks5_proxy() {
+    let log = Log::default();
+    let relay = wisp_net::relay::start("127.0.0.1:0", logged(&log)).unwrap();
+    let room = "00000000000000000000000000000002";
+    let client = wisp_net::relay::Client::new(&relay.url(), room, "t").unwrap();
+    client.open().unwrap();
+    client.post(wisp_core::relay::Side::Desk, b"through").unwrap();
+    let path = format!("/v1/rooms/{room}/desk/socket?after=0");
+    for (between, proxy) in [(Between::Connect, "http://who:secret@{at}"), (Between::Socks5, "socks5h://{at}"), (Between::Socks5, "socks5://{at}")] {
+        let middle = Middle::start("", between);
+        let proxy = ureq::Proxy::new(&proxy.replace("{at}", &middle.at.to_string())).unwrap();
+        let mut socket = wisp_net::socket::open(&relay.url(), &path, "t", Some(proxy)).unwrap_or_else(|refused| panic!("{refused:?}"));
+        let frames = loop {
+            let frames = socket.frames().unwrap();
+            if !frames.is_empty() { break frames }
+        };
+        assert_eq!(frames[0].1, b"through");
+        socket.close();
+        let asked = middle.asked.lock().unwrap().join(" ");
+        let at = relay.address().to_string();
+        assert!(asked.contains(&at), "{asked}");
+        if between == Between::Connect { assert!(asked.contains("Proxy-Authorization: Basic d2hvOnNlY3JldA=="), "{asked}") }
+    }
+    let https = ureq::Proxy::new("https://127.0.0.1:9").unwrap();
+    assert!(matches!(wisp_net::socket::open(&relay.url(), &path, "t", Some(https)), Err(wisp_net::socket::Refused::Fallback(_))));
 }
 
 /// Step 5: the computer runs a relay of its own beside the far one. The phone takes the near one, and when it goes away

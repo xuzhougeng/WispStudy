@@ -1,7 +1,9 @@
 //! `wisp relay`'s listener (`wisp_core::relay`), and the way to a relay that a computer and a phone both take
-//! (`Client`). One thread a connection and a request a connection, read as `serve` reads one: the head first, bounded,
-//! and a body only once the engine let it in. A `GET` that waits for a frame keeps its thread while it waits, so the
-//! connections are bounded by `relay::CONNECTIONS_MOST`, above the `GET`s that may wait.
+//! (`Client`, and `Socket` for the computer's waiting). One thread a connection and a request a connection, read as
+//! `serve` reads one: the head first, bounded, and a body only once the engine let it in. A `GET` that waits for a frame
+//! keeps its thread while it waits, so the connections are bounded by `relay::CONNECTIONS_MOST`, above the `GET`s that
+//! may wait. A socket (an upgrade of `GET /v1/rooms/<room>/<side>/socket`) keeps its connection and its thread, which
+//! reads what the client says, and one thread more that pushes the frames as they come (`held`).
 //!
 //! Behind nginx or Caddy for TLS, the address a room is counted against is the one in `X-Real-IP`, read only from a
 //! proxy on this computer.
@@ -9,11 +11,13 @@
 use crate::serve::{Bounds, LINE_MOST, Timed, allowance, header, line, linger, read_body};
 use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use wisp_core::relay::{self, KEY_HEADER, Relay, Request, Side, VERSION, VERSION_HEADER};
+use wisp_core::relay::{self, KEY_HEADER, Pushed, Relay, Request, Side, VERSION, VERSION_HEADER};
+use wisp_core::socket::{self, Decoder, Message};
 use wisp_core::serve::Response;
 
 /// Told of each request: its method, its path with the room cut short (`relay::logged_path`), its status.
@@ -77,6 +81,12 @@ pub fn start_keyed(address: &str, key: &str, heard: Heard) -> Result<Running, St
     start_relay(address, Relay::keyed(key), heard)
 }
 
+/// A relay of long polls only, as one of a build before the socket (`Relay::long_polls_only`): for the tests of the
+/// computer falling back to its long poll.
+pub fn start_long_polls(address: &str, heard: Heard) -> Result<Running, String> {
+    start_relay(address, Relay::new().long_polls_only(), heard)
+}
+
 /// The computer's own relay (step 5): on `address` (all interfaces, `0.0.0.0:4880`), opening only the rooms `only`
 /// says are of its pairings (`Relay::only`).
 pub fn start_own(address: &str, only: relay::Opens, heard: Heard) -> Result<Running, String> {
@@ -122,6 +132,16 @@ fn one(stream: TcpStream, relay: &Relay, heard: &dyn Fn(&str, &str, u16)) {
     let mut whole = false;
     let (method, path, response) = match read_head(&mut reader, peer) {
         Err(refused) => (String::new(), String::new(), refused),
+        Ok((request, _, _)) if request.path.ends_with("/socket") && request.method == "GET" && request.upgrade => {
+            if request.socket_key.trim().is_empty() {
+                (request.method, request.path, said(400, "WebSocket 连接缺少 Sec-WebSocket-Key。"))
+            } else {
+                match relay.socket(&request) {
+                    Ok(open) => return held(reader, open, &request, relay, heard),
+                    Err(refused) => (request.method, request.path, refused),
+                }
+            }
+        }
         Ok((mut request, length, asks)) => {
             let response = match relay.admit(&request, length) {
                 Err(refused) => refused,
@@ -172,6 +192,8 @@ fn read_head(reader: &mut BufReader<Timed>, peer: Option<SocketAddr>) -> Result<
             "authorization" => request.token = value.split_once(' ').filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map_or("", |(_, token)| token).trim().to_string(),
             "expect" => asks = value.eq_ignore_ascii_case("100-continue"),
             "x-real-ip" if behind_proxy && !value.is_empty() => request.address = value,
+            "upgrade" => request.upgrade = value.split(',').any(|word| word.trim().eq_ignore_ascii_case("websocket")),
+            "sec-websocket-key" => request.socket_key = value,
             name if name == version_header => request.version = Some(value),
             name if name == key_header => request.key = Some(value),
             _ => {}
@@ -180,12 +202,100 @@ fn read_head(reader: &mut BufReader<Timed>, peer: Option<SocketAddr>) -> Result<
     Ok((request, length, asks))
 }
 
+/// How long a socket may say nothing before it is taken for gone: a client sends `ping` at least every 30 s.
+const SOCKET_QUIET: Duration = Duration::from_secs(60);
+/// The longest message a client sends on a socket: an acknowledgement or a ping.
+const SAID_MOST: usize = 4096;
+
+/// A socket, from its 101 to its end: this thread reads what the client says (acknowledgements, `ping`, a close) and
+/// another pushes the frames as `Relay::push` gives them. Either ending ends both, and the relay is told once
+/// (`Relay::closed`).
+fn held(reader: BufReader<Timed>, open: relay::Socket, request: &Request, relay: &Relay, heard: &dyn Fn(&str, &str, u16)) {
+    let early = reader.buffer().to_vec();
+    let stream = reader.into_inner().stream;
+    let twin = open.twin();
+    let answer = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n{VERSION_HEADER}: {VERSION}\r\n\r\n", socket::accept_key(&request.socket_key));
+    let ready = stream.set_read_timeout(Some(SOCKET_QUIET)).and_then(|_| stream.set_write_timeout(Some(Duration::from_secs(30)))).and_then(|_| stream.set_nodelay(true));
+    let writer = match (ready, stream.try_clone()) {
+        (Ok(()), Ok(writer)) => Arc::new(Mutex::new(writer)),
+        _ => return relay.closed(&twin),
+    };
+    if send(&writer, answer.as_bytes()).is_err() { return relay.closed(&twin) }
+    heard(&request.method, &relay::logged_path(&request.path), 101);
+    std::thread::scope(|scope| {
+        scope.spawn(|| pushing(open, relay, &writer));
+        reading(&stream, early, &twin, relay, &writer);
+        relay.closed(&twin);
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+    });
+}
+
+/// The frames for the socket's side as they come, until it is to close (and says why) or a write fails.
+fn pushing(mut open: relay::Socket, relay: &Relay, writer: &Mutex<TcpStream>) {
+    loop {
+        match relay.push(&mut open, Duration::from_secs(30)) {
+            Pushed::Frames(frames) => {
+                for frame in frames {
+                    if send(writer, &socket::encode(&Message::Binary(frame), None)).is_err() { return relay.closed(&open) }
+                }
+            }
+            Pushed::Quiet => {}
+            // Its connection ended: the reader has said what it had to.
+            Pushed::Close(socket::NORMAL) => return,
+            Pushed::Close(code) => {
+                let _ = send(writer, &socket::encode(&Message::Close(Some(code)), None));
+                // The client answers the close, or the read ends at `SOCKET_QUIET`; either ends the reader.
+                relay.closed(&open);
+                return;
+            }
+        }
+    }
+}
+
+/// What the client says, until it closes, breaks the protocol, says nothing for `SOCKET_QUIET`, or the connection ends.
+fn reading(stream: &TcpStream, early: Vec<u8>, open: &relay::Socket, relay: &Relay, writer: &Mutex<TcpStream>) {
+    let mut decoder = Decoder::new(SAID_MOST, true);
+    decoder.push(&early);
+    let mut buffer = [0u8; 4096];
+    let mut stream = stream;
+    loop {
+        loop {
+            match decoder.message() {
+                Ok(None) => break,
+                Ok(Some(Message::Text(text))) if text.trim() == "ping" => { let _ = send(writer, &socket::encode(&Message::Text("pong".into()), None)); }
+                Ok(Some(Message::Text(text))) => if let Some(after) = relay::acknowledged(&text) { relay.acknowledge(open, after) },
+                Ok(Some(Message::Ping(bytes))) => { let _ = send(writer, &socket::encode(&Message::Pong(bytes), None)); }
+                Ok(Some(Message::Pong(_) | Message::Binary(_))) => {}
+                Ok(Some(Message::Close(code))) => {
+                    let _ = send(writer, &socket::encode(&Message::Close(Some(code.unwrap_or(socket::NORMAL))), None));
+                    return;
+                }
+                Err(broken) => {
+                    let _ = send(writer, &socket::encode(&Message::Close(Some(broken.code)), None));
+                    return;
+                }
+            }
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => decoder.push(&buffer[..read]),
+        }
+    }
+}
+
+/// Bytes written whole on a socket, one writer at a time.
+fn send(writer: &Mutex<TcpStream>, bytes: &[u8]) -> std::io::Result<()> {
+    let mut writer = writer.lock().unwrap_or_else(PoisonError::into_inner);
+    writer.write_all(bytes)?;
+    writer.flush()
+}
+
 fn said(status: u16, sentence: &str) -> Response {
     Response { status, content_type: "application/json; charset=utf-8", body: serde_json::json!({ "error": sentence }).to_string().into_bytes() }
 }
 
 fn write_response(stream: &mut impl Write, response: &Response) -> std::io::Result<()> {
-    let reason = match response.status { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 426 => "Upgrade Required", 429 => "Too Many Requests", 431 => "Request Header Fields Too Large", 501 => "Not Implemented", 503 => "Service Unavailable", _ => "Error" };
+    let reason = match response.status { 101 => "Switching Protocols", 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 426 => "Upgrade Required", 429 => "Too Many Requests", 431 => "Request Header Fields Too Large", 501 => "Not Implemented", 503 => "Service Unavailable", _ => "Error" };
     let mut head = format!("HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\n{VERSION_HEADER}: {VERSION}\r\nConnection: close\r\n", response.status, response.body.len());
     if !response.body.is_empty() { head += &format!("Content-Type: {}\r\n", response.content_type) }
     if let Some(wait) = retry_after(response.status, &response.body) { head += &format!("Retry-After: {wait}\r\n") }
@@ -309,6 +419,20 @@ impl Client {
         let (status, body) = self.read(answer)?;
         if status == 204 { return Ok(vec![]) }
         relay::frames(&body).ok_or_else(|| Trouble::Away("中转服务器的回答读不出来。".into()))
+    }
+
+    /// Whether the relay offers a socket for the side that waits (`GET /` says `"socket": true`). Not reached or not
+    /// read: no.
+    pub fn offers_socket(&self) -> bool {
+        let answer = self.agent.get(format!("{}/", self.base)).config().timeout_global(Some(Duration::from_secs(15))).build().call();
+        self.read(answer).ok().and_then(|(_, body)| serde_json::from_slice::<serde_json::Value>(&body).ok()).is_some_and(|said| relay::offers_socket(&said))
+    }
+
+    /// A socket on the room for `side`, pushed the frames after `after` (`docs/dev/mobile.md`, "A socket for the side
+    /// that waits"), through the proxy a request to the relay takes where that proxy can carry it.
+    pub fn socket(&self, side: Side, after: u64) -> Result<crate::socket::Socket, crate::socket::Refused> {
+        let proxy = proxy_of(&self.base).map_err(crate::socket::Refused::Fallback)?;
+        crate::socket::open(&self.base, &format!("/v1/rooms/{}/{}/socket?after={after}", self.room, side.name()), &self.token, proxy)
     }
 
     /// How many seconds ago each side was seen: the desk's, the phone's.

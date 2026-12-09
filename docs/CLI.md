@@ -181,11 +181,16 @@ wisp search_fulltext --help             # 一个工具的参数
 
 设了密钥，就只有知道它的电脑能在这个中转服务器上开新房间，别人拿到地址也用不了它。密钥只填在电脑上（设置 › 手机 › 中转服务器下面的「密钥」），手机不需要也不会知道它：配对链接里没有密钥，手机进的是电脑开好的房间。中转服务器重启后，电脑会带着密钥重新开房间，手机等它开好再接着用。没设密钥时，任何人都能在上面开房间（仍然读不到内容）。
 
-对外要用 HTTPS，放在 nginx 或 Caddy 后面。nginx 要注意：手机和电脑都用「长轮询」等新内容，一个请求最多挂 25 秒，`proxy_read_timeout` 要大于 25 秒（默认 60 秒就够）；一帧最大 512 KB，默认的 `client_max_body_size 1m` 够用；按地址计的上限要靠 `proxy_set_header X-Real-IP $remote_addr` 认出真正的来源（只有代理和 `wisp relay` 在同一台机器上、从本机连过来时才认这个头）；最好再设 `proxy_buffering off`，让等到的内容马上转给对方。例如：
+电脑在这个中转服务器上用一条一直连着的 WebSocket 等手机发来的内容（中转服务器 `GET /` 答的里面有 `"socket":true`），每 25 秒发一个 `ping`；手机用「长轮询」，一个请求最多挂 25 秒。代理是 HTTP 或 SOCKS5（含 SOCKS5h）时，WebSocket 也经过代理；HTTPS 代理和 SOCKS4 转不了 WebSocket，WebSocket 连不上时电脑就照旧长轮询，一小时后再试 WebSocket。这些都是自动的，设置里不用选。
+
+对外要用 HTTPS，放在 nginx 或 Caddy 后面。nginx 要注意：要把 WebSocket 的升级转过去（下面的 `proxy_http_version`、`Upgrade`、`Connection` 三行；没有这三行，电脑会退回长轮询）；等待的请求最多挂 25 秒，WebSocket 每 25 秒有一个 `ping`，`proxy_read_timeout` 要大于 25 秒（默认 60 秒就够）；一帧最大 512 KB，默认的 `client_max_body_size 1m` 够用；按地址计的上限要靠 `proxy_set_header X-Real-IP $remote_addr` 认出真正的来源（只有代理和 `wisp relay` 在同一台机器上、从本机连过来时才认这个头）；最好再设 `proxy_buffering off`，让等到的内容马上转给对方。例如：
 
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:4879;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_read_timeout 60s;
     proxy_buffering off;
@@ -199,7 +204,7 @@ location / {
 1. `git clone https://github.com/xuzhougeng/WispStudy.git`，然后 `cd WispStudy/deploy/relay`。
 2. `cp .env.example .env`，把 `.env` 里的 `DOMAIN` 改成你的名字，比如 `DOMAIN=relay.example.com`。
 3. `docker compose up -d --build`：第一次会从仓库编译 `wisp`（只编译不带窗口的部分），要几分钟。
-4. `curl https://relay.example.com/` 答 `{"relay":"wisp-study","version":1}` 就好了。把 `https://relay.example.com` 填进「设置 › 手机 › 中转服务器」，再「配对新手机」。
+4. `curl https://relay.example.com/` 答 `{"relay":"wisp-study","version":1,"socket":true}` 就好了（设了密钥还有 `"key":true`）。Caddy 自己会把 WebSocket 转过去。把 `https://relay.example.com` 填进「设置 › 手机 › 中转服务器」，再「配对新手机」。
 
 要设密钥的话，在 `.env` 里写 `WISP_RELAY_KEY=…`，再 `docker compose up -d`：`wisp relay` 从环境变量读它，不出现在命令行里。更新：`git pull` 后再 `docker compose up -d --build`。停掉：`docker compose down`。中转服务器什么都不写到磁盘上，重启后两边自己重新开房间。中转服务器和 Caddy 共用一个网络（`network_mode: "service:caddy"`），只在里面的本机地址上监听：外面只能经过 Caddy 连到它，Caddy 的请求从本机来，`wisp relay` 才认它带的 `X-Real-IP`，按地址计的上限才算得对。`.env` 里写 `DOMAIN=http://localhost` 可以在一台电脑上用普通 HTTP 试（手机只在局域网地址上接受 `http`）。这套文件还没在装了 Docker 的机器上跑过，证书那一步要有真的域名才能试。
 
@@ -222,14 +227,14 @@ location / {
 
 **检查**：用浏览器打开这个地址，或者 `curl https://relay.example.com/`，答 `{"relay":"wisp-study","version":1,"socket":true}` 就是 Wisp Study 的中转服务器（设了密钥还会有 `"key":true`）。然后在「设置 › 手机 › 中转服务器」里填这个地址（后面什么都不加），输入框下面会说它有没有回答；再「配对新手机」，配对码里带着这个地址。以前经别的中转服务器配对的手机要重新配对才会改用它。
 
-**密钥（可选）**：不设密钥时，谁来都能在这个中转服务器上开房间（一个地址一小时最多十个，仍然读不到内容）。设了密钥，就只有带着它的电脑能开新房间，手机只用电脑开好的房间，规则和 `wisp relay --key` 一样。在这个文件夹里运行 `npx wrangler secret put RELAY_KEY`，按提示输入密钥（一串够长的随机字符，比如 `openssl rand -base64 32` 打出来的），它作为加密的 secret 存在 Worker 上，不写进任何文件；`npx wrangler secret delete RELAY_KEY` 去掉。同一个密钥填在电脑上 Wisp Study 的「设置 › 手机 › 中转服务器」下面的「密钥」里（有这一栏的版本）；手机不需要。
+**密钥（可选）**：不设密钥时，谁来都能在这个中转服务器上开房间（一个地址一小时最多十个，仍然读不到内容）。设了密钥，就只有带着它的电脑能开新房间，手机只用电脑开好的房间，规则和 `wisp relay --key` 一样。在这个文件夹里运行 `npx wrangler secret put RELAY_KEY`，按提示输入密钥（一串够长的随机字符，比如 `openssl rand -base64 32` 打出来的），它作为加密的 secret 存在 Worker 上，不写进任何文件；`npx wrangler secret delete RELAY_KEY` 去掉。同一个密钥填进电脑上「设置 › 手机 › 在外面也能连」的「密钥」里，按「使用」；手机不需要。
 
 **删掉**：在这个文件夹里 `npx wrangler delete`，或者在控制台的 Worker 页面 Settings › Delete；加过域名的话，再看一眼 Domains & Routes 和 DNS 记录。然后清空「中转服务器」，经它配对的手机要重新配对。
 
 **花费**：Cloudflare 免费套餐每天有 10 万次 Worker 请求；Durable Object 每天 10 万次请求、13,000 GB-s 的运行时长，它的 SQLite 存储每天读 500 万行、写 10 万行、共存 5 GB；00:00 UTC 重新计算（[Workers 价格](https://developers.cloudflare.com/workers/platform/pricing/)、[Durable Objects 价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)）。运行时长按醒着的时间算（128 MB × 秒），所以要看一直在等的那一边（电脑）怎么等：
 
 - 用 WebSocket 等（`docs/dev/mobile.md` 里的 A socket for the side that waits）：没有东西经过时，Durable Object 10 秒后就睡了，睡着不算运行时长；电脑每 30 秒发的 `ping` 由 Cloudflare 直接回答，不叫醒它；有一帧来了才醒，把它推给电脑。手机不开时一天几乎不花什么。
-- 用长轮询等：每个等待请求都让它醒着，电脑一直等，一天就是 86,400 秒 × 128 MB ≈ 11,059 GB-s，在免费的 13,000 以内。**桌面版现在还是这样等的**（还没用上 WebSocket），所以一个中转服务器在免费额度里够用；所有房间放在同一个 Durable Object 里，这部分不随配对数增加。
+- 用长轮询等：每个等待请求都让它醒着，电脑一直等，一天就是 86,400 秒 × 128 MB ≈ 11,059 GB-s，在免费的 13,000 以内。桌面版用 WebSocket 等；只有 WebSocket 过不去时（比如代理是 HTTPS 代理）才这样等，一小时后再试 WebSocket。所有房间放在同一个 Durable Object 里，这部分不随配对数增加。
 
 手机总是用长轮询，只在应用开着的时候等：开一小时大约 460 GB-s，加上每小时 144 次等待请求，iPhone 在显示电脑在不在的页面上每 15 秒再问一次。请求次数：电脑长轮询时每个配对一天最多 3,456 次，用 WebSocket 时只有几次；问问题、看 PDF 再加一些。十万次够二十来个长轮询的配对。存储：每一帧大约写三行（存下、更新房间的计数、取走后删掉），一天远不到十万行。超过免费额度时，Cloudflare 到 00:00 UTC 之前都会拒绝请求，手机会说连不上电脑。付费套餐每月 5 美元。
 

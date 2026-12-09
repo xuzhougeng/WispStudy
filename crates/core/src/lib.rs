@@ -184,6 +184,7 @@ pub mod shelf_find;
 pub mod shrink;
 pub mod sight;
 pub mod skill;
+pub mod socket;
 pub mod slideref;
 pub mod sources;
 pub mod storage;

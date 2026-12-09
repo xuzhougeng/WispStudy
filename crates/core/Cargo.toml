@@ -12,6 +12,8 @@ rusqlite = { version = "0.37", features = ["bundled", "serialize"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# The SHA-1 of a WebSocket's handshake (`socket::accept_key`), and nothing else. BSD-3-Clause; already in the tree through gpui.
+sha1_smol = "1"
 # A server's tokens come from the operating system's randomness (`serve::make_token`); the version wisp_net already uses.
 getrandom = "0.3"
 # 手机 (`remote.rs`): a pairing secret's keys (HKDF-SHA256) and the frames sealed with them (ChaCha20-Poly1305, RFC 8439),

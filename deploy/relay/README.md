@@ -51,6 +51,8 @@ Not tried: Docker was not installed on the Mac this folder was written on, so ne
 
 `docs/dev/mobile.md`, "A relay with a key": a relay may open rooms only for a computer that sends its key. Set `WISP_RELAY_KEY` in `.env` (any long random string, for example from `openssl rand -base64 32`) and `docker compose up -d` again; `wisp relay` reads it from the environment, so it is in no command line, and logs it nowhere. The same key goes into Wisp Study on the computer, under the relay's address. The phones need nothing. (A `wisp relay` from before the key passes the variable over and opens rooms for anyone: `GET /` then says no `"key": true`.)
 
+The computer waits on a WebSocket where the relay offers one (`docs/dev/mobile.md`, "A socket for the side that waits"), which `wisp relay` does. Caddy's `reverse_proxy` passes the upgrade by itself; behind nginx it needs the lines in `docs/CLI.md`. Without them the upgrade fails and the computer long-polls as before.
+
 ## A published image (not set up)
 
 The image is built where it runs. A published one would spare the server the compile: a job in `.github/workflows/release.yml` that, on a pushed tag `v<version>`, builds this `Dockerfile` for `linux/amd64` and `linux/arm64` (`docker/setup-qemu-action`, `docker/setup-buildx-action`, `docker/build-push-action`) and pushes it to the GitHub Container Registry as `ghcr.io/xuzhougeng/wisp-study-relay:<version>` and `:latest`, with `packages: write` permission and the workflow's `GITHUB_TOKEN` (no other secret). `docker-compose.yml` would then name that `image:` and keep `build:` for those who build it themselves. No workflow does this yet.
