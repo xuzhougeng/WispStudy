@@ -5,7 +5,7 @@ and printed there as a table. `python3 .github/ci/parts_test.py`"""
 import sys
 from parts import parts, TABLES
 
-ALL_CI = {"desktop", "android", "ios", "local", "worker", "docs", "packaging"}
+ALL_CI = {"desktop", "android", "ios", "local", "worker", "docs", "packaging", "rule"}
 ALL_REHEARSAL = {"macos", "windows", "linux"}
 
 # (table, changed paths, the parts that run)
@@ -32,9 +32,11 @@ CASES = [
     ("ci", ["relay-worker/src/relay.ts", "relay-worker/package-lock.json"], {"worker"}),
     ("ci", ["scripts/linux-build-deps.sh"], {"desktop"}),
     ("ci", ["android/build.gradle.kts", "relay-worker/src/index.ts"], {"android", "worker"}),
-    # The workflows and this rule run everything; so does a path in no table.
+    # The workflows run everything; so does a path in no table.
     ("ci", ["docs/x.md", ".github/workflows/ci.yml"], ALL_CI),
-    ("ci", [".github/ci/parts.py"], ALL_CI),
+    # The rule is held by these tests, which run for every change: no job.
+    ("ci", [".github/ci/parts.py", ".github/ci/parts_test.py"], {"rule"}),
+    ("ci", [".github/ci/parts.py", "src/app.rs"], {"rule", "desktop"}),
     ("ci", [".github/workflows/pages.yml"], ALL_CI),
     ("ci", [".github/release-notes/v0.34.0.md"], {"docs"}),
     ("ci", [".github/dependabot.yml"], ALL_CI),
@@ -52,7 +54,10 @@ CASES = [
     ("rehearsal", ["scripts/linux-build-deps.sh", "src/app.rs", "docs/dev/app.md"], {"linux"}),
     ("rehearsal", ["scripts/package-macos.sh", "scripts/package-linux.sh"], {"macos", "linux"}),
     ("rehearsal", [".github/workflows/release.yml"], ALL_REHEARSAL),
-    ("rehearsal", [".github/ci/parts.py", "scripts/package-macos.sh"], ALL_REHEARSAL),
+    ("rehearsal", [".github/ci/parts.py", "scripts/package-macos.sh"], {"macos"}),
+    # The rule alone is CI's to test (its cases): no package.
+    ("rehearsal", [".github/ci/parts.py"], set()),
+    ("rehearsal", ["src/app.rs", "docs/dev/app.md"], set()),
     ("rehearsal", ["scripts/new-script.sh"], ALL_REHEARSAL),
     # Only scripts/ and the workflow are the rehearsal's: CI's workflow alone is not.
     ("rehearsal", [".github/workflows/ci.yml", "scripts/package-linux.sh"], {"linux"}),
