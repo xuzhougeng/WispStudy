@@ -129,6 +129,16 @@ pub fn fade_in(id: impl Into<ElementId>, element: Div) -> impl IntoElement {
 }
 
 /// The filled button of a dialog or toolbar, in the library's accent.
+/// Pictures out of the window's atlas, once the update this is called in is over. A window being updated (a click, a
+/// frame and its layout) is not among the app's then: `cx.drop_image(…, None)` passes it by, and its atlas keeps the
+/// textures until the window is closed. So a picture let go of anywhere a window may be in the middle of an update
+/// goes through here; `drop_image` itself is for what runs between updates (after an `await`, in `on_release`).
+pub fn let_go(pictures: impl IntoIterator<Item = std::sync::Arc<RenderImage>>, cx: &mut App) {
+    let pictures: Vec<_> = pictures.into_iter().collect();
+    if pictures.is_empty() { return }
+    cx.defer(move |cx| for picture in pictures { cx.drop_image(picture, None) });
+}
+
 pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     primary_shell(id).child(label.into())
 }

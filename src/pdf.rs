@@ -1828,6 +1828,7 @@ impl PdfView {
         cx.on_release(|this: &mut Self, cx| {
             for (_, (image, ..)) in this.images.drain() { cx.drop_image(image, None) }
             for (_, image, ..) in this.patches.drain(..) { cx.drop_image(image, None) }
+            for (_, image) in this.thumbs.drain() { cx.drop_image(image, None) }
             for (_, image) in this.foreign.drain(..) { cx.drop_image(image, None) }
             for image in this.gallery.drain() { cx.drop_image(image, None) }
         })
@@ -1958,7 +1959,7 @@ impl PdfView {
     /// figure there. Each is read for its figures in the background, once (`file_figures`).
     pub fn set_siblings(&mut self, label: String, main: bool, siblings: Vec<Sibling>, cx: &mut Context<Self>) {
         (self.label, self.main) = (label, main);
-        for (_, image) in self.foreign.drain(..) { cx.drop_image(image, None) }
+        crate::ui::let_go(self.foreign.drain(..).map(|(_, image)| image), cx);
         self.foreign_pending.clear();
         self.siblings = siblings.into_iter().map(|sibling| (sibling, None)).collect();
         for (sibling, _) in &self.siblings {
@@ -2365,8 +2366,8 @@ impl PdfView {
         let changed: Vec<usize> = turns.keys().chain(self.turns.keys()).copied().filter(|page| turns.get(page) != self.turns.get(page)).collect();
         if changed.is_empty() { return }
         for page in &changed {
-            if let Some((image, ..)) = self.images.remove(page) { cx.drop_image(image, None) }
-            if let Some(image) = self.thumbs.remove(page) { cx.drop_image(image, None) }
+            // Turned by a click as well as from outside: in the middle of the window's update (`ui::let_go`).
+            crate::ui::let_go(self.images.remove(page).map(|(image, ..)| image).into_iter().chain(self.thumbs.remove(page)), cx);
             self.pending.remove(page);
             self.thumbs_pending.remove(page);
             self.broken.remove(page);
@@ -3452,7 +3453,9 @@ impl PdfView {
     fn sharp(&mut self, index: usize, size: (f32, f32), scale: f32, turn: u8, cx: &mut Context<Self>) -> Option<Sharp> {
         let wants = wants_patch(size, scale) && !self.unpatched.contains(&index);
         let serves = |p: &Patch| p.turn == turn && picture_serves(p.scale, scale);
-        for (_, image, ..) in self.patches.extract_if(.., |(p, ..)| p.page == index && !(wants && serves(p))) { cx.drop_image(image, None) }
+        // Called while the page is laid out, in the window's own update: `drop_image` would pass its atlas by.
+        let gone: Vec<Arc<RenderImage>> = self.patches.extract_if(.., |(p, ..)| p.page == index && !(wants && serves(p))).map(|(_, image, ..)| image).collect();
+        crate::ui::let_go(gone, cx);
         if !wants { return None }
         let frame = self.frame;
         let patches = self.patches.iter_mut().filter(|(p, ..)| p.page == index).map(|(p, image, _, drawn)| {

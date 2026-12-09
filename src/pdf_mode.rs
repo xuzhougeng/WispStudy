@@ -366,8 +366,9 @@ impl PdfMode {
         self.room() + 2. * CELL_PAD + LABEL + GAP
     }
 
+    /// The pictures out of the window's atlas: the page is closed by a click, in the window's update (`ui::let_go`).
     fn let_go(&mut self, cx: &mut App) {
-        for (_, image) in self.images.drain() { cx.drop_image(image, None) }
+        crate::ui::let_go(self.images.drain().map(|(_, image)| image), cx);
         self.recent.clear();
     }
 }

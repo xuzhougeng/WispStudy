@@ -1059,7 +1059,7 @@ impl Workspace {
             Cmd::RemoveLibrary(id) => {
                 self.modal = None;
                 // The database must be closed before its folder can move; one answering off screen goes with it.
-                if self.lib.as_ref().is_some_and(|l| l.info.id == id) { self.lib = None }
+                if self.lib.as_ref().is_some_and(|l| l.info.id == id) && let Some(mut lib) = self.lib.take() { lib.let_pictures_go(cx) }
                 self.parked.retain(|lib| lib.info.id != id);
                 self.bell.forget(Some(&id));
                 let Some(info) = self.libraries.iter().find(|l| l.id == id).cloned() else { return };
