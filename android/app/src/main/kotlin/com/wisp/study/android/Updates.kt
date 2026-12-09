@@ -58,3 +58,5 @@ class Updates(context: Context, private val scope: CoroutineScope) {
         offered = null
     }
 }
+
+// Throwaway: CI narrowing proof, never merged.
