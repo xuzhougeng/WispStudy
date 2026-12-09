@@ -349,6 +349,10 @@ pub struct Phone {
     /// builds have none. The desk answers on the one it runs now as well (`Desk::set_near`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub near: String,
+    /// The key of `relay`, when it was set up with one (`relay::KEY_HEADER`): sent with every `PUT` there. Never in a
+    /// link, never told to the phone. Empty: none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub relay_key: String,
     pub paired_at: String,
     /// When it last asked anything.
     pub seen_at: String,

@@ -15,6 +15,7 @@ use wisp_core::ai::{Said, Source, Transcript};
 use wisp_core::model::Paper;
 use wisp_core::remote::{Device, Link, Phone};
 use wisp_core::store::{Conversation, Store};
+use wisp_net::relay::Trouble;
 use wisp_net::remote::{Config, Desk, Heard, PhoneSide};
 
 /// A data folder with one library: a paper with a PDF of `size` bytes and a conversation that cites it. The folder,
@@ -226,6 +227,63 @@ fn a_phone_reads_a_library_through_the_relay() {
     assert!(waited_for(&told, "unpaired"));
     assert!(desk.paired().is_empty());
     assert_eq!(phone.dropped, 0);
+    drop(relay);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart() {
+    let (root, library, _, _) = library(10 << 10);
+    let key = "a key of the owner's";
+    let relay = wisp_net::relay::start_keyed("127.0.0.1:0", key, quiet()).unwrap();
+    let address = relay.address();
+    // The link names the relay and never the key; the computer keeps the key with its pairing.
+    let link = Link::new(&relay.url(), "书房的电脑").unwrap();
+    assert!(!link.url().contains("key"), "{}", link.url());
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name: "书房的电脑".into(), app: "0.32.0".into(), around: Arc::new(|work| work()) });
+    desk.pair(&Phone { relay_key: key.into(), ..Phone::waiting(&link) }).unwrap();
+    let told = window(hear, root.clone());
+
+    // The computer opened the room with the key: the phone, which has none, gets in by the room's token.
+    let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
+    phone.open().unwrap();
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
+    assert_eq!(phone.hello(&device).unwrap()["name"], "书房的电脑");
+    assert!(waited_for(&told, "hello D-phone true"));
+    // Without the key no room is opened, by a phone or by a computer with another key.
+    let stranger = "00000000000000000000000000000001";
+    let refused = wisp_net::relay::Client::new(&relay.url(), stranger, "t").unwrap().open();
+    assert!(matches!(refused, Err(Trouble::Unopened(_))), "{refused:?}");
+    let wrong = wisp_net::relay::Client::new(&relay.url(), stranger, "t").unwrap().with_key("another").open();
+    assert!(matches!(wrong, Err(Trouble::Unopened(_))), "{wrong:?}");
+    assert_eq!(wisp_net::relay::greet(&relay.url()), Ok(true));
+    assert!(matches!(wisp_net::relay::greet_with_key(&relay.url(), "another"), Err(wisp_net::relay::Greet::KeyRefused(_))));
+    assert_eq!(wisp_net::relay::greet_with_key(&relay.url(), ""), Err(wisp_net::relay::Greet::KeyWanted));
+    assert_eq!(wisp_net::relay::greet_with_key(&relay.url(), key), Ok(true));
+    // A relay with no key is not given one meant for another.
+    let open = wisp_net::relay::start("127.0.0.1:0", quiet()).unwrap();
+    assert_eq!(wisp_net::relay::greet_with_key(&open.url(), key), Ok(false));
+
+    // The relay restarts and forgets the room. The phone's PUT is refused for want of the key, and it waits; the
+    // computer opens the room again, and the phone's request goes through.
+    // A room opened anew numbers its frames from the second it was opened (`relay::SEQ_BITS`): a restart within the
+    // second the room was first opened would number them as before, which no real restart does.
+    std::thread::sleep(Duration::from_millis(1100));
+    drop(relay);
+    let puts = Arc::new(Mutex::new(Vec::<u16>::new()));
+    let heard: wisp_net::relay::Heard = { let puts = puts.clone(); Arc::new(move |method: &str, _: &str, status: u16| if method == "PUT" { puts.lock().unwrap().push(status) }) };
+    let relay = wisp_net::relay::start_keyed(&address.to_string(), key, heard).unwrap();
+    let keys = Link::parse(&link.url()).unwrap().keys();
+    // What the phone's PUT gets until the computer is back: refused for want of the key, or let in once it is.
+    let phone_put = wisp_net::relay::Client::new(&relay.url(), &keys.room, &keys.token).unwrap().open();
+    assert!(matches!(phone_put, Err(Trouble::Unopened(_)) | Ok(())), "{phone_put:?}");
+    let (listed, _) = phone.call("list_libraries", json!({})).unwrap();
+    assert_eq!(listed["libraries"][0]["id"], library);
+    // The room the phone was answered in was opened by a PUT that carried the key: the computer's.
+    assert!(puts.lock().unwrap().contains(&200), "{:?}", puts.lock().unwrap());
+
+    phone.unpair().unwrap();
+    assert!(waited_for(&told, "unpaired"));
     drop(relay);
     std::fs::remove_dir_all(root).ok();
 }

@@ -25,6 +25,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// The version of the relay's wire, in a `Wisp-Relay` header on every request; another is refused (426).
 pub const VERSION: u32 = 1;
 pub const VERSION_HEADER: &str = "Wisp-Relay";
+/// The key of a relay set up with one (`Relay::keyed`), in this header of the `PUT` that opens a room. Only the
+/// computer holds it; a phone never does.
+pub const KEY_HEADER: &str = "Wisp-Relay-Key";
+/// The `code` of the 401 a room not opened for want of the key is answered with: a phone that gets it waits for the
+/// computer to open the room, and does not take its pairing as ended.
+pub const KEY_CODE: &str = "key";
+/// The variable `wisp relay` reads its key from, so the key is not in the list of processes.
+pub const KEY_VARIABLE: &str = "WISP_RELAY_KEY";
 /// The most one frame carries: a part of a file (`remote::PART_MOST`) with its head, sealed.
 pub const FRAME_MOST: usize = 512 << 10;
 /// The most that may wait for one side of a room; a frame past it is answered 429 with when to try again.
@@ -68,6 +76,8 @@ pub struct Request {
     pub token: String,
     /// What `Wisp-Relay` said, if it was given.
     pub version: Option<String>,
+    /// What `Wisp-Relay-Key` said, if it was given; never written anywhere.
+    pub key: Option<String>,
     /// Who asked: the address a room opened is counted against (`OPENED_AN_HOUR`).
     pub address: String,
     pub body: Vec<u8>,
@@ -243,6 +253,8 @@ pub struct Relay {
     skew: Mutex<Duration>,
     /// The rooms it opens, for the computer's own relay (step 5): those of its own pairings. `None`: any.
     only: Option<Opens>,
+    /// The hash of the key a room is opened with (`Relay::keyed`). `None`: anyone opens one.
+    key: Option<[u8; 32]>,
 }
 
 impl Relay {
@@ -254,6 +266,18 @@ impl Relay {
     /// `PUT` of any other is a 403. Anyone on the network could otherwise keep rooms in it.
     pub fn only(only: Opens) -> Relay {
         Relay { only: Some(only), ..Relay::default() }
+    }
+
+    /// A relay set up with a key: a `PUT` that would open a room must carry it in `Wisp-Relay-Key`, else it is a 401
+    /// with `code` `key` and no room is opened. A room that is there is asked for its token alone, as on any relay.
+    /// The key is kept as its hash and compared in constant time; an empty key is none.
+    pub fn keyed(key: &str) -> Relay {
+        Relay { key: (!key.is_empty()).then(|| hashed(key)), ..Relay::default() }
+    }
+
+    /// Whether a room is opened only with the key.
+    pub fn wants_key(&self) -> bool {
+        self.key.is_some()
     }
 
     fn rooms(&self) -> MutexGuard<'_, Rooms> {
@@ -298,6 +322,10 @@ impl Relay {
             Some(open) if !same(&open.token, &hashed(&head.token)) => Err(said(401, "令牌不对：这个房间属于另一次配对。")),
             None if head.method != "PUT" => Err(said(404, "中转服务器上没有这个房间：服务器重启过，或者配对已经取消。")),
             None if self.only.as_ref().is_some_and(|only| !only(room)) => Err(said(403, "这是一台电脑自己的中转服务器，只给和它配对的手机用。")),
+            None if self.key.as_ref().is_some_and(|key| !head.key.as_deref().is_some_and(|given| same(key, &hashed(given)))) => Err(json_response(401, json!({
+                "error": if head.key.is_some() { "密钥不对：这个中转服务器只让带着它的密钥的电脑开新房间。" } else { "这个中转服务器要密钥才能开新房间：只有电脑带着它，手机等电脑先开好房间。" },
+                "code": KEY_CODE,
+            }))),
             _ => Ok(()),
         }
     }
@@ -310,7 +338,7 @@ impl Relay {
         if rooms.swept.is_none_or(|swept| now.saturating_duration_since(swept) >= SWEEP) { sweep(&mut rooms, now) }
         let Some(asked) = asked(&request.path) else { return said(404, "中转服务器上没有这个地址。") };
         match (request.method.as_str(), asked) {
-            ("GET", Asked::Root) => json_response(200, json!({"relay": "wisp-study", "version": VERSION})),
+            ("GET", Asked::Root) => json_response(200, if self.wants_key() { json!({"relay": "wisp-study", "version": VERSION, "key": true}) } else { json!({"relay": "wisp-study", "version": VERSION}) }),
             ("PUT", Asked::Room(room)) => open(&mut rooms, &room, request, now),
             ("GET", Asked::Room(room)) => {
                 let Some(room) = rooms.rooms.get_mut(&room) else { return gone() };
@@ -461,6 +489,8 @@ fn sweep(rooms: &mut Rooms, now: Instant) {
 /// Wisp Study speaking another version (its number, 0 when it gave none), or something else, by its HTTP status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Greeting {
+    /// A relay of this version that opens a room only with its key (`"key": true`).
+    Keyed,
     Relay,
     Version(u64),
     Other(u16),
@@ -469,7 +499,7 @@ pub enum Greeting {
 pub fn greeting(status: u16, said: &Value) -> Greeting {
     if status != 200 || said["relay"] != "wisp-study" { return Greeting::Other(status) }
     match said["version"].as_u64() {
-        Some(version) if version == u64::from(VERSION) => Greeting::Relay,
+        Some(version) if version == u64::from(VERSION) => if said["key"] == true { Greeting::Keyed } else { Greeting::Relay },
         version => Greeting::Version(version.unwrap_or(0)),
     }
 }
@@ -496,7 +526,7 @@ mod tests {
     const ROOM: &str = "2352596c5409e811f36b67fe5b41b6c7";
 
     fn ask(method: &str, path: &str, query: &str, token: &str, body: &[u8]) -> Request {
-        Request { method: method.into(), path: path.into(), query: query.into(), token: token.into(), version: Some("1".into()), address: "10.0.0.1".into(), body: body.to_vec() }
+        Request { method: method.into(), path: path.into(), query: query.into(), token: token.into(), version: Some("1".into()), address: "10.0.0.1".into(), body: body.to_vec(), key: None }
     }
 
     fn body(response: &Response) -> Value {
@@ -509,6 +539,32 @@ mod tests {
 
     fn post(relay: &Relay, side: &str, token: &str, frame: &[u8]) -> Response {
         relay.handle(&ask("POST", &format!("/v1/rooms/{ROOM}/{side}"), "", token, frame))
+    }
+
+    #[test]
+    fn a_keyed_relay_opens_a_room_only_with_its_key_and_checks_a_room_there_by_its_token_alone() {
+        let relay = Relay::keyed("s3cret key");
+        let root = relay.handle(&ask("GET", "/", "", "", b""));
+        assert_eq!(body(&root)["key"], true);
+        assert_eq!(greeting(root.status, &body(&root)), Greeting::Keyed);
+        let put = |token: &str, key: Option<&str>| relay.handle(&Request { key: key.map(str::to_string), ..ask("PUT", &format!("/v1/rooms/{ROOM}"), "", token, b"") });
+        // A phone, which has no key, and a wrong key: refused with the code a phone waits on, and no room opened.
+        for refused in [put("t", None), put("t", Some("s3cret")), put("t", Some(""))] {
+            assert_eq!(refused.status, 401);
+            assert_eq!(body(&refused)["code"], KEY_CODE);
+        }
+        assert_eq!(relay.handle(&ask("GET", &format!("/v1/rooms/{ROOM}"), "", "t", b"")).status, 404);
+        // The computer opens it; then the phone's PUT is asked for the room's token only, as on any relay.
+        assert_eq!(put("t", Some("s3cret key")).status, 200);
+        assert_eq!(put("t", None).status, 200);
+        assert_eq!(put("u", None).status, 401);
+        assert_ne!(body(&put("u", None))["code"], KEY_CODE);
+        assert_eq!(post(&relay, "desk", "t", b"frame").status, 200);
+        // Without a key nothing is asked for, and `GET /` says nothing of one.
+        let open = Relay::keyed("");
+        assert!(!open.wants_key());
+        assert_eq!(body(&open.handle(&ask("GET", "/", "", "", b""))).get("key"), None);
+        opened(&open, ROOM, "t");
     }
 
     #[test]
