@@ -869,6 +869,15 @@ impl Workspace {
                     if let Ok(stroke) = Keystroke::parse(arg) { cx.defer(move |cx| { handle.update(cx, |_, window, cx| { window.dispatch_keystroke(stroke, cx); }).ok(); }) }
                     return;
                 }
+                // `windowsize:<w>;<h>` sizes the last paper window, as a drag of its corner does: where it stands is kept (`frames.rs`).
+                "windowsize" => {
+                    let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)) else { eprintln!("windowsize: no paper window"); return };
+                    if let Some((width, height)) = arg.split_once(';').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))) { cx.defer(move |cx| { handle.update(cx, |_, window, _| window.resize(size(px(width), px(height)))).ok(); }) }
+                    return;
+                }
+                // `stand` anywhere among the steps: the windows open where `session.json` keeps them, as in a start
+                // that is not scripted (`frames::scripted` reads it before there is a window). Nothing to do here.
+                "stand" => return,
                 "windowshot" => {
                     let path = PathBuf::from(arg);
                     // Untyped: a typed handle would hold the window's root view, which drawing it needs.
