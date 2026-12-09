@@ -96,7 +96,7 @@ npx wrangler secret put RELAY_KEY
 
 asks for the key (any long random string, for example the output of `openssl rand -base64 32`) and stores it as an encrypted secret of the Worker; the dashboard has the same under Settings › Variables and Secrets. `npx wrangler secret delete RELAY_KEY` takes it away again. The key is not in `wrangler.jsonc` and never in a file of this folder.
 
-The key then goes into Wisp Study on the computer, beside the relay's address. The desktop app does not have that field yet: until it does, leave the relay without a key, since a relay with one opens no room for a computer that does not send it. The phones need nothing: a phone never has the key, and when it finds the room not opened yet it waits for the computer.
+The key then goes into Wisp Study on the computer, under the relay's address (设置 › 手机 › 中转服务器, 密钥), from the version that has that field; a relay with a key opens no room for a computer that does not send it. The phones need nothing: a phone never has the key, and when it finds the room not opened yet it waits for the computer. The rule is `docs/dev/mobile.md`, "A relay with a key", and the Worker answers as `wisp relay --key` does.
 
 ## Use it in Wisp Study
 
@@ -149,7 +149,7 @@ Where it is not `wisp relay`:
 |---|---|---|
 | Rooms and frames | in memory, gone when it restarts | in the object's storage, kept through sleep, eviction, deploys |
 | A socket for the side that waits | no: long polls only | yes, beside the long poll |
-| A key for opening rooms | not yet | `RELAY_KEY` |
+| A key for opening rooms | `--key` or `WISP_RELAY_KEY` | `RELAY_KEY`, a secret |
 | Bytes waiting in all rooms (`HELD_MOST`) | 2 GB | 512 MB, in storage (1 GB an object on the Free plan) |
 | A body sent with a token that is not the room's | refused before the body is read | read, then refused (Cloudflare has received it at its edge either way) |
 | The address bounds count by | the peer, or `X-Real-IP` from a proxy on the same computer | `CF-Connecting-IP` |

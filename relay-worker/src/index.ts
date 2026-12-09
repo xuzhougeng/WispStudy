@@ -9,7 +9,7 @@ import { type Answer, CLOSE_GONE, CLOSE_REPLACED, FRAME_MOST, KEY_HEADER, type K
 
 export interface Env {
 	ROOMS: DurableObjectNamespace<Rooms>;
-	/** The relay's key ("A key on the relay"), set with `npx wrangler secret put RELAY_KEY`; none when unset. */
+	/** The relay's key ("A relay with a key"), set with `npx wrangler secret put RELAY_KEY`; none when unset. */
 	RELAY_KEY?: string;
 }
 
@@ -139,10 +139,13 @@ async function sha256(text: string): Promise<Uint8Array> {
 	return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 }
 
-/** The relay's key against what a request gave, compared in constant time (as hashes of the same length). */
+/** The relay's key against what a request gave, compared in constant time (as hashes of the same length). As
+ * `wisp relay` reads its key, it is trimmed and an empty one is none. */
 async function keyGiven(env: Env, given: string | null): Promise<KeyGiven> {
-	if (!env.RELAY_KEY) return null;
-	return given !== null && same(await sha256(env.RELAY_KEY), await sha256(given));
+	const key = env.RELAY_KEY?.trim() ?? "";
+	if (key === "") return null;
+	if (given === null) return "missing";
+	return same(await sha256(key), await sha256(given)) ? "right" : "wrong";
 }
 
 /** The body, read up to `most` bytes; `null` once it is longer. */
@@ -195,7 +198,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
 	const refused = admitHead(head, length);
 	if (refused) return answered(refused);
 	const what = asked(url.pathname)!;
-	if (what.kind === "root") return answered(root(request.method, !!env.RELAY_KEY));
+	if (what.kind === "root") return answered(root(request.method, (env.RELAY_KEY?.trim() ?? "") !== ""));
 	if (what.kind === "socket") {
 		if (request.method !== "GET") return answered(said(405, `这个地址不收 ${request.method} 请求。`));
 		const headers = new Headers(request.headers);

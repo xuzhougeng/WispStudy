@@ -201,7 +201,7 @@ location / {
 3. `docker compose up -d --build`：第一次会从仓库编译 `wisp`（只编译不带窗口的部分），要几分钟。
 4. `curl https://relay.example.com/` 答 `{"relay":"wisp-study","version":1}` 就好了。把 `https://relay.example.com` 填进「设置 › 手机 › 中转服务器」，再「配对新手机」。
 
-更新：`git pull` 后再 `docker compose up -d --build`。停掉：`docker compose down`。中转服务器什么都不写到磁盘上，重启后两边自己重新开房间。中转服务器和 Caddy 共用一个网络（`network_mode: "service:caddy"`），只在里面的本机地址上监听：外面只能经过 Caddy 连到它，Caddy 的请求从本机来，`wisp relay` 才认它带的 `X-Real-IP`，按地址计的上限才算得对。`.env` 里写 `DOMAIN=http://localhost` 可以在一台电脑上用普通 HTTP 试（手机只在局域网地址上接受 `http`）。这套文件还没在装了 Docker 的机器上跑过，证书那一步要有真的域名才能试。
+要设密钥的话，在 `.env` 里写 `WISP_RELAY_KEY=…`，再 `docker compose up -d`：`wisp relay` 从环境变量读它，不出现在命令行里。更新：`git pull` 后再 `docker compose up -d --build`。停掉：`docker compose down`。中转服务器什么都不写到磁盘上，重启后两边自己重新开房间。中转服务器和 Caddy 共用一个网络（`network_mode: "service:caddy"`），只在里面的本机地址上监听：外面只能经过 Caddy 连到它，Caddy 的请求从本机来，`wisp relay` 才认它带的 `X-Real-IP`，按地址计的上限才算得对。`.env` 里写 `DOMAIN=http://localhost` 可以在一台电脑上用普通 HTTP 试（手机只在局域网地址上接受 `http`）。这套文件还没在装了 Docker 的机器上跑过，证书那一步要有真的域名才能试。
 
 ### 放在 Cloudflare 上的中转服务器
 
@@ -220,9 +220,9 @@ location / {
 
 **用自己的域名**：域名要先加到 Cloudflare（免费套餐即可），在域名注册商那里把 DNS 服务器改成 Cloudflare 给的两个，等控制台显示已生效。再选一个还没有 DNS 记录的名字，比如 `relay.example.com`，在 `wrangler.jsonc` 里加上 `"routes": [{ "pattern": "relay.example.com", "custom_domain": true }],` 后再 `npx wrangler deploy` 一次；或者在控制台 Workers & Pages › wisp-study-relay › Settings › Domains & Routes › Add › Custom Domain 里加。DNS 记录和证书由 Cloudflare 自己弄好。之后可以在 `wrangler.jsonc` 里写 `"workers_dev": false` 再部署一次，关掉 `workers.dev` 地址。某个网络里连不连得上 Cloudflare 的地址，这里保证不了：先用手机的移动数据试一试。
 
-**检查**：用浏览器打开这个地址，或者 `curl https://relay.example.com/`，答 `{"relay":"wisp-study","version":1,"socket":true}` 就是 Wisp Study 的中转服务器（设了钥匙还会有 `"key":true`）。然后在「设置 › 手机 › 中转服务器」里填这个地址（后面什么都不加），输入框下面会说它有没有回答；再「配对新手机」，配对码里带着这个地址。以前经别的中转服务器配对的手机要重新配对才会改用它。
+**检查**：用浏览器打开这个地址，或者 `curl https://relay.example.com/`，答 `{"relay":"wisp-study","version":1,"socket":true}` 就是 Wisp Study 的中转服务器（设了密钥还会有 `"key":true`）。然后在「设置 › 手机 › 中转服务器」里填这个地址（后面什么都不加），输入框下面会说它有没有回答；再「配对新手机」，配对码里带着这个地址。以前经别的中转服务器配对的手机要重新配对才会改用它。
 
-**钥匙（可选）**：不设钥匙时，谁来都能在这个中转服务器上开房间（一个地址一小时最多十个）。设了钥匙，就只有带着钥匙的电脑能开新房间，手机只用电脑开好的房间。在这个文件夹里运行 `npx wrangler secret put RELAY_KEY`，按提示输入钥匙（一串够长的随机字符，比如 `openssl rand -base64 32` 打出来的），它作为加密的 secret 存在 Worker 上，不写进任何文件；`npx wrangler secret delete RELAY_KEY` 去掉。钥匙还要填进电脑上的 Wisp Study，可是桌面版现在还没有这一栏：在那之前先别设钥匙，不然电脑开不了房间。手机不需要钥匙。
+**密钥（可选）**：不设密钥时，谁来都能在这个中转服务器上开房间（一个地址一小时最多十个，仍然读不到内容）。设了密钥，就只有带着它的电脑能开新房间，手机只用电脑开好的房间，规则和 `wisp relay --key` 一样。在这个文件夹里运行 `npx wrangler secret put RELAY_KEY`，按提示输入密钥（一串够长的随机字符，比如 `openssl rand -base64 32` 打出来的），它作为加密的 secret 存在 Worker 上，不写进任何文件；`npx wrangler secret delete RELAY_KEY` 去掉。同一个密钥填在电脑上 Wisp Study 的「设置 › 手机 › 中转服务器」下面的「密钥」里（有这一栏的版本）；手机不需要。
 
 **删掉**：在这个文件夹里 `npx wrangler delete`，或者在控制台的 Worker 页面 Settings › Delete；加过域名的话，再看一眼 Domains & Routes 和 DNS 记录。然后清空「中转服务器」，经它配对的手机要重新配对。
 
@@ -235,7 +235,7 @@ location / {
 
 **Cloudflare 看得到什么**：HTTPS 在 Cloudflare 那里解开，所以它看得到每个请求：路径里的房间号、令牌、每一帧的大小和时间、电脑和手机的 IP 地址。它读不出转交的内容：每一帧都用只有配对的电脑和手机才有的钥匙加了密，钥匙从不发出去；令牌也是从配对的秘密算出来的，但打不开帧。拿到令牌的人能往房间里放、取、删东西，所以 Cloudflare 能让传送中断或变慢（两边看到的就是中转服务器连不上），却伪造不了、也读不出一帧。这个 Worker 关掉了 Cloudflare 的 Workers Logs，你的账号里不留请求记录；`npx wrangler tail` 能实时看到它每个请求记的一行（方法、只留前 6 位房间号的路径、状态），不记令牌，不记内容。
 
-**和 `wisp relay` 不一样的地方**：房间和还没取走的内容存在这个 Durable Object 自己的 SQLite 存储里（Cloudflare 的磁盘上，加着密，最多留一天），所以它睡着、被清出内存、重新部署之后都还在；`wisp relay` 只放在内存里，重启就没了。等待的一边可以用 WebSocket（见上面的花费），也可以照旧长轮询。可以设钥匙，`wisp relay` 还不行。所有房间暂存的内容合起来最多 512 MB（`wisp relay` 是 2 GB）。
+**和 `wisp relay` 不一样的地方**：房间和还没取走的内容存在这个 Durable Object 自己的 SQLite 存储里（Cloudflare 的磁盘上，加着密，最多留一天），所以它睡着、被清出内存、重新部署之后都还在；`wisp relay` 只放在内存里，重启就没了。等待的一边可以用 WebSocket（见上面的花费），也可以照旧长轮询。两个都能设密钥，规则一样。所有房间暂存的内容合起来最多 512 MB（`wisp relay` 是 2 GB）。
 
 ## MCP
 

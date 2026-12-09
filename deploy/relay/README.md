@@ -49,7 +49,7 @@ Not tried: Docker was not installed on the Mac this folder was written on, so ne
 
 ## A key
 
-`docs/dev/mobile.md`, "A key on the relay": a relay may open rooms only for a computer that sends its key. The Cloudflare Worker has it; `wisp relay` does not take a key yet, so `.env.example` only leaves a place for it.
+`docs/dev/mobile.md`, "A relay with a key": a relay may open rooms only for a computer that sends its key. Set `WISP_RELAY_KEY` in `.env` (any long random string, for example from `openssl rand -base64 32`) and `docker compose up -d` again; `wisp relay` reads it from the environment, so it is in no command line, and logs it nowhere. The same key goes into Wisp Study on the computer, under the relay's address. The phones need nothing. (A `wisp relay` from before the key passes the variable over and opens rooms for anyone: `GET /` then says no `"key": true`.)
 
 ## A published image (not set up)
 

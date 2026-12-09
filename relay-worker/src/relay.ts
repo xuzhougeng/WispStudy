@@ -1,4 +1,4 @@
-// The relay of `docs/dev/mobile.md` ("The relay's wire", "A socket for the side that waits", "A key on the relay"), as
+// The relay of `docs/dev/mobile.md` ("The relay's wire", "A socket for the side that waits", "A relay with a key"), as
 // the Rust one is in `crates/core/src/relay.rs`: a request in, an answer out. The Worker (`index.ts`) reads the
 // request and hands it here inside the one Durable Object that holds every room. Rooms and the frames not yet
 // acknowledged are kept in the object's SQLite storage, since an object that hibernates loses its memory
@@ -10,8 +10,10 @@
 /** The version of the relay's wire, in a `Wisp-Relay` header on every request; another is refused (426). */
 export const VERSION = 1;
 export const VERSION_HEADER = "Wisp-Relay";
-/** The header that carries the relay's key on a `PUT` that opens a room ("A key on the relay"). */
+/** `KEY_HEADER`: the header that carries the relay's key on a `PUT` that opens a room ("A relay with a key"). */
 export const KEY_HEADER = "Wisp-Relay-Key";
+/** `KEY_CODE`: the `code` of the 401 a room not opened for want of the key is answered with. */
+export const KEY_CODE = "key";
 /** `FRAME_MOST`: the most one frame carries, a part of a file with its head, sealed. */
 export const FRAME_MOST = 512 << 10;
 /** `QUEUE_MOST`: the most that may wait for one side of a room; past it, 429 with when to try again. */
@@ -56,8 +58,9 @@ const DAY = 24 * HOUR;
 export type Side = "desk" | "phone";
 export const SIDES: Side[] = ["desk", "phone"];
 
-/** What a `PUT` said of the relay's key: `null` when the relay has none, else whether the key given is its key. */
-export type KeyGiven = boolean | null;
+/** What a `PUT` said of the relay's key: `null` when the relay has none; else `"right"`, `"wrong"`, or `"missing"`
+ * (no `Wisp-Relay-Key`), the last two told apart only in the sentence of the 401. */
+export type KeyGiven = "right" | "wrong" | "missing" | null;
 
 /** A request as the Worker hands it over: the token already hashed (SHA-256), never the token itself. */
 export interface RelayRequest {
@@ -150,9 +153,10 @@ export function gone(): Answer {
 	return said(404, "中转服务器上没有这个房间：服务器重启过，或者配对已经取消。");
 }
 
-/** The answer to a `PUT` that would open a room without the relay's key, or with another. */
-export function keyNeeded(): Answer {
-	return json(401, { error: "这个中转服务器要有钥匙才能开新房间：只有配对的电脑带着钥匙，手机等电脑把房间开好再来。", code: "key" });
+/** The answer to a `PUT` that would open a room without the relay's key (`sent` false), or with another: the
+ * sentences of `relay.rs`. */
+export function keyNeeded(sent: boolean): Answer {
+	return json(401, { error: sent ? "密钥不对：这个中转服务器只让带着它的密钥的电脑开新房间。" : "这个中转服务器要密钥才能开新房间：只有电脑带着它，手机等电脑先开好房间。", code: KEY_CODE });
 }
 
 /** The seconds a refusal for lack of room says to wait (`Retry-After`), read off its body. */
@@ -474,8 +478,8 @@ export class Relay {
 			this.touch(name, open, now);
 			return json(200, { room: name });
 		}
-		// "A key on the relay": a room is opened only with the key, by the computer.
-		if (request.key === false) return keyNeeded();
+		// "A relay with a key": a room is opened only with the key, by the computer.
+		if (request.key === "wrong" || request.key === "missing") return keyNeeded(request.key === "wrong");
 		const rooms = this.sql.exec<{ rooms: number }>("SELECT COUNT(*) AS rooms FROM rooms").one().rooms;
 		if (rooms >= ROOMS_MOST) return later(503, "中转服务器上的房间满了，请稍后再试。", 60);
 		this.sql.exec("DELETE FROM opened WHERE at <= ?", now - HOUR);
