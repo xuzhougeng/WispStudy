@@ -53,6 +53,13 @@ final class FakeRelay: @unchecked Sendable {
     var shared: FakeDesk?
     /// How many times `GET /` was asked.
     private(set) var probes = 0
+    /// The relay's key: a `PUT` that would open a room must carry it in `Wisp-Relay-Key`, or is answered 401 with
+    /// code `key` (only the computer holds it; the phone never sends one).
+    var key: String?
+    /// How many `PUT`s were refused for want of the key.
+    private(set) var keyRefusals = 0
+    /// The body of a 401 for a room another token holds (the relay's own is empty of a code).
+    var otherTokenBody = Data()
 
     init(secret: Data, desk: @escaping (Frame) -> [Frame]) {
         keys = RemoteKeys(secret: secret)
@@ -63,7 +70,14 @@ final class FakeRelay: @unchecked Sendable {
 
     func roomExists() -> Bool { lock.withLock { rooms[keys.room] != nil } }
 
+    /// The computer opens the room with the key, as it does after the relay restarted.
+    func deskOpens() { lock.withLock { if rooms[keys.room] == nil { rooms[keys.room] = Room(token: keys.relayToken) } } }
+
+    /// Another token holds the room.
+    func takenByAnother() { lock.withLock { rooms[keys.room] = Room(token: "another") } }
+
     var requests: [String] { lock.withLock { log } }
+    var refusals: Int { lock.withLock { keyRefusals } }
     var heads: [JSON] { lock.withLock { asked } }
 
     /// Sends a frame from the desk by itself (a note).
@@ -104,7 +118,15 @@ final class FakeRelay: @unchecked Sendable {
 
         if method == "PUT" && side == nil {
             return lock.withLock {
-                if let existing = rooms[room] { if existing.token != token { return (401, Data()) } } else { rooms[room] = Room(token: token) }
+                if let existing = rooms[room] {
+                    if existing.token != token { return (401, otherTokenBody) }
+                } else {
+                    if let key, request.value(forHTTPHeaderField: "Wisp-Relay-Key") != key {
+                        keyRefusals += 1
+                        return (401, Data("{\"error\":\"这个中转服务器只为电脑开房间。\",\"code\":\"key\"}".utf8))
+                    }
+                    rooms[room] = Room(token: token)
+                }
                 return (200, Data("{\"room\":\"\(room)\"}".utf8))
             }
         }
