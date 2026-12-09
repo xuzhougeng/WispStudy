@@ -68,18 +68,18 @@ class NavTest {
     }
 
     @Test
-    fun aPdfStandsBesideItsConversationWhenWide() {
-        val nav = nav(Panes.WIDE, library, talk)
+    fun aPdfStandsBesideItsConversationOnThreeScreens() {
+        val nav = nav(Panes.THREE, library, talk)
         nav.open(OpenLink(library = "L-1", paper = "P-1", file = "R-1", page = 3, quote = "a"))
         assertTrue(nav.beside)
-        // Another citation takes the place of the PDF beside, so back is to the list.
+        // Another citation takes the place of the PDF beside, so back is to the conversation alone.
         nav.open(OpenLink(library = "L-1", paper = "P-1", file = "R-1", page = 5, quote = "b"))
         assertEquals(listOf(Route.Shelf, library, talk), nav.routes().dropLast(1))
         assertTrue(nav.beside)
         nav.back()
         assertFalse(nav.beside)
         assertEquals(talk, nav.opened?.route)
-        // Not wide enough: the PDF goes over the conversation, and a second over the first.
+        // Two screens: the PDF goes over the conversation, and a second over the first.
         nav.panes = Panes.TWO
         nav.open(OpenLink(library = "L-1", paper = "P-1", file = "R-1", page = 3, quote = "a"))
         assertFalse(nav.beside)
@@ -88,15 +88,19 @@ class NavTest {
     }
 
     @Test
-    fun aPdfOfAPaperIsNotBesideIt() {
-        val nav = nav(Panes.WIDE, library, paper("P-1"))
-        nav.open(OpenLink(library = "L-1", paper = "P-1", file = "R-1", page = 3, quote = "a"))
+    fun aPdfOfAPaperStandsBesideItToo() {
+        val nav = nav(Panes.THREE, library, paper("P-1"))
+        nav.push(Route.Pdf(com.wisp.study.android.ui.PdfTarget("L-1", "P-1", "R-1")), from = nav.top)
+        assertTrue(nav.beside)
+        assertEquals(library, nav.list.route)
+        // A list's own route on the left is never beside anything.
+        nav.close(nav.top)
         assertFalse(nav.beside)
     }
 
     @Test
     fun aNoticeOpensTheListAndTheConversation() {
-        val nav = nav(Panes.WIDE, other, paper("P-9"))
+        val nav = nav(Panes.THREE, other, paper("P-9"))
         nav.reset(listOf(library, talk))
         assertEquals(library, nav.list.route)
         assertEquals(talk, nav.opened?.route)

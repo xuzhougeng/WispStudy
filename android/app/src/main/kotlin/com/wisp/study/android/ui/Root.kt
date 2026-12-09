@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.AppState
 import com.wisp.study.android.R
@@ -80,30 +78,35 @@ fun Shell(state: AppState, peer: Peer) {
     Column(Modifier.fillMaxSize()) {
         if (peer.isDemo) DemoBanner { state.leaveDemo() }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            // A large screen (an unfolded phone, a tablet; not a phone turned on its side, which is low) shows the list
-            // and what it opened side by side, and when wide enough a PDF beside the conversation that opened it.
+            // One pane to a screen of a tri-fold: folded (a phone, about 340 dp) one; half open (about 680 dp, nearly
+            // square) two; all open (about 1060 dp) three, a third each, so the panes meet at the hinges. A phone on its
+            // side, which is low, stays one.
             val panes = when {
-                maxHeight < 480.dp || maxWidth < 700.dp -> Panes.ONE
+                maxHeight < 480.dp || maxWidth < 600.dp -> Panes.ONE
                 maxWidth < 900.dp -> Panes.TWO
-                else -> Panes.WIDE
+                else -> Panes.THREE
             }
             nav.panes = panes
-            val listWidth = (maxWidth * 0.36f).coerceIn(300.dp, 400.dp)
             if (panes == Panes.ONE) {
                 Pane(state, peer, nav, nav.top, Modifier.fillMaxSize())
-            } else if (nav.beside) {
-                Row(Modifier.fillMaxSize()) {
-                    Pane(state, peer, nav, nav.stack[nav.stack.size - 2], Modifier.weight(1f).fillMaxHeight(), closes = nav.stack.size - 2 == nav.split)
-                    VerticalDivider(color = wisp.line, thickness = 0.5.dp)
-                    Pane(state, peer, nav, nav.top, Modifier.weight(1.2f).fillMaxHeight(), closes = true)
-                }
             } else {
                 Row(Modifier.fillMaxSize()) {
-                    Pane(state, peer, nav, nav.list, Modifier.width(listWidth).fillMaxHeight())
+                    Pane(state, peer, nav, nav.list, Modifier.weight(1f).fillMaxHeight())
                     VerticalDivider(color = wisp.line, thickness = 0.5.dp)
                     val opened = nav.opened
-                    if (opened == null) Unopened(Modifier.weight(1f).fillMaxHeight())
-                    else Pane(state, peer, nav, opened, Modifier.weight(1f).fillMaxHeight(), closes = nav.stack.size - 1 == nav.split)
+                    // The third screen holds a PDF or figure beside what opened it; until there is one, what is open
+                    // has both.
+                    val wide = if (panes == Panes.THREE && !nav.beside) 2f else 1f
+                    when {
+                        opened == null -> Unopened(Modifier.weight(wide).fillMaxHeight())
+                        nav.beside -> {
+                            val under = nav.stack[nav.stack.size - 2]
+                            Pane(state, peer, nav, under, Modifier.weight(1f).fillMaxHeight(), closes = nav.stack.size - 2 == nav.split)
+                            VerticalDivider(color = wisp.line, thickness = 0.5.dp)
+                            Pane(state, peer, nav, opened, Modifier.weight(1f).fillMaxHeight(), closes = true)
+                        }
+                        else -> Pane(state, peer, nav, opened, Modifier.weight(wide).fillMaxHeight(), closes = nav.stack.size - 1 == nav.split)
+                    }
                 }
             }
         }

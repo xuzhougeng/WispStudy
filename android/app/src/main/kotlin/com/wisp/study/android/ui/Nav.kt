@@ -44,8 +44,12 @@ class Entry(val route: Route) {
     fun <T : Any> keep(key: String, make: () -> T): T = kept.getOrPut(key, make) as T
 }
 
-/** How many panes the window gives the stack: a phone's one, a list and what it opened, or that with room to spare. */
-enum class Panes { ONE, TWO, WIDE }
+/**
+ * How many panes the window gives the stack, one to each screen of a tri-fold phone (Huawei's Mate XT): folded one, half
+ * open two (a list and what it opened), all open three (a PDF or figure in a third beside what opened it). A book-style
+ * foldable and a tablet upright are given two, a tablet on its side three, by the same widths.
+ */
+enum class Panes { ONE, TWO, THREE }
 
 /**
  * The stack of screens under the shelf: back goes one step. It is one stack however it is drawn: on a large screen
@@ -68,8 +72,8 @@ class Nav {
     /** What stands on the right of the list, if anything. */
     val opened: Entry? get() = if (split < stack.size) top else null
 
-    /** A PDF or a figure a conversation opened, drawn beside it when the window is wide ([Panes.WIDE]). */
-    val beside: Boolean get() = panes == Panes.WIDE && stack.size - 2 >= split && !top.route.talk && (top.route is Route.Pdf || top.route is Route.Figure) && stack[stack.size - 2].route.talk
+    /** A PDF or a figure opened over a paper or a conversation, drawn beside it in the third pane ([Panes.THREE]). */
+    val beside: Boolean get() = panes == Panes.THREE && stack.size - 2 >= split && (top.route is Route.Pdf || top.route is Route.Figure)
 
     /**
      * [route] opened from the screen of [from]. On one pane it goes on top. With a list beside, a list goes on the
@@ -126,7 +130,7 @@ class Nav {
 
     /**
      * A citation touched in an answer: the paper's PDF at the page, or the paper when it names no file and no page.
-     * Beside a conversation it takes the place of the PDF or figure open there, so going back is to the list.
+     * In the third pane it takes the place of the PDF or figure open there, so going back is to what opened it.
      */
     fun open(link: OpenLink) {
         if (beside) back()
