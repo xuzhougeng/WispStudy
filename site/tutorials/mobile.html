@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/mobile.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/mobile.html">
+<title>在手机上翻文献、问助手 · Wisp Study 教程</title>
+<meta name="description" content="在家里或办公室的同一个 Wi-Fi 里，打开「设置 › 手机」的本机网络，配对手机；在手机上翻电脑上的文献库、读 PDF，就一篇文献向电脑上的助手提问，点出处翻到原文那一句。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/mobile.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>跟进</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 31　·　跟进</p>
+    <h1>在手机上翻文献、问助手</h1>
+    <p class="lead">不坐在电脑前，也想翻一下文献库：组会前在走廊里再看一眼要讲的那篇，或者躺在沙发上想起一个问题。手机上的 Wisp Study 看的、问的，都来自电脑：文献库还在电脑上，回答也是电脑上的助手算的，手机只是一扇窗。本篇在同一个 Wi-Fi 里打开「本机网络」，配对一台 iPhone，翻文献库、读 PDF，就一篇文献问一句，再点回答里的出处翻到原文那一句。不用搭任何服务器。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>手机和电脑连着办公室的同一个 Wi-Fi。在手机上打开「植物单细胞转录组」里讲玉米叶舌的那篇，问它 BR 在叶舌近轴一侧起什么作用。</dd></div>
+      <div><dt>需要</dt><dd>电脑上的 Wisp Study 开着，「设置 › AI」里配好模型服务；手机上装好 Wisp Study（iPhone 或 Android，「设置 › 手机」页底下有下载的链接）。</dd></div>
+      <div><dt>用时</dt><dd>约 10 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">在电脑上打开本机网络</a></li>
+        <li><a href="#s2">配对手机</a></li>
+        <li><a href="#s3">翻文献库，读 PDF</a></li>
+        <li><a href="#s4">就这篇文献问一句</a></li>
+        <li><a href="#s5">回到电脑，和手机上还不能做的</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>在电脑上打开本机网络</h2>
+        <p>打开「设置」，进入「手机」。先打开最上面的「手机连接」：关着的时候，什么都不会发出去，也不会打开任何端口。再打开下面的「本机网络」：手机和电脑连着同一个网络时，手机直接连到这台电脑，那一行变成绿色，写着手机连过来的地址。</p>
+        <p>第一次打开时，系统可能问是否允许 Wisp Study 接受传入的网络连接，选「允许」，不然手机连不上。</p>
+
+        <figure class="shot">
+          <img src="../img/t/mobile-01-settings.jpg" width="1372" height="867" loading="lazy" alt="设置里的「手机」页。「手机连接」和「本机网络」两个开关都打开了，本机网络下面一行绿字：在 http://192.168.50.142:4880 等手机连过来。中间一组「在外面也能连」：中转服务器、密钥都空着。下面「配对」里列着一台 iPhone 17，iPhone · 最近使用：今天 23:05，右边是「取消配对」；再下面一行「配对新手机」和「配对…」按钮。最底下是手机上的 Wisp Study 的两个下载链接和两段说明。">
+          <figcaption><b>图 1</b>　本机网络打开了，绿字写着手机连过来的地址；配对好的手机列在下面。</figcaption>
+        </figure>
+
+        <p>「在外面也能连」那一组这一篇用不着：它是出了门、不在同一个网络里时用的，要一个自己的中转服务器，见下一篇。</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>配对手机</h2>
+        <p>点「配对新手机」右边的「配对…」，窗口里出现一个二维码。打开手机上的 Wisp Study，点「扫码配对」扫它；手机没有相机可用时，复制二维码下面的链接，在手机上点「粘贴配对链接」贴进去。二维码 10 分钟内有效，只能配对一台手机。</p>
+        <p>手机问一句「和这台电脑配对？」，写着电脑的名字，点「配对」。手机第一次连过来时，还会问能不能访问本地网络，选允许。之后手机打开的就是电脑上的书架：每个文献库一张卡片，写着有多少篇。</p>
+
+        <figure class="shot">
+          <img src="../img/t/mobile-02-pair.jpg" width="1372" height="867" loading="lazy" alt="两张手机截图。左边是手机上的 Wisp Study 第一次打开的样子，弹出一个对话框「和这台电脑配对？配对之后，这部手机可以读「实验室的 Mac」上的文献库，也可以向那里的助手提问。」，按钮是取消和配对。右边是配对之后的「文献库」：顶上一个搜索框「搜所有文献库的文献」，下面四个格子：全部笔记、我的笔记、高亮、批注；一行小绿点写着「实验室的 Mac 在线」；再下面两张文献库卡片：植物单细胞转录组 29 篇，根毛发育 20 篇。">
+          <figcaption><b>图 2</b>　左：手机上点「配对」。右：配对之后，手机上就是电脑上的书架。</figcaption>
+        </figure>
+
+        <p>书架顶上的搜索框一次搜所有文献库的文献；下面四个格子打开「笔记」，和电脑上文献库的「笔记」页是同一张表（见<a href="notes.html">读时留下的话收在一处</a>）。电脑那边，这台手机列在「手机」页的「配对」下面（图 1），不要它了就点「取消配对」。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>翻文献库，读 PDF</h2>
+        <p>点一个文献库，是它的文献列表，顶上可以按题目、作者、期刊、标签搜，右上角是这个库的「笔记」和「历史」。点一篇，是它的信息：题目、作者、期刊、收录和阅读状态，期刊的影响因子和分区；「读 PDF」打开电脑上存着的 PDF，一页页往下翻。</p>
+
+        <figure class="shot">
+          <img src="../img/t/mobile-03-browse.jpg" width="1372" height="867" loading="lazy" alt="三张手机截图。左边是「植物单细胞转录组」的文献列表，顶上是搜索框「题目、作者、期刊、标签」，右上角两个图标；列表里 Multiome in the Same Cell Reveals the Impact of Osmotic Stress…等，每篇下面是作者、年份和期刊；右下角一个紫色的对话按钮。中间是一篇文献的页面：A single-nucleus atlas of ligular region uncovers brassinosteroid-driven cell fate transitions controlling leaf angle in maize，作者，Nature communications · 2026 · DOI，未读 · 纳入 · 正式发表；「读 PDF」；「期刊」下面影响因子 18.1、JCR Q1、中科院 1 区、新锐 1 区 Top。右边是它的 PDF，标题「第 1 / 17 页」。">
+          <figcaption><b>图 3</b>　文献库、一篇文献、它的 PDF：都是电脑上的那一份。</figcaption>
+        </figure>
+
+        <p>这些都是打开时从电脑上取来的，所以在电脑上新加的文献、新做的标注，手机上下拉刷新就有。电脑睡着了或者 Wisp Study 没开，书架上写着「电脑不在」，手机上留着上次读到的。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>就这篇文献问一句</h2>
+        <p>文献页右下角的对话按钮是「问这篇文献」。点它，输入问题发出去，回答的就是电脑上的助手，和在电脑上就这篇提问一样：它读这篇的全文和记录（连你写的「我的笔记」也在内），回答里每一处出处带着页码和原句。回答时手机上看得到它在查什么，可以随时停下。本例问：「这篇说 BR 在叶舌区的近轴一侧起什么作用？引一句原文。」大约二十秒，回答分早期和后期两层，每层后面跟着引自第 1、4、6 页的原句；末尾还就这篇「我的笔记」里记的那个问题说了一段。</p>
+        <p>点一条出处，PDF 翻到那一页，引的那一句标着底色。本例点第一条「P28 p.1」，第 1 页摘要里 we reveal that brassinosteroid (BR) inhibits cell division… 那一句亮了起来。</p>
+
+        <figure class="shot">
+          <img src="../img/t/mobile-04-ask.jpg" width="1372" height="867" loading="lazy" alt="两张手机截图。左边是「问这篇文献」，标题下一行小字是文献题目；灰色气泡里是问题「这篇说 BR 在叶舌区的近轴一侧起什么作用？引一句原文。」；回答「文章认为，BR 在叶舌区近轴一侧有两层作用，分别发生在不同阶段：」，下面「1. 早期（近轴分裂区）：抑制细胞分裂」，引了摘要的英文原句，后面淡紫色的出处块写着 P28 p.1 “we reveal that brassinosteroid (BR) inhibits cell division in the adaxial division zone while promoting elongation in adaxial hypodermal cells”，再下面是 P28 p.4 的出处和「2. 后期（近轴下表皮细胞 HP1-ad）：促进细胞伸长」；底部是输入框「问点什么…」。右边是点了 P28 p.1 之后的 PDF，「第 1 / 17 页」，摘要里那一句是黄色底。">
+          <figcaption><b>图 4</b>　左：在手机上问，电脑上的助手答，出处带着页码和原句。右：点「P28 p.1」，PDF 翻到第 1 页，那一句标出来。</figcaption>
+        </figure>
+
+        <aside class="note"><b>提示</b>出处里的原句在那一页上对不上（模型引的和原文差了几个字，或者那一句被分栏、断行切开）时，PDF 只翻到那一页，并说一声没找到原句。本例点「P28 p.4」就是这样，翻到了第 4 页，那一句要自己找。</aside>
+
+        <p>在书架、文献库的页面上，右下角的按钮问的是整个文献库（在书架上问的是上次打开的那个库）。按住它可以说话，松开就作为问题发出去，往上滑再松开就不发；第一次按住时手机会问能不能用麦克风和语音识别。手机一次只问一个问题。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>回到电脑，和手机上还不能做的</h2>
+        <ul>
+          <li><strong>对话存在电脑上</strong>：在手机上问的，存在这个文献库里，电脑上这篇文献的「历史」里找得到，回到电脑前可以接着问。电脑上正开着别的文献库、正在打字也不要紧，手机的问题在旁边另答，不动你眼前的东西。</li>
+          <li><strong>电脑要开着</strong>：手机上看到的都来自这台电脑，它要开着、没有睡眠，并且打开着 Wisp Study。</li>
+          <li><strong>手机上还不能做的</strong>：要你点头的步骤（导入、改稿这类）在手机上问时会跳过，回到电脑上接着这段对话做；改星标、阅读状态和笔记，在 PDF 上划线，写作页的对话，也都在电脑上做。</li>
+          <li><strong>长按</strong>：在一篇文献上长按，第一项是「快捷提问」：总结要点、研究方法、主要发现、局限与不足、和库里哪些文献相关，选一个就直接问出去；后面还有读 PDF、这篇的笔记、历史对话、复制题目或 DOI、分享。</li>
+          <li><strong>安全</strong>：手机和电脑之间的内容都加了密，钥匙只在配对的两边；本机网络只让配对过的手机进来。</li>
+          <li><strong>出了门</strong>：手机不在同一个网络里，本机网络就连不上。要在路上也连得到，搭一个自己的中转服务器，见下一篇<a href="phone.html">在外面也能用手机连到电脑</a>。两样可以都开：在家走本机网络，出门自己换到中转上。</li>
+        </ul>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>「设置 › 手机」里打开「手机连接」和「本机网络」；系统问能不能接受传入的连接时选「允许」。</li>
+          <li>「配对…」出二维码，手机上「扫码配对」（或「粘贴配对链接」），再点「配对」。</li>
+          <li>手机上翻的是电脑上的书架：文献库、文献、PDF 和笔记。</li>
+          <li>文献页右下角是「问这篇文献」，电脑上的助手来答；点出处，PDF 翻到那一页，标出原句。</li>
+          <li>对话存在电脑上的文献库里，回到电脑接着问。出门用中转，见下一篇。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="memory.html"><small>上一篇 · 30</small><strong>让助手记住你的习惯</strong></a>
+    <a class="next" href="phone.html"><small>下一篇 · 32</small><strong>在外面也能用手机连到电脑</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="phone.html">在外面也能用手机连到电脑</a></li>
+        <li><a href="https://testflight.apple.com/join/7JJQQ4c9">iPhone 版的测试链接（TestFlight）</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/releases?q=%22Wisp+Study+for+Android%22&amp;expanded=true">Android 版的发布</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#手机在手机上看文献库问助手">功能详解：手机</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图来自 2026 年 12 月 7 日在 macOS 上用 v0.33.0 的一次实际操作。手机是 Xcode 的 iPhone 17 模拟器，装的是仓库里 <code>ios/</code> 当时的版本，和电脑在同一台 Mac 上，经本机网络相连；模拟器没有相机，所以配对用的是「粘贴配对链接」。电脑的名字为截图改成了「实验室的 Mac」，图 1 的地址是一个局域网地址。文献库是示例数据（「植物单细胞转录组」「根毛发育」，PDF 是真实的论文）。回答来自经本机网关调用的 claude/claude-sonnet-5-5，用了大约二十秒；模型每次的回答不一样，你照做时措辞会有出入。长按、按住说话和在电脑的「历史」里接着问，这次没有截图，照功能说明写成。</p>
+      <p><b>助手可能出错</b>　关键的结论请点出处对照原文。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>
