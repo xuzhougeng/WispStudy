@@ -1,0 +1,10 @@
+# The build needs the workspace: Cargo.toml, Cargo.lock, rust-toolchain.toml, crates/, vendor/, the root crate's
+# files (cargo reads them to know the workspace) and site/ (wisp_core embeds its tutorials). Not these:
+.git
+target
+**/target
+**/node_modules
+.claude
+ios
+android
+relay-worker

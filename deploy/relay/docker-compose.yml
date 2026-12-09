@@ -1,0 +1,36 @@
+# `wisp relay` behind Caddy, on a server of your own (README.md beside this file).
+#   cp .env.example .env    # then set DOMAIN
+#   docker compose up -d --build
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env, see .env.example}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  relay:
+    build:
+      context: ../..
+      dockerfile: deploy/relay/Dockerfile
+    image: wisp-study-relay
+    restart: unless-stopped
+    # Caddy's network namespace: the relay listens on its loopback, reachable by Caddy alone, and Caddy's
+    # requests come from 127.0.0.1, so their X-Real-IP is believed (docs/CLI.md, 手机的中转服务器).
+    network_mode: "service:caddy"
+    # Read from the environment, so the key is in no command line (docs/CLI.md, 手机的中转服务器).
+    environment:
+      WISP_RELAY_KEY: ${WISP_RELAY_KEY:-}
+    depends_on:
+      - caddy
+
+volumes:
+  caddy_data:
+  caddy_config:

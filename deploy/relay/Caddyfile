@@ -1,0 +1,11 @@
+# Caddy in front of `wisp relay`: HTTPS for $DOMAIN, its certificate from Let's Encrypt, renewed by itself.
+# DOMAIN=http://localhost serves plain HTTP on port 80, for trying it on one computer.
+{$DOMAIN} {
+	reverse_proxy 127.0.0.1:4879 {
+		# The address rooms opened are counted against; `wisp relay` believes it because Caddy reaches it from
+		# loopback (the two share a network namespace).
+		header_up X-Real-IP {remote_host}
+		# A frame waited for is passed on at once, not buffered.
+		flush_interval -1
+	}
+}
