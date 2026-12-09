@@ -376,6 +376,8 @@ const PAPER_COLUMNS: &str = "id, title, abstract, authors_json, journal, year, p
 /// A record an import left out because the library already holds it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skipped {
+    /// Its place among the papers given, from 1.
+    pub n: usize,
     pub title: String,
     pub existing_id: String,
     pub in_trash: bool,
@@ -987,7 +989,7 @@ impl Store {
             if let Some(existing) = existing_paper(&tx, &paper)? {
                 let in_trash = tx.query_row("SELECT 1 FROM trashed_papers WHERE paper_id = ?1", [&existing], |_| Ok(())).optional()?.is_some();
                 if asked { tx.execute("DELETE FROM inbox_papers WHERE paper_id = ?1", [&existing])?; }
-                result.skipped.push(Skipped { title: paper.title, existing_id: existing, in_trash });
+                result.skipped.push(Skipped { n: i + 1, title: paper.title, existing_id: existing, in_trash });
                 continue;
             }
             if paper.id.is_empty() || tx.query_row("SELECT 1 FROM papers WHERE id = ?1", [&paper.id], |_| Ok(())).optional()?.is_some() {

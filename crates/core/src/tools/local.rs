@@ -170,6 +170,12 @@ fn import_one_pdf(store: &mut Store, path: &Path, tags: &[String], target: Optio
 /// A Word file written elsewhere, read for what it cites (`restyle::inspect`): `fetch` asks Crossref about the
 /// entries neither the library nor their own text settles, `entries` are records the caller read better than the rules.
 fn docx_cited(store: &Store, args: &Value, fetch: Option<crate::sources::Fetch>) -> Result<(PathBuf, Vec<u8>, crate::restyle::Inspected)> {
+    docx_cited_as(store, args, fetch, false)
+}
+
+/// `docx_cited`, with `whole_list`: a file of fields some of which EndNote cannot read (`restyle::unreadable_fields`)
+/// cites works no field carries, and is read by the list it prints, which has them all (`restyle::inspect_text`).
+fn docx_cited_as(store: &Store, args: &Value, fetch: Option<crate::sources::Fetch>, whole_list: bool) -> Result<(PathBuf, Vec<u8>, crate::restyle::Inspected)> {
     let path = input_path(args)?;
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) { bail!("这里只读 Word 的 .docx 文件：{}", path.display()) }
     let bytes = std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
@@ -180,6 +186,7 @@ fn docx_cited(store: &Store, args: &Value, fetch: Option<crate::sources::Fetch>)
     }
     let papers = store.list_papers()?;
     let inspected = crate::restyle::inspect(&bytes, &papers, &given, fetch)?;
+    let inspected = if whole_list && inspected.source != "text" && !crate::restyle::unreadable_fields(&bytes)?.is_empty() { crate::restyle::inspect_text(&bytes, &papers, &given, fetch)? } else { inspected };
     Ok((path, bytes, inspected))
 }
 
@@ -202,11 +209,14 @@ pub(super) fn import_docx_references(store: &mut Store, args: &Value, fetch: cra
     let only: Vec<usize> = args["entries"].as_array().into_iter().flatten().filter_map(|entry| entry["n"].as_u64()).map(|n| n as usize).collect();
     // Records given anew are taken as they are: nothing else is asked about again.
     let fetch = (args["lookup"].as_bool().unwrap_or(true) && only.is_empty()).then_some(fetch);
-    let (path, _, inspected) = docx_cited(store, args, fetch)?;
+    let (path, _, inspected) = docx_cited_as(store, args, fetch, true)?;
     let works = crate::restyle::works(&inspected, fetch, &only);
     let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-    let papers: Vec<Paper> = works.iter().filter_map(|work| work.paper.clone()).map(|paper| Paper { source: format!("导入 · {name}"), ..paper }).collect();
+    let (places, papers): (Vec<usize>, Vec<Paper>) = works.iter().filter_map(|work| Some((work.n, Paper { source: format!("导入 · {name}"), ..work.paper.clone()? }))).unzip();
     let result = store.import_papers(papers)?;
+    // Which entry of the list each row is: the join of the list with the library is in the result, not to be made again by title.
+    let skipped: Vec<usize> = result.skipped.iter().map(|skipped| places[skipped.n - 1]).collect();
+    let added: Vec<usize> = places.iter().copied().filter(|n| !skipped.contains(n)).collect();
     let short = |text: &str| if text.chars().count() > 240 { format!("{}…", text.chars().take(240).collect::<String>()) } else { text.to_string() };
     let unresolved: Vec<Value> = works.iter().filter(|work| work.paper.is_none()).map(|work| json!({"n": work.n, "text": short(&work.text), "why": work.note})).collect();
     // Read by rule alone and not found anywhere: the person is to look at these.
@@ -214,8 +224,8 @@ pub(super) fn import_docx_references(store: &mut Store, args: &Value, fetch: cra
     let mut out = json!({
         "path": path, "source": inspected.source, "entries": inspected.entries.len(),
         "added": result.added.len(), "skipped": result.skipped.len(),
-        "addedPapers": result.added.iter().map(|p| json!({"id": p.id, "title": p.title, "doi": p.doi})).collect::<Vec<_>>(),
-        "skippedPapers": result.skipped.iter().map(|p| json!({"title": p.title, "existingId": p.existing_id, "inTrash": p.in_trash})).collect::<Vec<_>>(),
+        "addedPapers": result.added.iter().zip(&added).map(|(p, n)| json!({"n": n, "id": p.id, "title": p.title, "doi": p.doi})).collect::<Vec<_>>(),
+        "skippedPapers": result.skipped.iter().zip(&skipped).map(|(p, n)| json!({"n": n, "title": p.title, "existingId": p.existing_id, "inTrash": p.in_trash})).collect::<Vec<_>>(),
         "unresolved": unresolved, "checkAgainst": unchecked, "notes": inspected.notes,
     });
     out["next"] = json!(match (out["unresolved"].as_array().map_or(0, Vec::len), out["checkAgainst"].as_array().map_or(0, Vec::len)) {
@@ -377,7 +387,7 @@ pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value
     // The pictures first: the manuscript is written with their addresses in the figure library.
     let brought = store.bring_pictures(&mut file.draft, std::mem::take(&mut file.pictures))?;
     // The citations a Word file keeps as EndNote's or Zotero's fields become the manuscript's own, their works papers of the library.
-    let cited = file.draft.cites.as_ref().map(|cites| json!({"manager": cites.manager, "linked": cites.cites.len(), "papers": cites.works.len(), "papersAdded": store.word_cites_new(cites), "leftAsWritten": cites.left}));
+    let cited = file.draft.cites.as_ref().map(|cites| json!({"manager": cites.manager, "linked": cites.cites.len(), "papers": cites.works.len(), "papersAdded": store.word_cites_new(cites), "leftAsWritten": cites.left, "brokenFields": cites.broken}));
     // Citations typed by hand stay words: how many were seen, for the caller to tell the person.
     let typed = file.draft.typed.map(|typed| json!({"bracketed": typed.bracketed, "raised": typed.raised, "authorYear": typed.named, "listEntries": typed.entries}));
     let made = store.import_manuscript(&file.draft, file.kind, &file.name, file.bytes.as_deref())?;
@@ -394,7 +404,7 @@ pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value
         "notes": notes,
         "citations": cited,
         "typedCitations": typed,
-        "next": format!("稿件已在写作页，原文件没有改动。告诉用户题目、分了几节和 notes 里的情况；figures.added 和 figures.known 是收进图片库（或原来就在）并显示在稿件里的图，figures.left 里的图没有带进来，照 reason 告诉用户（可以转成 PNG 后在写作页的资料库里上传）。{}之后它是写作页的稿件：读它用 read_manuscript，留审阅意见用 comment_manuscript，改它用 edit_section（整节重写用 write_section）。", if cited.is_some() { "citations 说的是文件里 EndNote / Zotero 的引用域：linked 处已经是稿件的引用（[@Key]），关联到文献库的 papers 篇文献，其中 papersAdded 篇是随文件新收进文献库的；leftAsWritten 处留着文件里的文字（表格、脚注里的，或带页码、前缀的）。" } else if typed.is_some() { "typedCitations 数的是正文里像是手打的引用（方括号编号 bracketed、上标编号 raised、作者-年份 authorYear）和参考文献表的条目数 listEntries：它们还是文件里写的文字，不是文献库的引用，导出时不会按引用格式重排。把这一点告诉用户，问他要不要换成文献库的引用；他同意后，按 /linkcites 的做法做：用 import_docx_references 把参考文献表收进文献库，用 read_docx_citations 读出每一条对应的文献，再用 edit_section 逐处把手打的引用换成 [@文献ID]。" } else { "正文里的引用还是文件里写的文字，没有变成文献库的引用。" }),
+        "next": format!("稿件已在写作页，原文件没有改动。告诉用户题目、分了几节和 notes 里的情况；figures.added 和 figures.known 是收进图片库（或原来就在）并显示在稿件里的图，figures.left 里的图没有带进来，照 reason 告诉用户（可以转成 PNG 后在写作页的资料库里上传）。{}之后它是写作页的稿件：读它用 read_manuscript，留审阅意见用 comment_manuscript，改它用 edit_section（整节重写用 write_section）。", if cited.is_some() { "citations 说的是文件里 EndNote / Zotero 的引用域：linked 处已经是稿件的引用（[@Key]），关联到文献库的 papers 篇文献，其中 papersAdded 篇是随文件新收进文献库的；leftAsWritten 处留着文件里的文字（表格、脚注里的，或带页码、前缀的）。brokenFields 处的 EndNote 域在文件里是坏的（记录被别的程序截断），现在是普通文字：告诉用户，问他要不要按文件的参考文献表换成文献库的引用；他同意后，按 /linkcites 的做法做。" } else if typed.is_some() { "typedCitations 数的是正文里像是手打的引用（方括号编号 bracketed、上标编号 raised、作者-年份 authorYear）和参考文献表的条目数 listEntries：它们还是文件里写的文字，不是文献库的引用，导出时不会按引用格式重排。把这一点告诉用户，问他要不要换成文献库的引用；他同意后，按 /linkcites 的做法做：用 link_citations 一次换完，它说还有条目不在文献库里时，先用 import_docx_references（path 填它给的 file）收进来再调用一次；留下的引用照它说的原因告诉用户。" } else { "正文里的引用还是文件里写的文字，没有变成文献库的引用。" }),
     }))
 }
 

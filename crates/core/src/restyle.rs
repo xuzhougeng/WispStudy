@@ -929,11 +929,46 @@ fn numbered(text: &str, raised: &[Range<usize>]) -> Vec<(Range<usize>, Vec<usize
         let range = range.start + lead..range.start + said.trim_end().len();
         if range.is_empty() || out.iter().any(|(known, ..)| known.start < range.end && range.start < known.end) { continue }
         let Some(numbers) = cited_numbers(&text[range.clone()]) else { continue };
-        let before = &text[..range.start];
-        let word: String = before.chars().rev().take_while(|c| c.is_alphabetic()).collect::<Vec<_>>().into_iter().rev().collect();
-        // A power: of ten, of a unit, of a letter standing alone.
-        if before.ends_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '−' | '^')) || UNITS.contains(&word.as_str()) || word.chars().count() == 1 { continue }
+        if power(&text[..range.start], &numbers) { continue }
         out.push((range, numbers, true));
+    }
+    out.sort_by_key(|(range, ..)| range.start);
+    out
+}
+
+/// Whether `numbers` raised right after `before` are a power, not a citation: of ten (`10⁵`), of a unit (`cm²`), of a
+/// letter standing alone (`x²`). A name of letters and digits is a word a citation stands after, and so is one of a
+/// family listed with slashes (`AGO1⁷²`, `AGO4/6/8/9³`). A letter standing alone takes a power of one digit: a raised
+/// `31` after the nucleotide `G` is a citation, and so is a `7` after the `b` of `AGO10b`.
+fn power(before: &str, numbers: &[usize]) -> bool {
+    let word: String = before.chars().rev().take_while(|c| c.is_alphabetic()).collect::<Vec<_>>().into_iter().rev().collect();
+    let digits = before.ends_with(|c: char| c.is_ascii_digit()) && !before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '/').any(char::is_alphabetic);
+    let alone = !before.trim_end_matches(|c: char| c.is_alphabetic()).ends_with(char::is_alphanumeric);
+    let letter = word.chars().count() == 1 && alone && matches!(numbers, [n] if *n < 10);
+    digits || before.ends_with(['+', '-', '−', '^']) || UNITS.contains(&word.as_str()) || letter
+}
+
+/// The citations by number of a manuscript section's text, whose words are Markdown (`manuscript::escape_markdown`):
+/// `[3]` (`\[3]` as a section keeps one), `[2, 4–6]`, a raised `^7^`. Each with the bytes it takes (the carets and
+/// the backslash with it), the numbers it names with a range written out, and whether it is raised. A bracket that
+/// opens a link (`[3](…)`) is none; a power is none (`power`).
+pub(crate) fn typed_numbers(text: &str) -> Vec<(Range<usize>, Vec<usize>, bool)> {
+    let mut out: Vec<(Range<usize>, Vec<usize>, bool)> = vec![];
+    for (range, numbers, _) in numbered(text, &[]) {
+        if text[range.end..].starts_with('(') { continue }
+        let start = if text[..range.start].ends_with('\\') { range.start - 1 } else { range.start };
+        out.push((start..range.end, numbers, false));
+    }
+    let mut from = 0;
+    while let Some(open) = text[from..].find('^').map(|n| from + n) {
+        from = open + 1;
+        if text[..open].ends_with('\\') { continue }
+        let Some(close) = text[open + 1..].find(['^', '\n']).map(|n| open + 1 + n) else { break };
+        if !text[close..].starts_with('^') { continue }
+        from = close + 1;
+        let Some(numbers) = cited_numbers(&text[open + 1..close]) else { continue };
+        if power(&text[..open], &numbers) || out.iter().any(|(known, ..)| known.start < close + 1 && open < known.end) { continue }
+        out.push((open..close + 1, numbers, true));
     }
     out.sort_by_key(|(range, ..)| range.start);
     out
@@ -1044,7 +1079,7 @@ fn entry_named(work: &NamedWork, entries: &[Entry]) -> Result<usize, String> {
 }
 
 /// The author-year citations of a paragraph: `(Zhang et al., 2024a; Li & Wang, 2019)`, `Zhang et al. (2024)`, `张三等（2020）`.
-fn author_year(text: &str, paragraph: usize, entries: &[Entry]) -> Vec<Found> {
+pub(crate) fn author_year(text: &str, paragraph: usize, entries: &[Entry]) -> Vec<Found> {
     let mut out: Vec<Found> = vec![];
     let mut from = 0;
     while let Some(found) = text[from..].find(['(', '（']) {
@@ -1120,6 +1155,18 @@ fn author_year(text: &str, paragraph: usize, entries: &[Entry]) -> Vec<Found> {
 /// counted from one, that whoever asks has read better than the rules here can; `fetch` asks Crossref for the
 /// entries neither the library nor their own text settles.
 pub fn inspect(bytes: &[u8], papers: &[Paper], given: &[(usize, Record)], fetch: Option<Fetch>) -> Result<Inspected> {
+    inspect_as(bytes, papers, given, fetch, true)
+}
+
+/// `inspect` reading the file by its text even where its fields carry their works: the entries are the list as the
+/// file prints it, numbered by their labels. What a citation an import left as words names by number
+/// (`manuscript::WordCites::left`, a field whose records the file cut, `CUT`) is one of those entries, whether or not
+/// a field anywhere still carries its work.
+pub fn inspect_text(bytes: &[u8], papers: &[Paper], given: &[(usize, Record)], fetch: Option<Fetch>) -> Result<Inspected> {
+    inspect_as(bytes, papers, given, fetch, false)
+}
+
+fn inspect_as(bytes: &[u8], papers: &[Paper], given: &[(usize, Record)], fetch: Option<Fetch>, by_fields: bool) -> Result<Inspected> {
     let read = docx::read(bytes)?;
     let marks = docx::marks(bytes)?;
     let asides = docx::asides(bytes)?;
@@ -1129,7 +1176,7 @@ pub fn inspect(bytes: &[u8], papers: &[Paper], given: &[(usize, Record)], fetch:
     // A list field's paragraphs, when it stands whole in the body.
     let list_of = |fields: &[usize]| fields.iter().map(|n| &marks.fields[*n]).find(|field| field.whole && field.from <= field.to && field.to < paragraphs.len()).map(|field| field.from..field.to + 1);
 
-    from_fields(&marks, &paragraphs, &asides.fields, &mut out.entries, &mut out.citations);
+    if by_fields { from_fields(&marks, &paragraphs, &asides.fields, &mut out.entries, &mut out.citations) }
     let codes = || marks.fields.iter().map(|field| field.code.as_str()).chain(asides.fields.iter().map(|aside| aside.code.as_str()));
     let by_endnote = codes().any(|code| code.trim_start().starts_with("ADDIN EN.CITE"));
     // EndNote's fields without one record among them (an old file, or one whose records were taken out) are read by the text, as below.
@@ -1477,6 +1524,17 @@ mod tests {
 
     fn said(parsed: &Parsed) -> (Vec<String>, Option<i32>, &str, &str, &str, &str, &str) {
         (parsed.authors.iter().map(|(family, given)| format!("{family}|{given}")).collect(), parsed.year, parsed.title.as_str(), parsed.container.as_str(), parsed.volume.as_str(), parsed.issue.as_str(), parsed.pages.as_str())
+    }
+
+    /// A raised number is a power after a number, a unit or a letter alone, and a citation after a name.
+    #[test]
+    fn a_power_is_told_from_a_citation_by_what_it_is_raised_after() {
+        for (before, numbers, is) in [("grows 10", &[5][..], true), ("3 cm", &[2], true), ("at x", &[2], true), ("2 m/s", &[2], true), ("ratio 1/2", &[3], true), ("P = 1×10", &[5], true)] {
+            assert_eq!(power(before, numbers), is, "{before}");
+        }
+        for (before, numbers) in [("as AGO1", &[4][..]), ("AGO4/6/8/9", &[3]), ("*MYB28/29*", &[72]), ("tRFs was G", &[31]), ("into AGO10b", &[7]), ("the root axis", &[1])] {
+            assert!(!power(before, numbers), "{before}");
+        }
     }
 
     #[test]

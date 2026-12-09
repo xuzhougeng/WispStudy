@@ -1562,7 +1562,7 @@ impl Workspace {
             let tool = catalog.iter().find(|t| t.name == call.name);
             // The model may name a paper by its label; one read in another library brings that library along.
             let versed = wisp_core::facing::WRITES.contains(&call.name.as_str());
-            let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", COMMENT].contains(&call.name.as_str()) || wisp_core::facing::TOOLS.contains(&call.name.as_str());
+            let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", COMMENT, wisp_core::compose::LINK].contains(&call.name.as_str()) || wisp_core::facing::TOOLS.contains(&call.name.as_str());
             // The person reads a section by its name, not by the id the model calls it by.
             let named = call.args.as_ref().ok().filter(|_| composes).and_then(|args| {
                 let manuscript = wisp_core::compose::find_manuscript(store, args["manuscript"].as_str().map(str::trim).filter(|named| !named.is_empty()).or(about.as_deref()).unwrap_or("")).ok()?;
@@ -1711,7 +1711,7 @@ impl Workspace {
         let (generation, key) = (chat.generation, chat.key);
         chat.running = calls.iter().map(|call| (call.id.clone(), call.unanswered(allowed))).collect();
         let wrote = calls.iter().any(|call| call.writes && (allowed || !call.confirm));
-        let composed = calls.iter().any(|call| tools::MANUSCRIPT.contains(&call.name.as_str()) && (allowed || !call.confirm));
+        let composed = calls.iter().any(|call| (tools::MANUSCRIPT.contains(&call.name.as_str()) || call.name == wisp_core::compose::LINK) && (allowed || !call.confirm));
         // A version of a manuscript is about to be written: what the versions keep now, to tell afterwards what changed.
         let versed = calls.iter().any(|call| wisp_core::facing::WRITES.contains(&call.name.as_str()) && call.outside.is_none() && (allowed || !call.confirm)).then(|| self.versions_read());
         let commented = calls.iter().any(|call| call.name == COMMENT);

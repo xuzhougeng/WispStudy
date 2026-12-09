@@ -91,13 +91,7 @@ fn section_named(store: &Store, args: &Value) -> Result<(Manuscript, Section)> {
 /// first, and a key written into a manuscript stays with its paper from then on. What the tool hands back.
 fn keep(store: &mut Store, manuscript: &Manuscript, section: &Section, body: &str, changed: usize, index: &Index) -> Result<Value> {
     let cited = cite::find(body, index);
-    if changed > 0 {
-        store.take_snapshot(&section.id, "assistant")?;
-        store.save_section_body(&section.id, body)?;
-        for one in &cited {
-            if let (Found::Paper(paper), false) = (&one.found, one.old) && let Some(key) = index.key(paper) { store.keep_cite_key(paper, key)? }
-        }
-    }
+    if changed > 0 { saved(store, &section.id, body, &cited, index, "assistant")? }
     let unknown: Vec<&str> = cited.iter().filter(|one| !one.old && one.found == Found::Unknown).map(|one| one.written.as_str()).collect();
     let mut out = json!({
         "manuscript": manuscript.id,
@@ -106,6 +100,108 @@ fn keep(store: &mut Store, manuscript: &Manuscript, section: &Section, body: &st
         "characters": body.chars().count(),
     });
     if !unknown.is_empty() { out["unknownCitations"] = json!(unknown) }
+    Ok(out)
+}
+
+/// A section's text written by a tool, what it held kept first as a snapshot (`why` says by what), and the keys of
+/// the papers it cites kept with them from then on.
+fn saved(store: &mut Store, section: &str, body: &str, cited: &[cite::Cited], index: &Index, why: &str) -> Result<()> {
+    store.take_snapshot(section, why)?;
+    store.save_section_body(section, body)?;
+    for one in cited {
+        if let (Found::Paper(paper), false) = (&one.found, one.old) && let Some(key) = index.key(paper) { store.keep_cite_key(paper, key)? }
+    }
+    Ok(())
+}
+
+/// The tool that makes a manuscript's typed citations its own (`linkcite`).
+pub const LINK: &str = "link_citations";
+
+/// Why a section's snapshot was taken by `link_typed`.
+pub const LINKED: &str = "link";
+
+/// What `link_typed` did.
+#[derive(Clone, Debug, Default)]
+pub struct Linked {
+    pub manuscript: Manuscript,
+    /// The Word file the manuscript was made of: the library's copy.
+    pub file: std::path::PathBuf,
+    pub inspected: crate::restyle::Inspected,
+    pub linking: crate::linkcite::Linking,
+    /// What each changed section held before, as the snapshot it was kept as: putting them back undoes it all.
+    pub undo: Vec<i64>,
+}
+
+/// The typed citations of a manuscript made of a Word file, linked where they stand to the papers of the library
+/// its list's entries surely are (`linkcite::link`). Each section it changes is kept first as a snapshot (`LINKED`).
+/// The list is read from the Word file kept with the manuscript, with nothing looked up: what the library holds now
+/// is what is linked to, and an entry it lacks is for `import_docx_references` to take in first.
+pub fn link_typed(store: &mut Store, manuscript: &str) -> Result<Linked> {
+    let mut done = planned(store, manuscript)?;
+    let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
+    let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
+    for (n, body) in &done.linking.bodies {
+        let section = &done.manuscript.sections[*n];
+        saved(store, &section.id, body, &cite::find(body, &index), &index, LINKED)?;
+        if let Some(snapshot) = store.snapshots(&section.id)?.into_iter().find(|snapshot| snapshot.body == section.body) { done.undo.push(snapshot.id) }
+    }
+    if let Some(manuscript) = store.manuscript(&done.manuscript.id)? { done.manuscript = manuscript }
+    Ok(done)
+}
+
+/// What `link_typed` would do, nothing written.
+pub fn planned(store: &Store, manuscript: &str) -> Result<Linked> {
+    let manuscript = find_manuscript(store, manuscript)?;
+    let source = store.manuscript_source(&manuscript.id)?.filter(|source| !source.path.is_empty());
+    let Some(source) = source else { bail!("《{}》不是从 Word 文件导入的，没有可以对照的参考文献表：手打的引用要逐处改（edit_section）。", manuscript.shown_title()) };
+    let file = store.source_file(&source);
+    let bytes = std::fs::read(&file).map_err(|e| anyhow!("读不到稿件的 Word 文件 {}：{e}", file.display()))?;
+    let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
+    let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
+    // A file of fields had its citations taken over by the import, all but those it left as words (a field whose
+    // records the file cut): those name the entries of the list as the file prints it.
+    let inspected = crate::restyle::inspect(&bytes, &papers, &[], None)?;
+    let inspected = if inspected.citations.iter().any(|found| found.kind == "field") { crate::restyle::inspect_text(&bytes, &papers, &[], None)? } else { inspected };
+    let papers_cited = |body: &str| cite::find(body, &index).into_iter().filter(|one| !one.old).filter_map(|one| if let Found::Paper(id) = one.found { Some(id) } else { None }).collect();
+    let linking = crate::linkcite::link(&manuscript, &inspected, &papers, &|id| index.key(id).map(str::to_string), &papers_cited);
+    Ok(Linked { manuscript, file, inspected, linking, undo: vec![] })
+}
+
+/// What the person is asked before `link_citations` runs.
+pub fn link_preview(store: &Store, args: &Value) -> Result<Vec<String>> {
+    let done = planned(store, word(args, "manuscript"))?;
+    let linking = &done.linking;
+    let mut out = vec![format!("《{}》：把 {} 处手打的引用换成文献库的引用（{} 篇文献，{} 节），每节改动前的文字留作版本。", done.manuscript.shown_title(), linking.places, linking.papers.len(), linking.bodies.len())];
+    if !linking.left.is_empty() { out.push(format!("{} 处对不上的保持原样。", linking.left.len())) }
+    out.push("参考文献表那一节不动。".into());
+    Ok(out)
+}
+
+/// The tool `link_citations`: `link_typed`, said in few words whatever the list's length.
+pub fn link(store: &mut Store, args: &Value) -> Result<Value> {
+    let done = link_typed(store, word(args, "manuscript"))?;
+    let (linking, entries) = (&done.linking, &done.inspected.entries);
+    let short = |text: &str, most: usize| if text.chars().count() > most { format!("{}…", text.chars().take(most).collect::<String>()) } else { text.to_string() };
+    let numbers = |places: &[usize]| places.iter().map(|place| place + 1).collect::<Vec<_>>();
+    const MOST: usize = 20;
+    let left: Vec<Value> = linking.left.iter().take(MOST).map(|left| json!({"section": done.manuscript.sections.get(left.section).map_or("", |s| s.name.as_str()), "text": short(&left.text, 80), "why": left.why})).collect();
+    let missing: Vec<Value> = linking.missing.iter().take(MOST).map(|place| json!({"n": place + 1, "text": short(&entries[*place].text, 160)})).collect();
+    let doubtful: Vec<Value> = linking.doubtful.iter().take(MOST).map(|(place, title)| json!({"n": place + 1, "text": short(&entries[*place].text, 160), "libraryPaper": title})).collect();
+    let tally = &linking.tally;
+    let mut out = json!({
+        "manuscript": done.manuscript.id,
+        "file": done.file,
+        "linked": {"places": linking.places, "papers": linking.papers.len(), "sections": linking.bodies.len()},
+        "left": {"count": linking.left.len(), "places": left},
+        "notInLibrary": {"count": linking.missing.len(), "entries": missing},
+        "doubtful": {"count": linking.doubtful.len(), "entries": doubtful},
+        "list": {"entries": tally.entries, "cited": tally.linked.len(), "stillTyped": numbers(&tally.typed), "uncited": numbers(&tally.uncited).into_iter().take(40).collect::<Vec<_>>()},
+    });
+    let mut next = vec![if linking.places > 0 { "告诉用户：换了多少处、涉及多少篇文献，每节改动前的文字留作了版本（「换成引用前」），可以恢复。".to_string() } else { "这次没有可以换的手打引用：告诉用户。".to_string() }];
+    if !linking.missing.is_empty() { next.push(format!("notInLibrary 的 {} 条还不是文献库里的文献，引它们的引用没有换：用 import_docx_references（path 填 file）把参考文献表收进文献库，再调用一次 link_citations。", linking.missing.len())) }
+    if !linking.left.is_empty() { next.push("left 里的引用保持原样，各有原因：你从上下文能确定指的是哪一篇时用 edit_section 逐处改成 [@文献ID]；拿不准的不要猜，列给用户。doubtful 的条目是库里有一篇题目相同、作者或年份对不上的文献，请用户核对。".into()) }
+    next.push("回答里只说数目、留下的引用和原因，不列逐条的对应表，不提工具名和字段名。参考文献表那一节没有动：导出时文末会另有一份按引用格式排出的参考文献表，确认无误后可以在大纲里删掉那一节。".into());
+    out["next"] = json!(next.join(""));
     Ok(out)
 }
 
