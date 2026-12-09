@@ -27,14 +27,16 @@ name: Release
 # built unsigned (no secret is used, no signature spent) and kept as artifacts
 # of the run. Only the packages whose scripts it changes are built: the
 # rehearsal table of .github/ci/parts.py says which, and a change to this
-# workflow, to that rule or to a script it does not name builds all three. A
+# workflow or to a script it does not name builds all three; a change to that
+# rule alone starts no rehearsal (CI runs its tests). A rehearsal writes no
+# cache: the repository has 10 GB of them, and main's CI needs its own. A
 # tag or a manual run always builds all three. A manual run builds an existing tag again, signed; it publishes
 # only when asked to, so it can be used to look at the signatures first.
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml", ".github/ci/**", "scripts/**"]
+    paths: [".github/workflows/release.yml", "scripts/**"]
   workflow_dispatch:
     inputs:
       tag:
@@ -167,6 +169,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-${{ matrix.arch }}
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       # As BiblioCell does it: a keychain for this run, and the identity read
       # from the certificate, so no secret has to name it.
@@ -315,6 +318,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-x64
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Cache CodeSignTool
         if: needs.check.outputs.sign == 'true'
@@ -425,6 +429,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: linux-x64
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build
         run: cargo build --release --target "$TARGET" -p wisp_study -p wisp_cli
       - name: Package

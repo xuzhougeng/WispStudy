@@ -5,18 +5,27 @@ name: CI
 # its tests run first). A job a change leaves alone shows as skipped.
 #
 # - A pull request: what it changes against its base (base...head).
-# - A push to main: what that push brought (before..after), so a merged pull
-#   request's parts are tested once more on main, together with what merged
-#   before it, and a merge of docs alone builds nothing. Runs on main are never
-#   cancelled: a later push tests only its own parts, so a cancelled run would
-#   leave the earlier push's parts untested.
-# - A manual run, a new branch, or a diff that cannot be read: everything.
+# - A push to main: nothing, when what it brought passed CI already: the
+#   pull request it merged was synced with main before (its head holds main as
+#   it was before this push), main now holds exactly that head's files, and a
+#   CI run of that head passed. That is the usual merge, and its parts were
+#   tested on those very files. Otherwise what that push brought (before..after),
+#   so a merged pull request's parts are tested once more on main, together
+#   with what merged before it, and a merge of docs alone builds nothing. Runs
+#   on main are never cancelled: a later push tests only its own parts, so a
+#   cancelled run would leave the earlier push's parts untested.
+# - A manual run, the weekly run, a new branch, or a diff that cannot be read:
+#   everything. The weekly run is also what keeps main's Rust caches fresh now
+#   that a merge seldom builds: only runs on main write them (a pull request's
+#   would push main's out of the repository's 10 GB, and it reads main's).
 # Tags are the release's (release.yml), which always builds everything.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
 
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
@@ -47,6 +56,8 @@ jobs:
       # rust-toolchain.toml names the toolchain; rustup installs it on first use.
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Tests
@@ -57,6 +68,11 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
+    # Reading which pull request a push merged and its CI runs.
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     outputs:
       desktop: ${{ steps.parts.outputs.desktop }}
       android: ${{ steps.parts.outputs.android }}
@@ -68,9 +84,36 @@ jobs:
           fetch-depth: 0
       - name: The rule's tests
         run: python3 .github/ci/parts_test.py
+      # A push to main that brought only what passed CI in a pull request: its
+      # number, else nothing. Whatever cannot be read here (the API, a head no
+      # longer fetched) leaves it empty, and the push is tested as any other.
+      - name: Already tested
+        id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          tree=$(git rev-parse "HEAD^{tree}")
+          prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[] | select(.merged_at != null) | "\(.number) \(.head.sha)"') || { echo "The pull requests of $GITHUB_SHA could not be read"; exit 0; }
+          [[ -n "$prs" ]] || { echo "$GITHUB_SHA merged no pull request"; exit 0; }
+          while read -r pr head; do
+            git fetch -q --no-tags origin "refs/pull/$pr/head" || { echo "#$pr: its head could not be fetched"; continue; }
+            if [[ "$(git rev-parse "$head^{tree}")" != "$tree" ]]; then echo "#$pr: main does not hold exactly its head $head"; continue; fi
+            if ! git merge-base --is-ancestor "$BEFORE" "$head" 2>/dev/null; then echo "#$pr: its head $head was not synced with main before this push ($BEFORE)"; continue; fi
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=$head" --jq .total_count) || passed=0
+            if (( passed > 0 )); then
+              echo "#$pr: CI passed on its head $head, which is what main now holds"
+              echo "pr=$pr" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "#$pr: no CI run of its head $head passed"
+          done <<< "$prs"
       - name: The parts
         id: parts
         env:
+          TESTED: ${{ steps.tested.outputs.pr }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           # base...head for a pull request (from where it left its base), before..after for a push.
@@ -78,7 +121,10 @@ jobs:
         run: |
           set -euo pipefail
           changed="$RUNNER_TEMP/changed"
-          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]] && git diff --name-only "$BASE$RANGE$HEAD" > "$changed"; then
+          if [[ -n "$TESTED" ]]; then
+            echo "Tested in #$TESTED already: nothing runs"
+            python3 .github/ci/parts.py ci --none | tee -a "$GITHUB_OUTPUT"
+          elif [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]] && git diff --name-only "$BASE$RANGE$HEAD" > "$changed"; then
             echo "Changed ($BASE$RANGE$HEAD): $(wc -l < "$changed") files"
             sed 's/^/  /' "$changed"
             python3 .github/ci/parts.py ci < "$changed" | tee -a "$GITHUB_OUTPUT"
