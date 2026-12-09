@@ -646,6 +646,27 @@ fn endnote_citation(code: &str, data: &str) -> Option<String> {
     xml.contains("<EndNote>").then_some(xml)
 }
 
+/// The problem of a citation whose records are cut short in the file (`cut`).
+pub const CUT: &str = "EndNote 随文件保存的记录被截断了，截断之后的文献读不到";
+
+/// The XML of a citation field of EndNote's ends before its end: a file edited by another program came with the
+/// data of every such field cut, some in the middle of a record, and a citation read as far as its data went lost
+/// the works after the cut. The records whole before the cut are the works they say; the citation is not.
+fn cut(xml: &str) -> bool {
+    !xml.trim_end().ends_with("</EndNote>")
+}
+
+/// The fields of the body (by their place in `docx::Marks::fields`) that are citations of EndNote's by their code
+/// and that EndNote cannot read: the records their marks carried are lost, cut by a program that wrote the file
+/// before (to `PA==`, a `<` in base 64, or in the middle of a record: `cut`). EndNote says
+/// `!!! INVALID CITATION !!!` for each when it updates the file; to a manuscript they are the words they show.
+pub fn unreadable_fields(bytes: &[u8]) -> Result<Vec<usize>> {
+    Ok(docx::marks(bytes)?.fields.iter().enumerate().filter(|(_, field)| {
+        let code = field.code.trim_start();
+        code.starts_with("ADDIN EN.CITE") && !code.starts_with("ADDIN EN.CITE.") && endnote_citation(&field.code, &field.data).is_none_or(|xml| cut(&xml))
+    }).map(|(n, _)| n).collect())
+}
+
 /// A record of EndNote's as CSL says a work: the paper its fields make (`import::endnote_record`), and what a paper
 /// has no place for but a reference list prints: the kind of work, who published it and where, and its editors.
 fn endnote_record(record: &str) -> Option<Record> {
@@ -781,7 +802,10 @@ fn from_fields(marks: &docx::Marks, paragraphs: &[docx::ReadPara], asides: &[doc
 fn cited_by(code: &str, data: &str, mut found: Found, mut problems: Vec<String>, entries: &mut Vec<Entry>, citations: &mut Vec<Found>) {
     let (endnote, citation) = (endnote_citation(code, data), csl_citation(code));
     if endnote.is_none() && citation.is_none() { return }
-    if let Some(xml) = &endnote { endnote_cites(xml, &mut found, &mut problems, entries) }
+    if let Some(xml) = &endnote {
+        if cut(xml) { problems.push(CUT.into()) }
+        endnote_cites(xml, &mut found, &mut problems, entries)
+    }
     let citation = citation.unwrap_or_default();
     if citation["properties"]["dontUpdate"] == true { problems.push("在 Zotero 里手工改过文字".into()) }
     for item in citation["citationItems"].as_array().into_iter().flatten() {

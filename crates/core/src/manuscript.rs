@@ -1086,7 +1086,10 @@ fn word_cites_of(bytes: &[u8], inspected: &restyle::Inspected) -> Option<WordCit
     for found in &inspected.citations {
         // One in a table or a note stands in no paragraph a manuscript reads (`restyle::Found::place`).
         let plain = found.kind == "field" && found.place.is_empty() && found.problem.is_empty() && !found.cites.is_empty() && found.cites.iter().all(|cite| cite.locator.trim().is_empty() && !cite.narrative);
-        let works: Option<Vec<usize>> = if plain {
+        // One whose records the file has cut short (`restyle::CUT`) stays its words, as it lacks the works after the
+        // cut; those before it are whole, and come in.
+        let cut = found.kind == "field" && found.place.is_empty() && found.problem.contains(restyle::CUT);
+        let works: Option<Vec<usize>> = if plain || cut {
             found.cites.iter().map(|cite| *placed.entry(cite.id.as_str()).or_insert_with(|| {
                 let entry = inspected.entries.iter().find(|entry| entry.id == cite.id)?;
                 let mut paper = entry.record.as_ref().and_then(crate::csl::paper_of)?;
@@ -1100,11 +1103,11 @@ fn word_cites_of(bytes: &[u8], inspected: &restyle::Inspected) -> Option<WordCit
             None
         };
         match works {
-            Some(works) => {
+            Some(works) if plain => {
                 out.fields.extend_from_slice(found.fields());
                 out.cites.push(WordCite { paragraph: found.paragraph, range: found.range.clone(), works, raised: found.raised() });
             }
-            None => out.left += 1,
+            _ => out.left += 1,
         }
     }
     if out.cites.is_empty() { return None }
@@ -2131,11 +2134,15 @@ impl Store {
         let _reading = source.as_ref().map(|source| docx::reading(source.reading));
         // The file as it is written from: the citations the manuscript took over are its own now, so the fields the
         // file showed them by go first, their words left for the paragraph to be changed from (`docx::unfielded`);
-        // a field left would write the old words back.
+        // a field left would write the old words back. So do EndNote's fields it cannot read itself
+        // (`restyle::unreadable_fields`): the manuscript took their words for typed ones, and a citation of its own
+        // written over those words would stand inside the broken field, which EndNote then calls invalid.
         let source_bytes = |source: &Source| -> Option<Vec<u8>> {
             let bytes = std::fs::read(self.source_file(source)).ok()?;
-            if source.cited.fields.is_empty() { return Some(bytes) }
-            Some(docx::unfielded(&bytes, &source.cited.fields).unwrap_or(bytes))
+            let mut fields = source.cited.fields.clone();
+            fields.extend(restyle::unreadable_fields(&bytes).unwrap_or_default());
+            if fields.is_empty() { return Some(bytes) }
+            Some(docx::unfielded(&bytes, &fields).unwrap_or(bytes))
         };
         // In 修订模式 the revisions are what changed since the baseline, whatever the file it came from (`docx::revised`).
         if track && self.tracking(&manuscript.id)? {
@@ -3953,6 +3960,51 @@ mod tests {
             run("Zhang, W. (2024). Root hairs and water. OUP Oxford."),
         );
         docx::tests::file(&body, "")
+    }
+
+    #[test]
+    fn a_field_of_endnotes_it_cannot_read_goes_when_a_citation_is_written_over_its_words() {
+        // As a file edited by another program came: the records of a citation's marks cut to `PA==` (a `<`), or in
+        // the middle of a record, where a citation read as far as they went lost the works after the cut.
+        let run = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+        let cut = crate::ai::base64(b"<EndNote><Cite><Author>Zhang</Author><Year>2024</Year><RecNum>3</RecNum><DisplayText>[1, 2]</DisplayText><record><rec-number>3</rec-number><titles><title>Root hairs and water</title></titles></record></Cite><Cite><Author>Li</Author><Year>2019</Year><RecNum>4</RecNum><DisplayText>[1, 2]</DisplayText><record><rec-n");
+        let field = |data: &str, shown: &str| format!("<w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData xml:space=\"preserve\">{data}</w:fldData></w:fldChar></w:r><w:r><w:instrText xml:space=\"preserve\"> ADDIN EN.CITE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData xml:space=\"preserve\">{data}</w:fldData></w:fldChar></w:r><w:r><w:instrText xml:space=\"preserve\"> ADDIN EN.CITE.DATA </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{}<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>", run(shown));
+        let broken = |shown: &str| field("PA==", shown);
+        let body = format!(
+            "<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr>{}</w:p><w:p>{}{}{}</w:p><w:p>{}{}{}</w:p><w:p>{}{}{}</w:p><w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr>{}</w:p><w:p>{}</w:p><w:p>{}</w:p>",
+            run("Introduction"),
+            run("Roots take up water "), broken("[1, 2]"), run("."),
+            run("Soil matters "), broken("[2]"), run("."),
+            run("Water moves "), field(&cut, "[1, 2]"), run(" again."),
+            run("References"),
+            run("1. Zhang W, Li Q. Root hairs and water. Plant Journal. 2024;12:1-9."),
+            run("2. Li Q, Wang F. Soil and roots. Nature Plants. 2019;5:10-20."),
+        );
+        let bytes = docx::tests::file(&body, "");
+        assert_eq!(restyle::unreadable_fields(&bytes).unwrap(), [0, 2, 4]);
+        // None is taken over: each is the words it shows. The record whole before the cut is a work all the same.
+        let draft = from_word_file(&bytes, &docx::read(&bytes).unwrap(), "roots.docx", None);
+        let read = restyle::inspect(&bytes, &[], &[], None).unwrap();
+        assert_eq!(read.citations.iter().map(|found| (found.text.as_str(), found.problem.as_str())).collect::<Vec<_>>(), [("[1, 2]", restyle::CUT)]);
+        assert!(draft.cites.is_none() && draft.sections[0].paragraphs.iter().any(|paragraph| paragraph.contains("[1, 2]")));
+        let mut store = Store::in_memory(&std::env::temp_dir().join(new_id("wisp-broken"))).unwrap();
+        store.add_paper(Paper { title: "Root hairs and water".into(), authors: "Zhang, Wei; Li, Qiang".into(), year: Some(2024), journal: "Plant Journal".into(), ..Default::default() }).unwrap();
+        store.add_paper(Paper { title: "Soil and roots".into(), authors: "Li, Qiang; Wang, Fang".into(), year: Some(2019), journal: "Nature Plants".into(), ..Default::default() }).unwrap();
+        let made = store.import_manuscript(&draft, "docx", "roots.docx", Some(&bytes)).unwrap();
+        // The first citation is made the library's; the second is left as typed.
+        let section = &made.sections[0];
+        store.save_section_body(&section.id, &section.body.replacen("\\[1, 2]", "[@Zhang2024; @Li2019]", 1).replacen("[1, 2]", "[@Zhang2024; @Li2019]", 1)).unwrap();
+        let now = store.manuscript(&made.id).unwrap().unwrap();
+        assert!(now.sections[0].body.contains("[@Zhang2024; @Li2019]"), "{}", now.sections[0].body);
+        let (out, from_file) = store.manuscript_word_for_endnote(&now, &[], "Xu", cite::Style::Numeric).unwrap();
+        let xml = docx::Zip::read(&out.bytes).unwrap().text("word/document.xml").unwrap();
+        // No field in a field: the broken ones went, their words with them where a citation stands now, as typed words where none does.
+        assert!(from_file && !xml.contains("PA=="), "{xml}");
+        assert_eq!((xml.matches("ADDIN EN.CITE ").count(), xml.matches("ADDIN EN.CITE.DATA").count() <= 1), (1, true), "{xml}");
+        let back = restyle::inspect(&out.bytes, &[], &[], None).unwrap();
+        assert!(back.citations.iter().filter(|found| found.kind == "field").all(|found| found.problem.is_empty()), "{:?}", back.citations);
+        assert_eq!(back.citations.iter().filter(|found| found.kind == "field").count(), 1);
+        assert!(docx::read(&out.bytes).unwrap().paragraphs.iter().any(|p| p.text.contains("Soil matters [2].")));
     }
 
     #[test]
