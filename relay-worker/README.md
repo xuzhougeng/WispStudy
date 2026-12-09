@@ -2,7 +2,7 @@
 
 Wisp Study's phone apps reach the computer through a relay: a small server both sides can reach, which passes sealed frames between them and cannot read them (`docs/dev/mobile.md` in this repository). On the same Wi-Fi the computer is its own relay (设置 › 手机 › 本机网络). Away from home you need one on the internet. There are two ways to have one of your own:
 
-- `wisp relay` on a server you keep running, behind nginx or Caddy (`docs/CLI.md`, 手机的中转服务器);
+- `wisp relay` on a server you keep running, behind nginx or Caddy (`docs/CLI.md`, 手机的中转服务器), or in Docker with Caddy in front (`deploy/relay/README.md`);
 - this folder: the same relay as a Cloudflare Worker on your own Cloudflare account. There is no machine to keep running, and for one person it fits in Cloudflare's free plan.
 
 Its address goes into Wisp Study at 设置 › 手机 › 中转服务器. The desktop app and the phone apps work with it unchanged.
@@ -81,8 +81,22 @@ curl https://relay.example.com/
 A relay of Wisp Study answers:
 
 ```json
-{"relay":"wisp-study","version":1}
+{"relay":"wisp-study","version":1,"socket":true}
 ```
+
+(with `"key":true` once it has a key, below).
+
+## A key (optional)
+
+As deployed, the relay opens a room for whoever asks (at most ten an hour from one address). With a key, only your computer can open rooms on it: a phone only ever uses a room the computer opened.
+
+```sh
+npx wrangler secret put RELAY_KEY
+```
+
+asks for the key (any long random string, for example the output of `openssl rand -base64 32`) and stores it as an encrypted secret of the Worker; the dashboard has the same under Settings › Variables and Secrets. `npx wrangler secret delete RELAY_KEY` takes it away again. The key is not in `wrangler.jsonc` and never in a file of this folder.
+
+The key then goes into Wisp Study on the computer, beside the relay's address. The desktop app does not have that field yet: until it does, leave the relay without a key, since a relay with one opens no room for a computer that does not send it. The phones need nothing: a phone never has the key, and when it finds the room not opened yet it waits for the computer.
 
 ## Use it in Wisp Study
 
@@ -100,36 +114,48 @@ or in the dashboard: Workers & Pages › wisp-study-relay › Settings › Delet
 
 ## What it costs
 
-Cloudflare's free plan, per day: 100,000 Worker requests ([Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)); for Durable Objects, 100,000 requests and 13,000 GB-s of duration ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)). The limits reset at 00:00 UTC. An object's duration is counted in wall-clock time while it is active, at the 128 MB it is given whatever it uses, and it is shared by all the requests active on it at once.
+Cloudflare's free plan, per day: 100,000 Worker requests ([Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)); for Durable Objects, 100,000 requests, 13,000 GB-s of duration, and for their SQLite storage 5 million rows read, 100,000 rows written and 5 GB stored ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)). The limits reset at 00:00 UTC. An object's duration is counted in wall-clock time while it is awake, at the 128 MB it is given whatever it uses.
 
-From the wire: the computer keeps one long poll open on each pairing, all day, while Wisp Study runs. A poll waits at most 25 s, so that is at most 86,400 / 25 = 3,456 requests a day per pairing when nothing happens. The phone polls only while the app is open: 144 polls an hour, and the iPhone app also asks every 15 s whether the computer is there while a screen shows it (240 an hour). Using it adds a few requests a question or a tool call (the request, the answer, and the two polls they end) and about one per 256 KB of a PDF. A pairing whose phone is open an hour a day is about 4,500 requests a day. Each is a Worker request, and the Worker's call to the object a Durable Object request (`GET /` is answered by the Worker alone). Against 100,000 a day, that is room for some twenty pairings. The duration does not grow with them: every room is in one object, which the computer's polls keep active all day, so a day is 86,400 s × 0.128 GB = 11,059 GB-s, under the 13,000 free. (With one object a room, each pairing would cost that much, and a second pairing would go past the free plan.) Past a free limit, Cloudflare refuses the Worker's requests until 00:00 UTC (error 1027) and the phone says it cannot reach the computer. The Workers Paid plan is $5 a month with 10 million Worker requests, 1 million Durable Object requests and 400,000 GB-s included, which one always-active object (about 332,000 GB-s in 30 days) and a handful of pairings stay within.
+**Duration** is what a relay pays for waiting, and it depends on how the side that waits all day, the computer, waits.
+
+- On a socket (`GET …/desk/socket`, "A socket for the side that waits" in `docs/dev/mobile.md`): the object holds it through Cloudflare's WebSocket Hibernation API and goes to sleep 10 s after the last thing that happened. Asleep it pays no duration; the computer's `ping` every 30 s is answered by Cloudflare without waking it ([WebSocket hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)). A frame posted wakes it, and it is pushed down the socket. Opening the socket is one request; messages the computer sends count as one request per 20, messages pushed to it are free ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)). With the phone closed, a day costs next to nothing.
+- On long polls: each poll keeps the object awake while it waits, so a computer polling all day keeps it awake all day: 86,400 s × 0.128 GB = 11,059 GB-s, under the 13,000 free. This is how Wisp Study's desktop waits today: it does not use the socket yet. One relay fits in the free plan this way; it is the reason every room is in one object (one object a room would cost that much per pairing).
+
+The phone always long-polls, and only while its app is open: about 0.128 GB × 3,600 s = 460 GB-s an hour of the app open, plus 144 polls an hour and, on the iPhone, a question every 15 s whether the computer is there while a screen shows it (240 an hour). With the computer on a socket, an hour of the phone a day is about 460 GB-s and 400 requests.
+
+**Requests**: a long poll waits at most 25 s, so a computer polling is at most 3,456 Worker requests a day per pairing, and as many to the object, when nothing happens; on a socket, a handful. Using it adds a few requests a question or a tool call and about one per 256 KB of a PDF. Against 100,000 a day, that is room for some twenty pairings polling, many more on sockets.
+
+**Rows written**: about three a frame (the frame, the room's counters, the frame forgotten once fetched), and a room's "last asked" at most once an hour. A question with its streamed answer is some tens of frames, a PDF one per 256 KB: well under 100,000 a day.
+
+Past a free limit, Cloudflare refuses the Worker's requests until 00:00 UTC (error 1027) and the phone says it cannot reach the computer. The Workers Paid plan is $5 a month with 10 million Worker requests, 1 million Durable Object requests and 400,000 GB-s included.
 
 ## What Cloudflare can and cannot see
 
-HTTPS ends at Cloudflare, so Cloudflare sees each request as the relay does: the room ids in the paths, the bearer tokens, the sizes and times of the frames, and the addresses of your computer and phone (`CF-Connecting-IP`). It cannot read the frames: they are sealed with ChaCha20-Poly1305 under keys that come from the pairing's secret, which only the computer and the phone hold and never send; the token is derived from the same secret but cannot open a frame. A token lets whoever holds it post to, read from or delete its room, so Cloudflare (or anyone with your account) could drop or delay frames, which the two sides see as a relay that is down, but could not forge or read one: a frame that does not open is dropped. This Worker turns Cloudflare's Workers Logs off (`"observability": { "enabled": false }` in `wrangler.jsonc`), so no log of requests is kept in your account; `npx wrangler tail` shows its own line a request as it happens (method, the path with the room cut to 6 digits, status), never a token or a body. What Cloudflare keeps for itself is under its own privacy policy.
+HTTPS ends at Cloudflare, so Cloudflare sees each request as the relay does: the room ids in the paths, the bearer tokens, the sizes and times of the frames, and the addresses of your computer and phone (`CF-Connecting-IP`). It cannot read the frames: they are sealed with ChaCha20-Poly1305 under keys that come from the pairing's secret, which only the computer and the phone hold and never send; the token is derived from the same secret but cannot open a frame. A token lets whoever holds it post to, read from or delete its room, so Cloudflare (or anyone with your account) could drop or delay frames, which the two sides see as a relay that is down, but could not forge or read one: a frame that does not open is dropped. The frames waiting are kept in the object's storage, sealed as they came, until fetched (at most a day). This Worker turns Cloudflare's Workers Logs off (`"observability": { "enabled": false }` in `wrangler.jsonc`), so no log of requests is kept in your account; `npx wrangler tail` shows its own line a request as it happens (method, the path with the room cut to 6 digits, status), never a token or a body. What Cloudflare keeps for itself is under its own privacy policy.
 
 ## How it is built
 
-`src/relay.ts` is the relay of `crates/core/src/relay.rs` in TypeScript: the same paths, status codes, bodies, headers and bounds, each bound beside a comment naming the Rust constant. `src/index.ts` is the Worker: it answers `GET /` itself, refuses what the head alone refuses (path, `Wisp-Relay`, no token, a body too long), hashes the token (SHA-256) and hands the request to the Durable Object `Rooms`, which runs the relay. Nothing is needed at run time but the Workers runtime.
+`src/relay.ts` is the relay of `crates/core/src/relay.rs` in TypeScript: the same paths, status codes, bodies, headers and bounds, each bound beside a comment naming the Rust constant, plus the key and the socket of `docs/dev/mobile.md` ("A key on the relay", "A socket for the side that waits"). `src/index.ts` is the Worker: it answers `GET /` itself, refuses what the head alone refuses (path, `Wisp-Relay`, no token, a body too long), hashes the token (SHA-256), compares the key, and hands the request to the Durable Object `Rooms`, which runs the relay. Nothing is needed at run time but the Workers runtime.
 
-- **One object for every room.** An object is billed for wall-clock time while it is active, and the computer's long polls keep the object of its room active all day. One object a room would cost a whole day of duration per pairing; one object for all of them costs one day, however many pairings there are. It also lets every bound of the wire hold as `wisp relay` holds it (rooms in all, rooms opened an hour by one address, `GET`s waiting in all), which objects a room could not count together. A relay of one person's is far below the 1,000 requests a second an object takes ([Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/)).
-- **Memory only.** The rooms (the token's hash, the sequence numbers, the frames not yet fetched) are kept in the object's memory and never written to its storage, as `wisp relay` keeps nothing on disk. The object is declared SQLite-backed only because that is the kind the Free plan offers. An object is evicted from memory 70 to 140 s after its last request and restarted when the Worker is deployed or Cloudflare updates its runtime ([Durable Object lifecycle](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)). Every room is then gone, which both sides take as a restart of the relay: a 404, the room opened again, `after` from 0, the sequence numbers above any before. While Wisp Study runs on the computer its polls keep the object alive; when nothing has asked for two minutes, it is gone. Keeping the rooms in storage would survive that, but would put sealed frames on Cloudflare's disks for up to a day and count rows written against the free plan's 100,000 a day.
-- **A long poll** is a request the object holds open until a frame comes or 25 s pass, a timer and a promise. Holding it costs no CPU time, but keeps the object active, which is the duration above. The Worker in front waits on the object; waiting does not count as CPU time ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)), and there is no limit on a request's duration while the client stays connected.
+- **One object for every room.** It lets every bound of the wire hold as `wisp relay` holds it (rooms in all, rooms opened an hour by one address, connections waiting in all, bytes waiting in all), which objects a room could not count together, and it costs no more: an object asleep costs nothing, and one awake for a long-polling computer costs the same whatever it holds. A relay of one person's is far below the 1,000 requests a second an object takes ([Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/)).
+- **Rooms in storage.** An object that sleeps forgets its memory, and one is also evicted when idle and restarted on a deploy or an update of Cloudflare's runtime ([Durable Object lifecycle](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)). So the rooms (the token's SHA-256, the next sequence numbers, when each side was last there) and the frames not yet fetched are kept in the object's SQLite storage, and survive all of these, where `wisp relay`'s are gone when it restarts. A frame is deleted once the side it is for says it has it, and after 24 hours if it never does; a room nobody asked about for 30 days is deleted. Sealed frames are on Cloudflare's disks meanwhile, which they cannot open (below).
+- **The socket** is accepted by the object with `ctx.acceptWebSocket`, tagged with its room and side, with what it was last sent kept on the socket itself (`serializeAttachment`), so the object can sleep and wake with it open. `ping` is answered by `setWebSocketAutoResponse`, without waking the object.
+- **A long poll** is a request the object holds open until a frame comes or 25 s pass, a timer and a promise. It costs no CPU time, but keeps the object awake. The Worker in front waits on the object; waiting does not count as CPU time ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)).
 - **Durable Objects on the Free plan**: available, with the SQLite storage backend only ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)). The object is declared with a `migrations` entry `new_sqlite_classes`; Cloudflare's newer `exports` form would also do, but a Worker that moved to it cannot move back.
 
 Where it is not `wisp relay`:
 
 | | `wisp relay` | this Worker |
 |---|---|---|
-| A room not asked about | dropped after 30 days; a frame not fetched after 24 h | the same while the object lives; everything gone once it is evicted (about two minutes with nobody polling) or restarted |
-| Bytes waiting in all rooms (`HELD_MOST`) | 2 GB | 64 MB: the object has 128 MB of memory |
+| Rooms and frames | in memory, gone when it restarts | in the object's storage, kept through sleep, eviction, deploys |
+| A socket for the side that waits | no: long polls only | yes, beside the long poll |
+| A key for opening rooms | not yet | `RELAY_KEY` |
+| Bytes waiting in all rooms (`HELD_MOST`) | 2 GB | 512 MB, in storage (1 GB an object on the Free plan) |
 | A body sent with a token that is not the room's | refused before the body is read | read, then refused (Cloudflare has received it at its edge either way) |
 | The address bounds count by | the peer, or `X-Real-IP` from a proxy on the same computer | `CF-Connecting-IP` |
 | Connections | at most `CONNECTIONS_MOST`, one request a connection | Cloudflare's; no bound of the relay's own |
 | A request the object could not answer (reset mid-request, overloaded) | — | 503 with `retryAfter` 5 |
 | `Transfer-Encoding`, a header given twice | 501, 400 | read by Cloudflare's front as any HTTP |
-
-What this means for a person: an unpairing note (取消配对 on one side while the other is away) waits on `wisp relay` for a day; here it may be lost if nothing keeps the object alive meanwhile. Then the side that was away still lists the pairing; remove it there with 取消配对 as well.
 
 ## Run it on this computer
 
@@ -139,6 +165,8 @@ npm test               # the relay's tests in workerd, Cloudflare's runtime (vit
 npm run check          # TypeScript
 scripts/dev.sh start   # wrangler dev at http://127.0.0.1:4898 (WISP_RELAY_PORT for another port); stop | restart
 scripts/dev.sh across  # the Rust desk and phone (crates/net/tests/remote.rs) through it, the relay restarted midway
+WISP_RELAY_LOG=.wrangler/relay-dev/log node test/desk.mjs http://127.0.0.1:4898 20
+                       # a computer on the socket and a phone on long polls; says whether the object slept
 ```
 
 None of these needs a Cloudflare account or signs in.
@@ -151,4 +179,4 @@ WISP_STUDY_HOME=/tmp/wisp-demo cargo run -p wisp_net --example remote_desk -- --
 cargo run -p wisp_net --example remote_phone -- '<the link remote_desk printed>'
 ```
 
-Local runs prove that the Worker keeps to the wire, as the Rust clients speak it, inside the same runtime Cloudflare runs (workerd), and that a restart is survived. They do not prove what only Cloudflare's network has: the deploy itself, how often and when the object is really evicted, the 128 MB of memory and CPU limits under real load, the billing as counted, long polls held open through Cloudflare's front over hours, and whether the address is reached from mainland China.
+Local runs prove that the Worker keeps to the wire, as the Rust clients speak it, inside the same runtime Cloudflare runs (workerd); that a restart keeps the rooms; and that the object sleeps with a socket open and wakes for a frame. They do not prove what only Cloudflare's network has: the deploy itself, when the object really sleeps and is evicted, the memory and CPU limits under real load, the billing as counted, sockets and long polls held open through Cloudflare's front over hours, and whether the address is reached from mainland China.

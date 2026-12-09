@@ -3783,7 +3783,7 @@
   "还走配对时的中转服务器，在家里也走本机网络；要改走新的，得重新配对": "still goes through the relay it was paired with, and over Local network at home; pair again to use the new one",
   "把 Wisp Study 的命令行 wisp 放到服务器上运行 wisp relay；只给自己用，就在环境变量 WISP_RELAY_KEY 里设一个密钥。": "Put Wisp Study's command line, wisp, on the server and run wisp relay; to keep it to yourself, set a key in the environment variable WISP_RELAY_KEY.",
   "把 https:// 开头的地址（和密钥，如果设了）填到「在外面也能连」里，按「使用」。": "Enter the address, starting with https:// (and the key, if one is set), under From anywhere, and press Use.",
-  "照着说明，把 Wisp Study 的中转部署成你账号上的一个 Worker。": "Following the instructions, deploy Wisp Study's relay as a Worker on your account.",
+  "照着说明，把 Wisp Study 的中转部署成你账号上的一个 Worker，可以给它设一个密钥。": "Following the instructions, deploy Wisp Study's relay as a Worker on your account; it can be given a key.",
   "怎样得到一个中转": "How to get a relay",
   "中转服务器替手机和这台电脑转交内容，手机在哪里都连得到这台电脑。它要你自己来运行，有两种办法，选一种：": "A relay passes things between the phone and this computer, so the phone reaches it from anywhere. You run it yourself, in one of two ways:",
   "自己的服务器": "A server of your own",
