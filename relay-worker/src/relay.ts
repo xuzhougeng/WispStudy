@@ -531,3 +531,5 @@ export class Relay {
 		this.sql.exec("UPDATE rooms SET carried = ? WHERE room = ?", carried, room);
 	}
 }
+
+// Throwaway: CI narrowing proof, never merged.
