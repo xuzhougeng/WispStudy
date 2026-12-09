@@ -62,9 +62,14 @@ is yours to check.
 
 ## Where it stands
 
-- **Build 1 of 0.1.0 is taken.** It was uploaded on 2026-12-08 (app record 6844782211, signed with a cloud-managed
-  Apple Distribution certificate and the profile "iOS Team Store Provisioning Profile: com.wisp.study.ios"). The next
-  upload of 0.1.0 is build **2**: `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 2 --upload`.
+- **Builds 1 to 4 of 0.1.0 are taken.** Build 1 was uploaded on 2026-12-08 (app record 6844782211, signed with a
+  cloud-managed Apple Distribution certificate and the profile "iOS Team Store Provisioning Profile:
+  com.wisp.study.ios"). Build 3 was uploaded from elsewhere; App Store Connect then refused build 2 ("The bundle
+  version must be higher than the previously uploaded version"), so a number left out below the highest is lost.
+  Build 4, uploaded by the script on 2026-12-09, is the first that runs on an iPad (the large-screen panes,
+  `docs/dev/mobile.md`). The next upload of 0.1.0 is build **5**: `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 5
+  --upload`. Ask App Store Connect (TestFlight › Builds) for the highest number before choosing one: an upload from
+  another Mac does not show here.
 - That upload was done by hand, not by the script: the script of that day said "uploaded" when it had sent nothing.
   The export writes its own `ExportOptions.plist` into its export path, over the one the script had written there,
   and the script's `sed` from `export` to `upload` then matched nothing. Now the script keeps its options in
