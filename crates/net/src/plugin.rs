@@ -236,7 +236,10 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(12));
         let (run, stopped) = tool("sleep 30", 60);
         let stopper = std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(300));
+            // Once the run is known: on a loaded machine starting its shell may take longer than any wait chosen
+            // here, and a call that is not running yet is nothing to stop, so the run would go on to its end.
+            let waiting = Instant::now();
+            while RUNNING.lock().unwrap().iter().all(|(call, _)| call != "mine") && waiting.elapsed() < Duration::from_secs(20) { std::thread::sleep(Duration::from_millis(20)) }
             stop(&["other".into()]);
             stop(&["mine".into()]);
         });
