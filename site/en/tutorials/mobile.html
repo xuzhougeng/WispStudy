@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/mobile.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/mobile.html">
+<title>Browse papers and ask on your phone · Wisp Study tutorials</title>
+<meta name="description" content="On the same Wi-Fi at home or at work, turn on Local network in Settings › Phone and pair the phone; then browse the computer's libraries and read PDFs on the phone, ask the computer's assistant about one paper, and tap a source to reach its sentence in the text.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/mobile.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 31 · Follow up</p>
+    <h1>Browse papers and ask on your phone</h1>
+    <p class="lead">Away from the desk, you still want to look into the library: one more look at the paper you present, in the corridor before the lab meeting, or a question that comes to you on the sofa. What Wisp Study on a phone shows and answers all comes from the computer: the libraries stay there, the assistant that answers runs there, and the phone is a window onto them. In this tutorial, on one Wi-Fi, Local network is turned on and an iPhone paired; then the phone browses a library, reads a PDF, asks one question about one paper, and taps a source in the answer to reach the sentence in the text. No server to set up.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>The phone and the computer are on the same office Wi-Fi. On the phone, open the paper on the maize ligule in the single-cell library and ask what brassinosteroid (BR) does on the adaxial side of the ligule.</dd></div>
+      <div><dt>Needs</dt><dd>Wisp Study open on the computer, with a model provider in Settings › AI; Wisp Study on the phone (iPhone or Android; the foot of Settings › Phone links to both).</dd></div>
+      <div><dt>Time</dt><dd>About 10 minutes.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Turn on Local network on the computer</a></li>
+        <li><a href="#s2">Pair the phone</a></li>
+        <li><a href="#s3">Browse a library, read a PDF</a></li>
+        <li><a href="#s4">Ask about this paper</a></li>
+        <li><a href="#s5">Back at the computer, and what the phone cannot do yet</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Turn on Local network on the computer</h2>
+        <p>Open “Settings” and go to “Phone”. First turn on “Phone connection” at the top: while it is off, nothing is sent anywhere and no port is opened. Then turn on “Local network” below it: when the phone and the computer are on the same network, the phone connects straight to this computer, and the row turns green with the address phones connect at.</p>
+        <p>The first time, the system may ask whether Wisp Study may accept incoming network connections. Choose Allow, or the phone cannot connect.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/mobile-01-settings.jpg" width="1372" height="867" loading="lazy" alt="The Phone page of Settings. Phone connection and Local network are both on, and under Local network a green line gives the address phones connect at, http://192.168.50.142:4880. In the middle, the group From anywhere, with Relay and Key empty. Under Pairing, an iPhone 17 is listed, iPhone · last used today at 23:05, with Unpair at the right; below it the row Pair a new phone and the Pair… button. At the foot, links to Wisp Study for phones and two paragraphs of notes. The interface is in Chinese.">
+          <figcaption><b>Figure 1.</b> Local network is on, and the green line gives the address phones connect at; the paired phone is listed below.</figcaption>
+        </figure>
+
+        <p>The group “From anywhere” is not needed here: it is for a phone away from this network, and it takes a relay of your own; that is the next tutorial.</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Pair the phone</h2>
+        <p>Click “Pair…” beside “Pair a new phone”, and the window shows a QR code. Open Wisp Study on the phone and tap “<span lang="zh-CN">扫码配对</span>” (scan to pair) to scan it; where the phone has no camera to use, copy the link below the code and paste it under “<span lang="zh-CN">粘贴配对链接</span>” (paste a pairing link) on the phone. The code works for 10 minutes and pairs one phone.</p>
+        <p>The phone asks whether to pair with this computer, naming it; tap “<span lang="zh-CN">配对</span>” (pair). The first time it connects, it also asks whether it may use the local network; allow it. From then on the phone opens on the computer's shelf: one card for each library, with the number of papers in it.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/mobile-02-pair.jpg" width="1372" height="867" loading="lazy" alt="Two phone screenshots. At the left, Wisp Study on the phone opened for the first time, with a dialog asking whether to pair with this computer: once paired, this phone can read the libraries on 实验室的 Mac and ask the assistant there; the buttons are Cancel and Pair. At the right, the shelf after pairing: a search field across all libraries at the top, four tiles below it (all notes, my notes, highlights, comments), a small green dot saying the computer is online, and two library cards, the single-cell library with 29 papers and the root hair library with 20. The phone's interface is in Chinese.">
+          <figcaption><b>Figure 2.</b> Left: tap Pair on the phone. Right: once paired, the phone shows the computer's shelf.</figcaption>
+        </figure>
+
+        <p>The search field at the top of the shelf looks through the papers of every library at once; the four tiles below it open Notes, the same table as a library's Notes page on the computer (see <a href="notes.html">What you left while reading, in one place</a>). On the computer, the phone is listed under “Pairing” on the Phone page (Figure 1); “Unpair” there when you no longer want it.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Browse a library, read a PDF</h2>
+        <p>Tap a library for its list of papers, with a search by title, author, journal or tag at the top and the library's notes and history at the top right. Tap a paper for its record: title, authors, journal, screening and reading status, and the journal's impact factor and ranks; “<span lang="zh-CN">读 PDF</span>” (read the PDF) opens the PDF stored on the computer, to page through.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/mobile-03-browse.jpg" width="1372" height="867" loading="lazy" alt="Three phone screenshots. At the left, the single-cell library's list of papers, with a search field at the top and two icons at the top right; the list starts with Multiome in the Same Cell Reveals the Impact of Osmotic Stress…, each paper with its authors, year and journal, and a purple chat button at the lower right. In the middle, the page of one paper: A single-nucleus atlas of ligular region uncovers brassinosteroid-driven cell fate transitions controlling leaf angle in maize, its authors, Nature communications · 2026 · DOI, its statuses, a row to read the PDF, and under the journal an impact factor of 18.1, JCR Q1 and two zone ranks. At the right, its PDF, titled page 1 of 17. The phone's interface is in Chinese.">
+          <figcaption><b>Figure 3.</b> A library, a paper, its PDF: all of them the computer's own.</figcaption>
+        </figure>
+
+        <p>All of this is fetched from the computer when it opens, so a paper added or an annotation made on the computer is on the phone after a pull to refresh. When the computer is asleep or Wisp Study is not open, the shelf says the computer is away, and the phone keeps what it last read.</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Ask about this paper</h2>
+        <p>The chat button at the lower right of a paper's page asks about this paper. Tap it, type a question and send it: the answer comes from the assistant on the computer, just as when you ask about this paper there. It reads the paper's full text and record (what you wrote under “My notes” included), and every source in its answer carries a page and the sentence quoted. While it answers, the phone shows what it is looking up, and you can stop it at any time. In this example the question, in Chinese, was what the paper says BR does on the adaxial side of the ligule, with one sentence quoted. After about twenty seconds the answer gave two stages, early and late, each followed by sentences quoted from pages 1, 4 and 6; at the end it also took up the question written in the paper's “My notes”.</p>
+        <p>Tap a source and the PDF turns to that page, with the quoted sentence marked. In this example the first source, “P28 p.1”, was tapped, and on page 1 the sentence in the abstract, we reveal that brassinosteroid (BR) inhibits cell division…, lit up.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/mobile-04-ask.jpg" width="1372" height="867" loading="lazy" alt="Two phone screenshots. At the left, the conversation about this paper, the paper's title in small print under the heading; the question in a grey bubble, in Chinese; the answer in Chinese, saying BR acts on the adaxial side in two stages, the first being that it holds back cell division in the adaxial division zone, with the English sentence from the abstract and, in a pale purple block, the source P28 p.1 “we reveal that brassinosteroid (BR) inhibits cell division in the adaxial division zone while promoting elongation in adaxial hypodermal cells”, then a source from p.4 and the second stage, cell elongation in the adaxial hypodermal cells; the box to type in is at the bottom. At the right, the PDF after tapping P28 p.1, page 1 of 17, with that sentence of the abstract on yellow. The phone's interface is in Chinese.">
+          <figcaption><b>Figure 4.</b> Left: ask on the phone, and the computer's assistant answers with sources that carry a page and the sentence. Right: tap “P28 p.1”, and the PDF opens page 1 with that sentence marked.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>Where the quoted sentence cannot be matched on its page (the model's quotation differs by a few words, or the sentence is cut by columns or line breaks), the PDF only turns to that page and says the sentence was not found. In this example that happened with “P28 p.4”: page 4 opened, and the sentence was left to find by eye.</aside>
+
+        <p>On the shelf and on a library's page, the button at the lower right asks the whole library (on the shelf, the library you opened last). Hold it to speak, and when you let go your words are sent as the question; slide up before letting go and nothing is sent. The first time, the phone asks whether it may use the microphone and speech recognition. A phone asks one question at a time.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Back at the computer, and what the phone cannot do yet</h2>
+        <ul>
+          <li><strong>The conversation is kept on the computer</strong>: what you asked on the phone is stored in that library, found in the paper's “History” on the computer, and can be continued there. If the computer has another library open or you are typing there, no matter: the phone's question is answered alongside, without touching what is in front of you.</li>
+          <li><strong>The computer has to be on</strong>: everything the phone shows comes from this computer, so it has to be on, awake, and running Wisp Study.</li>
+          <li><strong>Not on the phone yet</strong>: steps that need your consent (imports, revising a manuscript and the like) are skipped when asked from the phone, to be done from the same conversation on the computer; changing stars, reading status and notes, underlining in a PDF, and the Write page's conversation are also done on the computer.</li>
+          <li><strong>Long press</strong>: long-press a paper and the first item is a set of quick questions: the key points, the methods, the main findings, the limitations, and which papers in the library it relates to; pick one and it is asked at once. After it come reading the PDF, this paper's notes, its conversations, copying the title or DOI, and sharing.</li>
+          <li><strong>Security</strong>: everything between the phone and the computer is encrypted, with the keys only on the two paired ends; Local network lets in only paired phones.</li>
+          <li><strong>Away from home</strong>: off this network, Local network cannot reach the computer. To reach it on the road, set up a relay of your own: see the next tutorial, <a href="phone.html">Reach your computer from your phone, anywhere</a>. Both can be on: at home the phone uses Local network, and away it switches to the relay by itself.</li>
+        </ul>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>In Settings › Phone, turn on “Phone connection” and “Local network”; allow incoming connections when the system asks.</li>
+          <li>“Pair…” shows a QR code; scan it on the phone (or paste the link), then tap Pair.</li>
+          <li>The phone browses the computer's shelf: libraries, papers, PDFs and notes.</li>
+          <li>At the lower right of a paper's page you ask about this paper, and the computer's assistant answers; a source turns the PDF to its page with the sentence marked.</li>
+          <li>The conversation is kept in the library on the computer, to be continued there. Away from home, use a relay: the next tutorial.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="memory.html"><small>Previous · 30</small><strong>Let the assistant remember your habits</strong></a>
+    <a class="next" href="phone.html"><small>Next · 32</small><strong>Reach your computer from your phone, anywhere</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="phone.html">Reach your computer from your phone, anywhere</a></li>
+        <li><a href="https://testflight.apple.com/join/7JJQQ4c9">The iPhone test build (TestFlight)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/releases?q=%22Wisp+Study+for+Android%22&amp;expanded=true">The Android releases</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#手机在手机上看文献库问助手">Feature guide: Phone (Chinese)</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots come from one real run on December 7, 2026 on macOS with v0.33.0 and the Chinese interface, so the pictures show Chinese; there are no English pictures of this tutorial yet. The phone was Xcode's iPhone 17 simulator running the repository's <code>ios/</code> of that day, on the same Mac as the computer and joined to it by Local network; the simulator has no camera, so the pairing used the pasted link. The computer's name was set to “实验室的 Mac” (the lab's Mac) for the pictures, and the address in Figure 1 is a local network address. The libraries are demo data, with real papers as PDFs. The answer came from claude/claude-sonnet-5-5 through a local gateway and took about twenty seconds; a model answers differently each time, so the wording will differ when you follow along. Long press, holding to speak and continuing in the computer's History were not pictured in this run; they are written from the feature guide.</p>
+      <p><b>The assistant can be wrong.</b> Check key conclusions against the original by tapping their sources.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>

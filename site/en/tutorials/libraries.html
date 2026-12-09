@@ -38,9 +38,9 @@
   <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
 
   <header class="doc-head">
-    <p class="kicker">Tutorial 27 · Follow up</p>
+    <p class="kicker">Tutorial 28 · Follow up</p>
     <h1>Several topics at once: work in the background, ask across libraries</h1>
-    <p class="lead">You have more than one topic on the go: plant single-cell transcriptomics and root hair development, each with a library of its own. In this tutorial one library's assistant screens its papers in the background while you work in the other, and it is done when you come back. Then, on the home page, you ask the assistant a question that spans both libraries: it looks in both, every source of its answer says which library it comes from, and a click takes you to that paper in that library. Last, you copy a paper both topics can use into the other library, and choose between appending and overwriting where that library already has the same paper.</p>
+    <p class="lead">You have more than one topic on the go: plant single-cell transcriptomics and root hair development, each with a library of its own. In this tutorial one library's assistant screens its papers in the background while you work in the other, and it is done when you come back. Then, on the home page, you ask the assistant a question that spans both libraries: it looks in both, every source of its answer says which library it comes from, and a click takes you to that paper in that library. Last, you copy a paper both topics can use into the other library, and choose between appending and overwriting where that library already has the same paper. And when you remember a paper but not which library it went into, <kbd>⌘</kbd> + <kbd>K</kbd> on the home page looks through all of them at once.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>“<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics) has 40 papers waiting to be screened, “<span lang="zh-CN">根毛发育</span>” (root hair development) 30 papers just brought in from PubMed; do the two meet anywhere on root hairs? A root atlas on the single-cell side would serve the root hair side too.</dd></div>
       <div><dt>Needs</dt><dd>Two libraries, and a model provider set up in “Settings › AI”.</dd></div>
@@ -60,6 +60,7 @@
         <li><a href="#s6">Sources that name their library</a></li>
         <li><a href="#s7">One paper for both: copy it over</a></li>
         <li><a href="#s8">Already there: append or overwrite</a></li>
+        <li><a href="#s9">You remember a paper, not its library</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -190,6 +191,25 @@
         <p>The library still holds 31 papers; nothing was added. From here each library judges for itself whether to include them: a paper included for the single-cell topic may be left out for the root hair one.</p>
       </section>
 
+      <section id="s9">
+        <h2><i>9</i>You remember a paper, not its library</h2>
+        <p>With several libraries this happens: you remember reading a paper on the circadian clock, but not whether it went into the single-cell library or the root hair one. There is no need to search each library in turn. On the home page (with no library open), press <kbd>⌘</kbd> + <kbd>K</kbd> for the command palette and type a few words of the title, the authors, a tag or the abstract. Here it looks through the papers of every library: each row ends with the library it is in, in that library's color, and papers with the words in their titles come first.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-12-palette.jpg" width="1372" height="867" loading="lazy" alt="The command palette open at the top of the home page, with circadian typed in it. Two rows below: 48-Hour and 24-Hour Time-lapse Single-nucl…, Qin, Yuwei et al. 2025, then a green dot and the library “植物单细胞转录组”; The circadian clock proteins PRR modulate root hair dev…, Bai, Ning et al. 2026, then a blue dot and the library “根毛发育”. Behind the palette are two dimmed library cards. The interface is in Chinese.">
+          <figcaption><b>Figure 12.</b> The palette on the home page searches every library: two papers on the circadian clock, one in each.</figcaption>
+        </figure>
+
+        <p>In this example, circadian brings one paper from each library. The root hair one is wanted: press <kbd>↓</kbd> to select it and Return (or click it), and the window opens the root hair library with this paper selected in the list and its Info tab at the right, the “My notes” written on it earlier included.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-13-opened.jpg" width="1372" height="867" loading="lazy" alt="The root hair library open, with the row The circadian clock proteins PRR modulate root ha… selected. At the right is its Info tab: authors Bai, Ning et al., the journal Plant science, IF 4.6, JCR Q1, CAS zone 2, the DOI and PMID, Unread, Included, Linked; at the bottom, “My notes” holds a note in Chinese about PRR5 binding RHD6 and RSL1. The interface is in Chinese.">
+          <figcaption><b>Figure 13.</b> After Return: that library opens with this paper selected.</figcaption>
+        </figure>
+
+        <p>Inside a library, <kbd>⌘</kbd> + <kbd>K</kbd> looks only through that library's papers, along with commands such as switching pages, exporting and opening settings; to look through all of them, go back to the home page first. Papers still waiting for a decision in Screening are not found here: they are not in the list yet.</p>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -199,6 +219,7 @@
           <li>The source cards of the answer name each paper's library, and a click opens that paper there; the other libraries are read-only in that conversation.</li>
           <li>A paper both topics can use: right-click, “Copy to library…”. The original stays as it is, the other library gets a copy whose screening starts at “Pending”, and from then on each side changes its own.</li>
           <li>Where the other library already has the same paper, the dialog asks first: “Append” keeps what is there and adds what is here, “Overwrite” lets this side win wherever both have something; neither adds a paper.</li>
+          <li>A paper you remember but cannot place: go back to the home page, press ⌘K and type a few words; each row says which library it is in, and Return opens that paper there.</li>
           <li>Next: write the screening suggestions in, see “Confirm the screening decisions” in <a href="start.html#s6">Start from a topic</a>.</li>
           <li>To use one library together with your group, see <a href="share.html">Share one library with a group</a>.</li>
         </ul>
@@ -207,8 +228,8 @@
   </div>
 
   <nav class="pager" aria-label="Previous and next">
-    <a class="prev" href="outside.html"><small>Previous · 26</small><strong>Figures and pages in another AI client</strong></a>
-    <a class="next" href="share.html"><small>Next · 28</small><strong>Share one library with a group</strong></a>
+    <a class="prev" href="outside.html"><small>Previous · 27</small><strong>Figures and pages in another AI client</strong></a>
+    <a class="next" href="share.html"><small>Next · 29</small><strong>Share one library with a group</strong></a>
   </nav>
 </main>
 
@@ -224,7 +245,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots come from one real run in November 2026 on macOS with v0.19.0, with the English interface; the Chinese page shows a run of its own with the Chinese interface, whose numbers differ. Screening used GPT-6.1 Sol and the question Claude Sonnet 5.5, both through a local gateway; the 30 root hair papers were fetched from PubMed that day. Sections 7 and 8 come from another run, on November 28, 2026 with v0.22.0 and the English interface: both libraries were fetched anew from PubMed, 40 single-cell studies of plant roots and 30 root hair studies, so the lists differ from the earlier sections; no model was used in them. A model judges and answers differently each time, so numbers and wording will differ when you follow along; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots come from one real run in November 2026 on macOS with v0.19.0, with the English interface; the Chinese page shows a run of its own with the Chinese interface, whose numbers differ. Screening used GPT-6.1 Sol and the question Claude Sonnet 5.5, both through a local gateway; the 30 root hair papers were fetched from PubMed that day. Sections 7 and 8 come from another run, on November 28, 2026 with v0.22.0 and the English interface: both libraries were fetched anew from PubMed, 40 single-cell studies of plant roots and 30 root hair studies, so the lists differ from the earlier sections; no model was used in them. Section 9 comes from yet another run, on December 7, 2026 with v0.33.0 and the Chinese interface, so its two pictures show Chinese: a set of demo libraries (28 papers in the single-cell library, 20 in the root hair one), and no model. A model judges and answers differently each time, so numbers and wording will differ when you follow along; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
     </div>
   </div>
