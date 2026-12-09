@@ -197,6 +197,9 @@ extension RelayPeer {
         private var monitor: NWPathMonitor?
         private let watchNetwork: Bool
         private let onNear: (@Sendable (URL?) -> Void)?
+        /// The relay in use refused to open the room for want of its key (`RelayClient.Failure.keyed`): the poll waits
+        /// in the backoff, and whatever opens the room first (a request, the presence loop) ends that wait.
+        private var refusedKey = false
         /// Frames that did not open or did not parse: dropped and counted, never answered.
         private(set) var dropped = 0
         private var closed = false
@@ -237,6 +240,10 @@ extension RelayPeer {
             guard !route(way).opened else { return }
             try await route(way).client.open()
             update(way) { $0.opened = true }
+            if refusedKey {
+                refusedKey = false
+                await backoff.wake()
+            }
         }
 
         /// How the computer is reached: directly when the relay in use is on the local network (the near one, or
@@ -422,6 +429,9 @@ extension RelayPeer {
             defer { sending.remove(id) }
             await chooseFirst()
             var tries = 0
+            // A relay that waits for the computer to open the room (401, code `key`) is asked again after 1, 2, 4,
+            // 8, 15 s, as long as an answer is waited for, and then the computer is away: not a failure of the network.
+            var keyWait = 1.0, keyWaited = 0.0
             while true {
                 let way = self.way
                 do {
@@ -442,6 +452,14 @@ extension RelayPeer {
                     update(way) { $0.opened = false; $0.after = 0 }
                 } catch RelayClient.Failure.busy(let seconds) {
                     try await Task.sleep(for: .seconds(min(seconds, 30)))
+                } catch RelayClient.Failure.keyed {
+                    set(.away)
+                    refusedKey = true
+                    if keyWaited >= Double(RelayPeer.answerWait.components.seconds) { throw PeerError.away() }
+                    try await Task.sleep(for: .seconds(keyWait))
+                    keyWaited += keyWait
+                    keyWait = min(keyWait * 2, 15)
+                    continue
                 } catch RelayClient.Failure.unauthorized {
                     set(.unpaired)
                     throw PeerError.unpaired()
@@ -505,6 +523,12 @@ extension RelayPeer {
                 } catch RelayClient.Failure.gone {
                     // The relay was restarted or the room was deleted: opened again, received from 0.
                     update(way) { $0.opened = false; $0.after = 0 }
+                } catch RelayClient.Failure.keyed {
+                    // The relay was restarted and opens the room only for the computer: it is not there yet. Waited
+                    // for as for a computer away, never read as the pairing ended.
+                    set(.away)
+                    refusedKey = true
+                    await backoff.wait()
                 } catch RelayClient.Failure.unauthorized {
                     set(.unpaired)
                     failAll(PeerError.unpaired())
@@ -596,6 +620,9 @@ extension RelayPeer {
                     if state != .unpaired { set((seen.desk ?? .infinity) < 60 ? .here : .away) }
                 } catch RelayClient.Failure.gone {
                     update(way) { $0.opened = false }
+                } catch RelayClient.Failure.keyed {
+                    set(.away)
+                    refusedKey = true
                 } catch RelayClient.Failure.unauthorized {
                     set(.unpaired)
                 } catch is CancellationError {

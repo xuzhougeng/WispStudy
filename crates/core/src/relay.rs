@@ -457,6 +457,23 @@ fn sweep(rooms: &mut Rooms, now: Instant) {
     });
 }
 
+/// What an address said to `GET /`, the one request that needs no room, read: a relay of this protocol, a relay of
+/// Wisp Study speaking another version (its number, 0 when it gave none), or something else, by its HTTP status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Greeting {
+    Relay,
+    Version(u64),
+    Other(u16),
+}
+
+pub fn greeting(status: u16, said: &Value) -> Greeting {
+    if status != 200 || said["relay"] != "wisp-study" { return Greeting::Other(status) }
+    match said["version"].as_u64() {
+        Some(version) if version == u64::from(VERSION) => Greeting::Relay,
+        version => Greeting::Version(version.unwrap_or(0)),
+    }
+}
+
 /// The frames of a `GET`'s answer: each as its sequence number and its bytes. `None` for a body that is not one.
 pub fn frames(body: &[u8]) -> Option<Vec<(u64, Vec<u8>)>> {
     let mut out = vec![];
@@ -492,6 +509,19 @@ mod tests {
 
     fn post(relay: &Relay, side: &str, token: &str, frame: &[u8]) -> Response {
         relay.handle(&ask("POST", &format!("/v1/rooms/{ROOM}/{side}"), "", token, frame))
+    }
+
+    #[test]
+    fn a_greeting_tells_a_relay_from_another_version_and_from_something_else() {
+        let relay = Relay::new();
+        let root = relay.handle(&ask("GET", "/", "", "", b""));
+        assert_eq!(greeting(root.status, &body(&root)), Greeting::Relay);
+        assert_eq!(greeting(200, &json!({"relay": "wisp-study", "version": VERSION + 1})), Greeting::Version(u64::from(VERSION) + 1));
+        assert_eq!(greeting(200, &json!({"relay": "wisp-study"})), Greeting::Version(0));
+        // A web server, a login page, a relay of something else.
+        assert_eq!(greeting(200, &Value::Null), Greeting::Other(200));
+        assert_eq!(greeting(200, &json!({"relay": "other"})), Greeting::Other(200));
+        assert_eq!(greeting(404, &json!({"relay": "wisp-study", "version": VERSION})), Greeting::Other(404));
     }
 
     #[test]

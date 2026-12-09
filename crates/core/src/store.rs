@@ -765,6 +765,7 @@ impl Store {
         db.execute_batch(crate::comment::SCHEMA)?;
         db.execute_batch(crate::passage::SCHEMA)?;
         db.execute_batch(crate::review::SCHEMA)?;
+        crate::review::drop_unreachable(&db)?;
         crate::figure::migrate(&mut db)?;
         db.execute_batch(crate::figure::SCHEMA)?;
         db.execute_batch(crate::annotation::SCHEMA)?;
@@ -788,7 +789,8 @@ impl Store {
             db.execute_batch("UPDATE papers SET screening_status = 'uncertain' WHERE screening_status = 'excluded'; UPDATE screening_suggestions SET verdict = 'uncertain' WHERE verdict = 'excluded';")?;
         }
         crate::manuscript::migrate_drafts(&mut db)?;
-        db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        // Only when it changes: a write would wait for another connection's, as long as that one goes on writing.
+        if version != SCHEMA_VERSION { db.pragma_update(None, "user_version", SCHEMA_VERSION)?; }
         let mut me = crate::changes::me();
         // A library that took a device id of its own (another copy writes under the installation's) is written under that.
         me.device = crate::share::renewed_device(&db, &me.device)?;
@@ -2950,6 +2952,21 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_library_another_connection_is_writing_does_not_wait_for_it() {
+        let dir = temp_dir("open-while-written");
+        drop(Store::open(&dir).unwrap());
+        let writer = Connection::open(dir.join(DB_FILE)).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        // Waiting would be for as long as the other writes: a moment, or the whole of a long run of writes.
+        let other = Connection::open(dir.join(DB_FILE)).unwrap();
+        other.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let store = Store::init(dir.clone(), other);
+        writer.execute_batch("ROLLBACK").unwrap();
+        assert!(store.is_ok(), "{:#}", store.err().unwrap());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_write_waits_for_another_connections_instead_of_failing() {
         // The window writes while what it does in the background writes through connections of its own.
         let dir = temp_dir("two-writers");
@@ -2959,8 +2976,13 @@ mod tests {
         std::fs::write(&source, "x").unwrap();
         let file = store.import_file(&p.id, &source, "fulltext").unwrap();
         let (root, id) = (dir.clone(), file.id.clone());
+        // A write that waits waits for as long as the other goes on writing, which a slow machine (Windows on CI) makes
+        // longer than the five seconds a connection waits by default. What fails at once fails whatever the wait.
+        let patient = std::time::Duration::from_secs(120);
+        store.db.busy_timeout(patient).unwrap();
         let other = std::thread::spawn(move || {
             let mut store = Store::open(&root).unwrap();
+            store.db.busy_timeout(patient).unwrap();
             let page = "Roots grow down into the soil and branch as they meet water there. ".repeat(40);
             (0..150).map(|_| store.save_fulltext_pages(&id, &Ok(vec![page.clone()])).map_err(|e| format!("{e:#}"))).collect::<std::result::Result<Vec<()>, String>>()
         });

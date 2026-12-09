@@ -8,6 +8,10 @@ struct RelayClient: Sendable {
         case gone
         /// 401: another token holds the room.
         case unauthorized
+        /// 401 with code `key`: the relay opens a room only for a `PUT` that carries its key (`Wisp-Relay-Key`), which
+        /// only the computer holds. The room is not there (the relay was restarted) and waits for the computer to
+        /// open it again: the computer away, not the pairing ended.
+        case keyed
         /// 429 or 503: too much is waiting, too many rooms were opened or the relay is full; try again after this many seconds.
         case busy(retryAfter: Double)
         /// 413: a frame above `FRAME_MOST`.
@@ -60,7 +64,7 @@ struct RelayClient: Sendable {
         switch status {
         case 200, 204: return (status, data)
         case 404: throw Failure.gone
-        case 401: throw Failure.unauthorized
+        case 401: throw (try? JSON(data: data))?["code"].string == "key" ? Failure.keyed : Failure.unauthorized
         case 413: throw Failure.tooLarge
         case 426: throw Failure.otherVersion(String(data: data, encoding: .utf8) ?? "")
         case 429, 503:

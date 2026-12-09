@@ -145,6 +145,7 @@ impl Workspace {
             Modal::MoveTo { .. } => self.render_move_dialog(cx)?,
             Modal::Play(_) => self.render_play_dialog(cx)?,
             Modal::Pair => self.render_pair_dialog(cx)?,
+            Modal::RelayHow => self.render_relay_how(cx),
             Modal::Bind { .. } => self.render_bind_dialog(cx)?,
             Modal::Template { .. } => self.render_template_dialog(window, cx)?,
             Modal::CiteStyle { .. } => self.render_cite_style_dialog(window, cx)?,

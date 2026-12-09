@@ -1,7 +1,7 @@
 # TestFlight
 
-How the iPhone app goes to testers, for the owner of the Apple Developer account. Nothing here has been done for
-you: the app record, the certificates, the upload and the testers are yours to make. What App Review is told for
+How the iPhone app goes to testers, for the owner of the Apple Developer account. The app record, the certificates,
+the upload and the testers are yours to make. What App Review is told for
 the App Store itself is in `REVIEW.md`; this page builds on it.
 
 **Desktop version a tester needs:** Wisp Study ________ or later (the first release with 设置 › 手机 and 本机网络).
@@ -31,7 +31,7 @@ the desktop app with `WISP_STUDY_PHONE=1` can pair; the demo works for everyone.
    ```
 
    It makes the Xcode project, archives Release with build number 1 and exports an `.ipa` for App Store Connect into
-   `ios/build/release/0.1.0-1/`. Xcode may create an Apple Distribution certificate and an App Store profile for
+   `ios/build/release/0.1.0-1/export/`. Xcode may create an Apple Distribution certificate and an App Store profile for
    `com.wisp.study.ios` in the team if there are none (`-allowProvisioningUpdates`); that is the only thing it makes
    in the account.
 6. **The upload:**
@@ -58,6 +58,21 @@ the desktop app with `WISP_STUDY_PHONE=1` can pair; the demo works for everyone.
 
 The App Store listing in mainland China needs an ICP filing (`REVIEW.md`); whether it touches TestFlight testers there
 is yours to check.
+
+## Where it stands
+
+- **Build 1 of 0.1.0 is taken.** It was uploaded on 2026-12-08 (app record 6844782211, signed with a cloud-managed
+  Apple Distribution certificate and the profile "iOS Team Store Provisioning Profile: com.wisp.study.ios"). The next
+  upload of 0.1.0 is build **2**: `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 2 --upload`.
+- That upload was done by hand, not by the script: the script of that day said "uploaded" when it had sent nothing.
+  The export writes its own `ExportOptions.plist` into its export path, over the one the script had written there,
+  and the script's `sed` from `export` to `upload` then matched nothing. Now the script keeps its options in
+  `options/` apart from what an export writes, sets the upload's destination with PlistBuddy (which fails if the key
+  is not there) and reads it back, and ends in an error unless `xcodebuild` itself said "Upload succeeded".
+- During the first export Apple's services were out of reach for about a minute (error -1005 from
+  `developerservices2.apple.com`). The script now keeps each step's output in `logs/` and says which it was: Apple's
+  services not reached (run it again later; nothing in the signing is wrong) or a certificate, profile or account
+  missing (steps 1 to 4).
 
 ## What to Test
 
@@ -143,4 +158,7 @@ account empty.
 
 On the simulator only, with no Apple team: an unsigned Release archive (`scripts/archive.sh <build> --unsigned`),
 the Release build's demo with no network connection made, a pairing against `remote_desk --near`, and the demo on an
-iPad. Signing for distribution, the export and the upload have never been run.
+iPad. The script's signed and upload paths were run by its author only against a stand-in for `xcodebuild` that
+writes its own `ExportOptions.plist` the way the real one does: the upload's options said `upload`, an upload that
+did not say "Upload succeeded" ended in an error, and a -1005 and a missing profile each gave their own sentence. The
+owner's real run of 2026-12-08 is under "Where it stands".

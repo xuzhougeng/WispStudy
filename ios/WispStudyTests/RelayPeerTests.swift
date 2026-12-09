@@ -166,6 +166,65 @@ final class RelayPeerTests: XCTestCase {
         XCTAssertTrue(relay.requests.contains { $0.hasPrefix("GET") }, "\(relay.requests)")
     }
 
+    /// A relay with a key opens a room only for the computer: a 401 with code `key` is told apart from another token.
+    func testTheRelaysKeyIsToldApartFromAnotherToken() async throws {
+        let base = URL(string: "https://relay.test/base")!
+        let client = RelayClient(base: base, room: relay.keys.room, token: relay.keys.relayToken, session: FakeRelayProtocol.session())
+        relay.key = "only-the-desk"
+        do { try await client.open(); XCTFail("opened without the key") } catch { XCTAssertEqual(error as? RelayClient.Failure, .keyed) }
+        XCTAssertFalse(relay.roomExists())
+        // Opened by the computer: a PUT for a room that is there checks only its token.
+        relay.deskOpens()
+        try await client.open()
+        let other = RelayClient(base: base, room: relay.keys.room, token: "another", session: FakeRelayProtocol.session())
+        do { try await other.open(); XCTFail("another token") } catch { XCTAssertEqual(error as? RelayClient.Failure, .unauthorized) }
+    }
+
+    /// After a keyed relay restarted the phone's PUT is refused until the computer opened the room again: the
+    /// computer is shown away, the pairing stands, the phone backs off and goes on by itself.
+    func testAKeyedRelayRestartedWaitsForTheComputerToOpenTheRoom() async throws {
+        let peer = try peer()
+        _ = try await peer.call("before", [:])
+        relay.key = "only-the-desk"
+        relay.restart()
+        let seen = Seen()
+        let watching = Task { for await state in peer.presence() { seen.add(state) } }
+        defer { watching.cancel() }
+        let asking = Task { try await peer.call("after", [:]) }
+        let away = await seen.reaches(.away, within: 10)
+        XCTAssertTrue(away, "shown away: \(seen.all)")
+        XCTAssertFalse(seen.all.contains(.unpaired), "\(seen.all)")
+        XCTAssertGreaterThan(relay.refusals, 0)
+        try await Task.sleep(for: .seconds(4))
+        // In 4 s: the request at 0, 1, 3 s, the poll at 0, 1, 3 s, the presence once; not a PUT after every answer.
+        XCTAssertLessThanOrEqual(relay.refusals, 9, "backs off: \(relay.refusals) PUTs refused")
+        relay.deskOpens()
+        let answer = try await asking.value
+        XCTAssertEqual(answer.json["tool"].text, "after")
+        let here = await seen.reaches(.here, within: 10)
+        XCTAssertTrue(here, "here again: \(seen.all)")
+        XCTAssertFalse(seen.all.contains(.unpaired), "\(seen.all)")
+        XCTAssertFalse(relay.requests.contains { $0.hasPrefix("DELETE") })
+    }
+
+    /// A 401 on PUT without the key's code (another token holds the room, with or without a code of its own) still
+    /// ends the pairing, as before.
+    func testA401WithoutTheKeysCodeStillEndsThePairing() async throws {
+        for body in [Data(), Data("{\"error\":\"别的令牌占着这个房间。\",\"code\":\"token\"}".utf8)] {
+            relay.restart()
+            relay.key = "only-the-desk"
+            relay.otherTokenBody = body
+            relay.takenByAnother()
+            let peer = try peer()
+            do {
+                _ = try await peer.call("x", [:])
+                XCTFail("answered in a room another token holds")
+            } catch let error as PeerError {
+                XCTAssertEqual(error.code, .unpaired)
+            }
+        }
+    }
+
     func testAFileComesInPartsAndGoesOnFromABreak() async throws {
         let peer = try peer()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -250,6 +309,23 @@ final class RelayPeerTests: XCTestCase {
         XCTAssertEqual(relay.heads.last?["note"]["kind"].string, "unpaired")
         XCTAssertNil(relay.heads.last?["id"].string, "a note, not a request")
         XCTAssertFalse(relay.requests.contains { $0.hasPrefix("DELETE") }, "the computer deletes the room once it read the note")
+    }
+}
+
+/// The presence a peer went through, for waits with a deadline (a wait on the stream alone would hang a failing test).
+final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var states: [Presence] = []
+    func add(_ state: Presence) { lock.withLock { states.append(state) } }
+    var all: [Presence] { lock.withLock { states } }
+    /// Whether the last presence is `state` within `seconds`.
+    func reaches(_ state: Presence, within seconds: Double) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if all.last == state { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return all.last == state
     }
 }
 

@@ -279,6 +279,62 @@ class RelayPeerTest {
     }
 
     @Test
+    fun aRelayWithAKeyThatLostTheRoomIsWaitedOnUntilTheComputerOpensIt() = test {
+        val peer = peer()
+        peer.hello()
+        // The relay restarts set up with a key: the phone's `PUT` is answered 401 `key` until the computer opens the room.
+        relay.key = "k"
+        relay.restart()
+        val puts = relay.requests.count { it.startsWith("PUT") }
+        val answer = async { peer.echo("after") }
+        kotlinx.coroutines.delay(1_500)
+        assertFalse(relay.roomExists())
+        assertEquals("the computer is not there yet; the pairing stands", Presence.AWAY, peer.presenceNow)
+        assertFalse(answer.isCompleted)
+        // Backed off as for a relay that is away (100 ms doubling here), not tried in a loop.
+        val tried = relay.requests.count { it.startsWith("PUT") } - puts
+        assertTrue("tried $tried times in 1.5 s", tried in 2..8)
+        // The computer opens the room: the request goes by itself and is answered.
+        relay.deskOpens()
+        assertEquals("after", answer.await())
+        assertEquals(1, relay.heads.count { it.at("args").at("query").str == "after" })
+        assertEquals("again", peer.echo("again"))
+        assertTrue(peer.presenceNow == Presence.HERE || peer.presenceNow == Presence.AWAY)
+    }
+
+    @Test
+    fun theFirstHelloOnARelayWithAKeyWaitsForTheComputer() = test {
+        relay.key = "k"
+        val peer = peer()
+        val hello = async { peer.hello() }
+        kotlinx.coroutines.delay(500)
+        assertFalse(hello.isCompleted)
+        assertEquals(Presence.AWAY, peer.presenceNow)
+        relay.deskOpens()
+        assertEquals("书房的 Mac", hello.await().name)
+    }
+
+    @Test
+    fun aRoomNotOpenedAndOnlyTheRoomsOwnRefusalAreToldApart() = test {
+        suspend fun refusal(body: String): RelayFailure {
+            val client = RelayClient("https://relay.test", "r", "t") { HttpResponse(401, emptyMap(), body.toByteArray()) }
+            try { client.open(); fail() } catch (e: RelayFailure) { return e }
+            throw AssertionError()
+        }
+        assertEquals(RelayFailure.NotOpened, refusal("{\"error\":\"…\",\"code\":\"key\"}"))
+        assertEquals(RelayFailure.Unauthorized, refusal("{\"error\":\"…\",\"code\":\"token\"}"))
+        assertEquals(RelayFailure.Unauthorized, refusal("{\"error\":\"…\"}"))
+        assertEquals(RelayFailure.Unauthorized, refusal(""))
+    }
+
+    @Test
+    fun aRoomHeldByAnotherTokenStillEndsThePairing() = test {
+        relay.key = "k"
+        relay.deskOpensAs("another")
+        try { peer().echo("refused"); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.UNPAIRED, e.code) }
+    }
+
+    @Test
     fun presenceFollowsWhenTheDeskWasSeen() = test {
         relay.deskSeen = 2.0
         val peer = peer()
