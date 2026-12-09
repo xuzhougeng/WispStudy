@@ -135,6 +135,20 @@ impl Desk {
         if let Some(pairing) = self.pairings().remove(secret) { pairing.end(None) }
     }
 
+    /// Tell every phone answered now `frame` by itself (`remote::notice`): posted on each of its relays, after what
+    /// waits there, since the phone reads whichever it is on when it next looks, and the relay keeps it until then.
+    /// How many phones it went to.
+    pub fn notify(&self, frame: &Frame) -> usize {
+        let pairings: Vec<Arc<Pairing>> = self.pairings().values().filter(|pairing| !pairing.stopped.load(Ordering::SeqCst)).cloned().collect();
+        let mut told = 0;
+        for pairing in pairings {
+            // Every relay, not only until one took it.
+            let taken: Vec<bool> = (0..pairing.vias.len()).map(|via| pairing.push(via, frame.clone(), false)).collect();
+            if taken.contains(&true) { told += 1 }
+        }
+        told
+    }
+
     /// The pairings answered now, by their secrets.
     pub fn paired(&self) -> Vec<String> {
         self.pairings().iter().filter(|(_, pairing)| !pairing.stopped.load(Ordering::SeqCst)).map(|(secret, _)| secret.clone()).collect()
@@ -823,9 +837,18 @@ impl PhoneSide {
 
     /// The next frame answering `id` (or, with `id` empty, the next frame at all), waiting until `within` passed.
     pub fn next(&mut self, id: &str, within: Duration) -> Result<Frame, String> {
+        self.next_where(|frame| id.is_empty() || frame.head["re"] == id, within)
+    }
+
+    /// The next note of `kind` the computer sent by itself (`notice`, `unpaired`), waiting until `within` passed.
+    pub fn note(&mut self, kind: &str, within: Duration) -> Result<Frame, String> {
+        self.next_where(|frame| frame.head["note"]["kind"] == kind, within)
+    }
+
+    fn next_where(&mut self, wanted: impl Fn(&Frame) -> bool, within: Duration) -> Result<Frame, String> {
         let until = Instant::now() + within;
         loop {
-            if let Some(at) = self.waiting.iter().position(|frame| id.is_empty() || frame.head["re"] == id) {
+            if let Some(at) = self.waiting.iter().position(&wanted) {
                 return Ok(self.waiting.remove(at).unwrap_or_else(|| Frame::new(json!({}))));
             }
             let left = until.saturating_duration_since(Instant::now());

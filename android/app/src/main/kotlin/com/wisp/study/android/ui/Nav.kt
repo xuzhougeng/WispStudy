@@ -43,6 +43,19 @@ class Nav {
 
     fun push(route: Route) { stack.add(Entry(route)) }
 
+    /** Over whatever was open, the shelf and then [routes] (a notice opened: 接力). */
+    fun reset(routes: List<Route>) {
+        while (stack.size > 1) stack.removeAt(stack.size - 1).closers.forEach { it() }
+        routes.forEach(::push)
+    }
+
+    /** The conversation the top screen shows, read or asked in. */
+    val conversation: String? get() = when (val route = top.route) {
+        is Route.Conversation -> route.id
+        is Route.Assistant -> route.conversation
+        else -> null
+    }
+
     fun back(): Boolean {
         if (stack.size <= 1) return false
         stack.removeAt(stack.size - 1).closers.forEach { it() }

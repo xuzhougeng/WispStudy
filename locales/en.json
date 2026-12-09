@@ -3821,5 +3821,7 @@
   "配对二维码已过期。要配对，请再点一次「配对新手机」。": "The pairing code expired. To pair, choose “Pair a new phone” again.",
   "配对链接太长，画不成二维码。": "The pairing link is too long for a QR code.",
   "手机上的这次配对会随之失效，以后要用得重新扫码。手机会在下次连接时得知。": "The pairing on the phone ends too; to use it again, scan a new code. The phone learns of it when it next connects.",
-  "手机上的这次配对会随之失效，以后要用得重新扫码。手机连接现在关着，手机得不到通知，只会发现电脑不再回答。": "The pairing on the phone ends too; to use it again, scan a new code. The phone connection is off now, so the phone is not told: it will only find that the computer no longer answers."
+  "手机上的这次配对会随之失效，以后要用得重新扫码。手机连接现在关着，手机得不到通知，只会发现电脑不再回答。": "The pairing on the phone ends too; to use it again, scan a new code. The phone connection is off now, so the phone is not told: it will only find that the computer no longer answers.",
+  "做完时提醒手机": "Remind phones when work is done",
+  "Wisp Study 不在最前面时，助手答完、筛选这类工作做完，或者助手在等你同意，配对的手机会收到提醒，点开就能在手机上接着看。": "While Wisp Study is not the app in front, paired phones are told when the assistant answers, when work such as screening is done, or when the assistant waits for your yes; tap the reminder to go on there."
 }

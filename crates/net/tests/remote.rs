@@ -158,6 +158,39 @@ impl Far {
 }
 
 /// The computer waits on the relay's socket; the phone long-polls.
+/// What ended on the computer is told to a paired phone by itself, and waits on the relay for a phone that is not
+/// looking: the phone reads it when it next does.
+#[test]
+fn a_phone_is_told_what_ended_while_it_was_not_looking() {
+    let relay = Far::started(true);
+    let (root, library, paper, _) = library(2 << 10);
+    let link = Link::new(&relay.url(), "书房的电脑").unwrap();
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name: "书房的电脑".into(), app: "0.32.0".into(), around: Arc::new(|work| work()) });
+    desk.pair(&Phone::waiting(&link)).unwrap();
+    let told = window(hear, root.clone());
+    let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
+    phone.open().unwrap();
+    phone.hello(&Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "android".into() }).unwrap();
+    assert!(waited_for(&told, "hello D-phone true"));
+
+    // Sent while the phone fetches nothing; read when it looks.
+    let notice = wisp_core::remote::Notice { library: library.clone(), library_name: "根".into(), what: wisp_core::remote::Noticed::Answer, conversation: "C1".into(), paper: paper.clone(), said: "助手答完了：「根」".into(), error: false };
+    assert_eq!(desk.notify(&wisp_core::remote::notice(&notice)), 1);
+    std::thread::sleep(Duration::from_millis(600));
+    let note = phone.note("notice", Duration::from_secs(10)).unwrap();
+    assert_eq!(note.head["note"]["what"], "answer");
+    assert_eq!(note.head["note"]["conversation"], "C1");
+    assert_eq!(note.head["note"]["library"], library.as_str());
+    assert_eq!(note.head["note"]["said"], "助手答完了：「根」");
+    // The phone goes on asking as before.
+    let (listed, _) = phone.call("list_papers", json!({"library": library})).unwrap();
+    assert_eq!(listed["papers"][0]["title"], "Roots sense water");
+    // Once unpaired, nobody is told.
+    desk.leave(&desk.paired()[0]);
+    assert_eq!(desk.notify(&wisp_core::remote::notice(&notice)), 0);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_phone_reads_a_library_through_the_relay() {
     let relay = reads_a_library(Far::started(true));

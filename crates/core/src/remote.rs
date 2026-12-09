@@ -250,6 +250,61 @@ pub fn unpaired() -> Frame {
     Frame::new(json!({"v": V, "note": {"kind": "unpaired"}}))
 }
 
+/// What a notice is about: what the phone opens when it is tapped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Noticed {
+    /// The assistant answered: the conversation, which the phone shows and goes on with (接着问).
+    Answer,
+    /// A run through a library ended (筛选, 查找全文, …): the library.
+    Run,
+    /// A conversation waits for the person's yes, which is given at the computer: the conversation.
+    Waits,
+}
+
+impl Noticed {
+    pub fn key(self) -> &'static str {
+        match self {
+            Noticed::Answer => "answer",
+            Noticed::Run => "run",
+            Noticed::Waits => "waits",
+        }
+    }
+}
+
+/// Something that ended on the computer while nobody was at it, told to every paired phone by itself (设置 › 手机 ›
+/// 做完时提醒手机; `docs/dev/mobile.md`, "The computer says by itself"). `said` is the line of the window's bell, in the
+/// window's language: the phone shows it as it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub library: String,
+    pub library_name: String,
+    pub what: Noticed,
+    /// The conversation, for an answer or a wait; empty for a run, and for a conversation the phone cannot show.
+    pub conversation: String,
+    /// The paper the conversation or the run is about; empty for none.
+    pub paper: String,
+    pub said: String,
+    /// It stopped on an error.
+    pub error: bool,
+}
+
+/// The note of `notice`, with an id of its own: it is posted on every relay of a pairing, so a phone that changed
+/// relays may read it twice, and shows it once.
+pub fn notice(notice: &Notice) -> Frame {
+    Frame::new(json!({"v": V, "note": {
+        "kind": "notice",
+        "id": new_id(),
+        "at": crate::time::now_iso(),
+        "library": notice.library,
+        "libraryName": notice.library_name,
+        "what": notice.what.key(),
+        "conversation": notice.conversation,
+        "paper": notice.paper,
+        "said": notice.said,
+        "error": notice.error,
+    }}))
+}
+
 // ---- the link a phone pairs by
 
 /// A pairing as its QR code holds it.
@@ -750,6 +805,25 @@ mod tests {
 
     fn hex(text: &str) -> Vec<u8> {
         (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_notice_is_a_note_with_an_id_of_its_own_and_what_the_phone_opens() {
+        let notice = Notice { library: "lib1".into(), library_name: "根尖".into(), what: Noticed::Answer, conversation: "c1".into(), paper: "p1".into(), said: "助手答完了：「根尖」".into(), error: false };
+        let (one, two) = (super::notice(&notice), super::notice(&notice));
+        let note = &one.head["note"];
+        assert_eq!(note["kind"], "notice");
+        assert_eq!(note["what"], "answer");
+        assert_eq!((note["library"].as_str(), note["libraryName"].as_str(), note["conversation"].as_str(), note["paper"].as_str()), (Some("lib1"), Some("根尖"), Some("c1"), Some("p1")));
+        assert_eq!(note["said"], "助手答完了：「根尖」");
+        assert_eq!(note["error"], false);
+        assert!(!note["at"].as_str().unwrap_or_default().is_empty());
+        // Not an answer to anything, and told apart from a second one.
+        assert!(one.head.get("re").is_none());
+        assert_eq!(note["id"].as_str().map(str::len), Some(32));
+        assert_ne!(note["id"], two.head["note"]["id"]);
+        assert_eq!(super::notice(&Notice { what: Noticed::Run, ..notice.clone() }).head["note"]["what"], "run");
+        assert_eq!(super::notice(&Notice { what: Noticed::Waits, ..notice }).head["note"]["what"], "waits");
     }
 
     #[test]

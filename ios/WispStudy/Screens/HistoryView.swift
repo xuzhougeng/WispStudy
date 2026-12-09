@@ -94,6 +94,7 @@ struct ConversationView: View {
     let paper: String?
     @Environment(\.peer) private var peer
     @Environment(Router.self) private var router
+    @Environment(AppModel.self) private var model
     @State private var load: Load<JSON> = .loading
     @State private var outside: URL?
 
@@ -129,6 +130,10 @@ struct ConversationView: View {
             }
         }
         .navigationTitle(Text(verbatim: load.value?["title"].text ?? ""))
+        // The computer said this conversation has more: read again.
+        .onChange(of: model.notices.freshened) { _, notice in
+            if notice?.conversation == id { Task { await reload() } }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .alert("打开这个网址？", isPresented: Binding { outside != nil } set: { if !$0 { outside = nil } }, presenting: outside) { url in
             Button("打开") { UIApplication.shared.open(url) }

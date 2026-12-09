@@ -18,6 +18,10 @@
 //! `--relay-key <key>` is the key of a relay set up with one (`wisp relay --key`, `docs/dev/mobile.md` "A key on the
 //! relay"): sent with every `PUT` that opens the room there, never in the link. Without `--relay`, its own relay is then
 //! set up with that key.
+//!
+//! `--notice <seconds>` tells the phone, every that many seconds, that the assistant answered in the first library
+//! (its latest conversation), as the window does when something ends while it is not in front: for trying a phone's
+//! reminders with the app in the background.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -89,13 +93,41 @@ fn main() -> Result<(), String> {
     // The key goes with the pairing to the desk, never into the link or the settings file of this example.
     desk.pair(&Phone { relay_key: flag(&args, "--relay-key").unwrap_or_default(), ..phone.clone() })?;
     let stops: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
+    let every = flag(&args, "--notice").and_then(|secs| secs.parse::<u64>().ok()).filter(|secs| *secs > 0);
+    let ended = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        if let Some(every) = every {
+            let (desk, root, ended) = (&desk, &root, &ended);
+            scope.spawn(move || {
+                let mut slept = 0;
+                while !ended.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    slept += 1;
+                    if slept < every { continue }
+                    slept = 0;
+                    let Some(info) = wisp_core::libraries::list(root).into_iter().find(|info| !info.draft) else { continue };
+                    let latest = wisp_core::store::Store::open(&info.dir).ok().and_then(|store| store.list_all_conversations().ok()).and_then(|all| all.into_iter().next());
+                    let (conversation, paper, title) = latest.map(|c| (c.id, c.paper_id, c.title)).unwrap_or_default();
+                    let notice = wisp_core::remote::Notice { library: info.id.clone(), library_name: info.name.clone(), what: wisp_core::remote::Noticed::Answer, conversation, paper, said: format!("助手答完了：「{title}」"), error: false };
+                    eprintln!("notice to {} phone(s): {}", desk.notify(&wisp_core::remote::notice(&notice)), notice.said);
+                }
+            });
+        }
+        listen(&hear, &root, &mut settings, &file, mock, &stops);
+        ended.store(true, Ordering::SeqCst);
+    });
+    Ok(())
+}
+
+/// What the phone says, answered until the pairing ends.
+fn listen(hear: &async_channel::Receiver<Heard>, root: &std::path::Path, settings: &mut Settings, file: &std::path::Path, mock: bool, stops: &Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>) {
     while let Ok(heard) = hear.recv_blocking() {
         match heard {
             Heard::Hello { secret, device, first } => {
                 eprintln!("hello from {} ({}, app {}){}", device.name, device.id, device.app, if first { ", paired" } else { "" });
                 if let Some(kept) = settings.phones.iter_mut().find(|p| p.secret == secret) {
                     (kept.device, kept.name, kept.seen_at) = (device.id, device.name, wisp_core::time::now_iso());
-                    let _ = settings.save(&file);
+                    let _ = settings.save(file);
                 }
             }
             Heard::Seen { .. } => {}
@@ -107,7 +139,7 @@ fn main() -> Result<(), String> {
                 }
                 let stop = Arc::new(AtomicBool::new(false));
                 stops.lock().unwrap_or_else(|p| p.into_inner()).insert(ask.id.clone(), stop.clone());
-                let root = root.clone();
+                let root = root.to_path_buf();
                 std::thread::spawn(move || wisp_net::remote::play_mock(&root, &ask, &reply, &stop));
             }
             Heard::Stop { ask, .. } => {
@@ -117,10 +149,9 @@ fn main() -> Result<(), String> {
             Heard::Unpaired { secret } | Heard::Expired { secret } => {
                 eprintln!("the pairing ended");
                 settings.phones.retain(|p| p.secret != secret);
-                let _ = settings.save(&file);
+                let _ = settings.save(file);
                 break;
             }
         }
     }
-    Ok(())
 }

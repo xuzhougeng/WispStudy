@@ -105,6 +105,14 @@ impl Bell {
     }
 }
 
+/// The library on show before a call of `in_library`, by its conversations' `Chat::key`s.
+#[derive(Default)]
+pub(crate) struct OnShow {
+    answering: Vec<u64>,
+    waiting: Vec<u64>,
+    running: Vec<Kind>,
+}
+
 /// A conversation answering before a call of `in_library`: found again after it by `key`.
 pub(crate) struct Asking {
     talk: Talk,
@@ -129,18 +137,20 @@ impl Workspace {
     /// The conversations of the open library answering now, in their places and set aside.
     pub(crate) fn answers_under_way(&self) -> Vec<Asking> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
-        lib.talks()
-            .filter(|(_, chat)| chat.busy)
-            .map(|(talk, chat)| Asking {
-                talk,
-                key: chat.key,
-                id: chat.id.clone(),
-                paper: if talk == Talk::Paper { chat.about.clone().or_else(|| lib.talk_about(talk)).unwrap_or_default() } else { String::new() },
-                title: ui::one_line(&chat.transcript().title_by(|text| self.mention_plain(crate::mention::Place::Chat(talk), text))),
-                waits: chat.pending.is_some(),
-                asks: chat.pending.as_ref().and_then(|pending| pending.calls.iter().find(|call| call.confirm)).map(|call| ui::one_line(&call.line)).unwrap_or_default(),
-            })
-            .collect()
+        lib.talks().filter(|(_, chat)| chat.busy).map(|(talk, chat)| self.asking_of(lib, talk, chat)).collect()
+    }
+
+    /// A conversation of `lib` as the bell keeps it while it answers.
+    fn asking_of(&self, lib: &Library, talk: Talk, chat: &Chat) -> Asking {
+        Asking {
+            talk,
+            key: chat.key,
+            id: chat.id.clone(),
+            paper: if talk == Talk::Paper { chat.about.clone().or_else(|| lib.talk_about(talk)).unwrap_or_default() } else { String::new() },
+            title: ui::one_line(&chat.transcript().title_by(|text| self.mention_plain(crate::mention::Place::Chat(talk), text))),
+            waits: chat.pending.is_some(),
+            asks: chat.pending.as_ref().and_then(|pending| pending.calls.iter().find(|call| call.confirm)).map(|call| ui::one_line(&call.line)).unwrap_or_default(),
+        }
     }
 
     /// The row of a conversation waiting for a yes.
@@ -152,10 +162,43 @@ impl Workspace {
     }
 
     /// After a call of `in_library`, with the library still in `lib`'s place: what of `asked` and `running` has ended,
-    /// and the conversations that came to wait for a yes meanwhile.
-    pub(crate) fn note_ended(&mut self, asked: Vec<Asking>, running: &[Kind]) {
+    /// and the conversations that came to wait for a yes meanwhile, kept for the bell. The rows, for the phones too.
+    pub(crate) fn note_ended(&mut self, asked: Vec<Asking>, running: &[Kind]) -> Vec<Done> {
+        let known: Vec<u64> = self.bell.done.iter().filter_map(|done| done.waits).collect();
+        let rows = self.ended_rows(asked, running, &known);
+        for row in rows.iter().cloned() { self.bell.push(row) }
+        self.bell_prune();
+        rows
+    }
+
+    /// The library on show, before a call of `in_library` while the window is not in front: its conversations
+    /// answering, those waiting for a yes, and its runs. Kept cheap (the call may be a piece of an answer): what each
+    /// conversation is called is read only once it ended (`ended_on_show`).
+    pub(crate) fn on_show_now(&self) -> OnShow {
+        let Some(lib) = self.lib.as_ref() else { return OnShow::default() };
+        OnShow {
+            answering: lib.talks().filter(|(_, chat)| chat.busy).map(|(_, chat)| chat.key).collect(),
+            waiting: lib.talks().filter(|(_, chat)| chat.pending.is_some()).map(|(_, chat)| chat.key).collect(),
+            running: lib.running().into_iter().map(|work| work.kind).collect(),
+        }
+    }
+
+    /// After that call: the rows of what ended, as the bell would make them; none when nothing did.
+    pub(crate) fn ended_on_show(&self, before: &OnShow) -> Vec<Done> {
+        let Some(lib) = self.lib.as_ref() else { return vec![] };
+        let answered = before.answering.iter().any(|key| !lib.talks().any(|(_, chat)| chat.key == *key && chat.busy));
+        let ran = lib.works().iter().any(|work| before.running.contains(&work.kind) && !work.running);
+        let waits = lib.talks().any(|(_, chat)| chat.pending.is_some() && !before.waiting.contains(&chat.key));
+        if !answered && !ran && !waits { return vec![] }
+        let asked = before.answering.iter().filter_map(|key| lib.talks().find(|(_, chat)| chat.key == *key)).map(|(talk, chat)| self.asking_of(lib, talk, chat)).collect();
+        self.ended_rows(asked, &before.running, &before.waiting)
+    }
+
+    /// The rows of what of `asked` and `running` has ended in the library in `lib`'s place, and of the conversations
+    /// that came to wait for a yes, but those of `known`.
+    fn ended_rows(&self, asked: Vec<Asking>, running: &[Kind], known: &[u64]) -> Vec<Done> {
         let now = self.answers_under_way();
-        let Some(lib) = self.lib.as_ref() else { return };
+        let Some(lib) = self.lib.as_ref() else { return vec![] };
         let (library, name, at) = (lib.info.id.clone(), lib.info.name.clone(), time::now_iso());
         let mut rows = vec![];
         for asking in asked {
@@ -179,12 +222,10 @@ impl Workspace {
             rows.push(Done { id: 0, library: library.clone(), name: name.clone(), spot: Spot::Run { kind: work.kind, paper }, said: work.outcome(), error, whole, waits: None, at: at.clone(), seen: false });
         }
         // A step asked about meanwhile: nothing goes on there until the person says yes.
-        let known: Vec<u64> = self.bell.done.iter().filter_map(|done| done.waits).collect();
         for asking in now.into_iter().filter(|asking| asking.waits && !known.contains(&asking.key)) {
             rows.push(Self::waiting_row(asking, &library, &name, &at, false));
         }
-        for row in rows { self.bell.push(row) }
-        self.bell_prune();
+        rows
     }
 
     /// The library on show is being left, still at work: a conversation of it that waits for a yes has a row too, as

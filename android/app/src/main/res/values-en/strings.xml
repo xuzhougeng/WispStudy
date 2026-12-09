@@ -227,4 +227,9 @@
         <item quantity="one">%1$s · %2$d step</item>
         <item quantity="other">%1$s · %2$d steps</item>
     </plurals>
+    <string name="just_done">Just done on the computer</string>
+    <string name="put_all_away">Put all away</string>
+    <string name="put_away">Put away</string>
+    <string name="notices_allow">Also notify me when the computer finishes something</string>
+    <string name="notices_channel">Done on the computer</string>
 </resources>

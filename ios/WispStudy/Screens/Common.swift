@@ -255,4 +255,12 @@ extension String {
         guard let date = parser.date(from: self) ?? ISO8601DateFormatter().date(from: self) else { return self }
         return date.formatted(date: .abbreviated, time: .shortened)
     }
+
+    /// The same, as how long ago (「3 分钟前」).
+    var shownAgo: String {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = parser.date(from: self) ?? ISO8601DateFormatter().date(from: self) else { return self }
+        return date.formatted(.relative(presentation: .named))
+    }
 }

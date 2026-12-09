@@ -143,6 +143,18 @@ final class RelayPeer: Peer, @unchecked Sendable {
         }
     }
 
+    func notices() -> AsyncStream<Notice> {
+        let link = self.link
+        return AsyncStream { continuation in
+            let task = Task { await link.watchNotices(continuation) }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func lookOnce() async {
+        await link.lookOnce()
+    }
+
     /// Tells the link the kind of network changed, as the system's path would (the tests).
     func network(local: Bool) async {
         await link.network(local: local, satisfied: true)
@@ -191,6 +203,9 @@ extension RelayPeer {
         private var round = 0
         private var watchers: [UUID: AsyncStream<Presence>.Continuation] = [:]
         private var reachWatchers: [UUID: AsyncStream<Reach>.Continuation] = [:]
+        private var noticeWatchers: [UUID: AsyncStream<Notice>.Continuation] = [:]
+        /// Notices read before anyone listened, given to the first who does.
+        private var unheard: [Notice] = []
         private var watchTask: Task<Void, Never>?
         private(set) var state: Presence = .connecting
         private let backoff = Backoff()
@@ -566,6 +581,12 @@ extension RelayPeer {
                 if let re = frame.head["re"].string { waiting[re]?.finish(throwing: PeerError.appTooOld()) }
                 return
             }
+            if frame.head["note"]["kind"].string == "notice" {
+                guard let notice = Notice(frame.head["note"]) else { return }
+                if noticeWatchers.isEmpty { unheard.append(notice) }
+                for (_, watcher) in noticeWatchers { watcher.yield(notice) }
+                return
+            }
             if frame.head["note"]["kind"].string == "unpaired" {
                 // The side that reads the note deletes the room (the computer left it for this), on each relay.
                 set(.unpaired)
@@ -597,6 +618,29 @@ extension RelayPeer {
             // Kept until the watcher goes.
             while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
             watchers[id] = nil
+        }
+
+        /// The notices as they come, those read before first.
+        func watchNotices(_ continuation: AsyncStream<Notice>.Continuation) async {
+            let id = UUID()
+            noticeWatchers[id] = continuation
+            for notice in unheard { continuation.yield(notice) }
+            unheard = []
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            noticeWatchers[id] = nil
+        }
+
+        /// One look at the relay in use, waiting for nothing: what came is taken as the poll takes it. Beside a poll
+        /// that may be on its way, the seqs keep a frame from being taken twice.
+        func lookOnce() async {
+            guard !closed else { return }
+            await chooseFirst()
+            let way = self.way
+            do {
+                try await openRoom(way)
+                let frames = try await route(way).client.receive(for: .phone, after: route(way).after, wait: 0)
+                for (seq, sealed) in frames { take(seq: seq, sealed: sealed, from: way) }
+            } catch {}
         }
 
         /// How the computer is reached, from the first choice on; the relay is chosen when nothing asked yet.
