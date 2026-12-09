@@ -151,6 +151,45 @@ fn year_at(text: &str) -> Option<(i32, String, usize)> {
     Some((year, letter.map(String::from).unwrap_or_default(), 4 + letter.map_or(0, |_| 1)))
 }
 
+/// A year a work can have been published in: not after next year, so a volume such as 2058 is none.
+fn plausible(year: i32) -> bool {
+    (1500..=crate::time::year_of(crate::time::now_millis()) + 1).contains(&year)
+}
+
+/// The number at `at` of `text`, `len` bytes long, is one end of a range, which is pages (`1968–1977`, `1968-77`), never a year.
+fn ranged(text: &str, at: usize, len: usize) -> bool {
+    let dash = |c: char| matches!(c, '-' | '–' | '—' | '‐');
+    let after = text[at + len..].trim_start();
+    text[..at].trim_end().ends_with(dash) || after.starts_with(dash) && after[after.chars().next().map_or(0, char::len_utf8)..].trim_start().starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// The number at `at` of `text` is a volume: the first number, with pages after it, after its issue if any
+/// (`1977, 45–67`, `1977(3):45`).
+fn volume_like(text: &str, at: usize, len: usize) -> bool {
+    let mut after = &text[at + len..];
+    if after.starts_with('(') && let Some(close) = after.find(')') { after = &after[close + 1..] }
+    // A volume comes first: in `25, 2014: 69-77` the number after the volume is the year.
+    if text[..at].contains(|c: char| c.is_ascii_digit()) { return false }
+    let Some(after) = after.strip_prefix([',', ':']) else { return false };
+    let after = after.trim_start();
+    let after = after.strip_prefix('e').unwrap_or(after);
+    let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+    // What follows is the pages, not a volume of its own: `2021, 33(2): 10-19` and `2019, 570: 1-5` name a year.
+    digits > 0 && !after[digits..].starts_with(['(', ':', ','])
+}
+
+/// Where `et al` (in any case) stands in a list of names, as words.
+fn others_at(names: &str) -> Option<usize> {
+    let lower = names.to_ascii_lowercase();
+    lower.match_indices("et al").map(|(at, _)| at).find(|at| !lower[..*at].ends_with(|c: char| c.is_alphabetic()) && !lower[at + 5..].starts_with(|c: char| c.is_alphabetic()))
+}
+
+/// The text ends in the word `et al`.
+fn ends_in_others(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 5 && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b"et al") && (bytes.len() == 5 || !bytes[bytes.len() - 6].is_ascii_alphabetic())
+}
+
 /// Every year a text names, where each stands.
 fn years(text: &str) -> Vec<(usize, i32, String, usize)> {
     let mut out = vec![];
@@ -241,6 +280,8 @@ fn person(name: &str) -> Option<(String, String)> {
         [] => None,
         // A name of one word may be a body's: WHO.
         [one] => Some((one.to_string(), String::new())),
+        // `C. J. Murren`: initials with their full stops, then the family name.
+        [given @ .., last] if !initials(last) && given.iter().all(|word| word.contains('.') && initials(word)) => Some((cased(last), given.join(" "))),
         // `Zhang W`, `van der Berg AB`: the family name first, initials after it. `ZHANG Wei` likewise.
         [family @ .., last] if initials(last) || family.iter().all(|word| !word.chars().any(|c| c.is_lowercase())) => Some((cased(&family.join(" ")), spelled(last))),
         // `Wei Zhang`: the family name last.
@@ -250,6 +291,9 @@ fn person(name: &str) -> Option<(String, String)> {
 
 /// The authors a list of names holds: `Zhang, W., Li, Q., & Wang, F.`, `Zhang W, Li Q, Wang F`, `张三, 李四, 等`.
 fn people(names: &str) -> Vec<(String, String)> {
+    // `et al.` and `等` say that more authors were left out, and are no name: what follows them is none either.
+    let names = names[..others_at(names).unwrap_or(names.len())].trim_end().trim_end_matches([',', '，', ' ']);
+    let names = names.strip_suffix("等人").or_else(|| names.strip_suffix('等')).unwrap_or(names);
     let names = names.replace(" & ", ", ").replace(" and ", ", ").replace(['，', '、', ';', '；'], ",");
     let mut out: Vec<(String, String)> = vec![];
     for piece in names.split(',').map(str::trim).filter(|piece| !piece.is_empty()) {
@@ -282,8 +326,11 @@ struct Parsed {
 }
 
 impl Parsed {
+    /// Enough to be a work, each part read surely: an author who is a person's name, not `et al`; a year that can
+    /// be one; a title of some words, not `et al`.
     fn complete(&self) -> bool {
-        !self.authors.is_empty() && self.year.is_some() && self.title.chars().filter(|c| c.is_alphabetic()).count() >= 4
+        let named = |family: &str| others_at(family).is_none() && !family.eq_ignore_ascii_case("al") && !matches!(family, "等" | "等人");
+        !self.authors.is_empty() && self.authors.iter().all(|(family, _)| named(family)) && self.year.is_some_and(plausible) && self.title.chars().filter(|c| c.is_alphabetic()).count() >= 4 && others_at(&self.title) != Some(0)
     }
 
     fn record(&self) -> Record {
@@ -314,7 +361,8 @@ fn sentence_end(text: &str, from: usize) -> Option<usize> {
         let next = text[at + c.len_utf8()..].chars().next();
         let ends = match c {
             '．' | '。' => true,
-            '.' | '?' | '!' => next.is_none_or(|next| next.is_whitespace() || is_cjk(next)) && !(c == '.' && before[1].is_uppercase() && !before[0].is_alphabetic()),
+            // Nor the full stop of `et al.`, which ends the authors and is read with them.
+            '.' | '?' | '!' => next.is_none_or(|next| next.is_whitespace() || is_cjk(next)) && !(c == '.' && before[1].is_uppercase() && !before[0].is_alphabetic()) && !(c == '.' && ends_in_others(&text[..at])),
             _ => false,
         };
         if ends { return Some(at) }
@@ -337,6 +385,8 @@ fn authors_end(text: &str) -> Option<usize> {
         // More names follow an initial's full stop: `Li, Q. & Wang, F.`, `W. X.`, `Q., Wang`.
         let word = next.split_whitespace().next().unwrap_or("");
         if c == '.' && (word == "&" || word == "and" || (word.contains('.') && initials(word.trim_end_matches(',')))) { continue }
+        // `Arendt, D. et al. The origin…`: the authors end after `et al.`, not before it.
+        if others_at(next) == Some(0) { continue }
         return Some(at);
     }
     None
@@ -429,6 +479,7 @@ fn parse_entry(text: &str) -> Parsed {
     // What follows the DOI or an address is no part of the reference's words.
     let lower = text.to_lowercase();
     let cut = ["https://", "http://", "doi:", "doi ", "pmid"].iter().filter_map(|mark| lower.find(mark)).min().unwrap_or(text.len());
+    let whole = text;
     let text = text[..cut].trim();
     let found = years(text);
     if let Some((at, len, mark)) = gb_mark(text) {
@@ -438,12 +489,13 @@ fn parse_entry(text: &str) -> Parsed {
         parsed.authors = people(&head[..end]);
         parsed.title = tidy(&head[end..]);
         let tail = tidy(&text[at + len..]);
-        let year = years(&tail).into_iter().next();
+        // The year comes first after the journal's name; a number of the pages' range is none.
+        let year = years(&tail).into_iter().find(|(at, year, _, len)| plausible(*year) && !ranged(&tail, *at, *len));
         if let Some((_, year, letter, _)) = &year { (parsed.year, parsed.letter) = (Some(*year), letter.clone()) }
         let name_end = tail.find([',', '，']).unwrap_or(tail.len()).min(year.as_ref().map_or(tail.len(), |(at, ..)| *at));
         if parsed.kind == "article-journal" {
             parsed.container = tidy(&tail[..name_end]);
-            let rest = year.map_or("", |(at, _, _, len)| &tail[at + len..]);
+            let rest = year.map_or(&tail[name_end..], |(at, _, _, len)| &tail[at + len..]);
             numbers(rest, &mut parsed);
         } else {
             // `北京: 科学出版社, 2020`.
@@ -451,17 +503,32 @@ fn parse_entry(text: &str) -> Parsed {
         }
         return parsed;
     }
-    // Authors, then the year in brackets.
-    let bracketed = found.iter().find(|(at, _, _, len)| text[..*at].trim_end().ends_with(['(', '（']) && text[at + len..].trim_start().starts_with([')', '）', ',']) && text[..*at].chars().any(|c| c.is_alphabetic()) && sentence_end(text, 0).is_none_or(|end| end + 2 >= *at || authors_end(text).is_none_or(|end| end + 2 >= *at)));
+    // Authors, then the year: in brackets (`Zhang, W. (2024a).`), or a sentence of its own (`Zhang, W., 2024.`,
+    // `Zhang, W., and Q. Li. 2024.`, as Elsevier's and Wiley's author-date styles have it).
+    let near = |at: usize| text[..at].chars().any(|c| c.is_alphabetic()) && sentence_end(text, 0).is_none_or(|end| end + 2 >= at || authors_end(text).is_none_or(|end| end + 2 >= at));
+    let in_brackets = |at: usize, len: usize| text[..at].trim_end().ends_with(['(', '（']) && text[at + len..].trim_start().starts_with([')', '）', ',']);
+    let alone = |at: usize, len: usize| text[..at].trim_end().ends_with([',', '.']) && text[at + len..].starts_with('.') && text[at + len + 1..].starts_with(char::is_whitespace);
+    let bracketed = found.iter().find(|(at, year, _, len)| plausible(*year) && (in_brackets(*at, *len) || alone(*at, *len)) && near(*at));
     if let Some((at, year, letter, len)) = bracketed {
         (parsed.year, parsed.letter) = (Some(*year), letter.clone());
-        parsed.authors = people(text[..*at].trim_end().trim_end_matches(['(', '（']));
+        parsed.authors = people(text[..*at].trim_end().trim_end_matches(['(', '（', ',', ' ']));
         let after = &text[at + len..];
-        let after = after[after.find([')', '）']).map_or(0, |close| close + 1)..].trim_start_matches(['.', ' ', '．']);
-        let end = sentence_end(after, 0).unwrap_or(after.len());
-        parsed.title = tidy(&after[..end]);
-        let tail = after[end..].trim_start_matches(['.', '?', '!', ' ', '．', '。']);
-        let name_end = tail.char_indices().find(|(at, c)| (*c == ',' || *c == '，') && tail[at + c.len_utf8()..].trim_start().starts_with(|c: char| c.is_ascii_digit())).map_or_else(|| sentence_end(tail, 0).unwrap_or(tail.len()), |(at, _)| at);
+        let after = if in_brackets(*at, *len) { &after[after.find([')', '）']).map_or(0, |close| close + 1)..] } else { after };
+        let after = after.trim_start_matches(['.', ' ', '．']);
+        // A title in quotation marks ends where they close: `“Title.” Journal 18: 6.`
+        let quoted = after.strip_prefix(['“', '"']).and_then(|inside| Some((inside, inside.find(['”', '"'])?)));
+        let (title, tail) = match quoted {
+            Some((inside, close)) => (&inside[..close], &inside[close + inside[close..].chars().next().map_or(0, char::len_utf8)..]),
+            None => {
+                let end = sentence_end(after, 0).unwrap_or(after.len());
+                (&after[..end], &after[end..])
+            }
+        };
+        parsed.title = tidy(title);
+        let tail = tail.trim_start_matches(['.', '?', '!', ' ', '．', '。']);
+        // The journal's name ends before its volume: `, 10(3)`, ` 18: 6`, ` 9, 1968–1977`.
+        let volume_at = |at: usize| { let digits = tail[at..].bytes().take_while(u8::is_ascii_digit).count(); digits > 0 && tail[at + digits..].starts_with([':', '(', ',']) };
+        let name_end = tail.char_indices().find(|(at, c)| (*c == ',' || *c == '，') && tail[at + c.len_utf8()..].trim_start().starts_with(|c: char| c.is_ascii_digit()) || c.is_whitespace() && volume_at(at + 1)).map_or_else(|| sentence_end(tail, 0).unwrap_or(tail.len()), |(at, _)| at);
         parsed.container = tidy(&tail[..name_end]);
         numbers(&tail[name_end..], &mut parsed);
         return parsed;
@@ -473,10 +540,28 @@ fn parse_entry(text: &str) -> Parsed {
     let title_end = sentence_end(after, 0).unwrap_or(after.len());
     parsed.title = tidy(&after[..title_end]);
     let tail = after[title_end..].trim_start_matches(['.', '?', '!', ' ', '．', '。']);
-    let tail_years = years(tail);
-    // The year in brackets or before a semicolon is the one meant; else the last.
-    let year = tail_years.iter().find(|(at, _, _, len)| tail[..*at].ends_with('(') || tail[at + len..].starts_with(';')).or(tail_years.last());
-    if let Some((_, year, letter, _)) = year { (parsed.year, parsed.letter) = (Some(*year), letter.clone()) }
+    // A year is told by where it stands: in brackets, before a semicolon (`2023;`, `2023 Dec;`), else the last
+    // number that can be a year and is neither an end of the pages' range nor a volume with pages after it.
+    let tail_years: Vec<_> = years(tail).into_iter().filter(|(at, year, _, len)| plausible(*year) && !ranged(tail, *at, *len)).collect();
+    let dated = |after: &str| after.split_once(';').is_some_and(|(month, _)| month.is_empty() || month.starts_with(' ') && month.len() <= 12 && month.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-')));
+    let year = tail_years.iter().find(|(at, _, _, _)| tail[..*at].ends_with(['(', '（'])).or_else(|| tail_years.iter().find(|(at, _, _, len)| dated(&tail[at + len..]))).or_else(|| tail_years.iter().rfind(|(at, _, _, len)| !volume_like(tail, *at, *len)));
+    // `… Molecular Plant 15, 1868–1888 https://doi.org/… (2022).`: the year in brackets after the address.
+    let later = || { let after = &whole[cut..]; years(after).into_iter().find(|(at, year, _, len)| plausible(*year) && after[..*at].ends_with(" (") && after[at + len..].starts_with(')')) };
+    // `Durbin, R. et al. Biological Sequence Analysis (Cambridge University Press, 1998).`: a book's publisher and
+    // year in brackets at the end, which the title's sentence ran into.
+    let published = || {
+        let (at, year, letter, len) = years(after).into_iter().rfind(|(at, year, _, len)| plausible(*year) && after[at + len..].starts_with(')') && after[at + len + 1..].trim_matches(['.', ' ']).is_empty())?;
+        Some((after[..at].rfind('(')?, year, letter, len))
+    };
+    match year {
+        Some((_, year, letter, _)) => (parsed.year, parsed.letter) = (Some(*year), letter.clone()),
+        None => if let Some((_, year, letter, _)) = later() {
+            (parsed.year, parsed.letter) = (Some(year), letter);
+        } else if let Some((open, year, letter, _)) = published() {
+            (parsed.year, parsed.letter) = (Some(year), letter);
+            if open < title_end { parsed.title = tidy(&after[..open]) }
+        },
+    }
     let name_end = tail.char_indices().find(|(at, c)| c.is_ascii_digit() && (*at == 0 || !tail[..*at].ends_with(|c: char| c.is_alphanumeric()))).map_or(tail.len(), |(at, _)| at);
     parsed.container = tidy(tail[..name_end].trim_end_matches(['(', ' ']));
     let rest: String = match year {
@@ -1566,6 +1651,51 @@ mod tests {
         assert_eq!(cited_numbers("3-1"), None);
     }
 
+    #[test]
+    fn a_year_is_read_where_a_year_stands_and_et_al_is_no_author() {
+        // Leaked, so that what `said` borrows of it can be compared whole.
+        let read = |text: &str| { let parsed: &'static Parsed = Box::leak(Box::new(parse_entry(text))); (parsed.complete(), said(parsed)) };
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<String>>();
+        // The two entries of 2026-12-09: the DOI between the pages and the year left the pages' end to be taken for
+        // the year (1888, 1977), and the title was read as `et al`.
+        let title = "The evolutionary innovation of root suberin lamellae contributed to the rise of seed plants";
+        for text in ["66. Su, Y. et al. The evolutionary innovation of root suberin lamellae contributed to the rise of seed plants. Nature Plants 9, 1968–1977 https://doi.org/10.1038/s41477-023-01555-1 (2023).", "66. Su, Y. et al. The evolutionary innovation of root suberin lamellae contributed to the rise of seed plants. Nature Plants 9, 1968-1977, doi:10.1038/s41477-023-01555-1 (2023).", "Su, Y. et al. The evolutionary innovation of root suberin lamellae contributed to the rise of seed plants. Nature Plants 9, 1968–1977 (2023)."] {
+            assert_eq!(read(text), (true, (names(&["Su|Y."]), Some(2023), title, "Nature Plants", "9", "", "1968–1977")), "{text}");
+        }
+        let cervantes = parse_entry("27. Cervantes-Pérez, S. A. et al. Cell-specific pathways recruited for symbiotic nodulation in the Medicago truncatula legume. Molecular Plant 15, 1868–1888 https://doi.org/10.1016/j.molp.2022.10.021 (2022).");
+        assert_eq!((cervantes.year, cervantes.pages.as_str(), cervantes.container.as_str()), (Some(2022), "1868–1888", "Molecular Plant"));
+        // Vancouver: the year before the semicolon, a month between them or not.
+        assert_eq!(read("Su Y, Li Q, Wang F, et al. The evolutionary innovation of root suberin lamellae. Nat Plants. 2023 Dec;9(12):1968-1977.").1, (names(&["Su|Y", "Li|Q", "Wang|F"]), Some(2023), "The evolutionary innovation of root suberin lamellae", "Nat Plants", "9", "12", "1968–1977"));
+        assert_eq!(read("Wang F, Li Q. Root hairs. Plant Physiol. 2019 Mar;179(3):1888-1890.").1 .1, Some(2019));
+        // `et al` without a comma before it is no family name `Al`.
+        assert_eq!(read("Arendt D et al. The origin and evolution of cell types. Nat Rev Genet. 2016;17(12):744-57.").1, (names(&["Arendt|D"]), Some(2016), "The origin and evolution of cell types", "Nat Rev Genet", "17", "12", "744–57"));
+        assert_eq!(read("Delorey TM, Ziegler CGK, Heimberg G et al. COVID-19 tissue atlases. Nature 2021;595:107–113.").1 .0, names(&["Delorey|T. M.", "Ziegler|C. G. K.", "Heimberg|G"]));
+        // Cell: `et al.` before the year in brackets; the volume is no part of the journal's name.
+        assert_eq!(read("Kajala, K., et al. (2021). Innovation, conservation, and repurposing of gene function in root cell type development. Cell 184, 3333–3348.e19."), (true, (names(&["Kajala|K."]), Some(2021), "Innovation, conservation, and repurposing of gene function in root cell type development", "Cell", "184", "", "3333–3348")));
+        // GB/T 7714: `等` is no part of the last name.
+        assert_eq!(read("张三, 李四, 王五等. 水稻根系发育的单细胞图谱[J]. 植物学报, 2020, 55(3): 1888-1897.").1, (names(&["张|三", "李|四", "王|五"]), Some(2020), "水稻根系发育的单细胞图谱", "植物学报", "55", "3", "1888–1897"));
+        // Elsevier's and Wiley's author-date, the year a sentence of its own after the authors.
+        assert_eq!(read("Banerjee, S., Roy, S., 2021. An insight into DNA repair in plant genomes. Cell Cycle 20, 1760–1784.").1, (names(&["Banerjee|S.", "Roy|S."]), Some(2021), "An insight into DNA repair in plant genomes", "Cell Cycle", "20", "", "1760–1784"));
+        assert_eq!(read("Li, H., B. Handsaker, and R. Durbin. 2009. “Fast and Accurate Short Read Alignment With Burrows-Wheeler Transform.” Bioinformatics 25: 1754–1760.").1, (names(&["Li|H.", "Handsaker|B.", "Durbin|R."]), Some(2009), "Fast and Accurate Short Read Alignment With Burrows-Wheeler Transform", "Bioinformatics", "25", "", "1754–1760"));
+        // A year after the volume is a year; a book's year at the end in brackets is one.
+        assert_eq!(read("Harper J, Sainson RCA. Regulation of the immune response by fibroblasts. Semin Cancer Biol. 25, 2014: 69-77.").1 .1, Some(2014));
+        let book = parse_entry("Durbin, R. et al. Biological Sequence Analysis: Probabilistic Models of Proteins and Nucleic Acids (Cambridge University Press, 1998).");
+        assert_eq!((book.year, book.title.as_str()), (Some(1998), "Biological Sequence Analysis: Probabilistic Models of Proteins and Nucleic Acids"));
+        // Where no year stands, none is made of the pages or a volume: the entry is not complete.
+        for text in ["Su, Y. et al. The evolutionary innovation of root suberin lamellae. Nature Plants 9, 1968–1977.", "Su Y, Li Q, Wang F, et al. The evolutionary innovation of root suberin lamellae. Nat Plants. 9(12):1968-1977.", "SU Y, LI Q, WANG F, et al. The evolutionary innovation of root suberin lamellae[J]. Nature Plants, 9(12): 1968-1977.", "Smith, J. A. et al. Methods for root imaging. Methods Mol. Biol. 1977, 45–67.", "Liu, Z.X., Wang, J.J., Zhou, Y.P. et al. (2022)"] {
+            let parsed = parse_entry(text);
+            assert!(!parsed.complete() && parsed.year.is_none_or(|year| year == 2022), "{text}: {:?}", said(&parsed));
+        }
+        // …and so stays unresolved, listed for whoever asked, rather than made a paper.
+        let mut entry = Entry { id: "r1".into(), text: "1. Su, Y. et al. The evolutionary innovation of root suberin lamellae. Nature Plants 9, 1968–1977.".into(), ..Default::default() };
+        resolve(&mut entry, &[], None, None);
+        assert_eq!((entry.origin, entry.record.is_none()), (UNRESOLVED, true));
+        // A volume of years to come is no year.
+        assert!(!plausible(2099) && plausible(1665));
+        assert_eq!(people("Zhang W, Li Q, et al."), vec![("Zhang".to_string(), "W".to_string()), ("Li".into(), "Q".into())]);
+        assert_eq!(people("C. J. Murren, A. E. Strand, and E. E. Sotka"), vec![("Murren".to_string(), "C. J.".to_string()), ("Strand".into(), "A. E.".into()), ("Sotka".into(), "E. E.".into())]);
+    }
+
     const ZOTERO_A: &str = r#" ADDIN ZOTERO_ITEM CSL_CITATION {"citationID":"a1","properties":{"formattedCitation":"(Zhang et al., 2024)","plainCitation":"(Zhang et al., 2024)","noteIndex":0},"citationItems":[{"id":12,"uris":["http://zotero.org/users/1/items/AAAA"],"itemData":{"id":12,"type":"article-journal","title":"Single-cell atlas of roots","container-title":"Nature Plants","volume":"10","issue":"3","page":"45-67","DOI":"10.1038/x","author":[{"family":"Zhang","given":"Wei"},{"family":"Li","given":"Qiang"},{"family":"Wang","given":"Fang"}],"issued":{"date-parts":[["2024",3,1]]},"accessed":{"date-parts":[["2025"]]}}}],"schema":"https://github.com/citation-style-language/schema/raw/master/csl-citation.json"} "#;
     const ZOTERO_B: &str = r#" ADDIN ZOTERO_ITEM CSL_CITATION {"citationID":"b2","properties":{"noteIndex":0},"citationItems":[{"id":15,"uris":["http://zotero.org/users/1/items/BBBB"],"itemData":{"id":15,"type":"article-journal","title":"Roots & shoots","container-title":"Cell","volume":"1","page":"1-9","author":[{"family":"Smith","given":"John"}],"issued":{"date-parts":[[2019]]}},"locator":"5","label":"page"},{"id":12,"uris":["http://zotero.org/users/1/items/AAAA"],"itemData":{"id":12,"type":"article-journal","title":"Single-cell atlas of roots","author":[{"family":"Zhang","given":"Wei"}],"issued":{"date-parts":[["2024"]]}}}]} "#;
     const ZOTERO_C: &str = r#" ADDIN ZOTERO_ITEM CSL_CITATION {"citationID":"c3","properties":{"noteIndex":0},"citationItems":[{"id":15,"uris":["http://zotero.org/users/1/items/BBBB"],"itemData":{"id":15,"type":"article-journal","title":"Roots & shoots","author":[{"family":"Smith","given":"John"}],"issued":{"date-parts":[[2019]]}},"prefix":"see"}]} "#;
@@ -1999,3 +2129,4 @@ mod tests {
         assert!(looked[1].note.contains("年份不同"), "{}", looked[1].note);
     }
 }
+
