@@ -187,6 +187,9 @@ fun AssistantScreen(s: Screen, route: Route.Assistant) {
         focus.clearFocus()
         chat.ask(text, away)
     }
+    // A quick question is sent once, as the conversation opens; not again on coming back to it.
+    val quick = s.keep("quick") { Held(route.ask) }
+    LaunchedEffect(Unit) { quick.value?.let { quick.value = null; ask(it) } }
     // The newest of the conversation stays in view while it comes in, unless the person scrolled up to read.
     var stick by remember { mutableStateOf(true) }
     LaunchedEffect(list) {

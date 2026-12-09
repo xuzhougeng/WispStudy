@@ -60,10 +60,11 @@ struct ShellView: View {
                     case .library(let id, let name): LibraryView(library: id, name: name)
                     case .paper(let library, let paper, let title): PaperView(library: library, paper: paper, title: title)
                     case .pdf(let target): PDFScreen(target: target)
-                    case .assistant(let library, let paper, let conversation, let title): AssistantView(library: library, paper: paper, conversation: conversation, title: title)
+                    case .assistant(let library, let paper, let conversation, let title, let ask): AssistantView(library: library, paper: paper, conversation: conversation, title: title, ask: ask)
                     case .history(let library, let paper, let title): HistoryView(library: library, paper: paper, title: title)
                     case .conversation(let library, let id, let paper): ConversationView(library: library, id: id, paper: paper)
                     case .figure(let library, let figure): FigureView(library: library, figure: figure)
+                    case .notes(let scope): NotesView(scope: scope)
                     }
                 }
         }

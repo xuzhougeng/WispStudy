@@ -42,7 +42,7 @@ final class DemoWalkTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // A question about the paper, and its answer
-        let ask = app.buttons["ask-paper"]
+        let ask = app.buttons["ask"]
         XCTAssertTrue(ask.waitForExistence(timeout: 5))
         ask.tap()
         let suggestion = app.buttons["suggestion"].firstMatch

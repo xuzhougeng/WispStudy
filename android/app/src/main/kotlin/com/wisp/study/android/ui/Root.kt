@@ -75,6 +75,7 @@ fun Shell(state: AppState, peer: Peer) {
                     is Route.History -> HistoryScreen(ctx, route)
                     is Route.Conversation -> ConversationScreen(ctx, route)
                     is Route.Figure -> FigureScreen(ctx, route)
+                    is Route.Notes -> NotesScreen(ctx, route)
                     Route.Settings -> SettingsScreen(ctx)
                 }
             }

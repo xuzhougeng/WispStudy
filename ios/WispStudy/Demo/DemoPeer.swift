@@ -29,6 +29,7 @@ final class DemoPeer: Peer, @unchecked Sendable {
         if let library = args["library"]?.string { args["library"] = .string(fixtures.libraryId(library) ?? library) }
         switch tool {
         case "list_papers": return CallAnswer(json: fixtures.papers(args))
+        case "list_notes": return CallAnswer(json: fixtures.notes(args))
         case "list_note_sources": return CallAnswer(json: withAsked(fixtures.answer(tool, args) ?? ["conversations": [], "saved": []], args))
         case "read_conversation":
             if let id = args["id"]?.string, let own = lock.withLock({ asked.first { $0.id == id } }) { return CallAnswer(json: own.json(libraryName: fixtures.libraryName(own.library))) }
@@ -257,6 +258,38 @@ struct DemoFixtures: Sendable {
             answer["total"] = .number(Double(papers.count))
         }
         return .object(answer)
+    }
+
+    /// `list_notes`, made here from what was kept of each paper (`get_paper`'s notes, `list_pdf_annotations`), as
+    /// the desktop's `notebook` reads them: the latest written first, counted by kind before one kind is chosen.
+    func notes(_ args: [String: JSON]) -> JSON {
+        let library = args["library"]?.string ?? ""
+        let papers = answer("list_papers", ["library": .string(library)])?["papers"].array ?? []
+        var all: [(note: JSON, paper: JSON)] = []
+        for paper in papers {
+            let id = paper["id"].text
+            let record = answer("get_paper", ["library": .string(library), "id": .string(id)]) ?? .null
+            if !record["notes"].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                all.append((["kind": "notes", "mark": nil, "id": .string(id), "paperId": .string(id), "title": paper["title"], "file": "", "attachment": 0, "page": 0,
+                             "quote": "", "note": record["notes"], "color": "", "at": record["updatedAt"]], paper))
+            }
+            let marks = answer("list_pdf_annotations", ["library": .string(library), "paperId": .string(id)])?["annotations"].array ?? []
+            all += Notebook.fromMarks(marks, titles: [id: paper["title"].text]).map { ($0, paper) }
+        }
+        let only = args["paperId"]?.string ?? ""
+        let words = (args["query"]?.string ?? "").split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
+        let found = all.filter { note, paper in
+            guard only.isEmpty || note["paperId"].text == only else { return false }
+            let text = [note["quote"].text, note["note"].text, paper["title"].text, paper["authors"].text, paper["journal"].text, paper["year"].int.map(String.init) ?? ""].joined(separator: "\n").lowercased()
+                + "\n" + paper["tags"].array.map(\.text).joined(separator: "\n").lowercased()
+            return words.allSatisfy { text.contains($0) }
+        }.map(\.note).sorted { $0["at"].text > $1["at"].text }
+        var counts: [String: JSON] = [:]
+        for kind in Notebook.Kind.allCases { counts[kind.rawValue] = .number(Double(found.filter { $0["kind"].text == kind.rawValue }.count)) }
+        let kind = args["kind"]?.string ?? ""
+        let shown = found.filter { kind.isEmpty || $0["kind"].text == kind }
+        let limit = args["limit"]?.int ?? 100
+        return ["total": .number(Double(shown.count)), "offset": 0, "counts": .object(counts), "notes": .array(Array(shown.prefix(limit)))]
     }
 
     /// The conversations kept for a library, as `read_conversation` answered them.

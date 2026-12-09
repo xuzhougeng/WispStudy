@@ -2,10 +2,12 @@ package com.wisp.study.android.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +25,6 @@ import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.CropFree
-import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.FormatUnderlined
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -88,6 +89,7 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
         }?.let { load.value = it }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Bar(stringResource(R.string.paper), onBack = s.back) {
             IconButton(onClick = { s.nav.push(Route.History(route.library, route.paper, route.title)) }) {
@@ -99,7 +101,7 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
             val title = record.at("title").text
             val files = record.at("files").list
             val pdf = files.firstOrNull { it.at("format").text == "pdf" }
-            LazyColumn(Modifier.fillMaxSize().testTag("paper"), state = list) {
+            LazyColumn(Modifier.fillMaxSize().testTag("paper"), state = list, contentPadding = PaddingValues(bottom = ASK_ROOM)) {
                 item {
                     SelectionContainer {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -115,9 +117,6 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 item {
                     if (pdf != null) Action(Icons.Outlined.PictureAsPdf, stringResource(R.string.read_pdf), "read-pdf") {
                         s.nav.push(Route.Pdf(PdfTarget(route.library, route.paper, pdf.at("id").text, title)))
-                    }
-                    Action(Icons.Outlined.Forum, stringResource(R.string.ask_paper), "ask-paper") {
-                        s.nav.push(Route.Assistant(route.library, route.paper, null, title))
                     }
                 }
                 val metrics = record.at("journalMetrics")
@@ -160,6 +159,8 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 item { Spacer(Modifier.size(24.dp)) }
             }
         }
+    }
+    AskButton(s, AskTarget(route.library, route.paper, route.title), Modifier.align(Alignment.BottomEnd))
     }
 }
 

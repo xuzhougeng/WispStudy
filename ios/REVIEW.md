@@ -34,6 +34,11 @@ What to put in App Store Connect's review notes, and what a reviewer needs to kn
   `project.yml` (App Store Connect then asks no export question for each build). Whether the app's distribution in a given country also needs an export filing is the owner's to
   confirm (App Store Connect's export compliance questions).
 - Camera: `NSCameraUsageDescription` says it reads the pairing code; frames are not kept or sent.
+- Microphone and speech recognition: `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` say
+  that holding the ask button turns what is said into the question's words, with the system's speech recognition (on the
+  device when the device supports it; otherwise the system sends the sound to Apple's recognition, as its own prompt
+  says). Both are asked for on the first hold, not at launch. The app keeps none of the sound and sends none of it
+  itself: only the words, as the question, to the person's own computer. The demo needs neither.
 - User-generated content: the questions the person asks go to their own computer only; nothing is shared with other
   people, so there is no reporting or blocking to offer.
 

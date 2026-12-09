@@ -36,11 +36,14 @@ struct AssistantView: View {
     @FocusState private var focused: Bool
     /// Counts the questions sent, so the list goes to the newest once the keyboard has gone down.
     @State private var sent = 0
+    /// A question to send as soon as the conversation opens; sent once, not again on coming back to it.
+    @State private var pending: String?
 
-    init(library: String, paper: String?, conversation: String?, title: String) {
+    init(library: String, paper: String?, conversation: String?, title: String, ask: String? = nil) {
         self.library = library
         self.paper = paper
         self.title = title
+        _pending = State(initialValue: ask)
         _conversation = State(initialValue: conversation)
         _earlier = State(initialValue: conversation == nil ? nil : .loading)
     }
@@ -99,7 +102,13 @@ struct AssistantView: View {
         } message: { url in
             Text(verbatim: url.absoluteString)
         }
-        .task { await loadEarlier() }
+        .task {
+            await loadEarlier()
+            if let question = pending {
+                pending = nil
+                ask(question)
+            }
+        }
         .onDisappear { running?.cancel() }
     }
 

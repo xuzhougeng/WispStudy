@@ -1,23 +1,35 @@
 import SwiftUI
 
-/// The shelf: the computer's libraries, and whether the computer is there.
+/// The shelf: the computer's libraries, and whether the computer is there; a search over every library's papers at
+/// the top, and the ways into 笔记 above the libraries.
 struct ShelfView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.peer) private var peer
     @State private var settings = false
+    @State private var query = ""
+    /// The library last opened, which the floating button asks; the first on the shelf when it is gone.
+    @AppStorage("lastLibrary") private var lastLibrary = ""
 
     var body: some View {
         Loaded(load: model.greeting, retry: model.sayHello) { hello in
             let libraries = hello.libraries.array
-            if libraries.isEmpty {
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                ShelfSearch(libraries: libraries, query: query.trimmingCharacters(in: .whitespaces))
+            } else if libraries.isEmpty {
                 ContentUnavailableView("电脑上还没有文献库", systemImage: "books.vertical", description: Text("在电脑上的 Wisp Study 里建一个文献库，这里就会出现。"))
             } else {
                 List {
+                    Section {
+                        NotesShortcuts()
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
                     Section {
                         ForEach(libraries, id: \.self) { library in
                             NavigationLink(value: Route.library(id: library["id"].text, name: library["name"].text)) {
                                 LibraryRow(library: library)
                             }
+                            .libraryActions(library: library)
                         }
                     } header: {
                         if !peer.isDemo {
@@ -32,10 +44,20 @@ struct ShelfView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                // The tiles right under the search field, not a section's gap below it.
+                .listSectionSpacing(.compact)
+                .contentMargins(.top, 4, for: .scrollContent)
             }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("搜所有文献库的文献"))
+        .contentMargins(.bottom, 88, for: .scrollContent)
+        .overlay(alignment: .bottomTrailing) {
+            if let target = askTarget { AskButton(target: target) }
         }
         .refreshable { await model.sayHello() }
         .navigationTitle("文献库")
+        // The title in the bar beside the gear: a large title would stand on a row of its own under an empty bar.
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { settings = true } label: { Image(systemName: "gearshape") }
@@ -74,5 +96,139 @@ struct LibraryRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+extension ShelfView {
+    /// Whom the floating button asks from the shelf: the library last opened, else the first.
+    fileprivate var askTarget: AskTarget? {
+        let libraries = model.hello?.libraries.array ?? []
+        guard let library = libraries.first(where: { $0["id"].text == lastLibrary }) ?? libraries.first else { return nil }
+        return AskTarget(library: library["id"].text, title: library["name"].text)
+    }
+}
+
+/// The ways into 笔记 the shelf keeps at hand: every library's notes, or those of one kind.
+private struct NotesShortcuts: View {
+    @Environment(Router.self) private var router
+    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: 10) {
+            tile(nil, label: "全部笔记", symbol: "tray.full")
+            ForEach([Notebook.Kind.notes, .highlights, .comments], id: \.self) { kind in
+                tile(kind, label: kind.label, symbol: kind.symbol)
+            }
+        }
+        .accessibilityIdentifier("notes-shortcuts")
+    }
+
+    private func tile(_ kind: Notebook.Kind?, label: LocalizedStringKey, symbol: String) -> some View {
+        // A button rather than a link: in a list a link draws its chevron beside each tile.
+        Button { router.path.append(.notes(NotesScope(library: nil, paper: nil, kind: kind))) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Palette.accent)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text(label)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(uiColor: .secondarySystemGroupedBackground)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The shelf searched: every library's papers that say the words, each library a section of its own.
+private struct ShelfSearch: View {
+    let libraries: [JSON]
+    let query: String
+    @Environment(\.peer) private var peer
+    @State private var load: Load<[Found]> = .loading
+
+    struct Found: Identifiable, Sendable {
+        let id: String
+        let name: String
+        let papers: [JSON]
+        let total: Int
+    }
+
+    /// How many papers each library shows.
+    static let each = 20
+
+    var body: some View {
+        Loaded(load: load, retry: reload) { found in
+            let hits = found.filter { !$0.papers.isEmpty }
+            if hits.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                List {
+                    ForEach(hits) { library in
+                        Section {
+                            ForEach(library.papers, id: \.self) { paper in
+                                NavigationLink(value: Route.paper(library: library.id, paper: paper["id"].text, title: paper["title"].text)) {
+                                    PaperRow(paper: paper)
+                                }
+                                .paperActions(library: library.id, paper: paper)
+                            }
+                        } header: {
+                            Text(verbatim: library.name)
+                        } footer: {
+                            if library.total > library.papers.count {
+                                Text("「\(library.name)」里共有 \(library.total) 篇，在文献库里搜看全部。")
+                            }
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+            }
+        }
+        .task(id: query) {
+            load = .loading
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await reload()
+        }
+    }
+
+    private func reload() async {
+        let asked = libraries.map { (id: $0["id"].text, name: $0["name"].text) }
+        let (peer, query, each) = (self.peer, self.query, Self.each)
+        let fresh = await Load.of {
+            // Each library is asked at once; one that fails is left out unless every one did.
+            var found: [Found] = []
+            var failure: Error?
+            await withTaskGroup(of: Result<Found, Error>.self) { group in
+                for library in asked {
+                    group.addTask {
+                        do {
+                            let answer = try await peer.call("list_papers", ["library": .string(library.id), "query": .string(query), "limit": .number(Double(each))]).json
+                            return .success(Found(id: library.id, name: library.name, papers: answer["papers"].array, total: answer["total"].int ?? 0))
+                        } catch {
+                            return .failure(error)
+                        }
+                    }
+                }
+                for await result in group {
+                    switch result {
+                    case .success(let one): found.append(one)
+                    case .failure(let error): failure = failure ?? error
+                    }
+                }
+            }
+            if found.isEmpty, let failure { throw failure }
+            // In the shelf's order.
+            return asked.compactMap { library in found.first { $0.id == library.id } }
+        }
+        if case .loading = fresh { return }
+        load = fresh
     }
 }

@@ -9,10 +9,13 @@ sealed class Route {
     data class Library(val id: String, val name: String) : Route()
     data class Paper(val library: String, val paper: String, val title: String) : Route()
     data class Pdf(val target: PdfTarget) : Route()
-    data class Assistant(val library: String, val paper: String?, val conversation: String?, val title: String) : Route()
+    /** [ask] is a question sent as soon as the conversation opens (a quick question of a long press). */
+    data class Assistant(val library: String, val paper: String?, val conversation: String?, val title: String, val ask: String? = null) : Route()
     data class History(val library: String, val paper: String?, val title: String) : Route()
     data class Conversation(val library: String, val id: String, val paper: String?) : Route()
     data class Figure(val library: String, val figure: String) : Route()
+    /** 笔记 of a library ([paper] null), of a paper, or of every library ([library] null); [kind] chosen at first. */
+    data class Notes(val library: String?, val paper: String?, val title: String, val kind: String? = null) : Route()
     data object Settings : Route()
 }
 
