@@ -175,4 +175,26 @@ class Nav {
             else -> push(Route.Paper(link.library, link.paper, ""))
         }
     }
+
+    /**
+     * The paper's conversation opened from its PDF, where a quote or a box was put at its box (引用给助手, 框一块问). A
+     * conversation of the paper under the PDF is the one: in the third pane it is already beside it, else the PDF is
+     * closed to show it. With three panes a new one goes under the PDF, which stays beside it; else it goes over it.
+     */
+    fun talkOver(pdf: Entry, talk: Route.Assistant) {
+        val at = stack.indexOf(pdf)
+        if (at < 0) return
+        val under = stack.getOrNull(at - 1)?.takeIf { at - 1 >= split || panes == Panes.ONE }?.route
+        val same = when (under) {
+            is Route.Assistant -> under.library == talk.library && under.paper == talk.paper
+            is Route.Conversation -> under.library == talk.library && under.paper == talk.paper
+            else -> false
+        }
+        when {
+            same && panes == Panes.THREE && at == stack.size - 1 -> {}
+            same -> { drop(at); settle() }
+            panes == Panes.THREE && at == stack.size - 1 && pdf.route.opened -> stack.add(at, Entry(talk))
+            else -> stack.add(Entry(talk))
+        }
+    }
 }

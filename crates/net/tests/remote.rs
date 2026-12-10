@@ -226,6 +226,8 @@ fn reads_a_library(relay: Far) -> Far {
     let hello = phone.hello(&device).unwrap();
     assert_eq!(hello["name"], "书房的电脑");
     assert_eq!(hello["contract"], wisp_core::extension::CONTRACT);
+    // What a question may carry besides its words, said before the phone sends any.
+    assert_eq!((&hello["takes"]["quotes"], &hello["takes"]["pictureBytes"]), (&json!(wisp_core::remote::QUOTES_MOST), &json!(wisp_core::remote::PICTURE_BYTES_MOST)));
     assert_eq!(hello["libraries"][0]["name"], "根");
     assert!(waited_for(&told, "hello D-phone true"));
     // Another phone with the same link is not answered.
@@ -292,6 +294,15 @@ fn reads_a_library(relay: Far) -> Far {
     let shown = done["shown"].as_str().unwrap();
     assert!(shown.starts_with(&written) && !written.is_empty(), "{written:?} against {shown:?}");
     assert_eq!(shown.matches("](wisp-study://open?").count(), 2, "{shown}");
+    // 引用给助手 and 框一块问: a passage with its page and a picture in the frame's body reach the window, which the mock
+    // says back.
+    let png: Vec<u8> = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0, 0, 0, 13], b"IHDR", &640u32.to_be_bytes(), &480u32.to_be_bytes(), &[8, 2, 0, 0, 0]].concat();
+    let done = phone.ask_with(&library, None, "这里说的是什么？", json!([{"text": "quiescent centre", "page": 3}]), &[("image/png", png)], &mut |_| {}).unwrap();
+    let shown = done["shown"].as_str().unwrap();
+    assert!(shown.contains("引用的原文（第 3 页）：quiescent centre") && shown.contains("收到第 1 张图：image/png，1 KB，640×480"), "{shown}");
+    // Past the bounds it is refused, with the sentence.
+    let refused = phone.ask_with(&library, None, "?", json!([]), &[("image/gif", vec![1, 2])], &mut |_| {}).unwrap_err();
+    assert!(refused.contains("JPEG 或 PNG"), "{refused}");
     // Stopped, it ends at once and says so.
     let (id, sealed) = phone.seal(json!({"do": "ask", "library": library, "paper": null, "conversation": null, "text": "Stop me"}));
     phone.post(&sealed).unwrap();

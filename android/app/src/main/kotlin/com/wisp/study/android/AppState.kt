@@ -94,6 +94,10 @@ class AppState(private val context: Context) {
     var clipOffer by mutableStateOf<String?>(null)
     /** How many papers were added to each library from the phone: a library on the stack reads its list again. */
     val added = mutableStateMapOf<String, Int>()
+    /** Passages quoted and pieces of pages cut out in a PDF, waiting at its paper's question box. */
+    val quoting = Quoting()
+    /** What the computer takes with a question besides its words; null before its `hello`, and from an earlier build. */
+    val takes: com.wisp.study.remote.Takes? get() = hello?.takes
 
     /** The demo's fixtures, taken from `ios/Demo/fixtures` at build time into the app's assets. */
     val demoFixtures by lazy { DemoFixtures { path -> try { context.assets.open("demo/$path").use { it.readBytes() } } catch (_: Exception) { null } } }
@@ -259,6 +263,7 @@ class AppState(private val context: Context) {
         // The sound came from this computer (or the demo): it stops with it, and so does following its podcasts.
         listening.stop()
         makings.stopAll()
+        quoting.forget()
         presenceJob?.cancel()
         presenceJob = null
         routeJob?.cancel()

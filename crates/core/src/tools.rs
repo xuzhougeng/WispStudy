@@ -6,9 +6,11 @@
 //! Mutating tools are marked for the read-only MCP mode and the window's
 //! confirmation flow. Reading a stored PDF may also fill its text cache.
 
+mod facing;
 mod local;
 mod look;
 mod outside;
+mod shelf;
 
 pub use look::IMAGE;
 mod web;
@@ -50,7 +52,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 41] = ["link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
+const WRITING: [&str; 42] = ["copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -60,7 +62,7 @@ const WRITING: [&str; 41] = ["link_citations", "create_citing_library", "check_r
 /// lose most of its words is asked about (`compose::Replacing::drops`). So are the two that write a version of a
 /// manuscript (`facing::WRITES`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 31] = ["link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const CONFIRMING: [&str; 32] = ["copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -90,6 +92,28 @@ pub fn catalog() -> Vec<ToolDef> {
             writes: false,
             confirm: false,
         },
+        ToolDef {
+            name: "search_shelf",
+            title: "在别的文献库里找",
+            description: "在书架上的文献库里按词找文献：看每篇的题目、作者、期刊、年份、摘要、标签和笔记，按文献库列出找到的文献。queries 一次可以给几种说法（中文、英文、同义词、缩写各写一条），一条里的几个词要同时出现，哪一条找到都算。不读全文；只读，不改任何文献库。要读其中一篇，用它的 id 并把 library 指向它所在的文献库。",
+            input_schema: json!({"type": "object", "properties": {
+                "queries": {"type": "array", "items": {"type": "string"}, "description": "要找的词，每种说法一条，最多 16 条；文献多是英文的，记得写英文的说法。一条里用空格隔开的几个词要同时出现。"},
+                "libraries": {"type": "array", "items": {"type": "string"}, "description": "只在这几个文献库里找（名称或 ID）；省略时找遍书架上的文献库。"},
+                "limit": {"type": "integer", "description": "每个文献库最多列出多少篇，默认 20，最大 100；matched 是它一共找到多少。"},
+            }, "required": ["queries"], "additionalProperties": false}),
+            writes: false,
+            confirm: false,
+        },
+        scoped(
+            "copy_papers",
+            "从别的文献库复制",
+            "把另一个文献库里的文献复制到这个文献库：记录连同 PDF、附件、标注和笔记一起过来，原来的文献库不变。这里已有的同一篇（按 DOI、PMID、题目或同一个文件认出）并到已有的条目上：已有的内容不改，空着的补上。只在用户要求把文献放进这个文献库时使用；窗口里的助手运行前，用户会先看到要复制哪几篇。一次从一个文献库复制，几个文献库各调用一次。",
+            json!({
+                "from": {"type": "string", "description": "文献所在的文献库的 ID 或名称。"},
+                "papers": {"type": "array", "items": {"type": "string"}, "description": "要复制的文献的 ID（在 from 那个文献库里的，search_shelf 的结果里有）。"},
+            }),
+            &["from", "papers"],
+        ),
         ToolDef {
             name: "web_search",
             title: "搜索网页",
@@ -206,6 +230,16 @@ pub fn catalog() -> Vec<ToolDef> {
             &[],
         ),
         scoped(
+            "read_layout",
+            "PDF 的版面",
+            "一篇文献 PDF 的版面，给手机读 PDF 用：每页按阅读顺序分成的块（pieces：column 是一栏，单栏的页是整页正文；across 是横跨各栏的文字，如题目、作者、摘要；figure 是横跨各栏的图或表），columns 是这页分几栏；figures 是认出的图表（key 如 figure 3、table S1，label、legend，page 是图所在页，pieces 是要看的部分：图和图注在一页时一块，不在一页时先图后图注）；mentions 是正文里提到图表的地方（page、每行一个 boxes、figures 是它指向 figures 的下标，从 0 开始）；cites 是正文里按编号引用参考文献的地方（page、numbers、written 是每个编号写在哪）；references 是参考文献表（number、text、doi，文献库里有的带 paperId）。页码从 1 开始，坐标是从页面左上角起的 PDF 点 [left, top, right, bottom]。没有认出分栏、图或编号引用时，相应的列表为空。只读。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "resourceId": {"type": "string", "description": "哪个 PDF 附件；省略时是正文。"},
+            }),
+            &["paperId"],
+        ),
+        scoped(
             "list_podcasts",
             "播客",
             "一个文献库里已经做好的播客，最近做的在前：每篇文献最新的一档（电脑上 PDF 工具栏的「播客」生成，存为这篇文献的附件）。每条有文献 paperId、题目 title、作者 authors、期刊 journal 和年份 year；sound 是声音附件（file 是附件 ID，可按附件取文件；bytes 字节数；seconds 时长；at 做好的时间），script 是对话稿附件的 ID（没有时为 null）。声音是 WAV：16 位单声道 PCM，24000 Hz，文件头 44 字节。total 是这个库一共有几档。",
@@ -221,6 +255,16 @@ pub fn catalog() -> Vec<ToolDef> {
             "播客对话稿",
             "一篇文献最新一档播客的对话稿，一轮一条：host 是谁说的（0 女主持小星，1 男主持阿潮），name 是主持人的名字，text 是说的话，start 和 end 是这一轮在声音里大约从第几秒到第几秒（声音里没有标记，按字数和换人时的停顿估出来的）。也有 list_podcasts 的 sound 和 script。这篇文献没有播客时报错。",
             json!({"paperId": {"type": "string", "description": "文献 ID。"}}),
+            &["paperId"],
+        ),
+        scoped(
+            "read_pdf_translation",
+            "PDF 的对照译文",
+            "一篇文献 PDF 的对照译文：电脑上 PDF 工具栏的「译文」已经翻好的段落，每段有所在页 page（1 起）、它在页上的方框 rect（[左, 上, 右, 下]，单位是点，从页面左上角量起）、放进方框的字号 size、是否是标题 heading 和译文 text，按页面顺序。只给已经翻好的：paragraphs 是这份 PDF 里一共有几段要翻，translated 是翻好了几段；没翻好的段落不返回，这里也不会去翻。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "fileId": {"type": "string", "description": "哪一份 PDF（get_paper 给的附件 ID）；不填是正文 PDF。"},
+            }),
             &["paperId"],
         ),
         scoped(
@@ -1017,8 +1061,26 @@ pub fn library_catalog() -> Vec<ToolDef> {
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
         looking_back(tool);
+        from_here(tool);
     }
     tools
+}
+
+/// What the window's assistant is told of `search_shelf`, in place of what an agent outside is told: the library it
+/// is in is not searched, a paper found is named by the label its result carries (`ai::add_sources_of`), which the
+/// tools that read take as they take one of its own, and bringing one over is `copy_papers`.
+pub const WINDOW_SHELF_NOTE: &str = "在用户书架上别的文献库里按词找文献（这个文献库自己用 list_papers）：看每篇的题目、作者、期刊、年份、摘要、标签和笔记，按文献库列出找到的文献。queries 一次给几种说法（中文、英文、同义词、缩写各写一条），一条里的几个词要同时出现，哪一条找到都算。结果里每篇带 label（如 P7）：之后 get_paper、read_fulltext_section、read_fulltext、search_fulltext、find_passages、list_references 的 paperId 填这个标签，就是读那个文献库里的这一篇，引用时照常写 [P7 …]，窗口会标出它来自哪个文献库。here 为 true 的这个文献库里已经有。别的文献库只读：用户要把其中的文献放进这个文献库时用 copy_papers。";
+
+/// The two tools of the shelf (`GROUPS`) as the window's assistant is given them: what it found is named by its label.
+fn from_here(tool: &mut ToolDef) {
+    match tool.name {
+        "search_shelf" => {
+            tool.description = WINDOW_SHELF_NOTE;
+            tool.input_schema["properties"]["libraries"]["description"] = json!("只在这几个文献库里找（名称或 ID）；省略时找遍书架上别的文献库。");
+        }
+        "copy_papers" => tool.input_schema["properties"]["papers"]["description"] = json!("要复制的文献：search_shelf 结果里的 label（如 P7）或 id，都是 from 那个文献库里的。"),
+        _ => {}
+    }
 }
 
 /// What the window's assistant is told of reading an earlier conversation (`talks::read_here`), in place of what an
@@ -1051,9 +1113,12 @@ pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 
 /// The tools that hand a front end a list a person reads as a page of its own: 笔记 (`list_notes`) and 播客
-/// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows. An assistant reads the same through `get_paper` and `list_pdf_annotations`, so neither assistant of the
+/// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows, a PDF's
+/// translation as the reader lays it over the page (`read_pdf_translation`), and the columns, figures and citations of a
+/// PDF its reader follows (`read_layout`). An assistant reads the same through `get_paper`,
+/// `list_pdf_annotations` and `view_figure`, so neither assistant of the
 /// window is given them and its requests stay as they were.
-pub const PAGES: [&str; 3] = ["list_notes", "list_podcasts", "read_podcast"];
+pub const PAGES: [&str; 5] = ["list_notes", "list_podcasts", "read_podcast", "read_pdf_translation", "read_layout"];
 
 /// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
 /// outside draws. MCP does not list them (`mcp::handle`).
@@ -1085,7 +1150,8 @@ pub const ACROSS: [&str; 13] = ["library_status", "list_papers", "get_paper", "s
 /// `library` on the tools of `ACROSS`, with which it reads the libraries on the shelf without changing them.
 pub fn draft_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
-    tools.retain(|t| !["create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name) && !PAGES.contains(&t.name));
+    // Nor the two of the shelf as a library's assistant has them (`GROUPS`): it reads the shelf with `library`, and its table stays as it was.
+    tools.retain(|t| !["create_library", "create_citing_library", "import_library", "sync_searches", "search_shelf", "copy_papers"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name) && !PAGES.contains(&t.name));
     for tool in &mut tools {
         looking_back(tool);
         let Some(properties) = tool.input_schema["properties"].as_object_mut() else { continue };
@@ -1110,7 +1176,7 @@ pub struct Group {
     pub tools: &'static [&'static str],
 }
 
-pub const GROUPS: [Group; 7] = [
+pub const GROUPS: [Group; 8] = [
     Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
@@ -1118,7 +1184,20 @@ pub const GROUPS: [Group; 7] = [
     Group { key: "notes", title: "笔记导出", about: "把一篇文献的笔记和问答整理成 Markdown，导出到本地或保存到 Notion", tools: &["list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "resolve_note_save"] },
     Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
     Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
+    // The shelf from inside a library (`tools/shelf.rs`). A conversation of the home page reads it with `library` (`ACROSS`) and has neither.
+    Group { key: "shelf", title: "别的文献库", about: "用户书架上别的文献库：在其中按词找文献，找到的可以照常读全文和引用，把其中的文献复制到这个文献库。用户问到别的文献库、所有文献库里有没有什么，或要从别处拿文献过来时取用", tools: &["search_shelf", "copy_papers"] },
 ];
+
+/// The two tools of the group `shelf` (`tools/shelf.rs`), which the window runs with the conversation's labels: what
+/// `search_shelf` finds gets one, and a copy names its papers by them (`ai::resolve_copied`).
+pub const SEARCH_SHELF: &str = "search_shelf";
+pub const COPY: &str = "copy_papers";
+
+/// `search_shelf` for a conversation inside the library `own`: that library is left out, and what it already holds is
+/// marked. The arguments are read as the tool's schema means them (`fitted`).
+pub fn search_shelf(root: &Path, args: &Value, own: Option<(&Store, &LibraryInfo)>) -> Result<Value, String> {
+    shelf::search(root, &fitted(SEARCH_SHELF, args)?, own).map_err(|e| format!("{e:#}"))
+}
 
 /// The tool that brings a group into a conversation's table.
 pub const MORE: &str = "more_tools";
@@ -1201,7 +1280,7 @@ pub fn across(root: &Path, own: &LibraryInfo, name: &str, args: &Value) -> Resul
     if wanted.is_empty() || wanted == own.id || wanted == own.name { return Ok(None) }
     let info = find_library(root, wanted)?;
     if info.id == own.id { return Ok(None) }
-    if !ACROSS.contains(&name) { return Err(format!("{name} 只能用在这次对话自己收进的文献上：文献库「{}」在这里只读。要改动它，请用户打开那个文献库。", info.name)) }
+    if !ACROSS.contains(&name) { return Err(format!("{name} 只能用在{}上：文献库「{}」在这里只读。要改动它，请用户打开那个文献库。", if own.draft { "这次对话自己收进的文献" } else { "这个文献库的文献" }, info.name)) }
     Ok(Some(info))
 }
 
@@ -1316,6 +1395,9 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             (_, Value::Number(n)) => numbers.push((key, format!("{key} {n}"))),
             ("numbers", Value::Array(items)) if name == "list_references" => numbers.push((key, format!("[{}]", items.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")))),
             ("changes", Value::Array(items)) => numbers.push((key, format!("{} 篇", items.len()))),
+            ("papers", Value::Array(items)) if name == "copy_papers" => numbers.push((key, format!("{} 篇", items.len()))),
+            // What is looked for on the shelf, each way of saying it, and where when that was said.
+            ("queries" | "libraries", Value::Array(items)) if name == "search_shelf" => words.push((key, items.iter().filter_map(Value::as_str).map(str::trim).filter(|item| !item.is_empty()).collect::<Vec<_>>().join("、"))),
             // An earlier conversation is read by its id, which says nothing to the person; its result names it.
             ("questions", Value::Array(items)) if name == "read_conversation" && !items.is_empty() => numbers.push((key, format!("第 {} 问", items.iter().map(Value::to_string).collect::<Vec<_>>().join("、")))),
             ("edits", Value::Array(items)) => numbers.push((key, format!("{} 处", items.len()))),
@@ -1340,6 +1422,8 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
                 format!("{total} 条结果")
             } else if let (Some(engine), Some(results)) = (value["engine"].as_str(), value["results"].as_array()) {
                 format!("{engine}：{} 个网页", results.len())
+            } else if let (Some(copied), Some(joined), Some(from)) = (value["copied"].as_u64(), value["joined"].as_u64(), value["from"].as_str()) {
+                if joined > 0 { format!("从「{from}」复制了 {copied} 篇，{joined} 篇并到了已有的条目上") } else { format!("从「{from}」复制了 {copied} 篇") }
             } else if let (Some(changed), Some(unchanged)) = (value["changed"].as_u64(), value["unchanged"].as_u64()) {
                 if unchanged > 0 { format!("改了 {changed} 篇，{unchanged} 篇不用改") } else { format!("改了 {changed} 篇") }
             } else if let Some(commented) = value["commented"].as_u64() {
@@ -1452,6 +1536,7 @@ pub fn call_with(root: &Path, name: &str, args: &Value, fetch: Fetch, download: 
     if name == "sync_searches" { return sync_searches(root, args, fetch, crate::time::now_millis()).map_err(|e| format!("{e:#}")) }
     if name == "web_search" { return web_search(args, reach) }
     if name == "list_libraries" { return Ok(list_libraries(root, &crate::settings::session_file())) }
+    if name == "search_shelf" { return shelf::search(root, args, None).map_err(|e| format!("{e:#}")) }
     let info = find_library(root, args["library"].as_str().unwrap_or(""))?;
     let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
     call_in_with(&mut store, &info, name, args, fetch, download, reach)
@@ -1661,6 +1746,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "add_files" => outside::add_files(store, args),
         "view_figure" => look::view_figure(store, info, args),
         "view_page" => look::view_page(store, info, args, None),
+        "read_layout" => look::read_layout(store, args),
         "find_citations" => find_citations(store, args),
         "find_passages" => find_passages(store, args),
         "find_sentences" => find_sentences(store, args),
@@ -1678,6 +1764,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "undo_import" => undo_import(store, args),
         "suggest_screening" => suggest_screening(store, info, args),
         "suggest_field" => suggest_field(store, args),
+        "copy_papers" => shelf::copy(store, info, args),
         "organise_papers" => Ok(organise::report(&store.organise(&organise::parse(args).map_err(|e| anyhow!(e))?)?)),
         "list_cite_styles" => Ok(cite_styles(&data_root(info))),
         "read_cite_style" => {
@@ -1741,6 +1828,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "list_notes" => list_notes(store, info, args),
         "list_podcasts" => list_podcasts(store, args),
         "read_podcast" => read_podcast(store, args),
+        "read_pdf_translation" => facing::read_pdf_translation(store, info, args),
         "get_paper" => get_paper(store, args),
         "mind_map" => mind_map(store, args),
         "journal_metrics" => journal_metrics(store, args),
@@ -3090,6 +3178,10 @@ pub fn preview_call(store: &Store, name: &str, args: &Value) -> Result<Vec<Strin
         "edit_section" | "write_section" | "set_outline" => crate::compose::preview(store, name, args).map_err(|e| format!("{e:#}")),
         "edit_translation" | "write_translation" => crate::facing::preview(store, name, args).map_err(|e| format!("{e:#}")),
         "import_manuscript" => local::preview_manuscript(store, args).map_err(|e| format!("{e:#}")),
+        "copy_papers" => {
+            let info = std::fs::read_to_string(store.root().join(libraries::INFO_FILE)).ok().and_then(|s| serde_json::from_str::<LibraryInfo>(&s).ok()).map(|info| LibraryInfo { dir: store.root().to_path_buf(), ..info }).ok_or("这个文献库的信息读不出来。")?;
+            shelf::preview(store, &info, args).map_err(|e| format!("{e:#}"))
+        }
         crate::compose::LINK => crate::compose::link_preview(store, args).map_err(|e| format!("{e:#}")),
         _ => Ok(vec![]),
     }
@@ -3558,6 +3650,40 @@ pub(crate) mod tests {
             assert!(catalog().iter().any(|t| t.name == name && !t.writes && !t.confirm));
             assert!(!library_catalog().iter().any(|t| t.name == name) && !draft_catalog().iter().any(|t| t.name == name));
         }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_pdf_s_translation_is_read_as_the_window_kept_it_paragraph_by_paragraph_in_place() {
+        let (root, paper) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        assert!(call(&root, "read_pdf_translation", &json!({"paperId": paper})).unwrap_err().contains("没有 PDF"));
+        let first = "Root stem cells sit in a niche at the tip of the root, where a few quiescent cells\nkeep the cells around them from dividing and becoming something else for weeks.";
+        let second = "The niche is kept by signals from the quiescent centre, and when those signals\nare lost the stem cells around it become columella cells within two days.";
+        let source = root.join("translated.pdf");
+        std::fs::write(&source, crate::fulltext::text_pdf(&[first, second])).unwrap();
+        let file = store.import_file(&paper, &source, "fulltext").unwrap();
+        let passages = crate::translation::passages(&pdftext::file_marks(std::fs::read(&source).unwrap()).unwrap());
+        assert_eq!(passages.len(), 2, "{passages:?}");
+        // Nothing translated yet: the count says so, and nothing is asked for.
+        let none = call(&root, "read_pdf_translation", &json!({"paperId": paper})).unwrap();
+        assert_eq!((&none["paragraphs"], &none["translated"], &none["passages"], &none["fileId"]), (&json!(2), &json!(0), &json!([]), &json!(file.id)));
+        // The second paragraph translated as the window keeps it, under the instructions in force.
+        let key = crate::store::translation_key(&passages[1].text, crate::ai::TRANSLATION_PROMPT);
+        store.save_translation(&key, "生态位由静止中心发出的信号维持。", "test").unwrap();
+        let read = call(&root, "read_pdf_translation", &json!({"paperId": paper, "fileId": file.id})).unwrap();
+        assert_eq!((&read["paragraphs"], &read["translated"]), (&json!(2), &json!(1)));
+        let row = &read["passages"][0];
+        assert_eq!((&row["page"], &row["text"], &row["heading"]), (&json!(2), &json!("生态位由静止中心发出的信号维持。"), &json!(false)));
+        let rect: Vec<f64> = row["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        assert_eq!(rect, passages[1].rect.iter().map(|v| *v as f64).collect::<Vec<_>>());
+        assert!(rect[0] > 60. && rect[1] > 60. && rect[2] > rect[0] && rect[3] > rect[1], "{rect:?}");
+        assert!(row["size"].as_f64().unwrap() > 0.);
+        assert!(call(&root, "read_pdf_translation", &json!({"paperId": paper, "fileId": "R-missing"})).unwrap_err().contains("R-missing"));
+        // A page for a front end: it reads, and neither assistant of the window is given it.
+        assert!(catalog().iter().any(|t| t.name == "read_pdf_translation" && !t.writes && !t.confirm));
+        assert!(!library_catalog().iter().any(|t| t.name == "read_pdf_translation") && !draft_catalog().iter().any(|t| t.name == "read_pdf_translation"));
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -5094,7 +5220,7 @@ pub(crate) mod tests {
             assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name), "{name}");
         }
         // The window's assistant is given exactly the table it had before these came.
-        assert_eq!(draft_catalog().len(), catalog().len() - 4 - OUTSIDE.len() - LOOK.len() - PAGES.len());
+        assert_eq!(draft_catalog().len(), catalog().len() - 6 - OUTSIDE.len() - LOOK.len() - PAGES.len());
     }
 
     #[test]
@@ -5174,6 +5300,53 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_shelf_is_a_group_of_a_library_and_no_part_of_the_home_page() {
+        let names = |tools: &[ToolDef]| tools.iter().map(|tool| tool.name).collect::<Vec<_>>();
+        let library = library_catalog();
+        // Not in a library's table until asked for: the group is offered, and `list_libraries` stays out.
+        let base = table(&library, &[], "");
+        assert!(names(&base).iter().all(|name| !["search_shelf", "copy_papers", "list_libraries"].contains(name)));
+        assert!(more_tools(&library).description.contains("- shelf（别的文献库）") && more_tools(&library).description.contains("search_shelf、copy_papers"));
+        assert_eq!(bring(&library, &json!({"group": "shelf"})).unwrap()["tools"].as_array().unwrap().len(), 2);
+        // A library named with @ names the two in its note, which brings them in at the table's end.
+        let other = LibraryInfo { id: "L-cns".into(), name: "CNS".into(), paper_count: 7739, ..Default::default() };
+        for note in [crate::mention::note(&[crate::mention::Thing::Shelved(&other)]), crate::mention::note(&[crate::mention::Thing::Shelf(vec![&other])])] {
+            let named = table(&library, &[], &serde_json::to_string(&note).unwrap());
+            assert_eq!(names(&named), [names(&base), vec!["search_shelf", "copy_papers"]].concat(), "{note}");
+        }
+        // The window's assistant names what it found by its label; an agent outside by id and library.
+        let found = |tools: &[ToolDef], name: &str| tools.iter().find(|tool| tool.name == name).cloned().unwrap();
+        assert!(found(&library, "search_shelf").description.contains("label") && !found(&catalog(), "search_shelf").description.contains("label"));
+        assert!(found(&library, "copy_papers").input_schema["properties"]["papers"]["description"].as_str().unwrap().contains("label"));
+        assert!(found(&library, "copy_papers").input_schema["properties"].get("library").is_none());
+        // Finding only reads; a copy writes this library and is asked about first.
+        assert!(!found(&catalog(), "search_shelf").writes && !found(&catalog(), "search_shelf").confirm);
+        assert!(found(&catalog(), "copy_papers").writes && found(&catalog(), "copy_papers").confirm);
+        // A conversation of the home page reads the shelf with `library`: it has neither, and is not offered the group.
+        assert!(names(&draft_catalog()).iter().all(|name| !["search_shelf", "copy_papers"].contains(name)));
+        assert!(!more_tools(&draft_catalog()).description.contains("shelf"));
+        // The lines the window shows of the two calls and of what a copy did.
+        assert_eq!(describe_call("search_shelf", &json!({"queries": ["evo-devo", "heterochrony"], "libraries": ["CNS"]})), "在别的文献库里找：CNS · evo-devo、heterochrony");
+        assert_eq!(describe_call("copy_papers", &json!({"from": "CNS", "papers": ["a", "b"]})), "从别的文献库复制：CNS · 2 篇");
+        assert_eq!(describe_result(&Ok(json!({"from": "CNS", "copied": 2, "joined": 1}))), "从「CNS」复制了 2 篇，1 篇并到了已有的条目上");
+        // Another library is read, never written, from a library as from the home page.
+        let (root, _) = sample();
+        let own = libraries::list(&root).remove(0);
+        let second = libraries::create(&root, "second", "", "blue").unwrap();
+        assert_eq!(across(&root, &own, "list_papers", &json!({"library": "second"})).unwrap().map(|info| info.id), Some(second.id));
+        assert!(across(&root, &own, "organise_papers", &json!({"library": "second"})).unwrap_err().contains("只能用在这个文献库的文献上"));
+        assert_eq!(across(&root, &own, "list_papers", &json!({"library": own.name})).unwrap().map(|info| info.id), None);
+        // Through `wisp` and MCP the shelf is searched whole, and a copy names the library it goes into.
+        assert_eq!(call(&root, "search_shelf", &json!({"queries": ["zzzz-nothing"]})).unwrap()["matched"], 0);
+        let listed = call(&root, "list_papers", &json!({"library": own.id})).unwrap();
+        let id = listed["papers"][0]["id"].as_str().unwrap();
+        let copied = call(&root, "copy_papers", &json!({"library": "second", "from": own.name, "papers": [id]})).unwrap();
+        assert_eq!((copied["copied"].as_u64(), copied["papers"][0]["id"].as_str()), (Some(1), Some(id)));
+        assert_eq!(preview_call(&Store::open(&second.dir).unwrap(), "copy_papers", &json!({"from": own.name, "papers": [id]})).unwrap()[1], "其中 1 篇这里已经有：并到已有的条目上，已有的内容不改，空着的补上。");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn every_tool_is_callable() {
         let (root, _) = sample();
         for tool in catalog() {
@@ -5183,7 +5356,7 @@ pub(crate) mod tests {
             // Only a tool that changes the library has anything to ask the person about.
             assert!(tool.writes || !tool.confirm, "{}", tool.name);
         }
-        assert_eq!(library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>().len(), 25);
+        assert_eq!(library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>().len(), 26);
         // The tools that write a manuscript, or a version of one, are asked about outside the conversation that writes it.
         assert!(MANUSCRIPT.iter().chain(&crate::facing::WRITES).all(|name| catalog().iter().any(|tool| tool.name == *name && tool.writes && tool.confirm)));
         assert!(catalog().iter().any(|tool| tool.name == "read_translation" && !tool.writes));

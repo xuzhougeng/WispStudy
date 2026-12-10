@@ -192,8 +192,8 @@ class RelayPeer(
      */
     override fun ask(question: Question): Asking {
         val id = randomHex()
-        val head = mapOf("do" to "ask", "library" to question.library, "paper" to question.paper, "conversation" to question.conversation, "text" to question.text)
-        val events = stream(head, id).transformWhile { frame ->
+        val (head, body) = question.wire()
+        val events = stream(head, id, body = body).transformWhile { frame ->
             val error = error(frame)
             if (error != null) {
                 emit(AskEvent.Failed(error))
@@ -412,7 +412,7 @@ class RelayPeer(
         }
         startPolling()
         try {
-            send(head, id, bytes = body)
+            send(head, id, body = body)
             while (true) {
                 val next = withTimeoutOrNull(silenceMs) { channel.receiveCatching() } ?: throw PeerError(PeerError.Code.AWAY)
                 if (next.isClosed) {
@@ -429,17 +429,18 @@ class RelayPeer(
         }
     }
 
-    private fun seal(body: Map<String, Any?>, id: String, bytes: ByteArray = ByteArray(0)): ByteArray {
-        val head = jsonOf("v" to Frame.VERSION, "id" to id, *body.map { it.key to it.value }.toTypedArray())
-        return Seal.seal(Frame(head, bytes).bytes(), keys.toDesk, keys.room, Side.DESK)
+    /** A request sealed for the desk: [fields] its head, [body] the frame's body (the pictures of an `ask`). */
+    private fun seal(fields: Map<String, Any?>, id: String, body: ByteArray = ByteArray(0)): ByteArray {
+        val head = jsonOf("v" to Frame.VERSION, "id" to id, *fields.map { it.key to it.value }.toTypedArray())
+        return Seal.seal(Frame(head, body).bytes(), keys.toDesk, keys.room, Side.DESK)
     }
 
     /**
      * Seals a request for the desk and posts it; a room the relay forgot is opened again first. A request that waits
      * for its answer ([answered]) is kept until it comes, to be sent again by another relay.
      */
-    private suspend fun send(body: Map<String, Any?>, id: String, answered: Boolean = true, bytes: ByteArray = ByteArray(0)) {
-        val sealed = seal(body, id, bytes)
+    private suspend fun send(fields: Map<String, Any?>, id: String, answered: Boolean = true, body: ByteArray = ByteArray(0)) {
+        val sealed = seal(fields, id, body)
         // The pairing was ended (by the computer, or the relay refused the token): nothing more is sent.
         if (state.value == Presence.UNPAIRED) throw PeerError(PeerError.Code.UNPAIRED)
         if (!chosen) choose()

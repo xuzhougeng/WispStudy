@@ -514,7 +514,7 @@ impl Pairing {
             self.tell(Heard::Unpaired { secret: self.secret.clone() });
             return;
         }
-        let request = match remote::request_of(frame) {
+        let request = match remote::request_of(&frame) {
             Ok(request) => request,
             Err(answer) => {
                 if let Some(answer) = answer { self.push(via, answer, false); }
@@ -797,11 +797,16 @@ impl PhoneSide {
     }
 
     /// `head` sealed as a request, with `v` and a new `id`: the id and the sealed bytes, to post (`post`).
-    pub fn seal(&self, mut head: Value) -> (String, Vec<u8>) {
+    pub fn seal(&self, head: Value) -> (String, Vec<u8>) {
+        self.seal_with(head, vec![])
+    }
+
+    /// A request with a body (the pictures of an `ask`), sealed with a new id.
+    pub fn seal_with(&self, mut head: Value, body: Vec<u8>) -> (String, Vec<u8>) {
         let id = remote::new_id();
         head["v"] = json!(remote::V);
         head["id"] = json!(id);
-        (id, self.keys.seal_frame(Side::Desk, &Frame::new(head)))
+        (id, self.keys.seal_frame(Side::Desk, &Frame { head, body }))
     }
 
     /// Post a sealed frame to the desk; a room the relay forgot is opened again first. On a relay set up with a key the
@@ -837,7 +842,12 @@ impl PhoneSide {
 
     /// Send `head` as a request; its id. It is sent again where the phone goes until it is answered (`answered`).
     pub fn send(&mut self, head: Value) -> Result<String, String> {
-        let (id, sealed) = self.seal(head);
+        self.send_with(head, vec![])
+    }
+
+    /// `send` with a body.
+    pub fn send_with(&mut self, head: Value, body: Vec<u8>) -> Result<String, String> {
+        let (id, sealed) = self.seal_with(head, body);
         self.pending.push((id.clone(), sealed.clone()));
         self.post(&sealed)?;
         Ok(id)
@@ -989,6 +999,17 @@ impl PhoneSide {
         ended
     }
 
+    /// A question with passages quoted from a PDF (`quotes`, each `{text, page, …}`) and pictures (`(mimeType, bytes)`),
+    /// as 引用给助手 and 框一块问 send it: the pictures one after another in the frame's body.
+    pub fn ask_with(&mut self, library: &str, paper: Option<&str>, text: &str, quotes: Value, pictures: &[(&str, Vec<u8>)], heard: &mut dyn FnMut(&Value)) -> Result<Value, String> {
+        let listed: Vec<Value> = pictures.iter().map(|(mime_type, bytes)| json!({"mimeType": mime_type, "size": bytes.len()})).collect();
+        let body: Vec<u8> = pictures.iter().flat_map(|(_, bytes)| bytes.iter().copied()).collect();
+        let id = self.send_with(json!({"do": "ask", "library": library, "paper": paper, "conversation": null, "text": text, "quotes": quotes, "pictures": listed}), body)?;
+        let ended = self.events(&id, heard);
+        self.answered(&id);
+        ended
+    }
+
     /// The events of the `ask` `id` handed to `heard`, until `done` or `failed`, which is given back.
     pub fn events(&mut self, id: &str, heard: &mut dyn FnMut(&Value)) -> Result<Value, String> {
         loop {
@@ -1069,7 +1090,17 @@ pub fn play_mock(root: &Path, ask: &Ask, reply: &Reply, stop: &AtomicBool) {
         }
         None => "这个文献库里还没有文献，所以没有出处可以引用。".to_string(),
     };
-    let text = format!("这是 remote_desk --mock-ask 的演示回答，不是模型写的。问的是：「{}」\n\n{cited}\n\n| 项目 | 内容 |\n|---|---|\n| 工具 | search_fulltext |\n| 公式 | $E = mc^2$ |\n\n回答到这里结束。", ask.text);
+    // What came with the question besides its words, said back, so a phone's 引用给助手 and 框一块问 can be seen to arrive.
+    let mut given = String::new();
+    for quote in &ask.quotes {
+        let pages = if quote.last > quote.page { format!("{}–{}", quote.page, quote.last) } else { quote.page.to_string() };
+        given.push_str(&format!("\n\n> 引用的原文（第 {pages} 页）：{}", quote.text.replace('\n', " ")));
+    }
+    for (at, picture) in ask.pictures.iter().enumerate() {
+        let size = picture_size(&picture.bytes).map(|(w, h)| format!("，{w}×{h}")).unwrap_or_default();
+        given.push_str(&format!("\n\n收到第 {} 张图：{}，{} KB{size}。", at + 1, picture.mime_type, picture.bytes.len().div_ceil(1024)));
+    }
+    let text = format!("这是 remote_desk --mock-ask 的演示回答，不是模型写的。问的是：「{}」{given}\n\n{cited}\n\n| 项目 | 内容 |\n|---|---|\n| 工具 | search_fulltext |\n| 公式 | $E = mc^2$ |\n\n回答到这里结束。", ask.text);
     reply.event(json!({"kind": "started", "conversation": "", "model": "mock"}));
     reply.event(json!({"kind": "tool", "call": "mock-1", "name": "search_fulltext", "title": "检索全文", "state": "running"}));
     std::thread::sleep(pause * 2);
@@ -1128,6 +1159,26 @@ pub fn play_mock_podcast(root: &Path, library: &str, paper: &str, reply: &Reply,
         Ok((sound, script, seconds)) => reply.event(json!({"kind": "done", "sound": sound, "script": script, "seconds": seconds})),
         Err(why) => reply.event(json!({"kind": "failed", "message": why})),
     };
+}
+
+/// A PNG's or a JPEG's width and height, read from its header.
+fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() >= 24 {
+        return Some((u32::from_be_bytes(bytes[16..20].try_into().ok()?), u32::from_be_bytes(bytes[20..24].try_into().ok()?)));
+    }
+    if !bytes.starts_with(&[0xFF, 0xD8]) { return None }
+    let mut at = 2;
+    while at + 9 < bytes.len() {
+        if bytes[at] != 0xFF { return None }
+        let marker = bytes[at + 1];
+        let length = u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]) as usize;
+        // A start of frame: its height, then its width.
+        if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
+            return Some((u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]) as u32, u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]) as u32));
+        }
+        at += 2 + length;
+    }
+    None
 }
 
 /// The library asked about (its id), the first paper of it as `P1`, and a few words of its first page to quote.

@@ -82,6 +82,8 @@ wisp search_fulltext --help             # 一个工具的参数
 | 工具 | 用途 |
 |---|---|
 | `list_libraries` | 所有文献库的 ID、名称、主题和文献数量；首页上还没有建成文献库的对话不列出，也不算在「只有一个文献库时可以省略 `-l`」之内，用 ID 指定时可以访问。`openLibrary` 是窗口打开着的文献库的 ID（在首页时为 null），`openPaper` 和 `openConversation` 是在其中打开着的文献和正显示着的对话（没有时为 null） |
+| `search_shelf` | 在所有文献库里按词找文献（只读）：`--queries` 是要找的词，每种说法一条（可以重复写几次 `--queries`，最多 16 条），一条里用空格隔开的几个词要同时出现，哪一条找到都算；看题目、作者、期刊、年份、摘要、标签和笔记，不读全文。`--libraries` 只在这几个库里找，`--limit` 是每个库最多列出多少篇（默认 20，最大 100）。按文献库返回 `matched`（一共找到多少）和 `found`（每篇的 `id`、题目、作者、年份、期刊、全文状态，以及找到它的那几条说法 `by`）；要读其中一篇，用它的 `id` 并把 `--library` 指向那个库 |
+| `copy_papers` | 把另一个文献库里的文献复制到 `--library` 指的这个库：`--from` 是文献所在的库，`--papers` 是那边的文献 ID（可以重复写）。记录连同 PDF、附件、标注和笔记一起过来，原来的库不变；这里已有的同一篇并到已有的条目上（已有的内容不改，空着的补上），结果里 `joined` 为 true。一次从一个库复制，最多 200 篇。窗口里的助手运行前要你同意 |
 | `read_conversation` | 按 ID 读一次保存下来的对话（只读），见[接着窗口里的讨论](#接着窗口里的讨论)；可用 `--questions '[3,4]'` 只读几个问题，`--max-chars` 定篇幅（默认 20000 字，最大 100000） |
 | `search_conversations` | 在一个文献库保存下来的对话里找说到这些词的那几次（只读）：`--query` 一到三个词，空格分开，每个词都要在同一次对话里出现；从近到远最多 8 次，每次给出对话 ID、标题、时间、关于什么、说到这些词的那一问的序号（`question`）和那句话前后的文字（`excerpt`），再用 `read_conversation --questions` 读那一问。只找这个文献库「历史」里有的对话 |
 | `find_paper` | 按 `--doi`、`--pmid` 或 `--title` 找一篇文献，文献列表、「筛选」里等待判断的（`inInbox`）和回收站里的（`inTrash`）都算，附带它已有的附件；没有时 `paper` 为 null（只读） |
@@ -91,6 +93,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `list_notes` | 只读列出一个文献库的笔记，和电脑上「笔记」页一样是一张表：文献自己的笔记，以及 PDF 上写了东西的标注（批注、高亮、下划线；没写字的方框和截图标记不算）。可按 `--paper-id`、`--kind`（`notes`、`comments`、`highlights`、`underlines`）、`--query` 筛选，用 `--limit`（默认 100，最多 500）、`--offset` 分页；返回每条的类型、文献、附件、页码、原文 `quote`、笔记 `note`、颜色和时间，以及筛类型之前各类的条数 `counts`。手机的「笔记」读的就是它；内置助手不用它（标注用 `list_pdf_annotations` 读） |
 | `list_podcasts` | 只读列出一个文献库里做好的播客，最近做的在前，每篇文献一档（最新的那档）：文献的 `paperId`、题目、作者、期刊、年份，声音附件 `sound`（附件 ID `file`、字节数 `bytes`、时长 `seconds`、做好的时间 `at`）和对话稿附件的 ID `script`。可按 `--paper-id` 筛选，`--limit`（默认 100，最多 500；0 只要 `total`）、`--offset` 分页。声音是 WAV（16 位单声道 PCM，24000 Hz）。手机的「播客」读的就是它；内置助手不用它 |
 | `read_podcast` | 只读：一篇文献（`--paper-id`）最新一档播客的对话稿，一轮一条：`host`（0 女主持小星，1 男主持阿潮）、`name`、`text`，以及这一轮在声音里大约从第几秒到第几秒（`start`、`end`；声音里没有标记，按字数和换人时的停顿估出来）；也带着 `list_podcasts` 的那些字段。手机播放时用它让对话稿跟着声音走 |
+| `read_pdf_translation` | 只读：电脑上「对照译文」已经译好的一份 PDF（`--paper-id`，`--file-id` 省略时是这篇的全文 PDF）的译文，一段一条：页码 `page`、这段在页上的位置 `rect`（`[左, 上, 右, 下]`，从页的左上角量起，单位是点）、原文的字号 `size`、是不是标题 `heading`、译文 `text`；还有一共几段 `paragraphs`、译好了几段 `translated`。没译过的段不在里面，这里也不会去译。手机的「对照译文」读的就是它；内置助手不用它 |
 | `create_citing_library` | 把引用一篇文献的文献建成新文献库（`--library`、`--paperId`）：按 `list_citing` 的办法取 `--limit` 篇（默认 100，最多 1000，`--order cited|newest`），连同这篇文献本身放进新库的文献列表，只有题录。`--name` 省略时是「引用：题目」。返回新库 ID；原来的文献库不变 |
 | `create_library` | 新建文献库；`--name` 必填，`--topic`、`--color` 可选（`blue`、`green` 等自带的颜色，或 `#RRGGBB`），返回新库 ID（会创建文件和数据库） |
 | `export_library` | 把整个文献库导出为 `.wispstudy` 文件，`--path` 必填，已有文件不覆盖；`--attachments false` 不带 PDF 等附件 |

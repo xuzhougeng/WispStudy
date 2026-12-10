@@ -179,6 +179,15 @@
     <string name="pdf_find_next">Next</string>
     <string name="pdf_find_done">Done</string>
     <string name="pdf_outline">Contents</string>
+    <string name="pdf_menu">Reading options</string>
+    <string name="pdf_tint">Page colour</string>
+    <string name="tint_off">Original</string>
+    <string name="tint_sepia">Sepia</string>
+    <string name="tint_dark">Night</string>
+    <string name="pdf_columns">Read by column</string>
+    <string name="pdf_pages">Whole pages</string>
+    <string name="reference_n">Reference %d</string>
+    <string name="reference_unread">This entry was not found in the reference list.</string>
     <string name="figure">Figure</string>
     <string name="settings_demo">This is the demo: the libraries are samples and the assistant’s answers are written in advance.</string>
     <string name="paired_computer">Paired computer</string>
@@ -387,4 +396,24 @@
         <item quantity="one">%1$d paper found in “%2$s”</item>
         <item quantity="other">%1$d papers found in “%2$s”</item>
     </plurals>
+    <!-- 引用给助手, 框一块问 and 对照译文 in the PDF reader -->
+    <string name="quote_to_assistant">Quote to Assistant</string>
+    <string name="ask_box">Ask about a box</string>
+    <string name="box_hint">Drag a box around the figure, formula or table to ask about</string>
+    <string name="box_too_small">This box is too small, or the picture too large: draw it again.</string>
+    <string name="facing_translation">Translation</string>
+    <string name="translation_none">The computer has no translation of this paper yet. Open its PDF on the computer and click Translation in the toolbar; once it is translated, you can read it here.</string>
+    <string name="translation_partial">%1$d of %2$d paragraphs are translated on the computer; the rest is the original.</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="computer_not_yet">The computer has not answered yet. Try again in a moment.</string>
+    <string name="computer_too_old_title">Wisp Study on the computer needs an update</string>
+    <string name="computer_too_old">Update Wisp Study on the computer to the latest version to send it quoted passages and boxed pieces of pages.</string>
+    <string name="quote_too_many">A question takes at most %d passages. Send it first, or take one away.</string>
+    <string name="quote_too_long">A quoted passage is too long: a passage is at most %d characters.</string>
+    <string name="cut_too_many">A question takes at most %d pictures. Send it first, or take one away.</string>
+    <string name="cut_too_large">The pictures are too large together: send the question first, or take one away.</string>
+    <string name="page_short">p. %d</string>
+    <string name="cut_of_page">A box from page %d</string>
+    <string name="remove">Remove</string>
 </resources>

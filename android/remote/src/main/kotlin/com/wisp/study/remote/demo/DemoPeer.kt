@@ -11,6 +11,7 @@ import com.wisp.study.remote.PeerError
 import com.wisp.study.remote.PodcastEvent
 import com.wisp.study.remote.Presence
 import com.wisp.study.remote.Question
+import com.wisp.study.remote.Takes
 import com.wisp.study.remote.at
 import com.wisp.study.remote.int
 import com.wisp.study.remote.jsonOf
@@ -50,7 +51,7 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
 
     override suspend fun hello(): Hello {
         pause(0.25)
-        return Hello(computerName, "demo", 1, fixtures.answer("list_libraries", emptyMap()).at("libraries"))
+        return Hello(computerName, "demo", 1, fixtures.answer("list_libraries", emptyMap()).at("libraries"), Takes.DEMO)
     }
 
     override suspend fun call(tool: String, args: JsonObject): CallAnswer {
@@ -69,6 +70,8 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
             "search_conversations" -> return CallAnswer(searchConversations(given))
             "search_fulltext" -> return CallAnswer(fixtures.searchFulltext(given))
             "list_podcasts" -> return CallAnswer(fixtures.podcasts(given))
+            // The demo's computer has translated nothing: the reader says so when 对照译文 is tapped.
+            "read_pdf_translation" -> return CallAnswer(fixtures.answer(tool, given) ?: jsonOf("paragraphs" to 0, "translated" to 0, "passages" to emptyList<Any>()))
             "read_podcast" -> return CallAnswer(fixtures.answer(tool, given) ?: throw PeerError(PeerError.Code.NOT_FOUND, "这篇文献还没有播客。"))
         }
         val answer = fixtures.answer(tool, given) ?: throw PeerError(PeerError.Code.NOT_IN_DEMO)

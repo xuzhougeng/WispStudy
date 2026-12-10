@@ -106,7 +106,24 @@ pub const FAILED: &str = "failed";
 
 /// The tools a phone may call: they read and show, none writes and none waits for a yes (`ToolDef::writes`,
 /// `ToolDef::confirm`; held against both by a test).
-pub const ALLOWED: [&str; 17] = ["list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes", "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations"];
+pub const ALLOWED: [&str; 19] = ["list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes", "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations", "read_pdf_translation", "read_layout"];
+
+/// What may go with a question (`ask`) besides its words: passages quoted from a PDF and pieces of its pages cut out as
+/// pictures. `hello` says the bounds (`takes`), so a phone knows before it sends; a computer of an earlier build says
+/// nothing and would pass the fields over, so a phone sends neither to it.
+/// The passages of one question, as the window's box takes them (`MAX_QUOTES`).
+pub const QUOTES_MOST: usize = 6;
+/// The characters of one passage.
+pub const QUOTE_CHARS_MOST: usize = 4000;
+/// The pictures of one question.
+pub const PICTURES_MOST: usize = 4;
+/// The bytes of a question's pictures together: sealed with its head, the frame stays under the relay's `FRAME_MOST`
+/// (512 KB).
+pub const PICTURE_BYTES_MOST: usize = 384 << 10;
+/// What a picture may be.
+pub const PICTURE_TYPES: [&str; 2] = ["image/jpeg", "image/png"];
+// The bounds, said with `hello`, keep the largest ask, sealed, under the relay's frame.
+const _: () = assert!(PICTURE_BYTES_MOST + QUOTES_MOST * QUOTE_CHARS_MOST * 4 + 4096 < crate::relay::FRAME_MOST);
 
 // ---- keys and sealing
 
@@ -486,6 +503,38 @@ pub struct Ask {
     /// The conversation gone on with; `None` for a new one.
     pub conversation: Option<String>,
     pub text: String,
+    /// Passages the person quoted from a PDF for this question (引用给助手), in order.
+    pub quotes: Vec<Quote>,
+    /// Pieces of pages the person cut out (框一块问), in order: the frame's body, one after another.
+    pub pictures: Vec<Picture>,
+}
+
+/// A passage quoted from a PDF on the phone: written into the question as the window writes one selected at the desk
+/// (`ai::quoted_passage`), with the paper's label and the page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quote {
+    /// The paper it is from; `None`: the paper asked about.
+    pub paper: Option<String>,
+    /// The file it was selected in (a file's id, as `get_paper` gives it); empty: the paper's PDF.
+    pub file: String,
+    /// The 1-based page it begins on, and the one it ends on (the same but over a page break).
+    pub page: usize,
+    pub last: usize,
+    pub text: String,
+}
+
+/// A piece of a page cut out as a picture on the phone.
+#[derive(Clone, PartialEq)]
+pub struct Picture {
+    /// One of `PICTURE_TYPES`.
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({}, {} bytes)", self.mime_type, self.bytes.len())
+    }
 }
 
 /// A request read from its head.
@@ -548,7 +597,10 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
         "hello" => Request::Hello { id, device: serde_json::from_value(head["device"].clone()).unwrap_or_default() },
         "call" => Request::Call { id, tool: words("tool"), args: if head["args"].is_object() { head["args"].clone() } else { json!({}) } },
         "file" => Request::File { library: words("library"), paper: words("paper"), file: words("file"), from: head["from"].as_u64().unwrap_or(0), id },
-        "ask" => Request::Ask(Ask { library: words("library"), paper: named("paper"), conversation: named("conversation"), text: words("text"), id }),
+        "ask" => {
+            let quotes = quotes(head).map_err(|sentence| Some(error(&id, REFUSED, &sentence)))?;
+            Request::Ask(Ask { library: words("library"), paper: named("paper"), conversation: named("conversation"), text: words("text"), quotes, pictures: vec![], id })
+        }
         "stop" => Request::Stop { ask: words("ask"), id },
         "add" => Request::Add { library: words("library"), text: words("text"), article: article_of(&head["article"]), id },
         "podcast" => Request::Podcast { library: words("library"), paper: words("paper"), id },
@@ -571,11 +623,61 @@ fn article_of(said: &Value) -> Option<webpage::Article> {
     Some(webpage::Article { title: words("title"), site: words("site"), year: date.get(..4).and_then(|year| year.parse().ok()), date, text, links, blocked: false })
 }
 
-/// `request`, with a `put`'s bytes taken from the frame's body.
-pub fn request_of(frame: Frame) -> Result<Request, Option<Frame>> {
+/// The request a whole frame holds: `request` of its head, and for an `ask` the pictures its body carries
+/// (`pictures`), for a `put` its bytes. What the computer reads every frame from the phone with.
+pub fn request_of(frame: &Frame) -> Result<Request, Option<Frame>> {
     let mut request = request(&frame.head)?;
-    if let Request::Put(put) = &mut request { put.body = frame.body }
+    match &mut request {
+        Request::Ask(ask) => ask.pictures = pictures(&frame.head, &frame.body).map_err(|sentence| Some(error(&ask.id, REFUSED, &sentence)))?,
+        Request::Put(put) => put.body = frame.body.clone(),
+        _ => {}
+    }
     Ok(request)
+}
+
+/// The passages an `ask`'s head quotes (`quotes`: each `{text, page, last?, file?, paper?}`), within `QUOTES_MOST` and
+/// `QUOTE_CHARS_MOST`; a passage with no words is passed over. A sentence for the person when they are past the bounds.
+fn quotes(head: &Value) -> Result<Vec<Quote>, String> {
+    let Some(listed) = head["quotes"].as_array() else { return Ok(vec![]) };
+    let quotes: Vec<Quote> = listed.iter().filter_map(|quote| {
+        let text = quote["text"].as_str()?.trim().to_string();
+        if text.is_empty() { return None }
+        let page = quote["page"].as_u64().unwrap_or(0).max(1) as usize;
+        let last = (quote["last"].as_u64().unwrap_or(0) as usize).max(page);
+        let named = |key: &str| quote[key].as_str().map(str::trim).filter(|value| !value.is_empty()).map(String::from);
+        Some(Quote { paper: named("paper"), file: named("file").unwrap_or_default(), page, last, text })
+    }).collect();
+    if quotes.len() > QUOTES_MOST { return Err(format!("一个问题最多带 {QUOTES_MOST} 段原文。")) }
+    if quotes.iter().any(|quote| quote.text.chars().count() > QUOTE_CHARS_MOST) { return Err(format!("引用的一段原文太长了：一段最多 {QUOTE_CHARS_MOST} 个字。")) }
+    Ok(quotes)
+}
+
+/// The pictures an `ask` carries: its head lists them (`pictures`: each `{mimeType, size}`), its body holds their bytes
+/// one after another, and the sizes add up to the body. Within `PICTURES_MOST` and `PICTURE_BYTES_MOST`, each of
+/// `PICTURE_TYPES`; a sentence for the person otherwise. Whether the bytes are a picture is for the window to find.
+pub fn pictures(head: &Value, body: &[u8]) -> Result<Vec<Picture>, String> {
+    let listed = head["pictures"].as_array().cloned().unwrap_or_default();
+    if listed.is_empty() && body.is_empty() { return Ok(vec![]) }
+    if listed.len() > PICTURES_MOST { return Err(format!("一个问题最多带 {PICTURES_MOST} 张图。")) }
+    if body.len() > PICTURE_BYTES_MOST { return Err(format!("图太大了：一个问题的图加起来最多 {} KB。", PICTURE_BYTES_MOST >> 10)) }
+    let mut at = 0;
+    let mut out = vec![];
+    for picture in &listed {
+        let mime_type = picture["mimeType"].as_str().unwrap_or_default();
+        if !PICTURE_TYPES.contains(&mime_type) { return Err("图要是 JPEG 或 PNG。".into()) }
+        let size = picture["size"].as_u64().unwrap_or(0) as usize;
+        if size == 0 || at + size > body.len() { return Err("图没有完整传过来，请再发一次。".into()) }
+        out.push(Picture { mime_type: mime_type.to_string(), bytes: body[at..at + size].to_vec() });
+        at += size;
+    }
+    if at != body.len() { return Err("图没有完整传过来，请再发一次。".into()) }
+    Ok(out)
+}
+
+/// What a question may carry besides its words, as `hello` says it (`takes`): a phone sends quotations and pictures
+/// only to a computer that says so, within these bounds.
+pub fn takes() -> Value {
+    json!({"quotes": QUOTES_MOST, "quoteChars": QUOTE_CHARS_MOST, "pictures": PICTURES_MOST, "pictureBytes": PICTURE_BYTES_MOST, "pictureTypes": PICTURE_TYPES})
 }
 
 /// The ids of a pairing's latest requests (`IDS_KEPT`): the relay hands a frame over again when the answer to a fetch
@@ -651,7 +753,7 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
                 return None;
             }
             let libraries = tools::call(desk.root, "list_libraries", &json!({}), desk.fetch, desk.download).map(|listed| listed["libraries"].clone()).unwrap_or_else(|_| json!([]));
-            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near})));
+            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near, "takes": takes()})));
             Some(device.clone())
         }
         Request::Call { id, tool, args } => {
@@ -1308,7 +1410,38 @@ mod tests {
             assert_eq!(device.platform(), None);
         }
         let ask = request(&json!({"v": 1, "id": "a2", "do": "ask", "library": "L", "paper": null, "conversation": "", "text": "Why?", "more": 1})).unwrap();
-        assert_eq!(ask, Request::Ask(Ask { id: "a2".into(), library: "L".into(), paper: None, conversation: None, text: "Why?".into() }));
+        assert_eq!(ask, Request::Ask(Ask { id: "a2".into(), library: "L".into(), paper: None, conversation: None, text: "Why?".into(), quotes: vec![], pictures: vec![] }));
+        // 引用给助手 and 框一块问: passages quoted with their pages, pictures in the body one after another.
+        let head = json!({"v": 1, "id": "a3", "do": "ask", "library": "L", "paper": "P", "text": "这里说的是什么？",
+            "quotes": [{"text": "  WOX5 keeps the cells around it  ", "page": 3}, {"text": "", "page": 4}, {"text": "over a break", "page": 5, "last": 6, "file": "R-2", "paper": "P-2"}],
+            "pictures": [{"mimeType": "image/png", "size": 3}, {"mimeType": "image/jpeg", "size": 2}]});
+        let Ok(Request::Ask(ask)) = request_of(&Frame { head: head.clone(), body: b"pngjp".to_vec() }) else { panic!("ask not read") };
+        assert_eq!(ask.quotes, [Quote { paper: None, file: String::new(), page: 3, last: 3, text: "WOX5 keeps the cells around it".into() }, Quote { paper: Some("P-2".into()), file: "R-2".into(), page: 5, last: 6, text: "over a break".into() }]);
+        assert_eq!(ask.pictures, [Picture { mime_type: "image/png".into(), bytes: b"png".to_vec() }, Picture { mime_type: "image/jpeg".into(), bytes: b"jp".to_vec() }]);
+        // The head alone has the quotes and no pictures; a frame without pictures has none.
+        let Ok(Request::Ask(alone)) = request(&head) else { panic!() };
+        assert!(alone.pictures.is_empty() && alone.quotes.len() == 2);
+        let Ok(Request::Ask(plain)) = request_of(&Frame::new(json!({"v": 1, "id": "a4", "do": "ask", "library": "L", "text": "Why?"}))) else { panic!() };
+        assert!(plain.quotes.is_empty() && plain.pictures.is_empty());
+        // Past the bounds, or not what the head says, it is refused with a sentence for the person.
+        let refused = |head: Value, body: &[u8]| -> String {
+            let Err(Some(answer)) = request_of(&Frame { head, body: body.to_vec() }) else { panic!("not refused") };
+            assert_eq!(answer.head["code"], REFUSED);
+            answer.head["error"].as_str().unwrap().to_string()
+        };
+        let ask = |quotes: Value, pictures: Value| json!({"v": 1, "id": "a5", "do": "ask", "library": "L", "text": "?", "quotes": quotes, "pictures": pictures});
+        let many: Vec<Value> = (0..=QUOTES_MOST).map(|n| json!({"text": format!("q{n}"), "page": 1})).collect();
+        assert!(refused(ask(json!(many), json!([])), b"").contains("最多带 6 段"));
+        assert!(refused(ask(json!([{"text": "长".repeat(QUOTE_CHARS_MOST + 1), "page": 1}]), json!([])), b"").contains("太长"));
+        let five: Vec<Value> = (0..=PICTURES_MOST).map(|_| json!({"mimeType": "image/png", "size": 1})).collect();
+        assert!(refused(ask(json!([]), json!(five)), b"12345").contains("最多带 4 张"));
+        assert!(refused(ask(json!([]), json!([{"mimeType": "image/gif", "size": 2}])), b"gi").contains("JPEG 或 PNG"));
+        assert!(refused(ask(json!([]), json!([{"mimeType": "image/png", "size": 4}])), b"png").contains("没有完整"));
+        assert!(refused(ask(json!([]), json!([{"mimeType": "image/png", "size": 2}])), b"png").contains("没有完整"));
+        assert!(refused(ask(json!([]), json!([])), b"stray").contains("没有完整"));
+        let big = vec![0u8; PICTURE_BYTES_MOST + 1];
+        assert!(refused(ask(json!([]), json!([{"mimeType": "image/jpeg", "size": big.len()}])), &big).contains("384 KB"));
+        assert_eq!(takes()["pictureBytes"], json!(PICTURE_BYTES_MOST));
         assert_eq!(request(&json!({"v": 1, "do": "hello"})).unwrap_err(), None);
         let newer = request(&json!({"v": 2, "id": "a3", "do": "hello"})).unwrap_err().unwrap();
         assert_eq!(newer.head["code"], TOO_NEW);
@@ -1387,6 +1520,45 @@ mod tests {
         assert_eq!(adding("Array programming with NumPy"), None);
         assert_eq!(adding("price 2023.1234"), None);
         assert_eq!(adding("  "), None);
+    }
+
+    /// The PDF reader's layout: a two-column paper's pieces in reading order, its figure, citations and references, as a
+    /// phone's `call` is answered; a paper without a PDF is `not_found`, and a phone of an older computer is refused.
+    #[test]
+    fn a_phone_reads_a_papers_layout() {
+        let base = std::env::temp_dir().join(format!("wisp-remote-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("WispStudy");
+        std::fs::create_dir_all(&root).unwrap();
+        let info = crate::libraries::create(&root, "根尖", "", "teal").unwrap();
+        let mut store = crate::store::Store::open(&info.dir).unwrap();
+        // The second entry of the paper's list is a paper of the library; the third paper has no PDF.
+        let titles = ["Roots in two columns of soil", "The hairs of roots in dry sand", "No file"];
+        let added = store.import_papers(titles.iter().map(|title| crate::model::Paper { title: title.to_string(), ..Default::default() }).collect()).unwrap().added;
+        let (paper, cited, bare) = (&added[0], &added[1], &added[2]);
+        let source = base.join("paper.pdf");
+        std::fs::write(&source, crate::pagemap::tests::two_column_paper()).unwrap();
+        let file = store.import_file(&paper.id, &source, "fulltext").unwrap();
+        drop(store);
+        let no_fetch = |_: &str| -> Result<String, String> { Err("offline".into()) };
+        let no_download = |_: &str| -> Result<Vec<u8>, String> { Err("offline".into()) };
+        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
+        let ask = |paper: &str| {
+            let mut frames = vec![];
+            answer(&Request::Call { id: "r1".into(), tool: "read_layout".into(), args: json!({"library": info.id, "paperId": paper}) }, &desk, &mut |frame| { frames.push(frame); true });
+            frames.remove(0).head
+        };
+        let head = ask(&paper.id);
+        let layout = &head["ok"];
+        assert_eq!((layout["columns"].clone(), layout["resourceId"].clone()), (json!(2), json!(file.id)), "{head}");
+        let kinds = |page: usize| layout["pages"][page]["pieces"].as_array().unwrap().iter().map(|piece| piece["kind"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(kinds(0), ["across", "column", "column"]);
+        assert_eq!(kinds(1), ["column", "column", "figure", "column", "column"]);
+        assert_eq!(layout["figures"][0]["label"], "Fig. 1");
+        assert_eq!(layout["cites"][1]["numbers"], json!([2, 3]));
+        assert_eq!(layout["references"][1]["paperId"], json!(cited.id));
+        assert_eq!(ask(&bare.id)["code"], NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

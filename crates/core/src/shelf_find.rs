@@ -19,6 +19,15 @@ pub struct Shelved {
     hay: String,
 }
 
+impl Shelved {
+    /// Whether the paper holds every one of `words` (lower case): `Some(true)` in its title, `Some(false)` only in the
+    /// rest of what a search looks through, None when a word is nowhere.
+    pub fn holds(&self, words: &[String]) -> Option<bool> {
+        if words.iter().all(|word| self.title.contains(word.as_str())) { return Some(true) }
+        words.iter().all(|word| self.hay.contains(word.as_str())).then_some(false)
+    }
+}
+
 /// What a library on the shelf is called and coloured, beside its papers.
 #[derive(Clone, Debug)]
 pub struct Shelf {

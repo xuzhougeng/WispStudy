@@ -65,7 +65,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.R
+import com.wisp.study.android.Quoting
+import com.wisp.study.android.cuts
+import com.wisp.study.android.passages
 import com.wisp.study.remote.AskEvent
+import com.wisp.study.remote.Cut
+import com.wisp.study.remote.Passage
 import com.wisp.study.remote.Asking
 import com.wisp.study.remote.OpenLink
 import com.wisp.study.remote.Peer
@@ -84,6 +89,9 @@ import java.util.UUID
 /** One turn of a conversation as the phone draws it. */
 data class Turn(
     val question: String,
+    /** What went with the question: passages quoted and pieces cut out of the paper's PDF. */
+    val passages: List<Passage> = emptyList(),
+    val cuts: List<Cut> = emptyList(),
     val tools: List<Tool> = emptyList(),
     val answer: String = "",
     val done: Boolean = false,
@@ -118,13 +126,14 @@ class Chat(private val peer: Peer, private val scope: CoroutineScope, val librar
         }
     }
 
-    fun ask(question: String, awayWords: String) {
+    /** Asks [question] with what was [given] from the paper's PDF, which may go without words. */
+    fun ask(question: String, awayWords: String, given: List<Quoting.Chip> = emptyList()) {
         val text = question.trim()
-        if (text.isEmpty() || asking != null) return
+        if ((text.isEmpty() && given.isEmpty()) || asking != null) return
         this.text = ""
-        turns += Turn(text)
+        turns += Turn(text, given.passages, given.cuts)
         val index = turns.size - 1
-        val asking = peer.ask(Question(library, paper, conversation, text))
+        val asking = peer.ask(Question(library, paper, conversation, text, given.passages, given.cuts))
         this.asking = asking
         running = scope.launch {
             fun change(update: (Turn) -> Turn) { if (index < turns.size) turns[index] = update(turns[index]) }
@@ -154,6 +163,11 @@ class Chat(private val peer: Peer, private val scope: CoroutineScope, val librar
         }
     }
 
+    /** A question that could not go, shown with why; its words stay in the box. */
+    fun refuse(question: String, why: String) {
+        turns += Turn(question.trim(), done = true, failure = why)
+    }
+
     fun stop() {
         val asking = asking ?: return
         scope.launch { runCatching { peer.stop(asking.id) } }
@@ -181,11 +195,19 @@ fun AssistantScreen(s: Screen, route: Route.Assistant) {
     val focus = LocalFocusManager.current
     val away = stringResource(R.string.error_away)
     val follow = rememberFollow(s.nav)
+    val quoting = s.state.quoting
+    /** What waits at this paper's box, put there from its PDF. */
+    val chips = route.paper?.let { quoting.chips(route.library, it) }.orEmpty()
+    val notYet = stringResource(R.string.computer_not_yet)
+    val tooOld = stringResource(R.string.computer_too_old)
     fun ask(text: String) {
-        if (text.isBlank()) return
+        if (text.isBlank() && chips.isEmpty()) return
         keyboard?.hide()
         focus.clearFocus()
-        chat.ask(text, away)
+        // A computer of an earlier build would pass the passages and pictures over without a word: they stay at the box.
+        if (chips.isNotEmpty() && s.state.takes == null) { chat.refuse(text, if (s.state.hello == null) notYet else tooOld); return }
+        if (chat.asking != null) return
+        chat.ask(text, away, route.paper?.let { quoting.take(route.library, it) }.orEmpty())
     }
     // A quick question is sent once, as the conversation opens; not again on coming back to it.
     val quick = s.keep("quick") { Held(route.ask) }
@@ -222,8 +244,11 @@ fun AssistantScreen(s: Screen, route: Route.Assistant) {
         Composer(
             text = chat.text, onText = { chat.text = it }, answering = chat.asking != null,
             away = !s.peer.isDemo && (s.state.presence == Presence.AWAY || s.state.presence == Presence.OFFLINE),
-            send = { ask(chat.text) }, stop = chat::stop,
-        )
+            send = { ask(chat.text) }, stop = chat::stop, given = chips.isNotEmpty(),
+        ) {
+            val paper = route.paper
+            if (chips.isNotEmpty() && paper != null) QuoteChips(chips) { quoting.remove(it, route.library, paper) }
+        }
     }
 }
 
@@ -249,10 +274,14 @@ private fun Opening(paper: Boolean, demo: Boolean, ask: (String) -> Unit) {
 fun TurnView(turn: Turn, follow: (String) -> Unit) {
     val asked = stringResource(R.string.asked, turn.question)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (turn.question.isNotEmpty()) Row(Modifier.fillMaxWidth()) {
+        val given = turn.passages.isNotEmpty() || turn.cuts.isNotEmpty()
+        if (turn.question.isNotEmpty() || given) Row(Modifier.fillMaxWidth()) {
             Spacer(Modifier.weight(1f).widthIn(min = 48.dp))
-            SelectionContainer(Modifier.widthIn(max = 520.dp).semantics { contentDescription = asked }) {
-                Text(turn.question, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.background(wisp.bubble, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 9.dp))
+            Column(Modifier.widthIn(max = 520.dp).background(wisp.bubble, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (given) GivenView(turn.passages, turn.cuts)
+                if (turn.question.isNotEmpty()) SelectionContainer(Modifier.semantics { contentDescription = asked }) {
+                    Text(turn.question, style = MaterialTheme.typography.bodyLarge)
+                }
             }
         }
         if (turn.tools.isNotEmpty()) ToolLines(turn.tools)
@@ -310,13 +339,14 @@ private fun ToolMark(state: ToolState) {
     }
 }
 
-/** The one composer card at the bottom: the question, and send or stop. */
+/** The one composer card at the bottom: what goes with the question ([chips]), the question, and send or stop; [given] lets it go without words. */
 @Composable
-private fun Composer(text: String, onText: (String) -> Unit, answering: Boolean, away: Boolean, send: () -> Unit, stop: () -> Unit) {
+private fun Composer(text: String, onText: (String) -> Unit, answering: Boolean, away: Boolean, send: () -> Unit, stop: () -> Unit, given: Boolean = false, chips: @Composable () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().background(wisp.ground)) {
         HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (away) Text(stringResource(R.string.composer_away), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
+            chips()
             Row(
                 Modifier.fillMaxWidth().background(wisp.sheet, RoundedCornerShape(22.dp)).border(0.5.dp, wisp.line, RoundedCornerShape(22.dp)).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.Bottom,
@@ -330,7 +360,7 @@ private fun Composer(text: String, onText: (String) -> Unit, answering: Boolean,
                     )
                 }
                 Spacer(Modifier.size(8.dp))
-                val blank = text.isBlank()
+                val blank = text.isBlank() && !given
                 if (answering) {
                     IconButton(onClick = stop, modifier = Modifier.size(40.dp).testTag("stop")) {
                         Box(Modifier.size(34.dp).background(wisp.ink, CircleShape), contentAlignment = Alignment.Center) {
