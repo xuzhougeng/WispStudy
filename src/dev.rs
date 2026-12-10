@@ -302,6 +302,75 @@ impl Workspace {
                 // takes it up, `refereeown:<who>` asks for a referee, `refereegoto:<comment>` goes to a comment's sentence and
                 // marks its card, `refereedetail:<comment>` unfolds a comment's detail or folds it again, and
                 // `refereedo:stop|go|hand|digest|copy|close|show` are the head's and the foot's.
+                // 圆桌 (`roundtable.rs`). `roundtable:<question>[;auto][;seats=N]` sets one going as the home box's 开一场圆桌
+                // does (it asks the model); `roundtableload:<record.json>` opens a conversation holding a record, with
+                // nothing asked; `rtshow:overview|transcript|report` chooses the part read, `rtfilter:<guest>` the guest
+                // of 实录 (0 for all), `rtsay:<words>` writes the field at the foot and sends it, `rtown:<who>` asks for a
+                // guest, `rtaway:<guest>` / `rtaway:-<guest>` sends one away or asks it back, and `rtdo:confirm|go|stop|
+                // next|conclude|pause|auto|skip|hand|copy|close|show|rewrite` are the buttons.
+                "roundtable" => {
+                    let mut parts = arg.split(';');
+                    let question = parts.next().unwrap_or("").to_string();
+                    let mut setup = crate::roundtable::Setup::default();
+                    for part in parts {
+                        match part {
+                            "auto" => setup.pace = wisp_core::roundtable::Pace::Auto,
+                            other => if let Some(n) = other.strip_prefix("seats=").and_then(|n| n.parse().ok()) { setup.seats = n },
+                        }
+                    }
+                    self.roundtable_begin(question, setup, window, cx);
+                    None
+                }
+                "roundtableload" => {
+                    match std::fs::read_to_string(arg).map_err(|err| err.to_string()).and_then(|body| serde_json::from_str::<wisp_core::roundtable::Roundtable>(&body).map_err(|err| err.to_string())) {
+                        Ok(run) => match libraries::create_draft(&self.root, &run.title) {
+                            Ok(info) => {
+                                let saved = wisp_core::store::Store::open(&info.dir).and_then(|mut store| store.save_roundtable(&run.resumed()));
+                                if let Err(err) = saved { eprintln!("roundtableload: {err:#}") }
+                                self.libraries = libraries::list(&self.root);
+                                self.open_library(&info.id, window, cx);
+                            }
+                            Err(err) => eprintln!("roundtableload: {err:#}"),
+                        },
+                        Err(err) => eprintln!("roundtableload: {arg}: {err}"),
+                    }
+                    None
+                }
+                "rtshow" => {
+                    use crate::roundtable::{Do, Shown};
+                    Some(Cmd::Roundtable(Do::Show(match arg { "transcript" => Shown::Transcript, "report" => Shown::Report, _ => Shown::Overview })))
+                }
+                "rtfilter" => arg.parse::<usize>().ok().map(|id| Cmd::Roundtable(crate::roundtable::Do::Filter((id > 0).then_some(id)))),
+                "rtsay" => {
+                    self.roundtable_field(false, arg, cx);
+                    Some(Cmd::Roundtable(crate::roundtable::Do::Say))
+                }
+                "rtown" => {
+                    self.run(Cmd::Roundtable(crate::roundtable::Do::Own(true)), window, cx);
+                    self.roundtable_field(true, arg, cx);
+                    (!arg.is_empty()).then_some(Cmd::Roundtable(crate::roundtable::Do::AddOwn))
+                }
+                "rtaway" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Roundtable(crate::roundtable::Do::Away(id, !arg.starts_with('-')))),
+                "rtdo" => {
+                    use crate::roundtable::Do;
+                    use wisp_core::roundtable::{Aim, Pace};
+                    match arg {
+                        "confirm" => Some(Do::Confirm),
+                        "go" => Some(Do::Go),
+                        "stop" => Some(Do::Stop),
+                        "next" => Some(Do::Next(None)),
+                        "conclude" => Some(Do::Conclude),
+                        "pause" => Some(Do::Pace(Pace::Pause)),
+                        "auto" => Some(Do::Pace(Pace::Auto)),
+                        "skip" => Some(Do::Skip),
+                        "hand" => Some(Do::Hand),
+                        "copy" => Some(Do::Copy),
+                        "close" => Some(Do::Beside(false)),
+                        "show" => Some(Do::Beside(true)),
+                        "rewrite" => Some(Do::Rewrite(Aim::Action)),
+                        _ => None,
+                    }.map(Cmd::Roundtable)
+                }
                 "referee" => {
                     use wisp_core::referee::{Angle, Mode};
                     let mut parts = arg.split(';');

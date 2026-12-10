@@ -121,6 +121,8 @@ pub enum Cmd {
     Explore(crate::explore::Do),
     /// 审稿: the review beside the conversation (`referee.rs`).
     Referee(crate::referee::Do),
+    /// 圆桌: the talk beside the conversation (`roundtable.rs`).
+    Roundtable(crate::roundtable::Do),
     /// 核查: the check of a paper's data beside the conversation (`audit.rs`).
     Audit(crate::audit::Do),
     RevealFolder,
@@ -1022,6 +1024,7 @@ impl Workspace {
             Cmd::Retractions(what) => self.run_retractions(what, window, cx),
             Cmd::Explore(what) => self.run_explore(what, window, cx),
             Cmd::Referee(what) => self.run_referee(what, window, cx),
+            Cmd::Roundtable(what) => self.run_roundtable(what, window, cx),
             Cmd::Audit(what) => self.run_audit(what, window, cx),
             Cmd::AskMovePapers(papers) => self.ask_move_papers(papers, false, cx),
             Cmd::AskCopyPapers(papers) => self.ask_move_papers(papers, true, cx),

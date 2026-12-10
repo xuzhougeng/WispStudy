@@ -36,6 +36,8 @@ pub enum MenuKind {
     TaskModel(Task),
     /// 提取: the model to read what the last run left with.
     ExtractRetry,
+    /// 圆桌: the model a guest speaks with, by the guest's number (`roundtable.rs`).
+    GuestModel(usize),
     /// 筛选记录: the latest writes of 筛选, each to be taken back (`screen_record.rs`).
     ScreenRecord,
     /// The orders 筛选's queue can be in (`screening::ORDERS`).
@@ -644,6 +646,13 @@ impl Workspace {
                 let Some(lib) = &self.lib else { return };
                 let current = crate::screen::order_now(&lib.info.screen_order);
                 items.extend(wisp_core::screening::ORDERS.iter().map(|(key, name)| MenuItem { label: t(name).into(), checked: current == *key, note: None, cmd: Cmd::ScreenOrder(key.to_string()) }));
+            }
+            MenuKind::GuestModel(guest) => {
+                let Some(chosen) = self.lib.as_ref().and_then(|lib| lib.roundtable.as_ref()).and_then(|rt| rt.run.guest(guest)).map(|guest| guest.model.clone()) else { return };
+                let chat = self.settings.profile_for_or_default(Task::Chat).title();
+                items.push(MenuItem { label: tf!("跟对话一样（{}）", "As the conversation ({})", chat).into(), checked: chosen.is_empty(), note: None, cmd: Cmd::Roundtable(crate::roundtable::Do::Model(guest, String::new())) });
+                breaks.push(items.len());
+                self.model_items(|m| m.speaks(), &chosen, |id| Cmd::Roundtable(crate::roundtable::Do::Model(guest, id)), &mut items, &mut breaks);
             }
             MenuKind::ExtractRetry => {
                 let Some(lib) = self.lib.as_ref() else { return };

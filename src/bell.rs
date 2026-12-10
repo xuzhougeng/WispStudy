@@ -299,6 +299,11 @@ impl Workspace {
                 if !lib.info.draft { self.run(Cmd::SetPage(Page::Ask), window, cx) }
                 self.run(Cmd::Referee(crate::referee::Do::Beside(true)), window, cx);
             }
+            // The talk, beside the library's conversation.
+            Spot::Run { kind: Kind::Roundtable, .. } => {
+                if !lib.info.draft { self.run(Cmd::SetPage(Page::Ask), window, cx) }
+                self.run(Cmd::Roundtable(crate::roundtable::Do::Beside(true)), window, cx);
+            }
             // The check of a paper's data, beside the library's conversation.
             Spot::Run { kind: kind @ (Kind::Audit | Kind::Figures), .. } => {
                 if !lib.info.draft { self.run(Cmd::SetPage(Page::Ask), window, cx) }

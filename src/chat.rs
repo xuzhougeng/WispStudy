@@ -1221,6 +1221,8 @@ impl Workspace {
                     .when(talk == Talk::Library && !listing && !draft && lib.exploring.is_none() && lib.explore_side.start.is_none(), |d| d.child(ui::ghost_button("explore-start", Some("git-branch"), None).tooltip(ui::tip(t("探索一个方向：从这个文献库出发"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Start(vec![])), cx))))
                     // And the report of a review (`referee.rs`).
                     .when(talk == Talk::Library && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话右边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
+                    // And a talk at the round table (`roundtable.rs`).
+                    .when(talk == Talk::Library && !self.home.listing && lib.roundtable.as_ref().is_some_and(|rt| rt.away), |d| d.child(ui::ghost_button("roundtable-show", Some("users"), None).tooltip(ui::tip(t("把圆桌放回对话右边"))).on_click(self.on(Cmd::Roundtable(crate::roundtable::Do::Beside(true)), cx))))
                     // And the record of a check of its data (`audit.rs`).
                     .when(talk == Talk::Library && !self.home.listing && (lib.auditing.is_some() || lib.picturing.is_some()) && !lib.audit_desk.open, |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.

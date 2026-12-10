@@ -223,6 +223,14 @@ CREATE TABLE IF NOT EXISTS refereeings (
     updated_at TEXT NOT NULL
 );
 
+-- A talk at the round table (`roundtable::Roundtable` as JSON): who came, what
+-- each said, the report. Kept whole after every step, as a review is.
+CREATE TABLE IF NOT EXISTS roundtables (
+    id TEXT PRIMARY KEY NOT NULL,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- A check of a paper's data (`audit::Auditing` as JSON): the files read, the
 -- leads and how each was read. Kept whole after every step, as a review is.
 CREATE TABLE IF NOT EXISTS auditings (
@@ -1798,6 +1806,21 @@ impl Store {
         bodies.iter().map(|body| Ok(serde_json::from_str::<crate::referee::Refereeing>(body).context("一次审稿的记录读不出来")?.resumed())).collect()
     }
 
+    /// Keep a talk at the round table as it stands, in place of what was kept of it.
+    pub fn save_roundtable(&mut self, run: &crate::roundtable::Roundtable) -> Result<()> {
+        if run.id.trim().is_empty() { bail!("这场圆桌没有编号，无法保存。") }
+        self.db.execute("INSERT INTO roundtables(id, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at", params![run.id, serde_json::to_string(run)?, now_iso()])?;
+        Ok(())
+    }
+
+    /// The talks kept here, the one last worked on first. A step that was being done when one was kept waits
+    /// again (`Roundtable::resumed`).
+    pub fn roundtables(&self) -> Result<Vec<crate::roundtable::Roundtable>> {
+        let mut rows = self.db.prepare("SELECT body FROM roundtables ORDER BY updated_at DESC, rowid DESC")?;
+        let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        bodies.iter().map(|body| Ok(serde_json::from_str::<crate::roundtable::Roundtable>(body).context("一场圆桌的记录读不出来")?.resumed())).collect()
+    }
+
     /// Keep a check of a paper's data as it stands, in place of what was kept of it.
     pub fn save_auditing(&mut self, run: &crate::audit::Auditing) -> Result<()> {
         if run.id.trim().is_empty() { bail!("这次核查没有编号，无法保存。") }
@@ -3284,6 +3307,19 @@ mod tests {
         assert_eq!((kept.len(), kept[0].title.as_str(), kept[0].steps[0].state), (1, "A manuscript", State::Waiting));
         store.save_refereeing(&Refereeing::new(&Script::paged("Another", &[]), Plan::default())).unwrap();
         assert_eq!(store.refereeings().unwrap().iter().map(|run| run.title.as_str()).collect::<Vec<_>>(), vec!["Another", "A manuscript"]);
+    }
+
+    #[test]
+    fn a_roundtable_is_kept_as_it_stands() {
+        use crate::roundtable::{Plan, Roundtable, State};
+        let mut store = Store::in_memory(Path::new("/tmp/wisp-roundtables")).unwrap();
+        assert!(store.roundtables().unwrap().is_empty() && store.save_roundtable(&Roundtable::default()).is_err());
+        let mut run = Roundtable::new(Plan { question: "A question".into(), ..Default::default() });
+        run.next_job().unwrap();
+        store.save_roundtable(&run).unwrap();
+        store.save_roundtable(&run).unwrap();
+        let kept = store.roundtables().unwrap();
+        assert_eq!((kept.len(), kept[0].title.as_str(), kept[0].steps[0].state), (1, "A question", State::Waiting));
     }
 
     #[test]
