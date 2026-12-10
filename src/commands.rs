@@ -363,6 +363,9 @@ pub enum Cmd {
     /// 打开 on the toast of one paper moved: the library it went to, opened on it at the tab it was shown at, read
     /// when it was being read.
     OpenMoved(String, String, Tab, bool),
+    /// A paper read in the reading window (`reading.rs`) goes to the library's window: the library by id, the paper,
+    /// and whether it is to be asked about there (the library's conversation) and not read on.
+    TabToMain(String, String, bool),
     /// 归入已有文献: the dialog for the papers whose files are to go under another, the paper chosen in it, the
     /// filing, and the way back while its toast is up (`filing.rs`).
     AskFileInto(Vec<String>),
@@ -1025,6 +1028,7 @@ impl Workspace {
             Cmd::MovePapers(papers, to, held) => self.move_papers(papers, to, held, window, cx),
             Cmd::CopyPapers(papers, to, held) => self.copy_papers(papers, to, held, window, cx),
             Cmd::OpenMoved(library, paper, tab, reading) => self.open_moved(&library, &paper, tab, reading, window, cx),
+            Cmd::TabToMain(library, paper, ask) => self.tab_to_main(&library, &paper, ask, window, cx),
             Cmd::AskFileInto(papers) => self.ask_file_into(papers, window, cx),
             Cmd::ChooseFileTarget(id) => {
                 if let Some(Modal::FileInto { to, .. }) = self.modal.as_mut() { *to = Some(id) }
@@ -1063,6 +1067,7 @@ impl Workspace {
             Cmd::RemoveLibrary(id) => {
                 self.modal = None;
                 // The database must be closed before its folder can move; one answering off screen goes with it.
+                self.tabs_gone(&id, cx);
                 if self.lib.as_ref().is_some_and(|l| l.info.id == id) && let Some(mut lib) = self.lib.take() { lib.let_pictures_go(cx) }
                 self.parked.retain(|lib| lib.info.id != id);
                 self.bell.forget(Some(&id));
