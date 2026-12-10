@@ -1,21 +1,21 @@
 {
- "id": "C-1796731397631-b99c11c62c631ecd",
+ "id": "C-1796864832693-5ed38a87f5df04e2",
  "title": "这篇文章用的是什么测序方法？",
  "library": {
-  "id": "L-1796731396681-1cab5927f9dd8a00",
+  "id": "L-1796864730718-a25aee6afa593dab",
   "name": "植物根尖单细胞"
  },
  "about": {
   "kind": "paper",
   "papers": [
    {
-    "paperId": "P-1796731397621-1046ce0ade71c115",
+    "paperId": "P-1796864832682-4dde4ca5116f1630",
     "title": "Cell Identity Along a Model Root Tip: A Sample Single-Cell Atlas"
    }
   ]
  },
- "createdAt": "2026-12-08T12:03:17.631Z",
- "updatedAt": "2026-12-08T12:03:17.631Z",
+ "createdAt": "2026-12-10T01:07:12.693Z",
+ "updatedAt": "2026-12-10T01:07:12.693Z",
  "questions": 2,
  "messages": [
   {

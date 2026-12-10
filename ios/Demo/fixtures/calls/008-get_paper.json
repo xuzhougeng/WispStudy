@@ -1,5 +1,5 @@
 {
- "id": "P-1796731397621-1046ce0ade71c115",
+ "id": "P-1796864832682-4dde4ca5116f1630",
  "title": "Cell Identity Along a Model Root Tip: A Sample Single-Cell Atlas",
  "doi": "",
  "pmid": "",
@@ -26,7 +26,7 @@
  "fields": {},
  "fulltext": "stored",
  "addedAt": "2026-11-12T08:00:00.000Z",
- "updatedAt": "2026-12-08T12:03:17.621Z",
+ "updatedAt": "2026-12-10T01:07:12.682Z",
  "fieldProposals": [],
  "sections": [
   {
@@ -70,13 +70,31 @@
  "suggestion": null,
  "files": [
   {
-   "id": "R-1796731397622-bbbe03ec9f6be48e",
+   "id": "R-1796864832682-691e7d4e7ffcdcca",
    "kind": "fulltext",
    "title": "demo-article.pdf",
    "format": "pdf",
    "sizeBytes": 112646,
-   "path": "/tmp/wisp-study-demo/L-1796731396681-1cab5927f9dd8a00/papers/R-1796731397622-bbbe03ec9f6be48e.pdf",
+   "path": "/tmp/wisp-study-demo/L-1796864730718-a25aee6afa593dab/papers/R-1796864832682-691e7d4e7ffcdcca.pdf",
    "textPages": 4
+  },
+  {
+   "id": "R-1796864833395-b8699492b5444fa1",
+   "kind": "other",
+   "title": "播客 - Cell Identity Along a Model Root Tip A Sample Single-Cell Atlas.md",
+   "format": "md",
+   "sizeBytes": 2405,
+   "path": "/tmp/wisp-study-demo/L-1796864730718-a25aee6afa593dab/papers/R-1796864833395-b8699492b5444fa1.md",
+   "textPages": null
+  },
+  {
+   "id": "R-1796864833395-00b2bf60a5138b80",
+   "kind": "other",
+   "title": "播客 - Cell Identity Along a Model Root Tip A Sample Single-Cell Atlas.wav",
+   "format": "wav",
+   "sizeBytes": 6899084,
+   "path": "/tmp/wisp-study-demo/L-1796864730718-a25aee6afa593dab/papers/R-1796864833395-00b2bf60a5138b80.wav",
+   "textPages": null
   }
  ],
  "pdfAnnotationCount": 4

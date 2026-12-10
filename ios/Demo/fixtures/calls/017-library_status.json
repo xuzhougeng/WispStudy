@@ -1,11 +1,11 @@
 {
- "id": "L-1796731396655-d0e8e760bc96aaf9",
+ "id": "L-1796864730696-086d511170f6120b",
  "name": "大语言模型",
  "topic": "Transformer 架构、预训练语言模型及其评测方法；关注注意力机制的改进与长上下文建模。",
  "draft": false,
  "note": "",
  "screeningGoal": "",
- "folder": "/tmp/wisp-study-demo/L-1796731396655-d0e8e760bc96aaf9",
+ "folder": "/tmp/wisp-study-demo/L-1796864730696-086d511170f6120b",
  "papers": 5,
  "inbox": 0,
  "inTrash": 0,
@@ -28,7 +28,7 @@
  },
  "fields": [
   {
-   "id": "F-1796731396679-9bff26b8333b301f",
+   "id": "F-1796864730716-36ed932f1d6cd2e1",
    "name": "方法",
    "kind": "tags",
    "options": [
@@ -39,7 +39,7 @@
    "hint": ""
   },
   {
-   "id": "F-1796731396679-b8236c9061134541",
+   "id": "F-1796864730716-3c9ac7a336474674",
    "name": "重要程度",
    "kind": "select",
    "options": [

@@ -3,9 +3,9 @@
  "offset": 0,
  "annotations": [
   {
-   "id": "A-1796731397628-d6e3921bc58373ad",
-   "paperId": "P-1796731397621-1046ce0ade71c115",
-   "resourceId": "R-1796731397622-bbbe03ec9f6be48e",
+   "id": "A-1796864832692-5cee5ef7a09dfe89",
+   "paperId": "P-1796864832682-4dde4ca5116f1630",
+   "resourceId": "R-1796864832682-691e7d4e7ffcdcca",
    "page": 1,
    "kind": "highlight",
    "quote": "We profiled 8,412 cells from root tips and grouped them into nine cell types",
@@ -25,13 +25,13 @@
    ],
    "note": "细胞数和表 1 的合计对得上。",
    "color": "yellow",
-   "createdAt": "2026-12-08T12:03:17.628Z",
-   "updatedAt": "2026-12-08T12:03:17.630Z"
+   "createdAt": "2026-12-10T01:07:12.692Z",
+   "updatedAt": "2026-12-10T01:07:12.692Z"
   },
   {
-   "id": "A-1796731397630-a8bc05351dfc2cc9",
-   "paperId": "P-1796731397621-1046ce0ade71c115",
-   "resourceId": "R-1796731397622-bbbe03ec9f6be48e",
+   "id": "A-1796864832693-a1ae7679546c006a",
+   "paperId": "P-1796864832682-4dde4ca5116f1630",
+   "resourceId": "R-1796864832682-691e7d4e7ffcdcca",
    "page": 2,
    "kind": "underline",
    "quote": "Root tips were digested in cellulase and macerozyme for 90 minutes at 22 °C",
@@ -51,13 +51,13 @@
    ],
    "note": "",
    "color": "",
-   "createdAt": "2026-12-08T12:03:17.630Z",
-   "updatedAt": "2026-12-08T12:03:17.630Z"
+   "createdAt": "2026-12-10T01:07:12.693Z",
+   "updatedAt": "2026-12-10T01:07:12.693Z"
   },
   {
-   "id": "A-1796731397631-ed96a29841fb44ce",
-   "paperId": "P-1796731397621-1046ce0ade71c115",
-   "resourceId": "R-1796731397622-bbbe03ec9f6be48e",
+   "id": "A-1796864832693-05d3cba50a1e1162",
+   "paperId": "P-1796864832682-4dde4ca5116f1630",
+   "resourceId": "R-1796864832682-691e7d4e7ffcdcca",
    "page": 3,
    "kind": "note",
    "quote": "",
@@ -71,13 +71,13 @@
    ],
    "note": "根冠的细胞最多，和图 1 一致",
    "color": "",
-   "createdAt": "2026-12-08T12:03:17.631Z",
-   "updatedAt": "2026-12-08T12:03:17.631Z"
+   "createdAt": "2026-12-10T01:07:12.693Z",
+   "updatedAt": "2026-12-10T01:07:12.693Z"
   },
   {
-   "id": "A-1796731397631-40d80196b76f6040",
-   "paperId": "P-1796731397621-1046ce0ade71c115",
-   "resourceId": "R-1796731397622-bbbe03ec9f6be48e",
+   "id": "A-1796864832693-a8a0fbd13ba13e91",
+   "paperId": "P-1796864832682-4dde4ca5116f1630",
+   "resourceId": "R-1796864832682-691e7d4e7ffcdcca",
    "page": 4,
    "kind": "highlight",
    "quote": "Re-clustering the stem-cell niche separated these cells from their neighbouring initials",
@@ -97,8 +97,8 @@
    ],
    "note": "静止中心要单独再聚一次类。",
    "color": "yellow",
-   "createdAt": "2026-12-08T12:03:17.631Z",
-   "updatedAt": "2026-12-08T12:03:17.631Z"
+   "createdAt": "2026-12-10T01:07:12.693Z",
+   "updatedAt": "2026-12-10T01:07:12.693Z"
   }
  ]
 }

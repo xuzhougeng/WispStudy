@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -264,21 +265,42 @@ class PodcastTest {
     }
 
     @Test
-    fun theDemoHasNoneUnlessItsFixturesDo() = runBlocking {
+    fun theDemoListsReadsAndPlaysItsPodcast() = runBlocking {
         val folder = File(System.getProperty("wisp.demo"))
         val fixtures = DemoFixtures { path -> File(folder, path).takeIf { it.isFile }?.readBytes() }
         val peer = DemoPeer(fixtures, "演示电脑", pace = 0.0)
-        val library = peer.hello().libraries.list.first().at("id").text
-        val listed = peer.call("list_podcasts", jsonOf("library" to library, "limit" to 0)).json
-        val kept = fixtures.calls.any { it.tool == "list_podcasts" }
-        if (!kept) {
-            assertEquals(0, listed.at("total").int)
-            try { peer.call("read_podcast", jsonOf("library" to library, "paperId" to "nothing")); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.NOT_FOUND, e.code) }
-        } else {
-            // The fixtures have one: it is listed and its sound is served.
-            val all = Podcasts.list(peer, listOf(library to ""))
-            if (all.isNotEmpty()) assertTrue(fixtures.file(all.first().sound) != null)
-        }
+        val libraries = peer.hello().libraries.list.map { it.at("id").text to it.at("name").text }
+        val demo = fixtures.demoPaper!!
+        // Counted with `limit: 0`: the demo paper's library has one, the shelf one in all.
+        val counted = peer.call("list_podcasts", jsonOf("library" to demo.library, "limit" to 0)).json
+        assertEquals(1, counted.at("total").int)
+        assertEquals(0, counted.at("podcasts").list.size)
+        assertEquals(1, Podcasts.count(peer, libraries.map { it.first }))
+        // Listed by library and by paper; another paper has none.
+        val all = Podcasts.list(peer, libraries)
+        assertEquals(listOf(demo.paper), all.map { it.paper })
+        val podcast = all.single()
+        assertEquals(demo.library, podcast.library)
+        assertTrue(podcast.seconds in 120.0..180.0)
+        assertEquals(listOf(demo.paper), Podcasts.list(peer, libraries, paper = demo.paper).map { it.paper })
+        assertTrue(Podcasts.list(peer, libraries, paper = "P-none").isEmpty())
+        // Read with its script, the turns in order through the sound.
+        val script = Podcasts.read(peer, demo.library, demo.paper)
+        assertEquals(podcast.sound, script.podcast.sound)
+        assertTrue(script.turns.size > 3)
+        assertTrue(script.turns.zipWithNext().all { (a, b) -> a.start <= b.start })
+        assertTrue(script.turns.last().end <= podcast.seconds + 1)
+        // Another paper's podcast is not found.
+        try { peer.call("read_podcast", jsonOf("library" to demo.library, "paperId" to "P-none")); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.NOT_FOUND, e.code) }
+        // The sound is served by its title in `get_paper`'s files (a name with Chinese letters), whole and as listed.
+        val parts = peer.file(demo.library, demo.paper, podcast.sound, 0).toList()
+        val whole = parts.fold(ByteArrayOutputStream()) { out, p -> out.write(p.bytes); out }.toByteArray()
+        assertEquals(podcast.bytes, whole.size.toLong())
+        assertEquals(parts.last().sha256, sha256Hex(whole))
+        assertEquals("RIFF", String(whole.copyOf(4)))
+        // Taken up from the middle, it goes on from there.
+        val rest = peer.file(demo.library, demo.paper, podcast.sound, 100_000).toList()
+        assertEquals(100_000L, rest.first().from)
         // The random bytes are only for the hash: no fixture answers them.
         assertEquals(null, fixtures.file(randomHex()))
         Unit
