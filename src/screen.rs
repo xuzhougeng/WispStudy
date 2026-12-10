@@ -314,8 +314,8 @@ impl Workspace {
             )
     }
 
-    /// One paper of the queue. The selected one opens up: what the
-    /// assistant found, and the three decisions.
+    /// One paper of the queue, on one line: the selected one is marked, and what the assistant
+    /// found and the three decisions are in the panel beside the list (`render_screen_beside`).
     fn render_screen_row(&self, paper: &Paper, suggestion: Option<&Suggestion>, group: &str, selected: bool, reading: bool, cx: &mut Context<Self>) -> AnyElement {
         // Rows are known by their paper, not their place: the queue is sorted anew with every suggestion.
         let id = |part: &str| SharedString::from(format!("screen-{part}-{}", paper.id));
@@ -340,7 +340,7 @@ impl Workspace {
             .gap(px(10.))
             .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(paper.title.clone())).child(div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(div().min_w_0().truncate().child(about.join(" · "))).children(crate::retractions::mark(&paper.notice))))
             .children(mark);
-        let mut row = div()
+        let row = div()
             .id(id("row"))
             .flex()
             .flex_col()
@@ -353,21 +353,33 @@ impl Workspace {
             .when(selected, |d| d.bg(Theme::accent_soft()))
             .when(!selected, |d| d.cursor_pointer().hover(|s| s.bg(Theme::hover())).on_click(self.on(Cmd::Select(paper.id.clone()), cx)))
             .child(head);
-        if !selected { return row.into_any_element() }
+        row.into_any_element()
+    }
 
-        row = row.child(self.render_advice(paper, true, cx));
-        if decided && suggestion.is_some() {
-            row = row.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("选一个，这篇就不再出现在这里。")));
-        }
+    /// The paper selected in 批量, as the panel beside the list leads with it: what the assistant
+    /// suggests and why, and the three decisions under it. The row itself stays one line, so the
+    /// queue keeps its place while the person reads.
+    pub(crate) fn render_screen_beside(&self, paper: &Paper, cx: &mut Context<Self>) -> Div {
+        let lib = self.lib.as_ref().unwrap();
+        let suggestion = lib.suggestions.get(&paper.id);
+        let group = lib.screen_group(&paper.id);
+        let decided = paper.screening != "pending";
+        let advice = self.render_advice(paper, true, cx);
         // The decision: every choice is there, the suggested one stands out.
-        let buttons = SCREENINGS.iter().filter(|(key, _)| *key != "pending").enumerate().map(|(n, (key, name))| {
+        let buttons: Vec<_> = SCREENINGS.iter().filter(|(key, _)| *key != "pending").enumerate().map(|(n, (key, name))| {
             let name = t(name);
             let agree = group != "stale" && suggestion.is_some_and(|s| s.verdict == *key);
             // Each with its key; on the suggested one, the key's cap is drawn for the accent fill.
             let cap = ui::keycap(screening::key_of(key));
             let button = if agree { ui::primary_button(("decide", n), tf!("采纳：{name}", "Accept: {name}")).child(cap.bg(Theme::on_accent().opacity(0.18)).border_color(Theme::on_accent().opacity(0.35)).text_color(Theme::on_accent())) } else if decided && paper.screening == *key { ui::secondary_button(("decide", n), tf!("保持：{name}", "Keep: {name}")).child(cap) } else { ui::secondary_button(("decide", n), name).child(cap) };
             button.on_click(self.on(Cmd::ScreenDecide(paper.id.clone(), key.to_string()), cx))
-        });
-        row.child(div().flex().flex_wrap().items_center().gap(px(8.)).pt(px(2.)).children(buttons)).into_any_element()
+        }).collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(advice)
+            .when(decided && suggestion.is_some(), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("选一个，这篇就不再出现在这里。"))))
+            .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(buttons))
     }
 }
