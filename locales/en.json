@@ -3957,5 +3957,9 @@
   "还没有人发言。嘉宾到齐、你点「开始第一轮」以后，完整发言记在这里。": "No one has spoken yet. Once the guests are in and you open round 1, every speech is kept here.",
   "还没有开始。点上方的继续。": "Not begun. Press continue above.",
   "这一轮讲完，主持人就写报告。": "Once this round is over, the host writes the report.",
-  "这位嘉宾用哪个模型发言：不同模型知识面和习惯不同，更容易聊出真分歧": "The model this guest speaks with: models know different things and argue differently, so real disagreements come out sooner"
+  "这位嘉宾用哪个模型发言：不同模型知识面和习惯不同，更容易聊出真分歧": "The model this guest speaks with: models know different things and argue differently, so real disagreements come out sooner",
+  "第一轮，请各位亮观点！": "Round one: let's hear where you each stand!",
+  "跳过发言": "Skip the speeches",
+  "不看这位了": "Back",
+  "在实录里看这位的全部发言": "All this guest said, in the transcript"
 }
