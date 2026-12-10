@@ -622,6 +622,8 @@ impl Workspace {
                 let result = match editing.clone() {
                     None => libraries::create(&self.root, &name, &topic, &color).map(|info| created = Some(info.id)),
                     Some(id) => {
+                        // Another window has it, and its record there is the one that is written from (`windows.rs`).
+                        if self.elsewhere(&id, cx) { return }
                         // The open library's own record is the newer one: its screening goal is typed on 筛选 and kept there, not in the home page's list.
                         let Some(mut info) = self.lib.as_ref().filter(|l| l.info.id == id).map(|l| l.info.clone()).or_else(|| self.libraries.iter().find(|l| l.id == id).cloned()) else { return };
                         // 建成文献库: the conversation is the library from now on, in place (`draft.rs`).
@@ -659,6 +661,7 @@ impl Workspace {
             }
             Modal::Rename { id, name } => {
                 let (id, name) = (id.clone(), text(name, cx));
+                if self.elsewhere(&id, cx) { return }
                 let Some(mut info) = self.lib.as_ref().filter(|l| l.info.id == id).map(|l| l.info.clone()).or_else(|| self.libraries.iter().find(|l| l.id == id).cloned()) else { return };
                 info.name = name;
                 match libraries::save(&info) {

@@ -26,6 +26,11 @@ use wisp_core::zotero;
 impl Workspace {
     pub fn dev_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(steps) = wisp_core::settings::env("DEV") else { return };
+        self.dev_steps(&steps, window, cx);
+    }
+
+    /// The steps of a script, in this window: the app's own, or the ones `newwindow:` gives the window it opens.
+    fn dev_steps(&mut self, steps: &str, window: &mut Window, cx: &mut Context<Self>) {
         for step in steps.split(',') {
             // `8@shot:/tmp/a.png` takes the step eight seconds after the start: what it is
             // to show (an import, an answer) needs that long to come about.
@@ -867,6 +872,26 @@ impl Workspace {
                 "windowkey" => {
                     let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)) else { eprintln!("windowkey: no paper window"); return };
                     if let Ok(stroke) = Keystroke::parse(arg) { cx.defer(move |cx| { handle.update(cx, |_, window, cx| { window.dispatch_keystroke(stroke, cx); }).ok(); }) }
+                    return;
+                }
+                // `newwindow` opens another window of the app (新建窗口). `newwindow:open:1|page:write|2@shot:/tmp/b.png`
+                // runs steps in it as a script's are run in the first, `|` between them: its `shot:` draws that window.
+                "newwindow" => {
+                    let Some(other) = crate::windows::open_another(window, cx) else { return eprintln!("newwindow: not opened") };
+                    let steps = arg.replace('|', ",");
+                    cx.defer(move |cx| {
+                        let handle = other.read(cx).main_window;
+                        handle.update(cx, |_, window, cx| other.update(cx, |other, cx| other.dev_steps(&steps, window, cx))).ok();
+                    });
+                    return;
+                }
+                // `closewindow`: the close button of the window the step runs in (the first one, or with
+                // `newwindow:…|3@closewindow` the one opened beside it).
+                "closewindow" => {
+                    let (workspace, first, handle) = (cx.entity(), self.first, self.main_window);
+                    cx.defer(move |cx| {
+                        handle.update(cx, |_, window, cx| if crate::background::should_close(&workspace, first, window, cx) { window.remove_window() }).ok();
+                    });
                     return;
                 }
                 // `windowsize:<w>;<h>` sizes the last paper window, as a drag of its corner does: where it stands is kept (`frames.rs`).
@@ -2266,7 +2291,7 @@ impl Workspace {
                 "update" => Some(Cmd::CheckUpdate),
                 // The window's close button: put away while 设置 › 通用 › 后台 is on, else closed (and the app quits).
                 "close" => {
-                    if crate::background::close(self.settings.keep_running, window, cx) { window.remove_window() }
+                    if crate::background::close(self.settings.keep_running, false, window, cx) { window.remove_window() }
                     return;
                 }
                 // `addid:<DOI or PMID>` opens 通过 DOI / PMID 添加 with that typed; `submit` then looks it up.

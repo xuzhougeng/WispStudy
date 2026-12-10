@@ -220,7 +220,8 @@ impl Workspace {
     pub(crate) fn shelve(&mut self, from: &str, to: &str, held: Held, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let (Some(source), Some(target)) = (self.libraries.iter().find(|info| info.id == from && info.draft).cloned(), self.libraries.iter().find(|info| info.id == to && !info.draft).cloned()) else { return Ok(()) };
         let on_show = self.lib.as_ref().is_some_and(|lib| lib.info.id == from);
-        // What it writes next would be written into a folder put away.
+        // What it writes next would be written into a folder put away. So would what another window writes that has it.
+        if crate::windows::holder(from, cx.entity_id(), cx).is_some() { return Err(t("它正在另一个窗口里，先在那个窗口回到首页。").into()) }
         if self.parked.iter().any(|lib| lib.info.id == from) || (on_show && self.lib.as_ref().is_some_and(|lib| lib.at_work())) { return Err(t("它还在回答或处理，结束后再收进文献库。").into()) }
         let standing = on_show.then(|| self.standing(cx)).flatten();
         // Where it is read at is written first, so that it goes along.
@@ -304,6 +305,7 @@ impl Workspace {
         let Some(Shelved { was, folder, library, paper, .. }) = self.shelved.take() else { return };
         let Some(target) = self.libraries.iter().find(|info| info.id == library).cloned() else { return };
         let on_show = self.lib.as_ref().is_some_and(|lib| lib.info.id == library);
+        if self.elsewhere(&library, cx) { return }
         if self.parked.iter().any(|lib| lib.info.id == library) || (on_show && self.lib.as_ref().is_some_and(|lib| lib.at_work())) { return self.fail(t("文献库还在回答或处理，没有撤销。可以在文献库里把这篇移到回收站。"), cx) }
         // Read there since, it is read on in its conversation; a window gone elsewhere stays where it is.
         let reading = on_show && self.lib.as_ref().is_some_and(|lib| lib.selected.as_deref() == Some(paper.as_str()));

@@ -34,6 +34,7 @@ pub fn set_menus(cx: &mut App) {
         name: "Wisp Study".into(),
         items: vec![
             MenuItem::action(t("设置…"), crate::shortcuts::ShowSettings),
+            MenuItem::action(t("新建窗口"), crate::shortcuts::NewWindow),
             MenuItem::separator(),
             MenuItem::action(t("隐藏 Wisp Study"), HideApp),
             MenuItem::action(t("隐藏其他"), HideOthers),
@@ -52,25 +53,40 @@ pub fn bindings() -> Vec<KeyBinding> {
 
 /// The window's part, once the workspace has set the interface language: the menus, and closing
 /// the window puts the app away instead of quitting while the setting says so.
-pub fn watch(workspace: Entity<crate::app::Workspace>, window: &mut Window, cx: &mut App) {
+pub fn watch(workspace: Entity<crate::app::Workspace>, first: bool, window: &mut Window, cx: &mut App) {
     set_menus(cx);
     #[cfg(target_os = "windows")]
-    tray::start(window, cx);
-    window.on_window_should_close(cx, move |window, cx| {
-        let keep = workspace.read(cx).settings.keep_running;
-        // Put away, the window would come back on a PDF that was looked at and done with.
-        if SUPPORTED && keep { workspace.update(cx, |workspace, cx| workspace.leave_glance(window, cx)) }
-        close(keep, window, cx)
-    });
+    if first { tray::start(window, cx) }
+    window.on_window_should_close(cx, move |window, cx| should_close(&workspace, first, window, cx));
 }
 
-/// What the window's close button does; true lets the window close (and the app quit with it).
-pub fn close(keep_running: bool, _window: &mut Window, _cx: &mut App) -> bool {
+/// The close button of a window that is a workspace; true lets it close.
+pub fn should_close(workspace: &Entity<crate::app::Workspace>, first: bool, window: &mut Window, cx: &mut App) -> bool {
+    // A window opened beside the first one (新建窗口) closes as any window does, with what it keeps kept.
+    if !first {
+        workspace.update(cx, |workspace, cx| workspace.wind_up(cx));
+        return true;
+    }
+    let keep = workspace.read(cx).settings.keep_running;
+    // Put away, the window would come back on a PDF that was looked at and done with.
+    if SUPPORTED && keep { workspace.update(cx, |workspace, cx| workspace.leave_glance(window, cx)) }
+    let others = workspace.update(cx, |workspace, cx| workspace.has_other_windows(cx));
+    let closes = close(keep, others, window, cx);
+    // The first window is the app: closed for good, the windows opened beside it go with it, as they do on 退出.
+    if closes && others { cx.quit() }
+    closes
+}
+
+/// What the first window's close button does; true lets the window close (and the app quit with it). Put away while
+/// other windows are open (`others`), it alone goes: on macOS into the Dock, since hiding the app would take the
+/// others along, on Windows behind the tray icon as ever.
+pub fn close(keep_running: bool, others: bool, _window: &mut Window, _cx: &mut App) -> bool {
     if !SUPPORTED || !keep_running { return true }
     #[cfg(target_os = "macos")]
-    _cx.hide();
+    if others { _window.minimize_window() } else { _cx.hide() }
     #[cfg(target_os = "windows")]
     tray::hide(_window);
+    let _ = others;
     false
 }
 

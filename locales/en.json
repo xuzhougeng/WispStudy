@@ -3841,5 +3841,10 @@
   "左右对照": "Side by side",
   "逐段交替": "Interleaved",
   "写作语言…": "Writing language…",
-  "更多：引用卡片、预览、铺满、写作语言、历史、导出": "More: citation cards, preview, fill, writing language, history, export"
+  "更多：引用卡片、预览、铺满、写作语言、历史、导出": "More: citation cards, preview, fill, writing language, history, export",
+  "新建窗口": "New window",
+  "新建窗口：再开一个 Wisp Study 窗口": "New window: another Wisp Study window",
+  "无法打开新窗口。": "Cannot open a new window.",
+  "它正在另一个窗口里，先在那个窗口回到首页。": "It is open in another window. Go back to the home page there first.",
+  "先关掉其他窗口，再更换数据目录。": "Close the other windows before changing the data folder."
 }
