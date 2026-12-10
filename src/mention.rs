@@ -39,7 +39,7 @@ use std::sync::Arc;
 use wisp_core::figref;
 use wisp_core::manuscript::{Manuscript, Section};
 use wisp_core::excerpt::{Excerpt, INTRO, METHOD};
-use wisp_core::mention::{self, CONVERSATION, Candidate, EXCERPT, FIGURE, FigureCandidate, LIBRARY, Named, OFFERED, SECTION, TAG, TalkCandidate};
+use wisp_core::mention::{self, ALL, CONVERSATION, Candidate, EXCERPT, FIGURE, FigureCandidate, LIBRARY, Named, OFFERED, SECTION, SHELF, TAG, TalkCandidate};
 use wisp_core::model::Paper;
 use wisp_core::store::ConversationInfo;
 
@@ -62,13 +62,15 @@ pub enum Kind {
     Intro,
     /// An earlier conversation of the library.
     Talk,
+    /// Another library of the shelf, or all of them, in a library's assistant: after everything of the library itself.
+    Shelf,
 }
 
 impl Kind {
     /// The quiet caption over its rows when rows of another kind are on show too.
     fn caption(self) -> &'static str {
         match self {
-            Kind::Library => "文献库",
+            Kind::Library | Kind::Shelf => "文献库",
             Kind::Figure => "图表",
             Kind::Paper => "文献",
             Kind::Tag => "标签",
@@ -81,7 +83,7 @@ impl Kind {
 
     fn icon(self) -> &'static str {
         match self {
-            Kind::Library => "library",
+            Kind::Library | Kind::Shelf => "library",
             Kind::Figure => "image",
             Kind::Paper => "file-text",
             Kind::Tag => "tag",
@@ -98,6 +100,9 @@ impl Kind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Offers {
     pub libraries: bool,
+    /// The other libraries of the shelf, and all of them as one row (`mention::SHELF`), in a library's assistant: not
+    /// listed until a name is begun (`SHELF_OFFERED`), so `@` alone offers what it did.
+    pub shelf: bool,
     pub tags: bool,
     pub sections: bool,
     /// The figures and tables of the papers a paper's conversation is about.
@@ -107,6 +112,9 @@ pub struct Offers {
     /// The earlier conversations of the library (`Library::past`).
     pub talks: bool,
 }
+
+/// How many other libraries a library's assistant is offered for what was typed, beside the row of all of them.
+const SHELF_OFFERED: usize = 3;
 
 /// A row of the popup: what it names, the token taking it writes, its title and what stands at its right.
 #[derive(Clone, Debug, PartialEq)]
@@ -234,12 +242,13 @@ impl Workspace {
     /// conversation not yet made a library); the library's tags in its conversation; the sections of the manuscript
     /// a conversation is about (`mention_manuscript`); the methods and introductions in the library's conversation and
     /// in the one that writes (what a methods section or an introduction is written after); the library's earlier
-    /// conversations in each of its three (a conversation not yet made a library has none to name).
+    /// conversations in each of its three (a conversation not yet made a library has none to name); the other libraries
+    /// of the shelf in a library's conversation, which reads them through `search_shelf` (`tools::GROUPS`).
     pub(crate) fn offers(&self, place: Place) -> Offers {
         let draft = self.lib.as_ref().is_some_and(|lib| lib.info.draft);
         match place {
             Place::Home => Offers { libraries: true, ..Default::default() },
-            Place::Chat(talk) => Offers { libraries: talk == Talk::Library && draft, tags: talk == Talk::Library, sections: self.mention_manuscript(place).is_some(), figures: talk == Talk::Paper, excerpts: talk != Talk::Paper, talks: !draft },
+            Place::Chat(talk) => Offers { libraries: talk == Talk::Library && draft, shelf: talk == Talk::Library && !draft, tags: talk == Talk::Library, sections: self.mention_manuscript(place).is_some(), figures: talk == Talk::Paper, excerpts: talk != Talk::Paper, talks: !draft },
         }
     }
 
@@ -348,12 +357,19 @@ impl Workspace {
             let figures: Vec<(u8, Hit)> = if offers.figures { self.figure_hits(alone, query) } else { vec![] };
             let (methods, intros) = if offers.excerpts { (excerpt_hits(lib, METHOD, alone, query), excerpt_hits(lib, INTRO, alone, query)) } else { (vec![], vec![]) };
             let talks = if offers.talks { talk_hits(lib, talk, alone, query) } else { vec![] };
+            // The other libraries once a name is begun: all of them as one row (`mention::all_typed`), then those whose name begins so.
+            let mut shelved: Vec<(u8, Hit)> = vec![];
+            if offers.shelf && !alone {
+                let others = || self.shelf().filter(|info| info.id != lib.info.id);
+                if others().next().is_some() && mention::all_typed(query) { shelved.push((0, Hit { kind: Kind::Shelf, token: mention::token(SHELF, ALL), title: t("所有文献库").into(), side: tf!("{} 个", "{} libraries", others().count()) })) }
+                shelved.extend(mention::matching_libraries_ranked(query, others(), OFFERED).into_iter().filter(|(rank, _)| *rank == 0).take(SHELF_OFFERED).map(|(rank, info)| (rank, Hit { kind: Kind::Shelf, token: mention::token(LIBRARY, &info.id), title: info.name.clone(), side: tf!("{} 篇", "{} papers", info.paper_count) })));
+            }
             // Where a manuscript is written its sections come first, then what it is written after; where a paper is read, its figures.
             // The earlier conversations last: what is named most is named first.
             match talk {
                 Talk::Write => lists.extend([(Kind::Section, sections), (Kind::Method, methods), (Kind::Intro, intros), (Kind::Paper, papers), (Kind::Talk, talks)]),
                 Talk::Paper => lists.extend([(Kind::Figure, figures), (Kind::Paper, papers), (Kind::Talk, talks)]),
-                Talk::Library => lists.extend([(Kind::Paper, papers), (Kind::Tag, tags), (Kind::Section, sections), (Kind::Method, methods), (Kind::Intro, intros), (Kind::Talk, talks)]),
+                Talk::Library => lists.extend([(Kind::Paper, papers), (Kind::Tag, tags), (Kind::Section, sections), (Kind::Method, methods), (Kind::Intro, intros), (Kind::Talk, talks), (Kind::Shelf, shelved)]),
             }
         }
         lists.retain(|(_, rows)| !rows.is_empty());
@@ -804,6 +820,9 @@ impl Workspace {
             .into_iter()
             .filter_map(|token| match token.named {
                 Named::Other { kind: LIBRARY, value } if offers.libraries => self.shelf().find(|info| info.id == value).map(|info| (token.range.clone(), info.name.clone(), Some(Target::Library(info.id.clone())))),
+                // Another library named from inside one, never the library itself; and all of them, which lead nowhere.
+                Named::Other { kind: LIBRARY, value } if offers.shelf => self.shelf().find(|info| info.id == value && lib.is_none_or(|lib| lib.info.id != info.id)).map(|info| (token.range.clone(), info.name.clone(), Some(Target::Library(info.id.clone())))),
+                Named::Other { kind: SHELF, value: ALL } if offers.shelf => Some((token.range.clone(), t("所有文献库").to_string(), None)),
                 Named::Other { kind: TAG, value } if offers.tags => {
                     let name = mention::decode(value);
                     let lib = lib?;
