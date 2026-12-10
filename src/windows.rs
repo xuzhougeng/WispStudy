@@ -149,6 +149,12 @@ impl Workspace {
         true
     }
 
+    /// How many conversations are answering in all the windows, this one's among them: what quitting cuts off.
+    pub(crate) fn answering_everywhere(&self, cx: &mut Context<Self>) -> usize {
+        let elsewhere: usize = others(cx.entity_id(), cx).iter().map(|(_, workspace)| workspace.read(cx).answering()).sum();
+        self.answering() + elsewhere
+    }
+
     /// Whether there are other windows than this one.
     pub(crate) fn has_other_windows(&self, cx: &mut Context<Self>) -> bool {
         !others(cx.entity_id(), cx).is_empty()

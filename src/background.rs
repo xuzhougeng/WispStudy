@@ -5,8 +5,13 @@
 //! app is hidden and its Dock icon brings it back; on Windows the window is
 //! hidden and an icon in the notification area brings it back, restarts it or
 //! quits. ⌘Q (macOS) and the tray's 退出 quit. Elsewhere closing quits as before.
+//!
+//! Quitting while the assistant answers (closing the window without 后台, ⌘Q, the tray's 退出) asks first: the
+//! answer would be cut off. What it did is kept, and the conversation offers to go on when it is opened again.
+//! The same is asked of a window opened beside the first (新建窗口) that is closed while an answer is under way in it.
 
 use gpui::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 actions!(app, [Quit, HideApp, HideOthers, ShowAll]);
 
@@ -15,7 +20,7 @@ pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows")
 
 /// The app-wide part, before any window opens: the app menu's actions.
 pub fn install(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| quit(cx, |cx| cx.quit()));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -56,25 +61,91 @@ pub fn bindings() -> Vec<KeyBinding> {
 pub fn watch(workspace: Entity<crate::app::Workspace>, first: bool, window: &mut Window, cx: &mut App) {
     set_menus(cx);
     #[cfg(target_os = "windows")]
-    if first { tray::start(window, cx) }
+    if first {
+        tray::start(window, cx);
+        cx.set_global(Main(workspace.downgrade()));
+    }
     window.on_window_should_close(cx, move |window, cx| should_close(&workspace, first, window, cx));
 }
 
 /// The close button of a window that is a workspace; true lets it close.
 pub fn should_close(workspace: &Entity<crate::app::Workspace>, first: bool, window: &mut Window, cx: &mut App) -> bool {
-    // A window opened beside the first one (新建窗口) closes as any window does, with what it keeps kept.
+    // A window opened beside the first one (新建窗口) closes as any window does, with what it keeps kept: not before
+    // the person said so while an answer is under way in it, which ends with the window.
     if !first {
+        let (handle, closing) = (window.window_handle(), workspace.clone());
+        let close = move |cx: &mut App| {
+            handle.update(cx, |_, window, cx| {
+                closing.update(cx, |workspace, cx| workspace.wind_up(cx));
+                window.remove_window();
+            }).ok();
+        };
+        if ask(workspace.read(cx).answering(), Ends::Window, window, cx, close) { return false }
         workspace.update(cx, |workspace, cx| workspace.wind_up(cx));
         return true;
     }
     let keep = workspace.read(cx).settings.keep_running;
     // Put away, the window would come back on a PDF that was looked at and done with.
     if SUPPORTED && keep { workspace.update(cx, |workspace, cx| workspace.leave_glance(window, cx)) }
+    // Closed, the app quits, the windows opened beside this one with it: not before the person said so while an
+    // answer is under way in any of them.
+    let answering = workspace.update(cx, |workspace, cx| workspace.answering_everywhere(cx));
+    if !(SUPPORTED && keep) && ask_first(answering, window, cx, |cx| cx.quit()) { return false }
     let others = workspace.update(cx, |workspace, cx| workspace.has_other_windows(cx));
     let closes = close(keep, others, window, cx);
     // The first window is the app: closed for good, the windows opened beside it go with it, as they do on 退出.
     if closes && others { cx.quit() }
     closes
+}
+
+/// The workspace of the first window, where quitting asks, set once its window is there.
+struct Main(WeakEntity<crate::app::Workspace>);
+impl Global for Main {}
+
+/// Quit, by `then`, unless an answer is under way in one of the windows: then the person is asked first, and `then`
+/// runs on their word.
+pub fn quit(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    let Some(workspace) = cx.try_global::<Main>().and_then(|main| main.0.upgrade()) else { return then(cx) };
+    let handle = workspace.read(cx).main_window;
+    let answering = workspace.update(cx, |workspace, cx| workspace.answering_everywhere(cx));
+    if answering == 0 || AGREED.load(Ordering::SeqCst) { return then(cx) }
+    // The window is the dialog's place; without one there is nobody to ask.
+    if handle.update(cx, |_, window, cx| ask_first(answering, window, cx, then)).is_err() { cx.quit() }
+}
+
+/// The person said to quit while an answer was under way: it is not asked again.
+static AGREED: AtomicBool = AtomicBool::new(false);
+
+/// What a yes ends: the app, or one window of several (新建窗口).
+#[derive(Clone, Copy, PartialEq)]
+enum Ends { App, Window }
+
+/// While `answering` conversations answer, ask whether to quit all the same, and run `then` on a yes; true when asked.
+/// Answered yes once, quitting is not asked about again.
+pub fn ask_first(answering: usize, window: &mut Window, cx: &mut App, then: impl FnOnce(&mut App) + 'static) -> bool {
+    ask(answering, Ends::App, window, cx, then)
+}
+
+fn ask(answering: usize, ends: Ends, window: &mut Window, cx: &mut App, then: impl FnOnce(&mut App) + 'static) -> bool {
+    use crate::i18n::t;
+    if answering == 0 || AGREED.load(Ordering::SeqCst) { return false }
+    let (message, yes) = match (ends, answering) {
+        (Ends::App, 1) => (t("助手还在回答，现在退出会中断它").to_string(), t("仍然退出")),
+        (Ends::App, _) => (tf!("有 {answering} 个对话还在回答，现在退出会中断它们", "{answering} conversations are still answering; quitting now cuts them off"), t("仍然退出")),
+        (Ends::Window, 1) => (t("助手还在回答，现在关闭这个窗口会中断它").to_string(), t("仍然关闭")),
+        (Ends::Window, _) => (tf!("有 {answering} 个对话还在回答，现在关闭这个窗口会中断它们", "{answering} conversations are still answering; closing this window now cuts them off"), t("仍然关闭")),
+    };
+    let detail = t("已经做完的步骤和写下的内容都会保留。下次打开这个对话时，可以从中断处继续。");
+    let answer = window.prompt(PromptLevel::Warning, &message, Some(detail), &[PromptButton::Cancel(t("取消").into()), PromptButton::Ok(yes.into())], cx);
+    cx.spawn(async move |cx| {
+        if answer.await == Ok(1) {
+            // A yes to quitting stands for the rest of the run; one to closing a window is about that window.
+            if ends == Ends::App { AGREED.store(true, Ordering::SeqCst) }
+            cx.update(then).ok();
+        }
+    })
+    .detach();
+    true
 }
 
 /// What the first window's close button does; true lets the window close (and the app quit with it). Put away while
@@ -201,10 +272,10 @@ mod tray {
                     .update(|cx| match event {
                         Event::Show => show(cx),
                         Event::Restart => restart(cx),
-                        Event::Quit => {
+                        Event::Quit => super::quit(cx, |cx| {
                             std::fs::remove_file(marker()).ok();
                             cx.quit()
-                        }
+                        }),
                     })
                     .is_err();
                 if done { break }
