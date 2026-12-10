@@ -1,6 +1,6 @@
 # What is vendored here
 
-The answer page (`answer.html`, `answer.css`, `answer.js`) draws an assistant's answer with two libraries
+The answer page (`answer.html`, `answer.css`, `answer.js`) draws an assistant's answer with three libraries
 that ship inside the app. Nothing is fetched at run time: the web view loads only these files, and its page
 says so (`Content-Security-Policy: default-src 'none'`, styles, scripts, fonts and images from the app's own folder).
 
@@ -8,6 +8,7 @@ says so (`Content-Security-Policy: default-src 'none'`, styles, scripts, fonts a
 |---|---|---|---|
 | markdown-it | 14.1.0 | npm registry, `https://registry.npmjs.org/markdown-it/-/markdown-it-14.1.0.tgz` | MIT (`vendor/markdown-it/LICENSE`) |
 | KaTeX | 0.16.11 | npm registry, `https://registry.npmjs.org/katex/-/katex-0.16.11.tgz` | MIT (`vendor/katex/LICENSE`) |
+| Mermaid | 12.3.0 | npm registry, `https://registry.npmjs.org/mermaid/-/mermaid-12.3.0.tgz` | MIT (`vendor/mermaid/LICENSE`); the bundle carries its own dependencies under theirs, named in its closing comments (DOMPurify Apache-2.0 or MPL-2.0, elkjs EPL-2.0, d3 ISC, cytoscape, dagre, KaTeX and others MIT), their sources on the npm registry |
 
 The tarballs as downloaded:
 
@@ -15,10 +16,14 @@ The tarballs as downloaded:
 |---|---|---|---|
 | markdown-it-14.1.0.tgz | `7c4fab4d4d39fe98206a7fbbed4b1e3578f2b70b6b69d309413e33eec140e19f` | matches | `sha512-a54IwgWP…` matches |
 | katex-0.16.11.tgz | `8c5494c5f7d8e8bf73ff3fe64d4bd09a340e4878b7eec9bbd9ef8d8f3e24193f` | matches | `sha512-RQrI8rlH…` matches |
+| mermaid-12.3.0.tgz | `be0684e8d20bfc874df12c0f04927a5c482f57f2200eec54cca52a4583fd4040` | matches | `sha512-4113TdXe…` matches |
 
 What was taken from them, unchanged: `dist/markdown-it.min.js` and `LICENSE` of markdown-it; `dist/katex.min.js`,
 `dist/katex.min.css`, the `.woff2` fonts of `dist/fonts/` and `LICENSE` of KaTeX. The stylesheet also names `.woff`
-and `.ttf` fonts, which are left out: WebKit takes the `.woff2` it lists first.
+and `.ttf` fonts, which are left out: WebKit takes the `.woff2` it lists first. Of Mermaid, `dist/mermaid.min.js` (the
+whole of it in one script, 5.5 MB) and `LICENSE`. Mermaid was taken at 12.3.0, a month old when it was taken, not the
+newest 12.4.x of the week before. The page reads it only when an answer has a ```` ```mermaid ```` block (`answer.js`),
+so an answer without a diagram costs nothing more.
 
 To check the files against this list (`shasum -a 256 -c` from `vendor/`):
 
@@ -48,6 +53,8 @@ a4af7d414440a1c1790825cfb700cf9cf43b0f2c4b04f0ebc523011ad9853ec0  katex/fonts/Ka
 e6bfe5deebd4c7ccd272055bab63bd3ab2c73b907b6e6a22d352740a81381fd4  katex/katex.min.js
 792c48c5a849a15fdf9e37e8bcf9e6d1dd13b32b46c642a748a0a46a9919d473  markdown-it/LICENSE
 38c70a1e7ca91ab40e2d9e6e60129851a717ed1c7d4acbbdd41bf9503791cf68  markdown-it/markdown-it.min.js
+ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80  mermaid/LICENSE
+336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721074b9a3  mermaid/mermaid.min.js
 ```
 
 To take a newer version: download the tarball from the registry, check it against `npm view <name>@<version> dist`,

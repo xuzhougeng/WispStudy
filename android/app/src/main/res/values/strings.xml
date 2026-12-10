@@ -147,7 +147,7 @@
     <string name="send">发送</string>
     <string name="open_address_title">打开这个网址？</string>
     <string name="open">打开</string>
-    <string name="mermaid_note">图表的源码（手机上暂不画图）</string>
+    <string name="mermaid_note">这张图画不出来，下面是它的源码</string>
     <string name="no_pdf">这篇文献没有 PDF。</string>
     <string name="taking_pdf">正在从电脑取这个 PDF</string>
     <string name="quote_not_found">这一页上没找到引用的原句</string>
@@ -163,6 +163,7 @@
     <string name="route_far">中转服务器 · %1$s</string>
     <string name="paired_on">配对于</string>
     <string name="computer_version">电脑上的版本</string>
+    <string name="shortcut_unpaired">和电脑的配对已经取消</string>
     <string name="unpair">取消配对</string>
     <string name="unpair_title">取消和这台电脑的配对？</string>
     <string name="unpair_note">取消配对后，这部手机忘掉配对用的密钥，电脑也不再回答它。要再连上，需要在电脑上重新配对。</string>

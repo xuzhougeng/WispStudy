@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 import UserNotifications
 
@@ -20,6 +21,7 @@ struct WispStudyApp: App {
             RootView()
                 .environment(model)
                 .onOpenURL { model.open($0) }
+                .onContinueUserActivity(CSSearchableItemActionType) { model.searched = Spotlight.opened($0) }
                 .tint(Palette.accent)
         }
         .onChange(of: phase) { _, phase in
@@ -61,6 +63,8 @@ final class AppModel {
     var offeredLink: PairingLink?
     /// A sentence the welcome screen shows once: why a link was not taken, or that the pairing ended.
     var notice: String?
+    /// A paper found in the system's search (Spotlight) and tapped, for the shelf to open.
+    var searched: OpenLink?
     private var presenceTask: Task<Void, Never>?
     private var reachTask: Task<Void, Never>?
     private var noticesTask: Task<Void, Never>?
@@ -104,9 +108,18 @@ final class AppModel {
 
     /// The computer through its relays; a near relay its `hello` tells of (or forgets) is kept with the pairing.
     private func relayPeer(_ pairing: Pairing) -> RelayPeer? {
-        RelayPeer(pairing: pairing, deviceName: UIDevice.current.name) { [weak self] near in
+        RelayPeer(pairing: pairing, deviceName: UIDevice.current.name, onNear: { [weak self] near in
             Task { @MainActor in self?.keep(near: near, of: pairing.secret) }
-        }
+        }, onAnswer: { [weak self] tool, args, answer in
+            Task { @MainActor in self?.saw(tool: tool, args: args, answer: answer, of: pairing.secret) }
+        })
+    }
+
+    /// The papers an answer showed go into the system's search, while this pairing is the one in use.
+    private func saw(tool: String, args: [String: JSON], answer: JSON, of secret: String) {
+        guard mode == .paired, pairing?.secret == secret else { return }
+        let names = Dictionary(hello?.libraries.array.map { ($0["id"].text, $0["name"].text) } ?? [], uniquingKeysWith: { first, _ in first })
+        Spotlight.shared.saw(tool: tool, args: args, answer: answer, names: names)
     }
 
     private func keep(near: URL?, of secret: String) {
@@ -119,6 +132,7 @@ final class AppModel {
     func unpair() async {
         await peer?.unpair()
         notices.forget()
+        Spotlight.shared.forget()
         Keychain.pairing = nil
         pairing = nil
         stop()
@@ -185,6 +199,7 @@ final class AppModel {
     /// The computer ended the pairing: the secret is forgotten and the welcome screen says so.
     private func ended() {
         notices.forget()
+        Spotlight.shared.forget()
         Keychain.pairing = nil
         pairing = nil
         stop()
