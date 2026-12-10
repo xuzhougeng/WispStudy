@@ -30,6 +30,8 @@ use wisp_core::{compact, time, tools, usage};
 /// A figure of `figures` (by its token's value, `Workspace::question_figures`) is named by its paper's label and page.
 /// A method or an introduction of `kept` (when `offers.excerpts`) by its passage, notes and source, its paper under a
 /// label as a paper named is.
+/// In a library's own conversation (`offers.shelf`) `shelf` is the other libraries: one named, or all of them, is told
+/// as what `search_shelf` reads (`Thing::Shelved`, `Thing::Shelf`).
 #[allow(clippy::too_many_arguments)]
 fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper], tags: &[(String, usize)], manuscripts: &[Manuscript], shelf: &[LibraryInfo], offers: crate::mention::Offers, figures: &[(String, wisp_core::mention::FigureSeen)], talks: &[wisp_core::mention::TalkSeen], kept: &Kept, sources: Option<&mut Vec<ai::Source>>) -> String {
     use wisp_core::mention::{self, Named, Thing};
@@ -66,7 +68,8 @@ fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper],
     let label = |id: &str| sources.iter().find(|source| source.paper_id == id && source.library.is_empty()).map(|source| source.label.clone());
     let find = |named: &Named| -> Option<Thing> {
         match named {
-            Named::Other { kind: mention::LIBRARY, value } => shelf.iter().find(|info| info.id == *value).map(Thing::Library),
+            Named::Other { kind: mention::LIBRARY, value } => shelf.iter().find(|info| info.id == *value).map(|info| if offers.shelf { Thing::Shelved(info) } else { Thing::Library(info) }),
+            Named::Other { kind: mention::SHELF, value: mention::ALL } if offers.shelf && !shelf.is_empty() => Some(Thing::Shelf(shelf.iter().collect())),
             Named::Other { kind: mention::TAG, value } => {
                 let name = mention::decode(value);
                 let papers = tagged(&name);
@@ -723,10 +726,13 @@ impl Workspace {
         // A conversation not yet made a library: what it was handed to review, said with every question, as the
         // manuscript is to the conversation that writes it (the manuscript can come after the first question).
         let draft = talk == Talk::Library && self.in_draft();
-        let shelf: Vec<LibraryInfo> = self.libraries.iter().filter(|info| draft && !info.draft).cloned().collect();
-        let (skills, tools) = (self.skills_on(), self.direct_tools());
         // What `@` names here besides papers: the same as the box offered.
         let offers = self.offers(crate::mention::Place::Chat(talk));
+        // The libraries on the shelf, for a conversation of the home page; the other libraries, for a library's own, which
+        // reads them when they are named (`mention::Thing::Shelved`).
+        let own = self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default();
+        let shelf: Vec<LibraryInfo> = self.libraries.iter().filter(|info| !info.draft && (draft || (offers.shelf && info.id != own))).cloned().collect();
+        let (skills, tools) = (self.skills_on(), self.direct_tools());
         let reviewing = self.lib.as_ref().filter(|_| draft).and_then(|lib| {
             // Begun as a manuscript, it is one being written, not one handed in to be reviewed.
             if lib.info.writing && let Some(manuscript) = lib.writing.current() { return Some(ai::manuscript_writing_note(manuscript)) }
@@ -1595,10 +1601,20 @@ impl Workspace {
                 args["section"] = Value::String(name);
                 Some(args)
             });
+            // Nor a library by its id: a copy's line says the name of the library it copies from.
+            let named = named.or_else(|| call.args.as_ref().ok().filter(|_| call.name == tools::COPY).and_then(|args| {
+                let name = shelf.iter().find(|(id, _)| args["from"].as_str().is_some_and(|from| from.trim() == id)).map(|(_, name)| name.clone())?;
+                let mut args = args.clone();
+                args["from"] = Value::String(name);
+                Some(args)
+            }));
             let mut line = tools::describe_call(&call.name, named.as_ref().or(call.args.as_ref().ok()).unwrap_or(&Value::Null));
-            let args = call.args.map(|mut args| {
+            let copies = call.name == tools::COPY;
+            let args = call.args.and_then(|mut args| {
+                // A copy names its papers by the labels `search_shelf` gave them, which say the library they are in.
+                if copies { ai::resolve_copied(&mut args, chat.sources())? }
                 ai::resolve_labels(&mut args, chat.sources());
-                args
+                Ok(args)
             });
             // A tool the conversation was given and that is no longer there to call (`ai::Table` keeps it as it was sent): a connector
             // switched off or not connected, the last skill switched off. The call fails with why, not with there being no such tool.
@@ -2413,7 +2429,23 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
             let mut sources = sources.lock().map_err(|_| t("这次对话的文献列表读不出来。").to_string())?;
             return wisp_core::talks::call_here(&mut wisp_core::talks::Here { root, info, conversation: asking, sources: &mut sources }, &call.name, &args);
         }
-        if info.draft && let Some(other) = tools::across(root, info, &call.name, &args)? {
+        // A library's own conversation finds papers in the other libraries (`tools::GROUPS`, `shelf`): each found gets a label
+        // of this conversation that says its library, and the tools that read take the label from then on.
+        if !info.draft && call.name == tools::SEARCH_SHELF {
+            let own = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+            let mut value = tools::search_shelf(root, &args, Some((&own, info)))?;
+            let mut sources = sources.lock().map_err(|_| t("这次对话的文献列表读不出来。").to_string())?;
+            for library in value["libraries"].as_array_mut().into_iter().flatten() {
+                let (id, name) = (library["libraryId"].as_str().unwrap_or("").to_string(), library["library"].as_str().unwrap_or("").to_string());
+                let found: Vec<(String, String)> = library["found"].as_array().into_iter().flatten().filter_map(|paper| Some((paper["id"].as_str()?.to_string(), paper["title"].as_str().unwrap_or("").to_string()))).collect();
+                ai::add_sources_of(&mut sources, &id, &name, &found);
+                ai::add_labels_of(&mut library["found"], &sources, &id);
+            }
+            return Ok(value);
+        }
+        // A call that reads another library: a conversation of the home page says which (`library`), a library's own names a
+        // paper found there by its label, which brings the library along (`ai::resolve_labels`). Nothing there is changed.
+        if let Some(other) = tools::across(root, info, &call.name, &args)? {
             let mut store = Store::open(&other.dir).map_err(|e| format!("{e:#}"))?;
             let mut value = tools::call_in_with(&mut store, &other, &call.name, &args, &wisp_net::get_text, &wisp_net::download, wisp_net::reach())?;
             // The papers it names can be cited: each gets a label of this conversation, which says the library with it.
@@ -2424,11 +2456,21 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
             if value.is_object() { value["library"] = serde_json::json!(other.name) }
             return Ok(value);
         }
-        let sources = sources.lock().map(|sources| sources.clone()).unwrap_or_default();
+        let shared = sources;
+        let sources = shared.lock().map(|sources| sources.clone()).unwrap_or_default();
         let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
         store.set_agent(if agent.is_empty() { "assistant" } else { agent }).map_err(|e| format!("{e:#}"))?;
         // As the tool table has it; what is written into a manuscript cites as the conversation does (`compose::call`).
         let mut value = wisp_core::compose::call_with(&mut store, info, &call.name, &args, &sources, &wisp_net::get_text, &wisp_net::download, wisp_net::reach())?;
+        // Papers copied from another library are this library's now: each gets a label of its own here, which the result carries.
+        if call.name == tools::COPY && let Ok(mut shared) = shared.lock() {
+            let copied: Vec<Paper> = ai::ids_in(&value).into_iter().filter_map(|id| store.get_paper(&id).ok()).collect();
+            let mut ctx = ai::Context { sources: std::mem::take(&mut *shared), ..Default::default() };
+            ctx.add_sources(&copied);
+            *shared = ctx.sources;
+            ai::add_labels(&mut value, &shared);
+            return Ok(value);
+        }
         ai::add_labels(&mut value, &sources);
         Ok(value)
     });

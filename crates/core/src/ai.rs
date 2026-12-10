@@ -1655,6 +1655,37 @@ pub fn resolve_labels(args: &mut Value, sources: &[Source]) {
     }
 }
 
+/// The papers of a `copy_papers` call named by their labels (`papers`, a list of labels or ids): each label is
+/// replaced by the paper's id in the library it was found in. A label of the conversation's own library is a paper
+/// that is here already, and labels of two libraries cannot go in one call: both are said. A label of another
+/// library than `from` names is said too, with the library's name; `from` left blank is filled in.
+pub fn resolve_copied(args: &mut Value, sources: &[Source]) -> Result<(), String> {
+    let Some(papers) = args["papers"].as_array().cloned() else { return Ok(()) };
+    let (mut ids, mut library): (Vec<Value>, Option<&Source>) = (vec![], None);
+    for paper in &papers {
+        let Some(found) = paper.as_str().and_then(|value| sources.iter().find(|s| s.label.eq_ignore_ascii_case(value.trim()))) else {
+            ids.push(paper.clone());
+            continue;
+        };
+        if found.library.is_empty() { return Err(format!("{} 已经是这个文献库的文献，不用复制。", found.label)) }
+        if library.is_some_and(|known| known.library != found.library) { return Err("这些标签来自不止一个文献库：一次只能从一个文献库复制，按文献库分几次调用。".into()) }
+        library = Some(found);
+        ids.push(json!(found.paper_id));
+    }
+    if let Some(found) = library {
+        let from = args["from"].as_str().map(str::trim).unwrap_or("").to_string();
+        if from.is_empty() {
+            args["from"] = json!(found.library);
+        } else if from != found.library && !from.eq_ignore_ascii_case(&found.library_name) {
+            return Err(format!("这些标签是文献库「{}」里的文献，不是 from 说的那个文献库里的：from 填「{}」。", found.library_name, found.library_name));
+        } else {
+            args["from"] = json!(found.library);
+        }
+    }
+    args["papers"] = Value::Array(ids);
+    Ok(())
+}
+
 /// Put the label beside every paper id in a tool result, so the answer can cite it.
 pub fn add_labels(value: &mut Value, sources: &[Source]) {
     add_labels_of(value, sources, "")
@@ -2599,6 +2630,26 @@ pub fn error_message(status: u16, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_names_its_papers_by_the_labels_they_were_found_under() {
+        let source = |label: &str, id: &str, library: &str, name: &str| Source { label: label.into(), paper_id: id.into(), title: String::new(), library: library.into(), library_name: name.into() };
+        let sources = [source("P1", "P-own", "", ""), source("P7", "P-a", "L-cns", "CNS"), source("P8", "P-b", "L-cns", "CNS"), source("P9", "P-c", "L-plant", "植物")];
+        // Labels become the ids there, and the library they are of is the one copied from, named or not.
+        for from in [json!("CNS"), json!("cns"), json!("L-cns"), json!(""), Value::Null] {
+            let mut args = json!({"from": from, "papers": ["P7", "p8", "P-other"]});
+            resolve_copied(&mut args, &sources).unwrap();
+            assert_eq!(args, json!({"from": "L-cns", "papers": ["P-a", "P-b", "P-other"]}));
+        }
+        // Ids alone are left as written, with the library as the call names it.
+        let mut args = json!({"from": "CNS", "papers": ["P-a"]});
+        resolve_copied(&mut args, &sources).unwrap();
+        assert_eq!(args, json!({"from": "CNS", "papers": ["P-a"]}));
+        // A paper of this library, labels of two libraries, and a library the labels are not of are said.
+        assert!(resolve_copied(&mut json!({"from": "CNS", "papers": ["P1"]}), &sources).unwrap_err().contains("已经是这个文献库的文献"));
+        assert!(resolve_copied(&mut json!({"from": "CNS", "papers": ["P7", "P9"]}), &sources).unwrap_err().contains("不止一个文献库"));
+        assert!(resolve_copied(&mut json!({"from": "植物", "papers": ["P7"]}), &sources).unwrap_err().contains("from 填「CNS」"));
+    }
 
     #[test]
     fn a_figure_is_of_the_paper_cited_by_it() {
