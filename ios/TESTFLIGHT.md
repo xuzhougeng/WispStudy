@@ -74,6 +74,15 @@ is yours to check.
   paper titles in Spotlight. The next upload of 0.1.0 is build **10**:
   `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 10 --upload`. Ask App Store Connect (TestFlight › Builds) for the
   highest number before choosing one: an upload from another Mac or checkout does not show here.
+- **The share extension needs an App Group first** (待发箱, `docs/dev/mobile.md`). From the PR that added it on, the app
+  and its extension `WispStudyShare` share `group.com.wisp.study.ios`. On 2026-12-10 `archive.sh 10` (no upload) passed
+  the unit tests, registered the App ID `com.wisp.study.ios.share` and made a profile for each, and then failed: neither
+  profile carries the group (「doesn't match the entitlements file's value for the
+  com.apple.security.application-groups entitlement」), since `-allowProvisioningUpdates` does not register a group.
+  Once, on developer.apple.com › Certificates, Identifiers & Profiles › Identifiers: add an App Group
+  `group.com.wisp.study.ios`; then on the App IDs `com.wisp.study.ios` and `com.wisp.study.ios.share` turn on App Groups
+  and tick it. Then `archive.sh 10 --upload` again makes profiles that carry it. Until then no build of `main` can be
+  signed. Build 10 is still free: nothing was uploaded.
 - That upload was done by hand, not by the script: the script of that day said "uploaded" when it had sent nothing.
   The export writes its own `ExportOptions.plist` into its export path, over the one the script had written there,
   and the script's `sed` from `export` to `upload` then matched nothing. Now the script keeps its options in

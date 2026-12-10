@@ -3124,6 +3124,604 @@
           }
         }
       }
+    },
+    "%lld 项已加到电脑上的文献库": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "One item was added to the libraries on the computer"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items were added to the libraries on the computer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "DOI、PMID、arXiv 编号，或文献、文章的链接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DOI, PMID, arXiv ID, or the link of a paper or an article"
+          }
+        }
+      }
+    },
+    "一个根尖里的九类细胞": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nine kinds of cells in one root tip"
+          }
+        }
+      }
+    },
+    "不用了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
+          }
+        }
+      }
+    },
+    "不用这个文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this file"
+          }
+        }
+      }
+    },
+    "删除": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        }
+      }
+    },
+    "剪贴板里有一个链接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is a link on the clipboard"
+          }
+        }
+      }
+    },
+    "存了这篇文章": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Article saved"
+          }
+        }
+      }
+    },
+    "存了这篇文章：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Article saved: %@"
+          }
+        }
+      }
+    },
+    "已加入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added"
+          }
+        }
+      }
+    },
+    "已在库里": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already in the library"
+          }
+        }
+      }
+    },
+    "库里已有：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already in the library: %@"
+          }
+        }
+      }
+    },
+    "库里已经有这篇文章：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The library already has this article: %@"
+          }
+        }
+      }
+    },
+    "待发 %lld 项": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item to send"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items to send"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "待发箱": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outbox"
+          }
+        }
+      }
+    },
+    "待发箱是空的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The outbox is empty"
+          }
+        }
+      }
+    },
+    "文件太大了：最多 200 MB。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is too large: 200 MB at most."
+          }
+        }
+      }
+    },
+    "文件读不出来了。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file can no longer be read."
+          }
+        }
+      }
+    },
+    "新加入 %lld 篇，库里已有 %lld 篇。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld new, %2$lld already in the library."
+          }
+        }
+      }
+    },
+    "有没发成的，点开看看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some did not go through: tap to see"
+          }
+        }
+      }
+    },
+    "根尖读书会": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Root Tip Reading Club"
+          }
+        }
+      }
+    },
+    "根毛发育综述.pdf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Root hair development review.pdf"
+          }
+        }
+      }
+    },
+    "正在发给电脑…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending to the computer…"
+          }
+        }
+      }
+    },
+    "正在发送": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending"
+          }
+        }
+      }
+    },
+    "正在发送 %@ / %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending %1$@ of %2$@"
+          }
+        }
+      }
+    },
+    "正在连电脑…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to the computer…"
+          }
+        }
+      }
+    },
+    "没发成：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Did not go through: %@"
+          }
+        }
+      }
+    },
+    "没有认出要添加的文献。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No paper to add was recognised."
+          }
+        }
+      }
+    },
+    "没认出：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not recognised: %@"
+          }
+        }
+      }
+    },
+    "演示里的待发箱只是个样子，什么也不发。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The demo’s outbox only shows what one looks like: nothing is sent."
+          }
+        }
+      }
+    },
+    "电脑会联网查题录，再找能免费合法获取的全文 PDF；文章（如公众号文章）里提到的文献也会认出来。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer looks up the record online, then a PDF that is free and legal to get; the papers an article (a WeChat post, say) names are found too."
+          }
+        }
+      }
+    },
+    "电脑会读这个文件：PDF 查它的题录再附上，参考文献文件里的每一条都加进去。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer reads the file: a PDF has its record looked up and is attached; every entry of a reference file is added."
+          }
+        }
+      }
+    },
+    "电脑在时自动发过去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent by itself when the computer is there"
+          }
+        }
+      }
+    },
+    "电脑在时自动发过去，打开应用时也会发；还没发的可以左滑删掉。发完的留 7 天。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent by itself when the computer is there, and when the app is opened; swipe left to delete what has not been sent. Sent items stay for 7 days."
+          }
+        }
+      }
+    },
+    "电脑在线，等着的会按顺序一项一项发过去。发完的留 7 天。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer is online: what waits goes one item at a time, in order. Sent items stay for 7 days."
+          }
+        }
+      }
+    },
+    "电脑正在读这个文件…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer is reading the file…"
+          }
+        }
+      }
+    },
+    "电脑没能添加，过一会儿再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer could not add it; it will be tried again in a while."
+          }
+        }
+      }
+    },
+    "电脑现在连不上，先存在手机上，电脑在时自动发过去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer can’t be reached now. Kept on this phone, and sent by itself when the computer is there."
+          }
+        }
+      }
+    },
+    "电脑连不上时添加的文献、从别的应用分享来的链接和文件，先存在这里，电脑在时自动发过去。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Papers added while the computer can’t be reached, and links and files shared from other apps, wait here and are sent by themselves when the computer is there."
+          }
+        }
+      }
+    },
+    "电脑连不上时添加的，和从别的应用分享来的，先存在这里，电脑在时自动发过去。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is added while the computer can’t be reached, and what is shared from other apps, waits here and is sent by itself when the computer is there."
+          }
+        }
+      }
+    },
+    "等电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the computer"
+          }
+        }
+      }
+    },
+    "认出 %lld 篇": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Found %lld paper"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Found %lld papers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "这个文件是空的。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is empty."
+          }
+        }
+      }
+    },
+    "这个文件读不出来。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file can’t be read."
+          }
+        }
+      }
+    },
+    "选文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a File"
+          }
+        }
+      }
+    },
+    "马上发给电脑…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending to the computer…"
+          }
+        }
+      }
+    },
+    "从文章《%@》里认出 %lld 篇": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Found %2$lld paper in the article “%1$@”"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Found %2$lld papers in the article “%1$@”"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "公众号文章只能在手机上打开：读到的标题、正文和链接会和链接一起发给电脑。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A WeChat article opens only on the phone: its title, words and links, as read here, go to the computer with the link."
+          }
+        }
+      }
+    },
+    "打不开这篇文章：%@。它留在待发箱里，联网后在那里再打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The article can’t be opened: %@. It stays in the outbox; open it there once online."
+          }
+        }
+      }
+    },
+    "打开文章": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Article"
+          }
+        }
+      }
+    },
+    "有公众号文章要在手机上打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A WeChat article waits to be opened on the phone"
+          }
+        }
+      }
+    },
+    "正在打开文章…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening the article…"
+          }
+        }
+      }
+    },
+    "要在手机上打开这篇文章": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To be opened on the phone"
+          }
+        }
+      }
+    },
+    "读到了：《%@》": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read: “%@”"
+          }
+        }
+      }
+    },
+    "还没读到文章：页面要验证的话，请在下面完成，读到后自动继续。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The article isn’t read yet: if the page asks for a check, pass it below; it goes on by itself once read."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

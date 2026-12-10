@@ -14,7 +14,7 @@ val repository: File = rootProject.projectDir.parentFile
  * The app's own version, apart from the desktop's: a release of it is the tag `android-v<this>`, which
  * `.github/workflows/android-release.yml` holds against this line (RELEASE.md, "A release, step by step").
  */
-val wispVersion = "0.4.0"
+val wispVersion = "0.5.0"
 val wispVersionCode: Int = wispVersion.split('.').map(String::toInt).let { (a, b, c) -> a * 1_000_000 + b * 1_000 + c }
 
 /**
@@ -183,6 +183,7 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
+    implementation(libs.work.runtime)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext)

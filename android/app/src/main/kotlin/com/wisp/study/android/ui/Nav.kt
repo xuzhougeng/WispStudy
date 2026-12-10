@@ -24,6 +24,8 @@ sealed class Route {
     /** The player of a paper's podcast; [libraryName] is shown under it. */
     data class Podcast(val library: String, val paper: String, val title: String, val libraryName: String = "") : Route()
     data object Settings : Route()
+    /** 待发箱: what was added on the phone, on its way to the computer. */
+    data object Outbox : Route()
 
     /**
      * What a list leads to: on a large screen it stands in the pane on the right of the list (and so does everything

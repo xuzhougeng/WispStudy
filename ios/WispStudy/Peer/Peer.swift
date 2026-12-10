@@ -19,7 +19,14 @@ protocol Peer: AnyObject, Sendable {
     /// `add` (添加文献): the paper `text` names (a DOI, a PMID, an arXiv number, the address of its page or PDF, also
     /// inside a longer text) looked up by the computer, added to `library`, and its open PDF looked for. One answer,
     /// which may take a minute or two.
-    func add(library: String, text: String) async throws -> Added
+    /// `article`: a 公众号 article as the app's web view read it, which the computer cannot read itself.
+    func add(library: String, text: String, id: String, article: ReadArticle?) async throws -> Added
+    /// `put` (待发箱): one part of a file for `library`, `upload` the outbox item's id on every part and every attempt.
+    /// A part of `bytes` empty at `from` 0 asks how far the upload came. Answered with the bytes the computer holds, or,
+    /// for the last part, what became of the file.
+    func put(_ part: PutPart) async throws -> PutAnswer
+    /// Asks the relay once whether the computer is there now (a background refresh, before sending what waits).
+    func seenNow() async -> Presence
     /// `podcast` (生成播客): the computer makes the paper's podcast and keeps it as the paper's attachments. The events
     /// end with `done` or `failed`; leaving them stops nothing on the computer.
     func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent>
@@ -37,6 +44,8 @@ protocol Peer: AnyObject, Sendable {
 }
 
 extension Peer {
+    /// `add` with an id of its own: what the add sheet of an earlier build did.
+    func add(library: String, text: String) async throws -> Added { try await add(library: library, text: text, id: randomHex(), article: nil) }
     func reach() -> AsyncStream<Reach> { AsyncStream { $0.finish() } }
     func notices() -> AsyncStream<Notice> { AsyncStream { $0.finish() } }
     func lookOnce() async {}
@@ -190,6 +199,11 @@ struct Added: Sendable, Equatable {
         /// None was found (`none` on the wire): `pdfReason` says why.
         case absent = "none"
     }
+    /// What was taken in, when the answer says (`kind`): an article kept as itself or the papers it names, a PDF, a
+    /// file of references; nil for a paper named by a text (and for a computer of an earlier build).
+    enum Kind: String, Sendable {
+        case article, pdf, references
+    }
     var outcome: Outcome
     var paper: String
     var title: String
@@ -197,6 +211,16 @@ struct Added: Sendable, Equatable {
     var pdf: PDF?
     var reason: String
     var pdfReason: String
+    var kind: Kind?
+    /// A file of references: how many papers came in, and how many of them the library had.
+    var count: Int?
+    var held: Int?
+    /// An article that names papers: each paper's row, in the order the article names them (the first is this row).
+    var papers: [Added]
+    /// The article a page was read as (`article: {title, site}`): its title and its 公众号 or site.
+    var articleTitle: String
+    var articleSite: String
+    var articleURL: String
 
     /// The answer's `ok`; an outcome this app does not know is read as `failed`, with the reason the computer gave.
     init(_ ok: JSON) {
@@ -206,10 +230,49 @@ struct Added: Sendable, Equatable {
         pdf = PDF(rawValue: ok["pdf"].text)
         reason = ok["reason"].text
         pdfReason = ok["pdfReason"].text
+        kind = Kind(rawValue: ok["kind"].text)
+        count = ok["count"].int
+        held = ok["held"].int
+        papers = ok["papers"].array.map { Added($0) }
+        articleTitle = ok["article"]["title"].text
+        articleSite = ok["article"]["site"].text
+        articleURL = ok["article"]["url"].text
     }
 
     /// Whether the paper is in the library now, to be opened there.
     var inLibrary: Bool { (outcome == .added || outcome == .held) && !paper.isEmpty }
+
+    /// Whether the computer took it: a paper added or held, an article kept, a file of references read.
+    var taken: Bool { outcome == .added || outcome == .held }
+
+    /// The papers an article named: the row carries `papers` and `article`, with no `kind` of its own.
+    var fromArticle: Bool { !papers.isEmpty && (kind == .article || !articleTitle.isEmpty) }
+
+    /// The papers of an article that are in the library now.
+    var papersIn: Int { papers.filter(\.taken).count }
+}
+
+/// A part of a `put`: where it starts, the whole's size and hash, whether it is the last, and its bytes (at most
+/// `PutPart.most`). The probe is a part of no bytes at 0 that is not the last.
+struct PutPart: Sendable, Equatable {
+    var upload: String
+    var library: String
+    var name: String
+    var from: Int
+    var total: Int
+    var sha256: String
+    var last: Bool
+    var bytes: Data
+
+    /// `PART_MOST`: the most bytes a part carries.
+    static let most = 256 * 1024
+}
+
+/// What a `put` part was answered: how many bytes the computer holds of the upload, or, once it has the whole and took
+/// it in, what became of it.
+enum PutAnswer: Sendable, Equatable {
+    case have(Int)
+    case taken(Added)
 }
 
 /// An event of a `podcast`: the making taken (`again` when it was under way already, asked for before), a turn spoken

@@ -158,6 +158,10 @@ final class NoticeDelegate: NSObject, UNUserNotificationCenterDelegate, @uncheck
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.notification.request.content.userInfo["outbox"] as? Bool == true {
+            await MainActor.run { [weak self] in self?.model?.showOutbox = true }
+            return
+        }
         guard let data = response.notification.request.content.userInfo["notice"] as? Data, let notice = try? JSONDecoder().decode(Notice.self, from: data) else { return }
         await MainActor.run { [weak self] in self?.model?.notices.open(notice) }
     }

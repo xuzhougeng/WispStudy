@@ -1,41 +1,137 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 添加文献: a paper named by what the person types or pastes (a DOI, a PMID, an arXiv number, the link of its page or
-/// PDF, also inside a longer shared text) added to a library by the computer, which looks its record up and then an
-/// open PDF for it (`Peer.add`); then what became of it, said plainly. The answer may take a minute or two; the sheet
-/// closed meanwhile, the computer adds it all the same and the library's list is read again when it is done.
+/// PDF, an article that names papers), or a file (a PDF, a file of references), added to a library of the computer.
+/// Everything goes through the outbox (`Outbox`): with the computer there, the sheet follows the item to its answer;
+/// with it away, the item waits on the phone and the sheet says so and closes. Leaving the sheet early loses nothing.
+/// The demo adds nothing and says so, as before.
 struct AddPaperSheet: View {
     let peer: any Peer
-    let library: String
-    /// The paper is in the library now (added, or there already): the library's list is read again.
-    let changed: () -> Void
-    /// Goes to the paper added or held; the sheet is closed by the caller.
-    let open: (Added) -> Void
+    /// The library added to; nil: chosen in the sheet (from the shelf, a file opened in the app, the clipboard).
+    let library: ShareState.Library?
+    var initialText = ""
+    /// A file handed over from outside (the app's Inbox, which the sheet empties when it is done with it).
+    var initialFile: URL? = nil
+    /// The library's list changed (something was added or was there).
+    let changed: (String) -> Void
+    /// Goes to the paper (or library) an item became; the sheet is closed by the caller.
+    let open: (Route) -> Void
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    @State private var file: URL?
+    @State private var chosen = ""
     @State private var phase = Phase.editing
+    @State private var picking = false
+    @State private var problem: String?
     @FocusState private var focused: Bool
 
-    enum Phase {
+    enum Phase: Equatable {
         case editing
-        case adding
-        /// The computer's answer: added, held, or why not.
+        /// The demo's way: the computer asked directly.
+        case asking
         case answered(Added)
-        /// No answer: the computer refused, or was not reached.
         case failed(PeerError)
+        /// A 公众号 article being read in the web view, for the outbox item of this id.
+        case reading(String)
+        /// Following an outbox item; `sent`: it was being sent at some point.
+        case following(String, sent: Bool)
+        /// The computer is away: kept on the phone, the sheet closes.
+        case kept
     }
+
+    /// The kinds of file the sheet takes: PDFs and files of references.
+    static let fileTypes: [UTType] = [.pdf, .xml] + ["ris", "enw", "nbib", "bib", "ciw"].compactMap { UTType(filenameExtension: $0) }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("DOI、PMID、arXiv 编号，或文献网页的链接", text: $text, axis: .vertical)
-                        .lineLimit(3...6)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focused)
-                        .disabled(adding)
-                        .accessibilityIdentifier("add-text")
+                librarySection
+                inputSection
+                progress
+            }
+            .navigationTitle(Text("添加文献"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if !finished { Button(following ? "关闭" : "取消") { close() } }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if finished {
+                        Button("完成") { close() }
+                    } else if editable {
+                        Button("添加", action: add)
+                            .disabled(!ready)
+                            .accessibilityIdentifier("add")
+                    }
+                }
+            }
+            // Changing the text after an answer is a new paper to add.
+            .onChange(of: text) {
+                switch phase {
+                case .answered, .failed: phase = .editing
+                default: break
+                }
+            }
+            .onChange(of: model.outbox.items) { follow() }
+            .onChange(of: model.presence) { follow() }
+            .fileImporter(isPresented: $picking, allowedContentTypes: Self.fileTypes) { result in
+                if case .success(let url) = result { take(url) }
+            }
+        }
+        .onAppear {
+            text = initialText
+            if let initialFile { file = initialFile }
+            chosen = library?.id ?? pickedFirst
+            if file == nil, initialText.isEmpty { focused = true }
+        }
+    }
+
+    @ViewBuilder
+    private var librarySection: some View {
+        if library == nil, model.shareLibraries.count > 1 || !model.shareLibraries.contains(where: { $0.id == chosen }) {
+            Section {
+                Picker("文献库", selection: $chosen) {
+                    ForEach(model.shareLibraries, id: \.id) { library in
+                        Text(verbatim: library.name).tag(library.id)
+                    }
+                }
+                .disabled(!editable)
+                .accessibilityIdentifier("add-library")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var inputSection: some View {
+        Section {
+            if let file {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc").foregroundStyle(Palette.accent).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: file.lastPathComponent).lineLimit(2)
+                        if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                            Text(verbatim: OutboxRow.bytes(size)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if editable {
+                        Button { letGoOfFile(); self.file = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(Text("不用这个文件"))
+                    }
+                }
+                .accessibilityIdentifier("add-file")
+            } else {
+                TextField("DOI、PMID、arXiv 编号，或文献、文章的链接", text: $text, axis: .vertical)
+                    .lineLimit(3...6)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focused)
+                    .disabled(!editable)
+                    .accessibilityIdentifier("add-text")
+                HStack {
                     // The system's own paste: what is pasted is the person's to give, so iOS does not ask about it.
                     PasteButton(payloadType: String.self) { strings in
                         guard let pasted = strings.first else { return }
@@ -43,91 +139,250 @@ struct AddPaperSheet: View {
                     }
                     .labelStyle(.titleAndIcon)
                     .buttonBorderShape(.capsule)
-                    .disabled(adding)
-                } footer: {
-                    Text("电脑会联网查题录，再找能免费合法获取的全文 PDF。")
-                }
-                switch phase {
-                case .editing:
-                    EmptyView()
-                case .adding:
-                    Section {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("电脑正在查题录和全文…").foregroundStyle(.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("adding")
-                    }
-                case .answered(let added):
-                    Section {
-                        AddedLines(added: added)
-                        if added.inLibrary {
-                            Button { open(added) } label: { Label("打开", systemImage: "doc.text") }
-                                .accessibilityIdentifier("open-added")
-                        } else if added.outcome == .failed {
-                            Button("再试一次", action: add)
-                        }
-                        Button { again() } label: { Label("再添加一篇", systemImage: "plus") }
-                            .accessibilityIdentifier("add-another")
-                    }
-                case .failed(let error):
-                    Section {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
-                            Text(verbatim: error.message).foregroundStyle(.secondary)
-                        }
-                        .accessibilityIdentifier("add-failed")
-                        if error.mayPass {
-                            Button("再试一次", action: add)
-                        }
+                    .disabled(!editable)
+                    Spacer()
+                    if !peer.isDemo {
+                        Button { picking = true } label: { Label("选文件", systemImage: "doc.badge.plus") }
+                            .buttonStyle(.borderless)
+                            .disabled(!editable)
+                            .accessibilityIdentifier("add-pick-file")
                     }
                 }
             }
-            .navigationTitle(Text("添加文献"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if case .answered = phase {
-                        EmptyView()
-                    } else {
-                        Button("取消") { dismiss() }
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if case .answered = phase {
-                        Button("完成") { dismiss() }
-                    } else {
-                        Button("添加", action: add)
-                            .disabled(adding || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .accessibilityIdentifier("add")
-                    }
-                }
+            if let problem {
+                Text(verbatim: problem).font(.footnote).foregroundStyle(.orange)
             }
-            // Changing the text after an answer is a new paper to add.
-            .onChange(of: text) {
-                if case .answered = phase { phase = .editing }
-                if case .failed = phase { phase = .editing }
+        } footer: {
+            if file != nil {
+                Text("电脑会读这个文件：PDF 查它的题录再附上，参考文献文件里的每一条都加进去。")
+            } else {
+                Text("电脑会联网查题录，再找能免费合法获取的全文 PDF；文章（如公众号文章）里提到的文献也会认出来。")
             }
         }
-        .onAppear { focused = true }
     }
 
-    private var adding: Bool {
-        if case .adding = phase { true } else { false }
+    // MARK: what is shown under the field
+
+    @ViewBuilder
+    private var progress: some View {
+        switch phase {
+        case .editing:
+            EmptyView()
+        case .asking:
+            Section { waitLine(Text("电脑正在查题录和全文…")) }
+        case .answered(let added):
+            Section {
+                AddedLines(added: added)
+                answeredButtons(added: added, retry: added.outcome == .failed ? { add() } as (() -> Void)? : nil)
+            }
+        case .failed(let error):
+            Section {
+                problemLine(error.message)
+                if error.mayPass { Button("再试一次", action: add) }
+            }
+        case .kept:
+            Section {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "tray.and.arrow.down").foregroundStyle(Palette.accent).accessibilityHidden(true)
+                    Text("电脑现在连不上，先存在手机上，电脑在时自动发过去")
+                }
+                .accessibilityIdentifier("add-kept")
+            }
+        case .reading(let id):
+            if let item = model.outbox.item(id), let url = item.wechat {
+                Section {
+                    ArticleReaderView(url: url) { article in
+                        model.outbox.read(id, article)
+                        phase = .following(id, sent: false)
+                        model.deliverOutbox()
+                        follow()
+                    }
+                    .frame(height: 420)
+                } footer: {
+                    Text("公众号文章只能在手机上打开：读到的标题、正文和链接会和链接一起发给电脑。")
+                }
+            }
+        case .following(let id, _):
+            if let item = model.outbox.item(id) {
+                Section { followed(item) }
+            }
+        }
     }
+
+    @ViewBuilder
+    private func followed(_ item: OutboxItem) -> some View {
+        switch item.state {
+        case .waiting:
+            waitLine(model.presence == .here ? Text("马上发给电脑…") : Text("正在连电脑…"))
+        case .sending:
+            if item.isFile, let size = item.size {
+                VStack(alignment: .leading, spacing: 6) {
+                    waitLine(item.sent < size ? Text("正在发送 \(OutboxRow.bytes(item.sent)) / \(OutboxRow.bytes(size))") : Text("电脑正在读这个文件…"))
+                    ProgressView(value: Double(min(item.sent, size)), total: Double(size))
+                }
+            } else {
+                waitLine(Text("电脑正在查题录和全文…"))
+            }
+        case .done:
+            if let added = item.added {
+                AddedLines(added: added)
+                answeredButtons(added: added, retry: nil, item: item)
+            }
+        case .refused:
+            problemLine(item.reason ?? "")
+            Button { again() } label: { Label("再添加一篇", systemImage: "plus") }
+        case .failed:
+            problemLine(item.reason ?? "")
+            Button("再试一次") { model.outbox.retry(item.id) }
+        }
+    }
+
+    private func waitLine(_ line: Text) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            line.foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("adding")
+    }
+
+    private func problemLine(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
+            Text(verbatim: message).foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier("add-failed")
+    }
+
+    @ViewBuilder
+    private func answeredButtons(added: Added, retry: (() -> Void)?, item: OutboxItem? = nil) -> some View {
+        if let item, let route = OutboxRow.route(item) {
+            Button { open(route) } label: { Label("打开", systemImage: "doc.text") }
+                .accessibilityIdentifier("open-added")
+        } else if added.inLibrary {
+            Button { open(.paper(library: chosen, paper: added.paper, title: added.title)) } label: { Label("打开", systemImage: "doc.text") }
+                .accessibilityIdentifier("open-added")
+        } else if let retry {
+            Button("再试一次", action: retry)
+        }
+        Button { again() } label: { Label("再添加一篇", systemImage: "plus") }
+            .accessibilityIdentifier("add-another")
+    }
+
+    // MARK: state
+
+    private var editable: Bool { phase == .editing || isAnsweredOrFailed }
+
+    private var isAnsweredOrFailed: Bool {
+        switch phase {
+        case .answered, .failed: true
+        default: false
+        }
+    }
+
+    private var following: Bool {
+        switch phase {
+        case .following, .reading: true
+        default: false
+        }
+    }
+
+    /// Done with: an answer to read, nothing more to wait for.
+    private var finished: Bool {
+        switch phase {
+        case .answered, .kept: return true
+        case .following(let id, _):
+            guard let item = model.outbox.item(id) else { return false }
+            return item.state == .done || item.state == .refused
+        default: return false
+        }
+    }
+
+    private var ready: Bool {
+        guard !chosen.isEmpty else { return false }
+        return file != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var pickedFirst: String {
+        let libraries = model.shareLibraries
+        if let last = model.lastAdded, libraries.contains(where: { $0.id == last }) { return last }
+        return libraries.first?.id ?? ""
+    }
+
+    private var target: ShareState.Library? {
+        if let library { return library }
+        return model.shareLibraries.first { $0.id == chosen }
+    }
+
+    // MARK: actions
 
     private func add() {
-        let text = self.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !adding else { return }
+        guard ready, let target else { return }
         focused = false
-        phase = .adding
-        let (peer, library, changed) = (self.peer, self.library, self.changed)
+        problem = nil
+        if peer.isDemo { return ask(target) }
+        let item: OutboxItem?
+        if let file {
+            do {
+                let scoped = file.startAccessingSecurityScopedResource()
+                defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+                item = try model.outbox.add(file: file, library: target)
+                letGoOfFile()
+            } catch let refusal as OutboxStore.Refusal {
+                problem = Self.words(refusal)
+                return
+            } catch {
+                problem = Self.words(.unreadable)
+                return
+            }
+        } else {
+            item = model.outbox.add(text: text, library: target)
+        }
+        guard let item else { return }
+        model.lastAdded = target.id
+        // A 公众号 article is read here first, in the web view; leaving before it is read keeps it in the 待发箱 to read.
+        if item.unread { phase = .reading(item.id); return }
+        phase = .following(item.id, sent: false)
+        model.deliverOutbox()
+        follow()
+    }
+
+    /// The item followed against the presence: kept and closed when the computer cannot be reached.
+    private func follow() {
+        guard case .following(let id, let sent) = phase else { return }
+        guard let item = model.outbox.item(id) else { phase = .editing; return }
+        switch item.state {
+        case .sending:
+            if !sent { phase = .following(id, sent: true) }
+        case .waiting:
+            let away = model.presence == .away || model.presence == .offline || model.presence == .unpaired
+            // Away, or sent and come back unanswered: it waits on the phone.
+            if away || sent { keep() } else { model.deliverOutbox() }
+        case .done:
+            if let added = item.added, added.taken { changed(item.library) }
+        case .refused, .failed:
+            break
+        }
+    }
+
+    private func keep() {
+        phase = .kept
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.2))
+            if phase == .kept { dismiss() }
+        }
+    }
+
+    /// The demo: asked directly, refused with its sentence.
+    private func ask(_ target: ShareState.Library) {
+        let text = self.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        phase = .asking
+        let peer = self.peer
         Task { @MainActor in
             do {
-                let added = try await peer.add(library: library, text: text)
+                let added = try await peer.add(library: target.id, text: text)
                 phase = .answered(added)
-                if added.inLibrary { changed() }
+                if added.inLibrary { changed(target.id) }
             } catch let error as PeerError {
                 phase = .failed(error)
             } catch is CancellationError {
@@ -139,64 +394,38 @@ struct AddPaperSheet: View {
     }
 
     private func again() {
+        letGoOfFile()
         text = ""
+        file = nil
         phase = .editing
         focused = true
     }
-}
 
-/// What became of a paper the computer was asked to add, and of its PDF.
-private struct AddedLines: View {
-    let added: Added
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(color).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
-                headline
-                if added.inLibrary, let pdf = pdfLine {
-                    pdf.font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("added")
+    private func close() {
+        letGoOfFile()
+        dismiss()
     }
 
-    private var title: String { added.title.isEmpty ? String(localized: "（无题）") : added.title }
-
-    private var headline: Text {
-        switch added.outcome {
-        case .added: Text("已加入：\(title)")
-        case .held: Text("库里已经有这篇：\(title)")
-        case .inTrash, .notFound, .failed, .notRecognised:
-            added.reason.isEmpty ? Text("没能添加这篇文献。") : Text(verbatim: added.reason)
-        }
+    /// A file chosen in the sheet: used where it is (it is copied into the outbox when added).
+    private func take(_ url: URL) {
+        letGoOfFile()
+        file = url
+        problem = nil
+        if case .answered = phase { phase = .editing }
+        if case .failed = phase { phase = .editing }
     }
 
-    private var pdfLine: Text? {
-        switch added.pdf {
-        case .saved: Text("全文 PDF 也找到了，已附上。")
-        case .absent: added.pdfReason.isEmpty ? Text("没有找到开放的全文。") : Text("没有找到开放的全文：\(added.pdfReason)")
-        case .had, nil: nil
-        }
+    /// The system's copy of a file opened in the app (`Documents/Inbox`), let go of once it was copied or not wanted.
+    private func letGoOfFile() {
+        guard let file, file.path.contains("/Inbox/") else { return }
+        try? FileManager.default.removeItem(at: file)
     }
 
-    private var symbol: String {
-        switch added.outcome {
-        case .added: "checkmark.circle.fill"
-        case .held: "books.vertical"
-        case .inTrash: "trash"
-        case .notFound, .failed, .notRecognised: "exclamationmark.triangle"
-        }
-    }
-
-    private var color: Color {
-        switch added.outcome {
-        case .added, .held: Palette.accent
-        case .inTrash: .secondary
-        case .notFound, .failed, .notRecognised: .orange
+    static func words(_ refusal: OutboxStore.Refusal) -> String {
+        switch refusal {
+        case .empty: String(localized: "这个文件是空的。")
+        case .tooLarge: String(localized: "文件太大了：最多 200 MB。")
+        case .unreadable: String(localized: "这个文件读不出来。")
         }
     }
 }

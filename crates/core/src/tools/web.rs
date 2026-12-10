@@ -251,8 +251,10 @@ fn take_pdf(store: &mut Store, origin: &str, bytes: &[u8], fetch: Fetch, mut row
     let doi = pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
     let found = doi.as_ref().and_then(|doi| lookup::find(&Identifier::Doi(doi.clone()), fetch).ok());
     let recognised = found.is_some();
-    let mut paper = found.unwrap_or_else(|| Paper { title: webpage::file_stem(origin), doi: doi.unwrap_or_default(), source: "网址导入".into(), ..Default::default() });
-    if paper.url.is_empty() { paper.url = origin.to_string() }
+    // `origin` is an address, or the name of a file sent from a phone (`take_sent_pdf`).
+    let address = webpage::is_address(origin);
+    let mut paper = found.unwrap_or_else(|| Paper { title: webpage::file_stem(origin), doi: doi.unwrap_or_default(), source: if address { "网址导入" } else { "手机发来" }.into(), ..Default::default() });
+    if paper.url.is_empty() && address { paper.url = origin.to_string() }
     let held = match store.paper_holding_bytes(bytes)? {
         Some(id) => Some((id, true)),
         None => {
@@ -285,11 +287,12 @@ fn take_pdf(store: &mut Store, origin: &str, bytes: &[u8], fetch: Fetch, mut row
     if row["outcome"].is_null() { row["outcome"] = json!("attached") }
     // A paper that has its full text gets the file beside it, as a dropped one does.
     let kind = if store.paper_files(&id)?.iter().any(|f| f.kind == "fulltext") { "supplement" } else { "fulltext" };
-    let file = store.import_fetched(&id, &file_name(&paper), bytes, kind, origin, webpage::host(origin), "")?;
+    let (url, source) = if address { (origin, webpage::host(origin)) } else { ("", "手机") };
+    let file = store.import_fetched(&id, &file_name(&paper), bytes, kind, url, source, "")?;
     if store.needs_structure(&file.id)? { store.save_fulltext_pages(&file.id, &pages)? }
     row["pdf"] = json!("saved");
-    row["pdfSource"] = json!(webpage::host(origin));
-    row["pdfUrl"] = json!(origin);
+    row["pdfSource"] = json!(source);
+    if address { row["pdfUrl"] = json!(origin) }
     match pages {
         Ok(pages) => row["pages"] = json!(pages.len()),
         Err(reason) => {
@@ -396,6 +399,58 @@ pub(super) fn create_citing_library(root: &std::path::Path, args: &Value, fetch:
     if !found.passed.is_empty() { out["notAnswered"] = json!(found.passed) }
     if let Some(error) = stopped { out["stopped"] = json!(format!("只取到 {} 篇：{error}", works.len())) }
     Ok(out)
+}
+
+/// A PDF a phone sent (`remote`'s `put`), taken in as a dropped one is: its DOI read off its first pages and looked up,
+/// the same file known by its bytes. `name` is the file's name as it came, the title when nothing better is known.
+pub(super) fn take_sent_pdf(store: &mut Store, name: &str, bytes: &[u8], fetch: Fetch) -> Result<Value> {
+    let out_of_time = || format!("{}。", sources::TIME_UP);
+    let fetch: Fetch = &|url: &str| if sources::time_up() { Err(out_of_time()) } else { fetch(url) };
+    let mut row = take_pdf(store, name, bytes, fetch, json!({"name": name, "kind": "pdf"}))?;
+    // A file sent to the paper that had none: the paper is the person's news, said as added.
+    if row["outcome"] == "attached" { row["outcome"] = json!("added") }
+    Ok(row)
+}
+
+/// A page that names no paper, kept as an article (`remote`'s `add`): a record with the article's title, its 公众号
+/// or site as the journal, its date and its address, and its words as a Markdown file that is the record's full text,
+/// so the library's search and the assistant read it. The same article again is held, by its title.
+pub(super) fn keep_article(store: &mut Store, url: &str, article: &webpage::Article) -> Result<Value> {
+    let mut row = json!({"url": url, "kind": "article", "article": {"title": article.title, "site": article.site}});
+    let title = if article.title.trim().is_empty() { webpage::file_stem(url) } else { article.title.trim().to_string() };
+    let paper = Paper { title: title.clone(), journal: article.site.clone(), year: article.year, url: url.to_string(), source: "网页文章".into(), ..Default::default() };
+    let mut result = store.import_papers(vec![paper])?;
+    let (id, added) = match (result.added.pop(), result.skipped.pop()) {
+        (Some(added), _) => (added.id, true),
+        (None, Some(skipped)) => (skipped.existing_id, false),
+        (None, None) => bail!("文章没有存进文献库。"),
+    };
+    let paper = store.get_paper(&id)?;
+    (row["paperId"], row["title"]) = (json!(paper.id), json!(paper.title));
+    if store.in_trash(&id)? {
+        row["outcome"] = json!("in_trash");
+        row["reason"] = json!("这篇文章在回收站里，没有再存。");
+        return Ok(row);
+    }
+    if !added {
+        row["outcome"] = json!("held");
+        return Ok(row);
+    }
+    let dated = [article.site.as_str(), article.date.as_str()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
+    let words = format!("# {title}\n\n{dated}\n\n<{url}>\n\n{}\n", article.text);
+    let name: String = title.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { ' ' } else { c }).take(80).collect();
+    let file = store.import_fetched(&id, &format!("{}.md", name.trim()), words.as_bytes(), "fulltext", url, webpage::host(url), "")?;
+    if store.needs_structure(&file.id)? { store.save_fulltext_pages(&file.id, &Ok(vec![words]))? }
+    row["outcome"] = json!("added");
+    Ok(row)
+}
+
+/// The line `said` added to a paper's notes, once: where it was met (「来自：《…》 …」).
+pub(super) fn note_met(store: &mut Store, paper_id: &str, said: &str) -> Result<()> {
+    let mut paper = store.get_paper(paper_id)?;
+    if paper.notes.contains(said) { return Ok(()) }
+    paper.notes = if paper.notes.trim().is_empty() { said.to_string() } else { format!("{}\n\n{said}", paper.notes.trim_end()) };
+    store.save_paper(&mut paper)
 }
 
 #[cfg(test)]

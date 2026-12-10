@@ -315,7 +315,7 @@
     <string name="add_to">To “%1$s”</string>
     <string name="add_to_library">Add to library</string>
     <string name="add_no_library">The computer has no library yet.</string>
-    <string name="add_hint">DOI, PMID, arXiv number, or the paper\'s web address</string>
+    <string name="add_hint">DOI, PMID, arXiv number, or the address of a paper\'s page or an article</string>
     <string name="add_note">The computer looks the record up online, then looks for a PDF that is free and legal to get.</string>
     <string name="add">Add</string>
     <string name="add_waiting">The computer is looking up the record and the full text…</string>
@@ -340,6 +340,62 @@
     <string name="podcast_make_yes">Make</string>
     <string name="podcast_making">Making the podcast on the computer…</string>
     <string name="podcast_making_progress">%1$d parts written and spoken · %2$s</string>
+    <!-- The outbox and what is shared in -->
+    <string name="outbox">Outbox</string>
+    <plurals name="outbox_open">
+        <item quantity="one">%d waiting to send</item>
+        <item quantity="other">%d waiting to send</item>
+    </plurals>
+    <string name="outbox_empty">The outbox is empty</string>
+    <string name="outbox_empty_why">Papers shared in from other apps or added here wait here on their way to the computer\'s library. When the computer can\'t be reached they stay here and go by themselves once it is there.</string>
+    <string name="outbox_note">Sent by themselves, one after another, whenever the computer is there. Those done stay for 7 days.</string>
+    <string name="outbox_waiting">Waiting for the computer</string>
+    <string name="outbox_sending">Sending</string>
+    <string name="outbox_sending_bytes">Sending · %1$s of %2$s</string>
+    <string name="outbox_added">Added</string>
+    <string name="outbox_held">Already in the library</string>
+    <string name="outbox_article">Article saved</string>
+    <plurals name="outbox_papers">
+        <item quantity="one">%d paper added</item>
+        <item quantity="other">%d papers added</item>
+    </plurals>
+    <plurals name="outbox_references">
+        <item quantity="one">%d paper read</item>
+        <item quantity="other">%d papers read</item>
+    </plurals>
+    <string name="outbox_references_held">, %1$d already in the library</string>
+    <string name="outbox_unread">Not recognised</string>
+    <string name="outbox_in_trash">In the computer\'s trash</string>
+    <string name="outbox_failed">Didn\'t go through</string>
+    <string name="outbox_failed_again">Didn\'t go through; it will try again</string>
+    <string name="outbox_from_article">From “%1$s”</string>
+    <string name="outbox_delete">Delete</string>
+    <string name="outbox_with_reason">%1$s: %2$s</string>
+    <string name="outbox_away">The computer can\'t be reached now. Kept on the phone, and sent by itself when the computer is there.</string>
+    <string name="outbox_done_one">Added: %1$s</string>
+    <plurals name="outbox_done_many">
+        <item quantity="one">%d item added to the computer\'s library</item>
+        <item quantity="other">%d items added to the computer\'s library</item>
+    </plurals>
+    <string name="outbox_settings_note">What is shared in or added goes to the computer\'s library when the computer is there.</string>
+    <string name="clip_link">There\'s a link on the clipboard</string>
+    <string name="add_attach">Choose a file</string>
+    <string name="add_files_note">The computer reads a PDF\'s DOI and looks its record up; every record of a reference file (RIS, BibTeX, EndNote, NBIB…) is added.</string>
+    <string name="add_file_refused">“%1$s” is not a PDF or a reference file (RIS, BibTeX, EndNote, NBIB…), so the computer can\'t take it.</string>
+    <string name="add_file_too_large">“%1$s” is over 200 MB, more than the computer takes.</string>
+    <string name="add_file_unreadable">“%1$s” could not be read.</string>
+    <string name="add_sending">Sending to the computer…</string>
+    <string name="add_remove_file">Leave this file out</string>
+    <string name="demo_outbox_article">Root-tip single-cell atlases, explained</string>
+    <string name="demo_outbox_site">Plant Science Weekly</string>
+    <string name="article_opening">Opening the article…</string>
+    <string name="article_check">The page asks for a check first: pass it here, and the article is read.</string>
+    <string name="outbox_to_read">To be opened on the phone</string>
+    <string name="outbox_read_later">The article could not be opened. It is kept on the phone; open the outbox once you are online and it is opened there.</string>
+    <plurals name="outbox_from_article_papers">
+        <item quantity="one">%1$d paper found in “%2$s”</item>
+        <item quantity="other">%1$d papers found in “%2$s”</item>
+    </plurals>
     <!-- 引用给助手, 框一块问 and 对照译文 in the PDF reader -->
     <string name="quote_to_assistant">Quote to Assistant</string>
     <string name="ask_box">Ask about a box</string>

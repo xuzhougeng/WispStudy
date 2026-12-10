@@ -63,11 +63,38 @@
                 <data android:scheme="wisp-study" android:host="pair" />
                 <data android:scheme="wisp-study" android:host="open" />
             </intent-filter>
-            <!-- 添加文献: text shared from another app (a browser shares a page's title and address, a DOI copied). -->
+            <!-- 添加文献 by the 待发箱 (docs/dev/mobile.md, "待发箱 and what is shared in"): text shared from another app (a
+                 browser shares a page's title and address, a DOI copied), and PDFs and files of references sent to it.
+                 微信 sends files as application/octet-stream more often than not: what is not a PDF or a file of
+                 references is told so in the sheet (FileKinds). -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-research-info-systems" />
+                <data android:mimeType="application/x-bibtex" />
+                <data android:mimeType="text/x-bibtex" />
+                <data android:mimeType="application/x-endnote-refer" />
+                <data android:mimeType="application/x-inst-for-scientific-info" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="text/xml" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <!-- 「用其他应用打开」: a PDF or a file of references opened with this app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-research-info-systems" />
+                <data android:mimeType="application/x-bibtex" />
+                <data android:mimeType="text/x-bibtex" />
+                <data android:mimeType="application/x-endnote-refer" />
+                <data android:mimeType="application/x-inst-for-scientific-info" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
 

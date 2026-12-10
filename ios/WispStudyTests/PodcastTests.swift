@@ -28,7 +28,9 @@ final class PodcastTests: XCTestCase {
         func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer { throw PeerError(code: .refused, message: "") }
         func ask(_ question: Question) -> Asking { Asking(id: "", events: AsyncStream { $0.finish() }) }
         func stop(ask: String) async {}
-        func add(library: String, text: String) async throws -> Added { throw PeerError(code: .refused, message: "") }
+        func add(library: String, text: String, id: String, article: ReadArticle?) async throws -> Added { throw PeerError(code: .refused, message: "") }
+        func put(_ part: PutPart) async throws -> PutAnswer { throw PeerError(code: .refused, message: "") }
+        func seenNow() async -> Presence { .here }
         func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> { AsyncStream { $0.finish() } }
         func presence() -> AsyncStream<Presence> { AsyncStream { $0.finish() } }
         func unpair() async {}

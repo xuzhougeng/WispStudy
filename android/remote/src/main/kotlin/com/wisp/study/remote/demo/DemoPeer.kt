@@ -127,7 +127,12 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
     override suspend fun stop(ask: String) { stopped += ask }
 
     /** The demo's libraries are read only. */
-    override suspend fun add(library: String, text: String): Added {
+    override suspend fun add(library: String, text: String, id: String, article: com.wisp.study.remote.ArticleRead?): Added {
+        pause(0.4)
+        throw PeerError(PeerError.Code.NOT_IN_DEMO)
+    }
+
+    override suspend fun put(upload: String, library: String, name: String, part: com.wisp.study.remote.PutPart, bytes: ByteArray): com.wisp.study.remote.Put {
         pause(0.4)
         throw PeerError(PeerError.Code.NOT_IN_DEMO)
     }

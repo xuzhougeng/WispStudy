@@ -312,7 +312,7 @@
     <string name="add_to">加到「%1$s」</string>
     <string name="add_to_library">加到文献库</string>
     <string name="add_no_library">电脑上还没有文献库。</string>
-    <string name="add_hint">DOI、PMID、arXiv 编号，或文献网页的链接</string>
+    <string name="add_hint">DOI、PMID、arXiv 编号，文献网页或公众号文章的链接</string>
     <string name="add_note">电脑会联网查题录，再找能免费合法获取的全文 PDF。</string>
     <string name="add">添加</string>
     <string name="add_waiting">电脑正在查题录和全文…</string>
@@ -337,6 +337,57 @@
     <string name="podcast_make_yes">生成</string>
     <string name="podcast_making">正在电脑上生成播客…</string>
     <string name="podcast_making_progress">已写好并读出 %1$d 段 · %2$s</string>
+    <!-- 待发箱 and what is shared in -->
+    <string name="outbox">待发箱</string>
+    <plurals name="outbox_open">
+        <item quantity="other">待发 %d 项</item>
+    </plurals>
+    <string name="outbox_empty">待发箱是空的</string>
+    <string name="outbox_empty_why">从别的应用分享进来、或在这里添加的文献，会先放在这里，再发到电脑上的文献库；电脑连不上时就等在这里，电脑在时自动发过去。</string>
+    <string name="outbox_note">电脑在时会自动发过去，一项一项按顺序。发完的留 7 天。</string>
+    <string name="outbox_waiting">等电脑</string>
+    <string name="outbox_sending">正在发送</string>
+    <string name="outbox_sending_bytes">正在发送 · %1$s / %2$s</string>
+    <string name="outbox_added">已加入</string>
+    <string name="outbox_held">已在库里</string>
+    <string name="outbox_article">存了这篇文章</string>
+    <plurals name="outbox_papers">
+        <item quantity="other">已加入 %d 篇</item>
+    </plurals>
+    <plurals name="outbox_references">
+        <item quantity="other">认出 %d 篇</item>
+    </plurals>
+    <string name="outbox_references_held">，其中 %1$d 篇库里已有</string>
+    <string name="outbox_unread">没认出</string>
+    <string name="outbox_in_trash">在电脑的回收站里</string>
+    <string name="outbox_failed">没发成</string>
+    <string name="outbox_failed_again">没发成，会自动再试</string>
+    <string name="outbox_from_article">来自《%1$s》</string>
+    <string name="outbox_delete">删除</string>
+    <string name="outbox_with_reason">%1$s：%2$s</string>
+    <string name="outbox_away">电脑现在连不上，先存在手机上，电脑在时自动发过去</string>
+    <string name="outbox_done_one">已加入：%1$s</string>
+    <plurals name="outbox_done_many">
+        <item quantity="other">%d 项已加到电脑上的文献库</item>
+    </plurals>
+    <string name="outbox_settings_note">分享进来和添加的文献，在电脑在时发到它的文献库。</string>
+    <string name="clip_link">剪贴板里有一个链接</string>
+    <string name="add_attach">选文件</string>
+    <string name="add_files_note">电脑会从 PDF 里读出 DOI 查题录；文献文件（RIS、BibTeX、EndNote、NBIB…）里的每一条都会加进去。</string>
+    <string name="add_file_refused">「%1$s」不是 PDF 或文献文件（RIS、BibTeX、EndNote、NBIB…），电脑收不了。</string>
+    <string name="add_file_too_large">「%1$s」超过 200 MB，电脑收不了。</string>
+    <string name="add_file_unreadable">没能读出「%1$s」。</string>
+    <string name="add_sending">正在发给电脑…</string>
+    <string name="add_remove_file">不加这个文件</string>
+    <string name="demo_outbox_article">一文读懂根尖单细胞图谱</string>
+    <string name="demo_outbox_site">植物科学周刊</string>
+    <string name="article_opening">正在打开文章…</string>
+    <string name="article_check">这页要先过一下验证：在这里过了，就接着读文章。</string>
+    <string name="outbox_to_read">等在手机上打开文章</string>
+    <string name="outbox_read_later">没能打开文章，先存在手机上；联网后打开待发箱，就会在那里打开它。</string>
+    <plurals name="outbox_from_article_papers">
+        <item quantity="other">从文章《%2$s》里认出 %1$d 篇</item>
+    </plurals>
     <!-- 引用给助手, 框一块问 and 对照译文 in the PDF reader -->
     <string name="quote_to_assistant">引用给助手</string>
     <string name="ask_box">框一块问</string>

@@ -51,6 +51,17 @@ struct ShellView: View {
         .onChange(of: model.notices.toOpen) { openNotice() }
         .onAppear { openSearched() }
         .onChange(of: model.searched) { openSearched() }
+        // 待发箱's notification tapped.
+        .onAppear { openOutbox() }
+        .onChange(of: model.showOutbox) { openOutbox() }
+        // A file opened in the app, the clipboard's link: the add sheet, with a choice of library.
+        .sheet(item: Binding { model.incoming } set: { model.incoming = $0 }) { incoming in
+            AddPaperSheet(peer: peer, library: nil, initialText: incoming.text ?? "", initialFile: incoming.file, changed: { _ in }) { route in
+                model.incoming = nil
+                router.path = [route]
+            }
+            .environment(model)
+        }
         .onChange(of: router.path) { _, path in
             model.notices.showing = Self.conversation(on: path)
             model.notices.showingPaper = Self.paper(on: path)
@@ -61,6 +72,12 @@ struct ShellView: View {
         } message: { _ in
             Text("电脑上的这篇文献没有附 PDF，翻不到引用的那一页。")
         }
+    }
+
+    private func openOutbox() {
+        guard model.showOutbox else { return }
+        model.showOutbox = false
+        router.path = [.outbox]
     }
 
     private func openNotice() {
@@ -177,6 +194,7 @@ struct ShellView: View {
         case .notes(let scope): NotesView(scope: scope)
         case .podcasts(let library, let title): PodcastsView(library: library, title: title)
         case .podcast(let podcast): PodcastScreen(podcast: podcast)
+        case .outbox: OutboxView()
         }
     }
 }
