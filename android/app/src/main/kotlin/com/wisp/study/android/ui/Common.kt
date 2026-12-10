@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.DesktopAccessDisabled
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +47,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -165,23 +168,43 @@ fun Empty(icon: ImageVector?, title: String, description: String?, actions: @Com
 val LocalCloses = compositionLocalOf { false }
 
 /**
+ * What the bar of a pane right of the list does besides its screen's own: the button that puts the list away and
+ * brings it back (the leftmost of those panes), and, for a PDF or figure beside what opened it, the drag that changes
+ * the two over, with a grip to say so and the same as an action for a screen reader.
+ */
+class PaneBar(val listHidden: Boolean, val toggleList: (() -> Unit)?, val drag: Modifier, val swap: (() -> Unit)?)
+
+val LocalPaneBar = compositionLocalOf<PaneBar?> { null }
+
+/**
  * The bar on top of a screen: back on the left (one step, or a cross where it closes a pane: [LocalCloses]), the title, the screen's few actions as icons. It grows
  * with its text (at the largest type a title and its subtitle do not fit Material's fixed bar); a subtitle keeps to
  * one line, the title to two.
  */
 @Composable
 fun Bar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
-    Column(Modifier.background(wisp.ground)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 16.dp else 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
-                if (LocalCloses.current) Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.close))
-                else Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
+    val pane = LocalPaneBar.current
+    val swapLabel = stringResource(R.string.swap_panes)
+    val reorder = pane?.swap?.let { swap -> Modifier.semantics { customActions = listOf(CustomAccessibilityAction(swapLabel) { swap(); true }) } } ?: Modifier
+    Column(Modifier.background(wisp.ground).then(pane?.drag ?: Modifier).then(reorder)) {
+        Box {
+            if (pane?.swap != null) Box(Modifier.align(Alignment.TopCenter).padding(top = 3.dp).size(width = 28.dp, height = 3.dp).background(wisp.muted.copy(alpha = 0.45f), RoundedCornerShape(2.dp)))
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 16.dp else 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
+                    if (LocalCloses.current) Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.close))
+                    else Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
+                }
+                pane?.toggleList?.let { toggle ->
+                    IconButton(onClick = toggle, modifier = Modifier.testTag("toggle-list")) {
+                        Icon(Icons.Outlined.ViewSidebar, contentDescription = stringResource(if (pane.listHidden) R.string.show_list else R.string.hide_list))
+                    }
+                }
+                Column(Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 4.dp, end = 4.dp).semantics(mergeDescendants = true) { heading() }) {
+                    Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    if (!subtitle.isNullOrEmpty()) Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = wisp.muted)
+                }
+                actions()
             }
-            Column(Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 4.dp, end = 4.dp).semantics(mergeDescendants = true) { heading() }) {
-                Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                if (!subtitle.isNullOrEmpty()) Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = wisp.muted)
-            }
-            actions()
         }
         HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
     }

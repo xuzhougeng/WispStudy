@@ -89,6 +89,61 @@ extension EnvironmentValues {
     }
 }
 
+/// A row that opens `route`. In the list of a large screen a route the right pane shows is a button that sends it
+/// there, marked while it is open: a `NavigationLink` there pushed it on the list's own stack first, so the list slid
+/// away and back before the right pane changed. Anywhere else it is a `NavigationLink`.
+struct RouteLink<Label: View>: View {
+    let route: Route
+    @ViewBuilder let label: () -> Label
+    @Environment(\.inList) private var inList
+    @Environment(Router.self) private var router
+
+    init(_ route: Route, @ViewBuilder label: @escaping () -> Label) {
+        self.route = route
+        self.label = label
+    }
+
+    var body: some View {
+        if inList && route.opened {
+            let open = router.isOpen(route)
+            Button { router.push(route, fromList: true) } label: {
+                HStack(spacing: 8) {
+                    label().frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(.primary)
+            .listRowBackground(open ? Palette.accent.opacity(0.14) : nil)
+            .accessibilityAddTraits(open ? .isSelected : [])
+        } else {
+            NavigationLink(value: route, label: label)
+        }
+    }
+}
+
+/// The button in the right pane's bar of a large screen that puts the list away and brings it back.
+/// Not there while a PDF stands beside a conversation, which has put the list away by itself.
+struct ListToggle: ViewModifier {
+    let shown: Bool
+    @Environment(Router.self) private var router
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if shown {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { withAnimation(.snappy(duration: 0.25)) { router.listHidden.toggle() } } label: { Image(systemName: "sidebar.left") }
+                        .accessibilityLabel(router.listHidden ? Text("显示列表") : Text("收起列表"))
+                        .accessibilityIdentifier("toggle-list")
+                }
+            }
+        }
+    }
+}
+
 /// A PDF to open: a file of a paper, at a page, with a quotation to find on it.
 struct PDFTarget: Hashable {
     var library: String
@@ -104,9 +159,17 @@ struct PDFTarget: Hashable {
 @MainActor
 @Observable
 final class Router {
-    var path: [Route] = []
+    var path: [Route] = [] {
+        // Nothing open on the right: the list put away comes back, for the next paper opened as well.
+        didSet { if listHidden && split >= path.count { listHidden = false } }
+    }
     /// Set by the shell from the window's size.
     var panes = Panes.one
+    /// The list on the left put away by the person, so what it opened (a PDF most of all) has the width. It comes back
+    /// by the same button, and whenever nothing is open on the right.
+    var listHidden = false
+    /// The routes of the list's rows that open something on the right: the one open there is marked in the list.
+    func isOpen(_ route: Route) -> Bool { split < path.count && path[split] == route }
     /// A citation into a paper the computer holds no PDF of: said where it was touched, not on a page of its own.
     var withoutPDF: OpenLink?
     @ObservationIgnored private let peer: (any Peer)?

@@ -18,7 +18,7 @@ struct HistoryView: View {
                         ContentUnavailableView.search(text: query)
                     } else {
                         List(hits, id: \.self) { hit in
-                            NavigationLink(value: Route.conversation(library: library, id: hit["id"].text, paper: paper)) {
+                            RouteLink(Route.conversation(library: library, id: hit["id"].text, paper: paper)) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(verbatim: hit["title"].text).font(.body).lineLimit(2)
                                     Text(verbatim: hit["excerpt"].text).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
@@ -34,7 +34,7 @@ struct HistoryView: View {
                         ContentUnavailableView("还没有对话", systemImage: "bubble.left.and.bubble.right", description: Text(paper == nil ? "在这个文献库里问过的问题会出现在这里。" : "关于这篇文献问过的问题会出现在这里。"))
                     } else {
                         List(conversations, id: \.self) { conversation in
-                            NavigationLink(value: Route.conversation(library: library, id: conversation["id"].text, paper: paper)) {
+                            RouteLink(Route.conversation(library: library, id: conversation["id"].text, paper: paper)) {
                                 ConversationRow(conversation: conversation)
                             }
                         }

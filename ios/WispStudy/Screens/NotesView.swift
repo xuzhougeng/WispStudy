@@ -38,7 +38,7 @@ struct NotesView: View {
                 } else {
                     Section {
                         ForEach(shown) { note in
-                            NavigationLink(value: note.route) {
+                            RouteLink(note.route) {
                                 NoteRow(note: note, showsPaper: scope.paper == nil, showsLibrary: scope.library == nil)
                             }
                             .contextMenu { NoteActions(note: note) }

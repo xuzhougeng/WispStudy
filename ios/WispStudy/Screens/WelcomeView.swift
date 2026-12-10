@@ -138,18 +138,20 @@ struct ScanSheet: View {
         NavigationStack {
             Group {
                 if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                    QRScanner { text in
-                        switch PairingLink.parse(text) {
-                        case .success(let link):
-                            model.notice = nil
-                            model.pair(link)
-                            dismiss()
-                        case .failure(let failure):
-                            problem = PairingProblem.words(failure)
+                    // The camera runs to the edges, the hint keeps inside the safe area: laid over the camera after
+                    // `ignoresSafeArea`, it went under the home indicator and the bars a folding phone has at its side.
+                    ZStack(alignment: .bottom) {
+                        QRScanner { text in
+                            switch PairingLink.parse(text) {
+                            case .success(let link):
+                                model.notice = nil
+                                model.pair(link)
+                                dismiss()
+                            case .failure(let failure):
+                                problem = PairingProblem.words(failure)
+                            }
                         }
-                    }
-                    .ignoresSafeArea()
-                    .overlay(alignment: .bottom) {
+                        .ignoresSafeArea()
                         Text(problem ?? "对准电脑上「配对新手机」里的二维码。")
                             .font(.callout)
                             .padding(12)

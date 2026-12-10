@@ -109,14 +109,16 @@ struct ShellView: View {
     private func panesView(_ panes: Panes, width: CGFloat) -> some View {
         let beside = router.beside(in: panes)
         let split = router.split
+        let listShown = !beside && !(router.listHidden && split < router.path.count)
         HStack(spacing: 0) {
-            if !beside {
+            if listShown {
                 NavigationStack(path: Binding { router.list } set: { router.list = $0 }) {
                     ShelfView()
                         .navigationDestination(for: Route.self) { Self.screen($0) }
                 }
                 .environment(\.inList, true)
                 .frame(width: min(max(width * 0.36, 320), 400))
+                .transition(.move(edge: .leading))
                 Divider()
             }
             Group {
@@ -124,7 +126,8 @@ struct ShellView: View {
                     let root = router.path[split]
                     NavigationStack(path: Binding { router.rest(in: panes) } set: { router.setRest($0) }) {
                         Self.screen(root)
-                            .navigationDestination(for: Route.self) { Self.screen($0) }
+                            .modifier(ListToggle(shown: !beside))
+                            .navigationDestination(for: Route.self) { Self.screen($0).modifier(ListToggle(shown: !beside)) }
                     }
                     .id(root)
                 } else {

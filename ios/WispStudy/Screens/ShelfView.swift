@@ -282,7 +282,7 @@ private struct ShelfSearch: View {
                     ForEach(hits) { library in
                         Section {
                             ForEach(library.papers, id: \.self) { paper in
-                                NavigationLink(value: Route.paper(library: library.id, paper: paper["id"].text, title: paper["title"].text)) {
+                                RouteLink(Route.paper(library: library.id, paper: paper["id"].text, title: paper["title"].text)) {
                                     PaperRow(paper: paper)
                                 }
                                 .paperActions(library: library.id, paper: paper)

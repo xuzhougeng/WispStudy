@@ -125,6 +125,25 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(empty.withoutPDF, link)
     }
 
+    /// The list put away on a large screen stays away while something is open on the right, and comes back, for the
+    /// next paper as well, once nothing is. A row of the list is marked while what it opened is open.
+    @MainActor
+    func testTheListPutAwayComesBackWithNothingOpen() {
+        let router = Router()
+        router.panes = .two
+        let paper = Route.paper(library: "L-1", paper: "P-1", title: "题目")
+        router.path = [.library(id: "L-1", name: "根尖")]
+        router.push(paper, fromList: true)
+        XCTAssertTrue(router.isOpen(paper))
+        router.listHidden = true
+        router.path.append(.pdf(PDFTarget(library: "L-1", paper: "P-1", file: "R-1")))
+        router.path.removeLast()
+        XCTAssertTrue(router.listHidden)
+        router.path.removeLast()
+        XCTAssertFalse(router.listHidden)
+        XCTAssertFalse(router.isOpen(paper))
+    }
+
     /// 再试一次 only where asking again can bring another answer.
     func testOnlyAFailureThatCanPassIsOfferedAgain() {
         XCTAssertTrue(PeerError.away().mayPass)
