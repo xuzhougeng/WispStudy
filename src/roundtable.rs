@@ -9,6 +9,10 @@
 //! summing up, who held and who moved), 实录 (every round, every speech, with what it cites and whether that was
 //! found) and 报告. The person opens the table, sends a guest away, gives one another model, asks for one more, says
 //! something to the next round, chooses what it asks, and closes the table: `Cmd::Roundtable(Do)`.
+//!
+//! The speeches of the last round are said on the stage one after another as they come (`Seating::turns`): a turn
+//! begins when the stage first draws it, so the stage's beats and the turns keep together. A guest chosen on the
+//! stage is read in the record's place (`Seating::spot`): what it said in a round, whom it answered, what it cites.
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::explore::Held;
@@ -18,9 +22,9 @@ use crate::stage::{self, Doing, Figure, Host, Scene};
 use crate::theme::{text_px, Theme};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use std::{collections::HashMap, time::Instant};
+use std::{collections::{HashMap, HashSet, VecDeque}, time::Instant};
 use wisp_core::ai;
-use wisp_core::roundtable::{self, Aim, Checked, Cite, Guest, Kind, Outcome, Outside, Pace, Plan, Progress, Roundtable, Stance, State, Wait};
+use wisp_core::roundtable::{self, Aim, Checked, Cite, Guest, Kind, Outcome, Outside, Pace, Plan, Progress, Round, Roundtable, Speech, Stance, State, Wait};
 use wisp_core::settings::Task;
 
 /// Steps done at once: the first round's guests speak side by side.
@@ -85,8 +89,13 @@ pub enum Do {
     Copy,
     /// The column beside the conversation, or closed so the conversation has the page.
     Beside(bool),
-    /// The guests' walking in cut short.
+    /// The guests' walking in, or the speeches being said on the stage, cut short.
     Skip,
+    /// A guest read in the record's place (chosen again, or none: the part that was read); a round of it.
+    Spot(Option<usize>),
+    SpotRound(usize),
+    /// 实录 of one guest.
+    Read(usize),
 }
 
 /// A library's talk as the window holds it.
@@ -111,6 +120,14 @@ pub(crate) struct Seating {
     /// The guests the stage has had walk in, and the walking in under way: from which guest, to which, since when.
     entered: usize,
     entrance: Option<(usize, usize, Instant)>,
+    /// The speeches the stage has had said, by round and guest; those to be said, by round, guest and how long; and
+    /// when the first of them began.
+    said: HashSet<(usize, usize)>,
+    turns: VecDeque<(usize, usize, std::time::Duration)>,
+    floor: Option<Instant>,
+    /// The guest read in the record's place, and the round of it chosen.
+    spot: Option<usize>,
+    spot_round: Option<usize>,
     _heard: Vec<Subscription>,
 }
 
@@ -130,7 +147,9 @@ impl Seating {
         // guests are seated already.
         let stopped = !fresh && !run.queue().is_empty();
         let entered = if fresh { 0 } else { run.seated().filter(|guest| !guest.name.is_empty()).count() };
-        Seating { run, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, away: false, own, adding: false, say, filter: None, ran: false, scroll: ScrollHandle::new(), entered, entrance: None, _heard: heard }
+        // What was said before the window had it is not said again.
+        let said = run.rounds.iter().flat_map(|round| round.speeches.iter().map(|speech| (round.n, speech.guest))).collect();
+        Seating { run, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, away: false, own, adding: false, say, filter: None, ran: false, scroll: ScrollHandle::new(), entered, entrance: None, said, turns: VecDeque::new(), floor: None, spot: None, spot_round: None, _heard: heard }
     }
 
     /// Whether it is at work: steps under way, the next about to be handed out, or steps waiting to be tried again.
@@ -159,6 +178,51 @@ impl Seating {
     fn figures(&self) -> Vec<(usize, &Guest)> {
         self.run.guests.iter().enumerate().filter(|(_, guest)| !guest.gone && !guest.name.is_empty()).collect()
     }
+
+    /// The guest read in the record's place, while it is at the table.
+    fn spotted(&self) -> Option<usize> {
+        self.spot.filter(|id| self.figures().iter().any(|(_, guest)| guest.id == *id))
+    }
+
+    /// The turns of the stage as the time has them: the one said ended gives the floor to the next, which begins now;
+    /// a speech of the last round that came since is given a turn after those waiting, once every guest has walked
+    /// in. Under the setting that turns 工作动画 off nothing is said on the stage.
+    fn take_turns(&mut self, now: Instant) {
+        let animated = crate::theme::work_animation();
+        if self.entrance.is_none() && let Some(round) = self.run.rounds.last() {
+            for speech in &round.speeches {
+                if !self.said.insert((round.n, speech.guest)) || !animated { continue }
+                self.turns.push_back((round.n, speech.guest, stage::turn_length(&turn_of(&self.run, round, speech))));
+            }
+        }
+        // Earlier rounds that came while the stage was not drawn are not said.
+        for round in self.run.rounds.iter().rev().skip(1) {
+            for speech in &round.speeches { self.said.insert((round.n, speech.guest)); }
+        }
+        while let Some(&(.., length)) = self.turns.front() {
+            match self.floor {
+                Some(began) if began + length <= now => {
+                    self.turns.pop_front();
+                    self.floor = None;
+                }
+                Some(_) => break,
+                None => {
+                    self.floor = Some(now);
+                    break;
+                }
+            }
+        }
+        if self.turns.is_empty() { self.floor = None }
+    }
+}
+
+/// A speech as the stage says it: its line, and the guest at the table it answers first.
+fn turn_of(run: &Roundtable, round: &Round, speech: &Speech) -> stage::Turn {
+    let to = speech.replies.iter().find_map(|reply| {
+        let to = reply.to.trim();
+        run.seated().find(|guest| guest.id != speech.guest && !guest.name.is_empty() && !to.is_empty() && (to.contains(guest.name.as_str()) || guest.name.contains(to))).map(|guest| guest.id)
+    });
+    stage::Turn { key: format!("{}-{}", round.n, speech.guest).into(), speaker: speech.guest, to, gist: speech.gist.clone().into(), shifts: speech.stance == Stance::Shifts }
 }
 
 /// What is being done for a step, in a few words.
@@ -215,6 +279,16 @@ impl Workspace {
     #[cfg(debug_assertions)]
     pub(crate) fn roundtable_field(&mut self, own: bool, words: &str, cx: &mut Context<Self>) {
         if let Some(rt) = self.lib.as_ref().and_then(|lib| lib.roundtable.as_ref()) { (if own { &rt.own } else { &rt.say }).update(cx, |input, cx| input.set_text(words, cx)) }
+    }
+
+    /// The last round's speeches said on the stage again, by a scripted step.
+    #[cfg(debug_assertions)]
+    pub(crate) fn roundtable_replay(&mut self, cx: &mut Context<Self>) {
+        let Some(rt) = self.lib.as_mut().and_then(|lib| lib.roundtable.as_mut()) else { return };
+        let Some(last) = rt.run.rounds.last().map(|round| round.n) else { return };
+        rt.said.retain(|(round, _)| *round != last);
+        (rt.turns, rt.floor) = (VecDeque::new(), None);
+        cx.notify();
     }
 
     /// Whether the talk's column stands beside the library's conversation.
@@ -402,8 +476,21 @@ impl Workspace {
                 return self.roundtable_pump(cx);
             }
             Do::Show(shown) => {
-                if rt.shown != Some(shown) { rt.scroll = ScrollHandle::new() }
-                rt.shown = Some(shown);
+                if rt.shown != Some(shown) || rt.spot.is_some() { rt.scroll = ScrollHandle::new() }
+                (rt.shown, rt.spot) = (Some(shown), None);
+                return cx.notify();
+            }
+            Do::Spot(spot) => {
+                rt.spot = if spot == rt.spotted() { None } else { spot };
+                (rt.spot_round, rt.scroll) = (None, ScrollHandle::new());
+                return cx.notify();
+            }
+            Do::SpotRound(round) => {
+                rt.spot_round = Some(round);
+                return cx.notify();
+            }
+            Do::Read(id) => {
+                (rt.filter, rt.shown, rt.spot, rt.scroll) = (Some(id), Some(Shown::Transcript), None, ScrollHandle::new());
                 return cx.notify();
             }
             Do::Confirm => {
@@ -484,6 +571,9 @@ impl Workspace {
             Do::Skip => {
                 rt.entered = rt.figures().len();
                 rt.entrance = None;
+                // The speeches not yet said are taken as said.
+                rt.take_turns(Instant::now());
+                (rt.turns, rt.floor) = (VecDeque::new(), None);
                 return cx.notify();
             }
         }
@@ -499,7 +589,14 @@ impl Workspace {
     /// What the stage shows of the record as it stands; the guests walking in, by when they began to.
     fn roundtable_scene(&mut self, width: f32) -> Option<Scene> {
         let rt = self.lib.as_mut()?.roundtable.as_mut()?;
+        rt.take_turns(Instant::now());
         let run = &rt.run;
+        // The speech being said, and the guests whose speeches wait for their turns.
+        let turn = rt.turns.front().filter(|_| rt.floor.is_some()).and_then(|(n, guest, _)| {
+            let round = run.rounds.iter().find(|round| round.n == *n)?;
+            Some(turn_of(run, round, round.speeches.iter().find(|speech| speech.guest == *guest)?))
+        });
+        let queued: Vec<usize> = rt.turns.iter().skip(1).map(|(_, guest, _)| *guest).collect();
         let state_of = |kind: Kind| run.steps.iter().filter(|step| step.kind == kind).map(|step| step.state).collect::<Vec<_>>();
         let working = |kind: Kind| state_of(kind).contains(&State::Working);
         let last = run.rounds.last();
@@ -508,8 +605,7 @@ impl Workspace {
             let failed = last.is_some_and(|round| run.step(Kind::Speak, round.n, guest.id).is_some_and(|step| step.state == State::Failed));
             let doing = if speaking.contains(&guest.id) { Doing::Speaking } else if failed { Doing::Failed } else { Doing::Sitting };
             let moved = last.and_then(|round| round.digest.as_ref()).is_some_and(|digest| digest.moves.iter().any(|m| m.guest == guest.id && !m.holds));
-            let gist = last.and_then(|round| round.speeches.iter().find(|speech| speech.guest == guest.id).map(|speech| (SharedString::from(format!("{}-{}", round.n, guest.id)), SharedString::from(speech.gist.clone()))));
-            Figure { id: guest.id, name: guest.name.clone().into(), look: n + 1, doing, moved, intro: guest.intro.clone().into(), gist }
+            Figure { id: guest.id, name: guest.name.clone().into(), look: n + 1, doing, moved, intro: guest.intro.clone().into(), queued: queued.contains(&guest.id) }
         }).collect();
         let cast = run.steps.first().map(|step| step.state);
         let host = if matches!(cast, Some(State::Working | State::Waiting)) && !rt.stopped || working(Kind::Check) {
@@ -538,6 +634,8 @@ impl Workspace {
             Some(t("我来整理一下这一轮…").into())
         } else if working(Kind::Report) {
             Some(t("我来把讨论写成报告…").into())
+        } else if working(Kind::Speak) {
+            Some(if run.rounds.len() <= 1 { t("第一轮，请各位亮观点！").into() } else { tf!("第 {} 轮，有请各位！", "Round {}: over to you!", run.rounds.len()) })
         } else if run.awaiting() == Some(Wait::Next) {
             Some(tf!("第 {} 轮结束。下一轮问什么？", "Round {} is over. What should the next one ask?", run.rounds.len()))
         } else if run.report.is_some() {
@@ -552,7 +650,8 @@ impl Workspace {
         // The walking in: begun for guests the stage has not had yet, ended once it has played.
         let count = figures.len();
         if count < rt.entered { rt.entered = count }
-        let mut scene = Scene { id: run.id.clone(), width, seats: run.plan.seats, host, host_line: host_line.map(SharedString::from), figures, entering: rt.entered, said, done: run.report.is_some() };
+        let spot = rt.spotted();
+        let mut scene = Scene { id: run.id.clone(), width, seats: run.plan.seats, host, host_line: host_line.map(SharedString::from), figures, entering: rt.entered, said, done: run.report.is_some(), turn, spot };
         match rt.entrance {
             Some((from, to, began)) if to == count => {
                 scene.entering = from;
@@ -604,11 +703,20 @@ impl Workspace {
             .when(!run.rounds.is_empty(), |d| d.child(act("rt-hand", "quote", t("把整场圆桌的记录交给对话").into(), Do::Hand, self, cx)).child(act("rt-copy", "copy", t("复制圆桌记录").into(), Do::Copy, self, cx)))
             .child(act("rt-close", "x", t("收起圆桌，只留对话").into(), Do::Beside(false), self, cx));
         let entering = rt.entrance.is_some();
+        // While the guests walk in, or more than one speech waits to be said, a way to have it all done at once.
+        let skip = if entering { Some(t("跳过入场")) } else if rt.turns.len() > 1 { Some(t("跳过发言")) } else { None };
         let stage = scene.map(|scene| {
+            // Each guest's place is a way to read what it said.
+            let seats: Vec<AnyElement> = scene.figures.iter().zip(stage::seats(&scene)).map(|(figure, (id, x, w))| {
+                div().id(("rt-seat", id)).absolute().left(px(x - w / 2.)).top(px(48.)).w(px(w)).h(px(100.)).cursor_pointer()
+                    .tooltip(ui::tip(tf!("看「{}」说了什么", "Read what “{}” said", figure.name)))
+                    .on_click(self.on(Cmd::Roundtable(Do::Spot(Some(id))), cx))
+                    .into_any_element()
+            }).collect();
             div().id("rt-stage").relative().flex_none().w(px(width)).h(px(stage::STAGE_H)).border_b_1().border_color(Theme::line()).bg(Theme::bg_body())
                 .child(stage::stage(scene))
-                // While the guests walk in, a way to have them all seated at once.
-                .when(entering, |d| d.child(div().absolute().top(px(8.)).right(px(10.)).child(ui::ghost_button("rt-skip", Some("chevron-right"), Some(t("跳过入场").into())).h(text_px(22.)).text_size(text_px(11.)).on_click(self.on(Cmd::Roundtable(Do::Skip), cx)))))
+                .children(seats)
+                .children(skip.map(|words| div().absolute().top(px(8.)).right(px(10.)).child(ui::ghost_button("rt-skip", Some("chevron-right"), Some(words.into())).h(text_px(22.)).text_size(text_px(11.)).on_click(self.on(Cmd::Roundtable(Do::Skip), cx)))))
         });
         let tabs = self.roundtable_tabs(cx);
         let rows = self.roundtable_rows(window, cx);
@@ -632,7 +740,7 @@ impl Workspace {
         let mut tabs = vec![(Shown::Overview, t("概览").to_string()), (Shown::Transcript, if speeches > 0 { tf!("实录 {}", "Transcript {}", speeches) } else { t("实录").to_string() })];
         if rt.run.closing || rt.run.report.is_some() { tabs.push((Shown::Report, t("报告").to_string())) }
         tabs.into_iter().map(|(shown, words)| {
-            let chosen = shown == showing;
+            let chosen = shown == showing && rt.spotted().is_none();
             div().id(SharedString::from(format!("rt-tab-{shown:?}"))).flex().flex_none().items_center().h(text_px(28.)).px(px(10.)).rounded(px(7.)).border_1().border_color(if chosen { Theme::accent() } else { Theme::line() }).bg(if chosen { Theme::accent_soft() } else { Theme::bg_body() }).text_size(text_px(12.5)).text_color(if chosen { Theme::accent() } else { Theme::text_secondary() }).cursor_pointer().hover(|s| s.bg(Theme::hover()))
                 .child(words)
                 .on_click(self.on(Cmd::Roundtable(Do::Show(shown)), cx))
@@ -680,6 +788,11 @@ impl Workspace {
             rows.push(div().flex().items_center().gap(px(10.))
                 .child(ui::error_line(&tn!("{n} 步没有做成：{}", "{n} did not come: {}", failed.len(), "step", why)).flex_1().min_w_0())
                 .child(ui::secondary_button("rt-again", t("再试一次")).on_click(self.on(Cmd::Roundtable(Do::Go), cx))).into_any_element());
+        }
+        if let Some(id) = rt.spotted() {
+            self.roundtable_spot(&mut rows, id, window, cx);
+            rows.push(div().h(px(16.)).into_any_element());
+            return rows;
         }
         match rt.showing() {
             Shown::Overview => self.roundtable_overview(&mut rows, window, cx),
@@ -913,22 +1026,7 @@ impl Workspace {
                     }
                     continue;
                 };
-                let stance = match speech.stance {
-                    Stance::Shifts => Some(ui::chip(t("调整了看法"), Theme::warning(), Theme::bg_sunken()).flex_none()),
-                    _ => None,
-                };
-                let by = div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(if speech.stood_in { tf!("{}（指定的模型没有回应，换它代答）", "{} (stood in for the model chosen, which did not answer)", speech.by) } else { speech.by.clone() });
-                let mut card = div().flex().flex_col().gap(px(6.)).pt(px(10.))
-                    .child(name_row.children(stance).child(div().flex_1()).child(by))
-                    .child(crate::markdown::render(&format!("rt-speech-{}-{}", round.n, guest.id), &speech.text, None, None).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()));
-                for (r, reply) in speech.replies.iter().enumerate() {
-                    card = card.child(div().flex().items_start().gap(px(6.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary())
-                        .child(div().flex_none().pt(px(3.)).child(ui::icon("arrow-left-right", 11., Theme::text_tertiary())))
-                        .child(self.selectable(format!("rt-reply-{}-{}-{r}", round.n, guest.id), tf!("回应「{}」：{}", "To “{}”: {}", reply.to, reply.point), cx).flex_1().min_w_0()));
-                }
-                if speech.stance == Stance::Shifts && !speech.shift.is_empty() { card = card.child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::warning()).child(tf!("改了什么：{}", "What moved: {}", speech.shift))) }
-                for (c, cite) in speech.cites.iter().enumerate() { card = card.child(self.roundtable_cite(format!("rt-cite-{}-{}-{c}", round.n, guest.id), cite, cx)) }
-                rows.push(card.into_any_element());
+                rows.push(self.roundtable_speech(round.n, n + 1, guest, speech, true, cx).pt(px(10.)).into_any_element());
             }
             if let Some(digest) = &round.digest && rt.filter.is_none() {
                 rows.push(div().flex().items_start().gap(px(8.)).mt(px(8.)).p(px(10.)).rounded(px(8.)).bg(Theme::bg_sunken())
@@ -939,6 +1037,88 @@ impl Workspace {
                     .into_any_element());
             }
         }
+    }
+
+    /// A speech in full: whether it moved, the model it was said with, its words, whom it answered, what moved and
+    /// what it cites; with the guest's face and name over it when `named`.
+    fn roundtable_speech(&self, round: usize, look: usize, guest: &Guest, speech: &Speech, named: bool, cx: &mut Context<Self>) -> Div {
+        let stance = (speech.stance == Stance::Shifts).then(|| ui::chip(t("调整了看法"), Theme::warning(), Theme::bg_sunken()).flex_none());
+        let by = div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(if speech.stood_in { tf!("{}（指定的模型没有回应，换它代答）", "{} (stood in for the model chosen, which did not answer)", speech.by) } else { speech.by.clone() });
+        let head = div().flex().items_center().gap(px(6.))
+            .when(named, |d| d.child(face(look, false)).child(div().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(guest_colour(look)).child(guest.name.clone())))
+            .children(stance).child(div().flex_1()).child(by);
+        let mut card = div().flex().flex_col().gap(px(6.))
+            .child(head)
+            .child(crate::markdown::render(&format!("rt-speech-{round}-{}", guest.id), &speech.text, None, None).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()));
+        for (r, reply) in speech.replies.iter().enumerate() {
+            card = card.child(div().flex().items_start().gap(px(6.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary())
+                .child(div().flex_none().pt(px(3.)).child(ui::icon("arrow-left-right", 11., Theme::text_tertiary())))
+                .child(self.selectable(format!("rt-reply-{round}-{}-{r}", guest.id), tf!("回应「{}」：{}", "To “{}”: {}", reply.to, reply.point), cx).flex_1().min_w_0()));
+        }
+        if speech.stance == Stance::Shifts && !speech.shift.is_empty() { card = card.child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::warning()).child(tf!("改了什么：{}", "What moved: {}", speech.shift))) }
+        for (c, cite) in speech.cites.iter().enumerate() { card = card.child(self.roundtable_cite(format!("rt-cite-{round}-{}-{c}", guest.id), cite, cx)) }
+        card
+    }
+
+    /// A guest chosen on the stage, in the record's place: who it is, and what it said in a round (the last it spoke
+    /// in, or the one chosen), what the host made of it, and the way to all it said.
+    fn roundtable_spot(&self, rows: &mut Vec<AnyElement>, id: usize, window: &Window, cx: &mut Context<Self>) {
+        let Some(rt) = self.lib.as_ref().and_then(|lib| lib.roundtable.as_ref()) else { return };
+        let run = &rt.run;
+        let Some((n, guest)) = run.guests.iter().enumerate().find(|(_, guest)| guest.id == id) else { return };
+        let look = n + 1;
+        rows.push(div().flex().items_center().gap(px(8.)).px(px(12.)).py(px(10.)).rounded(px(10.)).bg(Theme::accent_soft())
+            .child(face(look, false))
+            .child(div().flex_1().min_w_0().flex().flex_col()
+                .child(div().truncate().text_size(text_px(14.)).font_weight(FontWeight::MEDIUM).text_color(guest_colour(look)).child(guest.name.clone()))
+                .child(div().text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_secondary()).child(guest.role.clone())))
+            .child(ui::icon_action("rt-spot-close", "x", Theme::text_tertiary(), t("不看这位了")).on_click(self.on(Cmd::Roundtable(Do::Spot(None)), cx)))
+            .into_any_element());
+        // The rounds it has something in: a speech, or one being written or waited for.
+        let rounds: Vec<&Round> = run.rounds.iter().filter(|round| round.speeches.iter().any(|speech| speech.guest == id) || run.step(Kind::Speak, round.n, id).is_some()).collect();
+        let Some(latest) = rounds.last() else {
+            // Not yet spoken: who it is, what it holds and stands on.
+            rows.push(self.roundtable_guest_card(n, guest, false, window, cx));
+            return;
+        };
+        let spoke = |round: &Round| round.speeches.iter().any(|speech| speech.guest == id);
+        let chosen = rt.spot_round.filter(|chosen| rounds.iter().any(|round| round.n == *chosen))
+            .or_else(|| rounds.iter().rev().find(|round| spoke(round)).map(|round| round.n))
+            .unwrap_or(latest.n);
+        if rounds.len() > 1 {
+            rows.push(div().flex().flex_wrap().gap(px(6.)).children(rounds.iter().map(|round| {
+                let on = round.n == chosen;
+                div().id(("rt-spot-round", round.n)).flex().flex_none().items_center().h(text_px(24.)).px(px(8.)).rounded(px(6.)).border_1().border_color(if on { guest_colour(look) } else { Theme::line() }).text_size(text_px(12.)).text_color(if on { guest_colour(look) } else { Theme::text_secondary() }).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+                    .child(tf!("第 {} 轮", "Round {}", round.n))
+                    .on_click(self.on(Cmd::Roundtable(Do::SpotRound(round.n)), cx))
+            })).into_any_element());
+        }
+        let Some(round) = rounds.iter().find(|round| round.n == chosen) else { return };
+        rows.push(div().flex().items_baseline().gap(px(8.)).pt(px(6.)).pb(px(2.)).border_b_1().border_color(Theme::line())
+            .child(div().flex_none().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(Theme::accent()).child(tf!("第 {} 轮", "Round {}", round.n)))
+            .child(div().flex_1().min_w_0().text_size(text_px(12.5)).text_color(Theme::text_secondary()).child(round.topic.clone()))
+            .into_any_element());
+        match round.speeches.iter().find(|speech| speech.guest == id) {
+            Some(speech) => rows.push(self.roundtable_speech(round.n, look, guest, speech, false, cx).pt(px(6.)).into_any_element()),
+            None => {
+                let step = run.step(Kind::Speak, round.n, id);
+                let quiet = |words: String| div().flex().items_center().gap(px(8.)).pt(px(6.)).text_size(text_px(12.5)).text_color(Theme::text_tertiary()).child(words);
+                rows.push(match step.map(|step| step.state) {
+                    Some(State::Working) => quiet(t("正在发言…").into()).child(ui::spinner(("rt-spot-speaking", id), 11., Theme::accent())).into_any_element(),
+                    Some(State::Failed) => ui::error_line(&crate::i18n::reasons(&step.map_or(String::new(), |step| step.error.clone()))).into_any_element(),
+                    _ => quiet(t("等着发言").into()).into_any_element(),
+                });
+            }
+        }
+        // What the host made of it in summing the round up.
+        if let Some(moved) = round.digest.as_ref().and_then(|digest| digest.moves.iter().find(|m| m.guest == id)) {
+            let (icon, colour, words) = if moved.holds { ("check", Theme::success(), tf!("主持人看：坚持了。{}", "The host: it held. {}", moved.note)) } else { ("refresh-cw", Theme::warning(), tf!("主持人看：调整了。{}", "The host: it moved. {}", moved.note)) };
+            rows.push(div().flex().items_start().gap(px(8.)).mt(px(6.)).p(px(10.)).rounded(px(8.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary())
+                .child(div().flex_none().pt(px(3.)).child(ui::icon(icon, 12., colour)))
+                .child(self.selectable(format!("rt-spot-move-{}-{id}", round.n), words, cx).flex_1().min_w_0())
+                .into_any_element());
+        }
+        rows.push(div().flex().pt(px(8.)).child(ui::ghost_button("rt-spot-all", Some("chevron-right"), Some(t("在实录里看这位的全部发言").into())).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::Roundtable(Do::Read(id)), cx))).into_any_element());
     }
 
     fn roundtable_cite(&self, key: String, cite: &Cite, cx: &mut Context<Self>) -> AnyElement {

@@ -3,10 +3,15 @@
 //!
 //! When the guests are asked, they walk in from the right one after another, hop once at their seat and say what
 //! they said they would say coming in (`Guest::intro`), each line over its head while the next one walks in
-//! (`entrance`). Then the table lives in beats (`idle`): whoever is speaking bobs with three dots over its head and the
-//! others turn to look at it; a speech that came puts its one line over its speaker for a while; a guest that moved
-//! from what it held wears a mark; the host searches, writes, or waits for the person with a foot tapping. What the
-//! person said shows at the stage's foot.
+//! (`entrance`). Then the table lives in beats (`idle`): whoever is still thinking up its speech bobs with three dots
+//! over its head and the others turn to look at it; a guest that moved from what it held wears a mark; the host
+//! searches, writes, or waits for the person with a foot tapping. What the person said shows at the stage's foot.
+//!
+//! The speeches of a round are written side by side, but the stage has them said one after another as they come
+//! (`Turn`, kept in time by `roundtable.rs`): the speaker stands up and its one line is typed out over it; one it
+//! answers is named over the line, startles and looks at it, the others too; one that changed its mind has a bulb
+//! light up. A guest whose speech came and whose turn has not has its hand up. The guest the person chose to read
+//! (`Scene::spot`) stands in a light.
 //!
 //! Every picture is a function of its beat (`frame`), so a beat that draws what the last one drew is not drawn
 //! (`Beats::resting`): a table where nobody speaks is drawn when somebody blinks. Under the setting that turns
@@ -38,8 +43,13 @@ const STEP: f32 = 12.;
 const JUMP: [f32; 6] = [1., 2., 3., 3., 2., 1.];
 const INTRO_HOLD: usize = 26;
 const LAST_HOLD: usize = 40;
-/// How long a line said stays over its speaker, and the person's words at the foot.
+/// How long the person's words stay at the stage's foot.
 const SAID_MS: u64 = 9000;
+/// Beats of a turn: getting up, then a character typed a beat, then the line held to be read.
+const TALK_MS: u64 = 90;
+const HOLD: usize = 18;
+/// How long the one answered shakes, and how long its mark stays after the line is typed.
+const STARTLE: usize = 8;
 
 /// What the host does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +80,21 @@ pub(crate) struct Figure {
     /// It moved from what it held in the last round.
     pub moved: bool,
     pub intro: SharedString,
-    /// The line of what it last said in the round under way, by a key of its own.
-    pub gist: Option<(SharedString, SharedString)>,
+    /// Its speech came and waits for its turn.
+    pub queued: bool,
+}
+
+/// A speech said at the table: who says it, its line, and whom it answers.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Turn {
+    /// The beats of the turn are kept under it.
+    pub key: SharedString,
+    pub speaker: usize,
+    /// The guest it answers first, by id.
+    pub to: Option<usize>,
+    pub gist: SharedString,
+    /// It changed its mind.
+    pub shifts: bool,
 }
 
 /// What the stage shows.
@@ -90,6 +113,10 @@ pub(crate) struct Scene {
     /// What the person last said, by a key of its own.
     pub said: Option<(SharedString, SharedString)>,
     pub done: bool,
+    /// The speech being said.
+    pub turn: Option<Turn>,
+    /// The guest the person is reading, in a light.
+    pub spot: Option<usize>,
 }
 
 /// One figure in one beat.
@@ -107,6 +134,10 @@ struct Sprite {
     look: usize,
     grey: bool,
     mark: bool,
+    /// Its hand up; startled by being answered; a bulb lit over it.
+    hand: bool,
+    startled: bool,
+    bulb: bool,
 }
 
 /// A line over a figure in one beat.
@@ -117,6 +148,8 @@ struct Bubble {
     bottom: f32,
     width: f32,
     text: SharedString,
+    /// Whom the line answers, in its colour.
+    to: Option<(SharedString, Hsla)>,
 }
 
 /// One beat of the stage: the figures, the lines over them, and the dots of those speaking.
@@ -172,8 +205,14 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
     let head = FIGURE_TOP - 3. * CELL - 6.;
     let speakers: Vec<f32> = scene.figures.iter().enumerate().filter(|(_, figure)| figure.doing == Doing::Speaking).map(|(n, _)| places[n + 1]).collect();
     let mut frame = Frame { sprites: vec![], bubbles: vec![], typing: vec![] };
+    // The turn under way, once all have walked in: its speaker's and its answered one's places at the table.
+    let turn = scene.turn.as_ref().filter(|_| entering.is_none()).and_then(|turn| {
+        let speaker = scene.figures.iter().position(|figure| figure.id == turn.speaker)?;
+        Some((turn, speaker, turn.to.and_then(|to| scene.figures.iter().position(|figure| figure.id == to)).filter(|to| *to != speaker)))
+    });
     // The host, at the head of the table.
     let host_gaze = match scene.host {
+        _ if turn.is_some() => if beat % IDLE_BEATS == 30 { Gaze::Shut } else { Gaze::Right },
         Host::Searching => [Gaze::Left, Gaze::Up, Gaze::Right, Gaze::Up][(beat / 4) % 4],
         Host::Writing => if beat % 16 == 15 { Gaze::Shut } else { Gaze::Down },
         Host::Glad => Gaze::Glad,
@@ -181,7 +220,7 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
         _ => Gaze::Out,
     };
     let tapping = scene.host == Host::Waiting && matches!(beat % 8, 2 | 4);
-    frame.sprites.push(Sprite { id: 0, x: places[0], y: FIGURE_TOP, gaze: host_gaze, feet: [true, !tapping], squat: false, look: 0, grey: false, mark: false });
+    frame.sprites.push(Sprite { id: 0, x: places[0], y: FIGURE_TOP, gaze: host_gaze, feet: [true, !tapping], squat: false, look: 0, grey: false, mark: false, hand: false, startled: false, bulb: false });
     let times = timeline(scene);
     // While the guests walk in the host calls each by name and is quiet while it introduces itself; else it says
     // what the table is doing. Beside guests its line keeps to its own share of the table.
@@ -192,13 +231,14 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
         let figure = scene.figures.get(n + scene.entering)?;
         Some((beat < arrive + 2 || figure.intro.is_empty()).then(|| SharedString::from(tf!("有请「{}」！", "Welcome, “{}”!", figure.name))))
     });
-    let host_line = match calling { Some(call) => call, None => scene.host_line.clone() };
-    if let Some(line) = host_line { frame.bubbles.push(Bubble { x: places[0], bottom: FIGURE_TOP - 6., width: bubble_width(scene, scene.figures.is_empty()), text: line }) }
+    // While a guest has the floor the host listens.
+    let host_line = match calling { Some(call) => call, None if turn.is_some() => None, None => scene.host_line.clone() };
+    if let Some(line) = host_line { frame.bubbles.push(Bubble { x: places[0], bottom: FIGURE_TOP - 6., width: bubble_width(scene, scene.figures.is_empty()), text: line, to: None }) }
     // Who walks in at this beat of the entrance, for those seated to look at.
     let walker = entering.and_then(|beat| times.iter().position(|(start, arrive)| beat >= *start && beat < *arrive + JUMP.len()).map(|n| n + scene.entering));
     for (n, figure) in scene.figures.iter().enumerate() {
         let seat = places[n + 1];
-        let mut sprite = Sprite { id: figure.id, x: seat, y: FIGURE_TOP, gaze: Gaze::Out, feet: [true, true], squat: false, look: figure.look, grey: figure.doing == Doing::Failed, mark: figure.moved };
+        let mut sprite = Sprite { id: figure.id, x: seat, y: FIGURE_TOP, gaze: Gaze::Out, feet: [true, true], squat: false, look: figure.look, grey: figure.doing == Doing::Failed, mark: figure.moved, hand: false, startled: false, bulb: false };
         if let Some(beat) = entering {
             if n >= scene.entering {
                 let (start, arrive) = times[n - scene.entering];
@@ -218,9 +258,31 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
                 }
                 // Its line, from its hop until the next one has walked in and hopped.
                 let next = times.get(n - scene.entering + 1).map_or(usize::MAX, |(_, arrive)| arrive + 2);
-                if beat >= arrive + 2 && beat < next && !figure.intro.is_empty() { frame.bubbles.push(Bubble { x: seat, bottom: head, width: bubble_width(scene, true), text: figure.intro.clone() }) }
+                if beat >= arrive + 2 && beat < next && !figure.intro.is_empty() { frame.bubbles.push(Bubble { x: seat, bottom: head, width: bubble_width(scene, true), text: figure.intro.clone(), to: None }) }
             } else if let Some(walker) = walker {
                 sprite.gaze = if places[walker + 1] > seat || walker >= n { Gaze::Right } else { Gaze::Left };
+            }
+            frame.sprites.push(sprite);
+            continue;
+        }
+        if let Some((turn, speaker, to)) = turn && n == speaker {
+            // Up on its feet, its line typed out a character a beat, looking at the one it answers.
+            let chars = turn.gist.chars().count();
+            let typed = beat.saturating_sub(JUMP.len()).min(chars);
+            let toward = to.map(|to| if to < n { Gaze::Left } else { Gaze::Right });
+            if beat < JUMP.len() {
+                sprite.y -= JUMP[beat] * CELL;
+                sprite.squat = beat == 0;
+                sprite.gaze = Gaze::Glad;
+            } else {
+                let talking = typed < chars;
+                sprite.y -= CELL + if talking && (beat / 2).is_multiple_of(2) { CELL } else { 0. };
+                sprite.gaze = toward.unwrap_or(Gaze::Out);
+                sprite.bulb = turn.shifts && !talking;
+            }
+            if typed > 0 {
+                let to = to.map(|to| (scene.figures[to].name.clone(), colour(scene.figures[to].look, false)));
+                frame.bubbles.push(Bubble { x: seat, bottom: head - CELL, width: bubble_width(scene, true), text: turn.gist.chars().take(typed).collect::<String>().into(), to });
             }
             frame.sprites.push(sprite);
             continue;
@@ -234,8 +296,10 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
                 frame.typing.push((seat, (beat / 3) % 3 + 1));
             }
             Doing::Sitting => {
-                // At whoever speaks, the nearest; with nobody, at the reader, a blink now and then.
-                let nearest = speakers.iter().min_by(|a, b| (**a - seat).abs().total_cmp(&(**b - seat).abs()));
+                // At the one who has the floor; else at whoever is thinking, the nearest; with nobody, at the reader,
+                // a blink now and then.
+                let floor = turn.map(|(_, speaker, _)| places[speaker + 1]);
+                let nearest = floor.as_ref().or_else(|| speakers.iter().min_by(|a, b| (**a - seat).abs().total_cmp(&(**b - seat).abs())));
                 sprite.gaze = match nearest {
                     Some(at) if *at < seat => Gaze::Left,
                     Some(_) => Gaze::Right,
@@ -243,11 +307,37 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
                     None if beat == (n * 11 + 7) % IDLE_BEATS => Gaze::Shut,
                     None => Gaze::Out,
                 };
+                sprite.hand = figure.queued;
             }
+        }
+        // The one answered startles when its name is said, and looks at who said it.
+        if let Some((said, speaker, Some(to))) = turn && n == to && beat >= JUMP.len() {
+            let at = beat - JUMP.len();
+            if at < STARTLE { sprite.x += if at.is_multiple_of(2) { CELL } else { -CELL } }
+            sprite.startled = at < said.gist.chars().count() + STARTLE;
+            sprite.gaze = if speaker < n { Gaze::Left } else { Gaze::Right };
         }
         frame.sprites.push(sprite);
     }
     frame
+}
+
+/// How many beats a turn has: getting up, its line typed, the line held, and the last, where the table is at rest.
+fn turn_beats(turn: &Turn) -> usize {
+    let chars = turn.gist.chars().count();
+    JUMP.len() + chars + HOLD + chars / 2 + 1
+}
+
+/// How long a turn takes: until its last beat, the table at rest, begins. The window is drawn again then, so the
+/// next turn begins in the same frame.
+pub(crate) fn turn_length(turn: &Turn) -> std::time::Duration {
+    std::time::Duration::from_millis((turn_beats(turn) - 1) as u64 * TALK_MS)
+}
+
+/// Each guest's place at the table: its id, its middle and how wide its share is, for the person to choose one.
+pub(crate) fn seats(scene: &Scene) -> Vec<(usize, f32, f32)> {
+    let (places, spacing) = (places(scene), spacing(scene));
+    scene.figures.iter().enumerate().map(|(n, figure)| (figure.id, places[n + 1], spacing)).collect()
 }
 
 /// The colour of a figure: the host's is the accent, each guest's one of the libraries' colours.
@@ -270,6 +360,12 @@ const HATS: [[&str; 3]; 6] = [
 /// The microphone before the host, and the mark of a guest that moved.
 const MIC: [&str; 5] = ["##", "##", ".#", ".#", ".#"];
 const MOVED: [&str; 5] = ["y", "y", "y", ".", "y"];
+/// A hand up, beside the head; the mark of one startled; a bulb lit.
+const HAND: [&str; 5] = ["aa", "aa", "aa", ".a", ".a"];
+const STARTLED: [&str; 5] = ["###.#", "..#.#", ".##.#", ".....", ".#..#"];
+const BULB: [&str; 7] = ["y.....y", "..yyy..", ".yyyyy.", ".yyyyy.", "..yyy..", "..###..", "..###.."];
+/// The lamp the light comes from.
+const LAMP: [&str; 3] = ["..##..", ".####.", "######"];
 
 fn paint(bounds: Bounds<Pixels>, scene: &Scene, frame: &Frame, window: &mut Window) {
     let at = |x: f32, y: f32| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
@@ -279,6 +375,20 @@ fn paint(bounds: Bounds<Pixels>, scene: &Scene, frame: &Frame, window: &mut Wind
     // The chairs set for guests not yet come.
     if scene.figures.is_empty() {
         for x in places(scene).iter().skip(1) { rect(x - 13., TABLE_TOP - 14., 26., 14., Theme::line(), window) }
+    }
+    // The light the guest being read stands in: from a lamp at the top of the stage down to it, wider as it goes,
+    // a warm light that lets what is behind it through.
+    if let Some((_, x, wide)) = scene.spot.and_then(|spot| seats(scene).into_iter().find(|(id, ..)| *id == spot)) {
+        const BANDS: usize = 18;
+        let top = 3. * cell;
+        let band = (TABLE_TOP - top) / BANDS as f32;
+        let light = if theme::dark() { Theme::text().opacity(0.07) } else { Theme::warning().opacity(0.12) };
+        let widest = (wide - 8.).clamp(30., 72.);
+        for k in 0..BANDS {
+            let w = 12. + (widest - 12.) * k as f32 / (BANDS - 1) as f32;
+            rect(x - w / 2., top + band * k as f32, w, band, light, window);
+        }
+        mascot::paint_grid(at(x - 3. * cell, 0.), cell, &LAMP, |glyph| (glyph == b'#').then(Theme::text_secondary), window);
     }
     for sprite in &frame.sprites {
         let left = sprite.x - face_w as f32 * cell / 2.;
@@ -294,7 +404,15 @@ fn paint(bounds: Bounds<Pixels>, scene: &Scene, frame: &Frame, window: &mut Wind
             }, window);
         }
         mascot::paint_guest(at(left, sprite.y), cell, sprite.gaze, sprite.feet, sprite.squat, body, window);
-        if sprite.mark { mascot::paint_grid(at(left + face_w as f32 * cell + 2., face_top - 4. * cell), cell, &MOVED, |glyph| (glyph == b'y').then(Theme::warning), window) }
+        let right = left + face_w as f32 * cell + 2.;
+        if sprite.bulb {
+            mascot::paint_grid(at(right, face_top - 6. * cell), cell, &BULB, |glyph| match glyph { b'y' => Some(Theme::warning()), b'#' => Some(Theme::text_secondary()), _ => None }, window);
+        } else if sprite.startled {
+            mascot::paint_grid(at(right, face_top - 4. * cell), cell, &STARTLED, |glyph| (glyph == b'#').then(Theme::warning), window);
+        } else if sprite.mark {
+            mascot::paint_grid(at(right, face_top - 4. * cell), cell, &MOVED, |glyph| (glyph == b'y').then(Theme::warning), window);
+        }
+        if sprite.hand { mascot::paint_grid(at(left - 2. * cell - 2., face_top - 2. * cell), cell, &HAND, |glyph| (glyph == b'a').then_some(body), window) }
         if sprite.look == 0 { mascot::paint_grid(at(sprite.x + face_w as f32 * cell / 2. + 2., TABLE_TOP - 5. * cell), cell, &MIC, |glyph| (glyph == b'#').then(Theme::text_secondary), window) }
     }
     // The table, over the guests' lower halves, on its legs; the floor.
@@ -319,10 +437,11 @@ fn drawn(scene: &Rc<Scene>, frame: Frame, nested: Vec<AnyElement>) -> AnyElement
     let mut names = vec![card(places[0], crate::i18n::t("主持人").into(), false)];
     // A figure that has not walked in yet has no name on the table.
     for (n, figure) in scene.figures.iter().enumerate() {
-        let seated = frame.sprites.iter().any(|sprite| sprite.id == figure.id && (sprite.x - places[n + 1]).abs() < 1.);
-        if seated { names.push(card(places[n + 1], figure.name.clone(), figure.doing == Doing::Speaking)) }
+        let seated = frame.sprites.iter().any(|sprite| sprite.id == figure.id && (sprite.x - places[n + 1]).abs() < STEP / 2.);
+        let lit = figure.doing == Doing::Speaking || scene.spot == Some(figure.id) || scene.turn.as_ref().is_some_and(|turn| turn.speaker == figure.id);
+        if seated { names.push(card(places[n + 1], figure.name.clone(), lit)) }
     }
-    let bubbles = frame.bubbles.iter().map(|bubble| line_over(scene.width, bubble.x, bubble.bottom, bubble.width, bubble.text.clone()).into_any_element());
+    let bubbles = frame.bubbles.iter().map(|bubble| line_over(scene.width, bubble.x, bubble.bottom, bubble.width, bubble.text.clone(), bubble.to.clone()).into_any_element());
     let typing = frame.typing.iter().map(|(x, dots)| {
         let left = (x - 17.).clamp(4., scene.width - 38.);
         div().absolute().left(px(left)).bottom(px(STAGE_H - (FIGURE_TOP - 3. * CELL - 6.))).w(px(34.)).h(px(18.)).flex().items_center().justify_center().rounded(px(9.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_body())
@@ -337,25 +456,19 @@ fn drawn(scene: &Rc<Scene>, frame: Frame, nested: Vec<AnyElement>) -> AnyElement
         .into_any_element()
 }
 
-/// A line over a figure whose middle is `x`, its foot `bottom` down the stage.
-fn line_over(width: f32, x: f32, bottom: f32, wide: f32, text: SharedString) -> Div {
+/// A line over a figure whose middle is `x`, its foot `bottom` down the stage; whom it answers over it.
+fn line_over(width: f32, x: f32, bottom: f32, wide: f32, text: SharedString, to: Option<(SharedString, Hsla)>) -> Div {
     let left = (x - wide / 2.).clamp(6., (width - wide - 6.).max(6.));
+    let to = to.map(|(name, colour)| div().truncate().text_size(text_px(10.5)).line_height(text_px(14.)).font_weight(FontWeight::MEDIUM).text_color(colour).child(tf!("回应「{}」", "To “{}”", name)));
     div().absolute().left(px(left)).bottom(px(STAGE_H - bottom)).w(px(wide)).flex().justify_center()
-        .child(div().max_w_full().px(px(8.)).py(px(4.)).rounded(px(8.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_body())
-            .text_size(text_px(11.5)).line_height(text_px(16.)).text_color(Theme::text()).line_clamp(3).child(text))
+        .child(div().max_w_full().flex().flex_col().px(px(8.)).py(px(4.)).rounded(px(8.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_body())
+            .children(to)
+            .child(div().text_size(text_px(11.5)).line_height(text_px(16.)).text_color(Theme::text()).line_clamp(3).child(text)))
 }
 
-/// The lines said lately, each over its speaker for `SAID_MS` and then gone (a beat that is drawn once): what each
-/// guest last said in the round under way, and the person's words at the foot.
+/// The person's words at the foot, for `SAID_MS` and then gone (a beat that is drawn once).
 fn lately(scene: &Rc<Scene>) -> Vec<AnyElement> {
-    let places = places(scene);
-    let head = FIGURE_TOP - 3. * CELL - 6.;
     let mut lines = vec![];
-    for (n, figure) in scene.figures.iter().enumerate() {
-        let Some((key, gist)) = figure.gist.clone().filter(|_| figure.doing == Doing::Sitting) else { continue };
-        let (x, width, wide) = (places[n + 1], scene.width, bubble_width(scene, false));
-        lines.push(Beats::new(format!("rt-said-{}-{key}", scene.id), 2, move |beat| if beat == 0 { line_over(width, x, head, wide, gist.clone()).into_any_element() } else { div().into_any_element() }).every(SAID_MS).once().into_any_element());
-    }
     if let Some((key, words)) = scene.said.clone() {
         let width = scene.width;
         lines.push(Beats::new(format!("rt-you-{}-{key}", scene.id), 2, move |beat| {
@@ -386,7 +499,18 @@ pub(crate) fn stage(scene: Scene) -> AnyElement {
         let still = frame(&scene, None, 0);
         return drawn(&scene, still, vec![]);
     }
-    if scene.entering >= scene.figures.len() { return idle(scene) }
+    if scene.entering >= scene.figures.len() {
+        let Some(turn) = scene.turn.clone() else { return idle(scene) };
+        // A turn, played once; its last beat is the table at rest.
+        let total = turn_beats(&turn);
+        let rest = Rc::new(Scene { turn: None, ..(*scene).clone() });
+        let comparing = scene.clone();
+        return Beats::new(format!("rt-turn-{}-{}", scene.id, turn.key), total, move |beat| if beat + 1 >= total { idle(rest.clone()) } else { drawn(&scene, frame(&scene, None, beat), lately(&scene)) })
+            .every(TALK_MS)
+            .once()
+            .resting(move |one, other| one + 1 < total && other + 1 < total && frame(&comparing, None, one) == frame(&comparing, None, other))
+            .into_any_element();
+    }
     let total = entrance_beats(&scene);
     let id = format!("rt-enter-{}-{}-{}", scene.id, scene.entering, scene.figures.len());
     Beats::new(id, total, move |beat| if beat + 1 >= total { idle(scene.clone()) } else { drawn(&scene, frame(&scene, Some(beat), beat), vec![]) })
@@ -402,12 +526,13 @@ pub(crate) fn entrance_length(scene: &Scene) -> std::time::Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{entrance_beats, frame, places, timeline, Doing, Figure, Host, Scene, FIGURE_TOP, IDLE_BEATS};
+    use super::{entrance_beats, frame, places, timeline, turn_beats, Doing, Figure, Host, Scene, Turn, CELL, FIGURE_TOP, IDLE_BEATS, JUMP};
+    use crate::mascot::Gaze;
     use gpui::SharedString;
 
     fn scene(figures: usize, entering: usize) -> Scene {
-        let figures = (0..figures).map(|n| Figure { id: n + 1, name: SharedString::from(format!("派{n}")), look: n + 1, doing: Doing::Sitting, moved: false, intro: "我来了".into(), gist: None }).collect();
-        Scene { id: "T1".into(), width: 600., seats: 4, host: Host::Resting, host_line: None, figures, entering, said: None, done: false }
+        let figures = (0..figures).map(|n| Figure { id: n + 1, name: SharedString::from(format!("派{n}")), look: n + 1, doing: Doing::Sitting, moved: false, intro: "我来了".into(), queued: false }).collect();
+        Scene { id: "T1".into(), width: 600., seats: 4, host: Host::Resting, host_line: None, figures, entering, said: None, done: false, turn: None, spot: None }
     }
 
     #[test]
@@ -446,6 +571,30 @@ mod tests {
         let still = scene_at_rest();
         let changes = (0..IDLE_BEATS).filter(|beat| super::frame(&still, None, *beat) != super::frame(&still, None, (beat + 1) % IDLE_BEATS)).count();
         assert!(changes <= 2 * (still.figures.len() + 1), "{changes}");
+    }
+
+    #[test]
+    fn a_turn_has_its_line_typed_over_its_speaker_and_the_one_it_answers_startle() {
+        let mut scene = scene_at_rest();
+        scene.host_line = Some("第二轮".into());
+        scene.figures[3].queued = true;
+        scene.turn = Some(Turn { key: "2-2".into(), speaker: 2, to: Some(4), gist: "对照组呢".into(), shifts: true });
+        let turn = scene.turn.clone().unwrap();
+        let at = |beat: usize| frame(&scene, None, beat);
+        // Getting up: no line yet, and the host keeps quiet while a guest has the floor.
+        assert!(at(1).bubbles.is_empty());
+        // Typed a character a beat, naming the one it answers.
+        let typing = at(JUMP.len() + 2);
+        assert_eq!(typing.bubbles.len(), 1);
+        assert_eq!((typing.bubbles[0].text.as_ref(), typing.bubbles[0].to.as_ref().map(|(name, _)| name.as_ref())), ("对照", Some("派3")));
+        let (speaker, answered, other) = (typing.sprites[2], typing.sprites[4], typing.sprites[1]);
+        assert!(speaker.y < FIGURE_TOP && speaker.gaze == Gaze::Right);
+        assert!(answered.startled && answered.gaze == Gaze::Left && other.gaze == Gaze::Right);
+        assert!(answered.hand, "its speech waits for its turn");
+        // Said, the bulb of one that changed its mind lights; the startle is over by the end.
+        let said = at(turn_beats(&turn) - 2);
+        assert_eq!(said.bubbles[0].text.as_ref(), "对照组呢");
+        assert!(said.sprites[2].bulb && !said.sprites[4].startled && said.sprites[2].y == FIGURE_TOP - CELL);
     }
 
     fn scene_at_rest() -> Scene {

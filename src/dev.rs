@@ -305,7 +305,7 @@ impl Workspace {
                 // 圆桌 (`roundtable.rs`). `roundtable:<question>[;auto][;seats=N]` sets one going as the home box's 开一场圆桌
                 // does (it asks the model); `roundtableload:<record.json>` opens a conversation holding a record, with
                 // nothing asked; `rtshow:overview|transcript|report` chooses the part read, `rtfilter:<guest>` the guest
-                // of 实录 (0 for all), `rtsay:<words>` writes the field at the foot and sends it, `rtown:<who>` asks for a
+                // of 实录 (0 for all), `rtspot:<guest>[;<round>]` the guest read, `rtreplay` the last round said on the stage again, `rtsay:<words>` writes the field at the foot and sends it, `rtown:<who>` asks for a
                 // guest, `rtaway:<guest>` / `rtaway:-<guest>` sends one away or asks it back, and `rtdo:confirm|go|stop|
                 // next|conclude|pause|auto|skip|hand|copy|close|show|rewrite` are the buttons.
                 "roundtable" => {
@@ -341,6 +341,20 @@ impl Workspace {
                     Some(Cmd::Roundtable(Do::Show(match arg { "transcript" => Shown::Transcript, "report" => Shown::Report, _ => Shown::Overview })))
                 }
                 "rtfilter" => arg.parse::<usize>().ok().map(|id| Cmd::Roundtable(crate::roundtable::Do::Filter((id > 0).then_some(id)))),
+                // `rtreplay` has the stage say the last round's speeches again, as when they came.
+                "rtreplay" => {
+                    self.roundtable_replay(cx);
+                    None
+                }
+                // `rtspot:<guest>` chooses a guest on the stage, as a click on it does; `rtspot:<guest>;<round>`, with it chosen, a round of it.
+                "rtspot" => {
+                    let mut parts = arg.split(';').map(|part| part.parse::<usize>().ok());
+                    let (guest, round) = (parts.next().flatten(), parts.next().flatten());
+                    match round {
+                        Some(round) => Some(Cmd::Roundtable(crate::roundtable::Do::SpotRound(round))),
+                        None => guest.map(|guest| Cmd::Roundtable(crate::roundtable::Do::Spot(Some(guest)))),
+                    }
+                }
                 "rtsay" => {
                     self.roundtable_field(false, arg, cx);
                     Some(Cmd::Roundtable(crate::roundtable::Do::Say))
