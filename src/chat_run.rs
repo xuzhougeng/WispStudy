@@ -528,7 +528,7 @@ impl Workspace {
     /// Which assistant box is on screen right now to receive a pasted picture when the text box itself does not hold focus.
     pub(crate) fn active_chat_place(&self) -> Option<crate::mention::Place> {
         if self.lib.is_none() {
-            return (self.home.open && self.home.exploring.is_none() && self.home.refereeing.is_none()).then_some(crate::mention::Place::Home);
+            return (self.home.open && self.home.exploring.is_none() && self.home.refereeing.is_none() && self.home.roundtable.is_none()).then_some(crate::mention::Place::Home);
         }
         let lib = self.lib.as_ref()?;
         if self.immersed() {

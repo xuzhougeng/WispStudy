@@ -261,7 +261,7 @@ impl Workspace {
     /// Whether the column has the page, and with it the keys and the files dropped on it: it stands open, and the
     /// page on show is the one it stands on.
     pub(crate) fn audit_has_page(&self) -> bool {
-        self.audit_on_show() && self.settings_view.is_none() && !self.home.listing && !self.referee_on_show() && self.lib.as_ref().is_some_and(|lib| lib.info.draft || lib.page == crate::app::Page::Ask)
+        self.audit_on_show() && self.settings_view.is_none() && !self.home.listing && !self.referee_on_show() && !self.roundtable_on_show() && self.lib.as_ref().is_some_and(|lib| lib.info.draft || lib.page == crate::app::Page::Ask)
     }
 
     // ---- the files

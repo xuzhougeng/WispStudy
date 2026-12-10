@@ -30,7 +30,7 @@ const STACK_UNDER: f32 = 640.;
 
 /// The quiet starts under the box: an icon, the words on the line, and what they put in the box. The second and
 /// the fourth pick a Word file first: a manuscript is what they are about.
-const STARTS: [(&str, &str, &str, bool); 7] = [
+const STARTS: [(&str, &str, &str, bool); 8] = [
     ("search", "调研一个想法", "帮我调研一下这个想法：", false),
     ("file-text", "审一份稿件", "帮我审一下这份稿件：逻辑、论据和表述，意见作为批注留在稿件上。", true),
     ("library", "找几篇文献", "帮我找几篇文献：", false),
@@ -38,13 +38,17 @@ const STARTS: [(&str, &str, &str, bool); 7] = [
     ("library", "问我的文献库", "在我的文献库里查一查：", false),
     ("pen-line", "写一篇稿件", "", false),
     ("git-branch", "探索一个方向", "", false),
+    ("users", "开一场圆桌", "", false),
 ];
 /// The starts in the order they are shown, by where one is in the work: no idea yet, an idea, a manuscript, papers.
 /// Their places in `STARTS` stay as they were, which scripted steps name (`homestart`).
-const SHOWN: [usize; 7] = [EXPLORE, 0, 1, 2, 3, 4, 5];
+const SHOWN: [usize; 8] = [EXPLORE, ROUNDTABLE, 0, 1, 2, 3, 4, 5];
 /// The start that explores a direction (`explore.rs`): what the box holds is then the keyword, and sending it opens
 /// a conversation with its canvas instead of asking the assistant.
 const EXPLORE: usize = 6;
+/// The start that sets a question at the round table (`roundtable.rs`): what the box holds is the question, and
+/// sending it opens a conversation with the table beside it.
+const ROUNDTABLE: usize = 7;
 /// The start that has a manuscript refereed (`referee.rs`): it picks the file, and what the box holds is then what
 /// the referees are asked to mind; sending opens a conversation with the review beside it.
 const REVIEW: usize = 1;
@@ -113,6 +117,8 @@ pub struct Home {
     pub exploring: Option<crate::explore::Setup>,
     /// 审一份稿件 was chosen: the box's file is refereed, on the side and in the way set here (`referee.rs`).
     pub refereeing: Option<crate::referee::Setup>,
+    /// 开一场圆桌 was chosen: what is sent is the question, with the pace and the guests set here (`roundtable.rs`).
+    pub roundtable: Option<crate::roundtable::Setup>,
     /// 审一份稿件: the journal the manuscript is sent to, written beside the two switches or left empty. With one,
     /// the manuscript is measured by what that journal published of late on the same matter (`referee.rs`).
     pub journal: Entity<TextInput>,
@@ -166,7 +172,7 @@ impl Home {
             InputEvent::Changed => cx.notify(),
             _ => {}
         });
-        Home { input, input_scroll, files: vec![], pastes: vec![], attachments: vec![], attaching: 0, collect: false, exploring: None, refereeing: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), slash: 0, slash_closed: false, effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
+        Home { input, input_scroll, files: vec![], pastes: vec![], attachments: vec![], attaching: 0, collect: false, exploring: None, refereeing: None, roundtable: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), slash: 0, slash_closed: false, effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
     }
 }
 
@@ -191,6 +197,10 @@ pub enum Do {
     Refereeing(bool),
     RefereeAs(wisp_core::referee::Angle),
     RefereeBy(wisp_core::referee::Mode),
+    /// 开一场圆桌 chosen, or its chip closed; whether the table waits after every round, and how many guests come.
+    Roundtable(bool),
+    RoundPace(wisp_core::roundtable::Pace),
+    RoundSeats(usize),
     /// Pick pictures, a Word file, a PDF or a PowerPoint file for the box.
     Pick,
     RemoveFile(usize),
@@ -290,14 +300,22 @@ impl Workspace {
             Do::Start(WRITE) => return self.run_draft(Do::Write, window, cx),
             Do::Start(EXPLORE) => return self.run_draft(Do::Exploring(true), window, cx),
             Do::Start(REVIEW) => return self.run_draft(Do::Refereeing(true), window, cx),
+            Do::Start(ROUNDTABLE) => return self.run_draft(Do::Roundtable(true), window, cx),
+            Do::Roundtable(on) => {
+                self.home.roundtable = on.then(|| self.home.roundtable.unwrap_or_default());
+                if on { (self.home.exploring, self.home.refereeing, self.home.collect) = (None, None, false) }
+                self.home.input.read(cx).focus(window);
+            }
+            Do::RoundPace(pace) => if let Some(setup) = self.home.roundtable.as_mut() { setup.pace = pace },
+            Do::RoundSeats(seats) => if let Some(setup) = self.home.roundtable.as_mut() { setup.seats = seats.clamp(wisp_core::roundtable::LEAST_SEATS, wisp_core::roundtable::MOST_SEATS) },
             Do::Exploring(on) => {
                 self.home.exploring = on.then(|| self.home.exploring.unwrap_or_default());
-                if on { self.home.refereeing = None }
+                if on { (self.home.refereeing, self.home.roundtable) = (None, None) }
                 self.home.input.read(cx).focus(window);
             }
             Do::Refereeing(on) => {
                 self.home.refereeing = on.then(|| self.home.refereeing.unwrap_or_default());
-                if on { (self.home.exploring, self.home.collect) = (None, false) }
+                if on { (self.home.exploring, self.home.roundtable, self.home.collect) = (None, None, false) }
                 // The opening words a dropped file left in the box are a question's, not what the referees are to mind.
                 if on && STARTS.iter().map(|start| start.2).chain(OPENINGS).any(|words| !words.is_empty() && self.home.input.read(cx).text().trim() == t(words)) { self.home.input.update(cx, |input, cx| input.set_text("", cx)) }
                 if on && !self.home.files.iter().any(|path| reviewed(path)) { return self.draft_pick(None, cx) }
@@ -448,7 +466,7 @@ impl Workspace {
     /// on a conversation (`/new`, `/compact`), which there is none of yet. None while what the box holds is no question
     /// (探索's keyword, what the referees are to mind).
     pub(crate) fn home_slash(&self, cx: &App) -> Vec<Offer> {
-        if self.home.slash_closed || self.home.exploring.is_some() || self.home.refereeing.is_some() { return vec![] }
+        if self.home.slash_closed || self.home.exploring.is_some() || self.home.refereeing.is_some() || self.home.roundtable.is_some() { return vec![] }
         let text = self.home.input.read(cx).text();
         if !text.starts_with('/') { return vec![] }
         first_offers(ai::slash_matches(text, &self.settings.commands, &self.skills_on(), &self.direct_tools()))
@@ -480,6 +498,14 @@ impl Workspace {
             let journal = self.home.journal.read(cx).text().trim().to_string();
             self.home.journal.update(cx, |input, cx| input.set_text("", cx));
             return self.referee_begin(file, setup, journal, text, window, cx);
+        }
+        // 开一场圆桌: the words are the question, and the conversation opens with the table beside it.
+        if let Some(setup) = self.home.roundtable {
+            if text.is_empty() { return self.fail(t("先写下要讨论的问题。"), cx) }
+            self.home.roundtable = None;
+            self.home.attachments.clear();
+            self.home.input.update(cx, |input, cx| input.set_text("", cx));
+            return self.roundtable_begin(text, setup, window, cx);
         }
         // 探索一个方向: the words are the keyword, and the conversation opens with its canvas.
         if let Some(setup) = self.home.exploring {
@@ -721,6 +747,18 @@ impl Workspace {
                         .child(ui::icon("book-open", 12., Theme::text_tertiary()))
                         .child(div().flex_1().min_w_0().child(self.home.journal.clone()))))
             })
+            // 开一场圆桌: the chip, whether the table waits after every round, and how many guests come.
+            .when_some(self.home.roundtable, |d, setup| {
+                use wisp_core::roundtable::Pace;
+                let seats = crate::roundtable::SEATS.iter().map(|n| (number(*n), Cmd::Draft(Do::RoundSeats(*n)))).collect();
+                let at = crate::roundtable::SEATS.iter().position(|n| *n == setup.seats).unwrap_or(usize::MAX);
+                d.child(div().flex().flex_wrap().items_center().gap(px(10.)).px(px(2.)).pt(px(2.))
+                    .child(div().flex().flex_none().items_center().gap(px(5.)).h(text_px(24.)).pl(px(8.)).pr(px(2.)).rounded(px(6.)).bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::accent())
+                        .child(ui::icon("users", 12., Theme::accent())).child(t("圆桌讨论"))
+                        .child(ui::ghost_button("home-roundtable-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Roundtable(false)), cx))))
+                    .child(div().id("home-roundtable-pace").flex().flex_none().tooltip(ui::tip(t("每轮停下：每轮结束由你定下一轮问什么，适合弄清机理、辨析争议。自动推进：嘉宾自己讨论几轮再写报告，适合方案、设计和决策；随时可以插话"))).child(switch("home-roundtable-by", vec![(t("每轮停下"), Cmd::Draft(Do::RoundPace(Pace::Pause))), (t("自动推进"), Cmd::Draft(Do::RoundPace(Pace::Auto)))], usize::from(setup.pace == Pace::Auto), self, cx)))
+                    .child(div().id("home-roundtable-seats").flex().flex_none().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).tooltip(ui::tip(t("请几位嘉宾：每位代表一种观点，可以各用一个模型"))).child(t("嘉宾")).child(switch("home-roundtable-seats-by", seats, at, self, cx))))
+            })
             .when(!self.home.files.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pt(px(2.)).children(self.home.files.iter().enumerate().map(|(n, path)| {
                     crate::chat::document_chip(&path.display().to_string()).pr(px(2.)).child(ui::ghost_button(SharedString::from(format!("home-file-remove-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::RemoveFile(n)), cx)))
@@ -750,7 +788,7 @@ impl Workspace {
             .gap(px(6.))
             // The list stands by the box itself: near the top of its page it opens under the box, over the lines that follow.
             .child(div().relative().child(card).children(listed))
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if let Some(setup) = self.home.exploring { explore_line(setup) } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if let Some(setup) = self.home.exploring { explore_line(setup) } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else if let Some(setup) = self.home.roundtable { crate::roundtable::setup_line(setup) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
             // The starts stand where the box's text begins, not at the card's rounded edge.
             .child(div().flex().flex_wrap().items_center().gap(px(2.)).ml(px(-8.)).children(starts))
     }
@@ -778,7 +816,8 @@ impl Workspace {
     pub(crate) fn render_draft(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // A manuscript closed with its × leaves the conversation the page; 稿件 in the conversation's header brings it back.
         // A canvas of ideas beside the conversation (`explore.rs`) has the page before a manuscript does.
-        // So has the report of a review (`referee.rs`).
+        // So has the report of a review (`referee.rs`), and a talk at the round table before it (`roundtable.rs`).
+        if self.roundtable_on_show() { return self.render_with_roundtable(width, window, cx) }
         if self.referee_on_show() { return self.render_with_referee(width, window, cx) }
         // And 核查's column (`audit.rs`).
         if self.audit_on_show() { return self.render_with_audit(width, window, cx) }
@@ -845,6 +884,10 @@ impl Workspace {
 
     /// What a draft's conversation shows before anything is said in it: its files still being taken in, or a line on what it is.
     pub(crate) fn render_draft_start(&self) -> AnyElement {
+        // Beside a round table, where what was said is talked over.
+        if self.lib.as_ref().is_some_and(|lib| lib.roundtable.is_some()) {
+            return ui::empty_state("users", t("圆桌在右边"), t("嘉宾讨论的时候，这里还是你和助手的对话：把整场记录交给这里（引号按钮），可以问某个分歧该怎么看、让助手按报告列一个实验方案。想对嘉宾说话，用圆桌底部的插话框。")).into_any_element();
+        }
         // Beside a review the conversation is where its comments are talked over.
         if self.lib.as_ref().is_some_and(|lib| lib.refereeing.is_some()) {
             return ui::empty_state("scan-text", t("审稿在右边"), t("报告出来以后，把某条意见或整份记录交给这里（引号按钮）：问这条该怎么回应、怎么改，或者让助手起草审稿报告、排修改计划。")).into_any_element();

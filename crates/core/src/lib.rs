@@ -172,6 +172,7 @@ pub mod restyle;
 pub mod retraction;
 pub mod retrieval;
 pub mod review;
+pub mod roundtable;
 pub mod revise;
 pub mod roundtrip;
 pub mod screening;

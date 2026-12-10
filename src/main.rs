@@ -73,6 +73,8 @@ mod explore;
 mod explore_detail;
 mod explore_library;
 mod referee;
+mod roundtable;
+mod stage;
 mod references;
 mod audit;
 mod audit_compare;

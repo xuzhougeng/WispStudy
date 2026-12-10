@@ -38,6 +38,8 @@ pub(crate) enum Kind {
     Explore,
     /// 审稿: the steps of a manuscript's review (`referee.rs`).
     Referee,
+    /// 圆桌: the steps of a talk (`roundtable.rs`).
+    Roundtable,
     /// 核查: the steps of a check of a paper's data (`audit.rs`).
     Audit,
     /// And the comparing of its figures' panels (`audit_pictures.rs`).
@@ -46,7 +48,7 @@ pub(crate) enum Kind {
 
 impl Kind {
     #[cfg(test)]
-    pub(crate) const ALL: [Kind; 12] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore, Kind::Referee, Kind::Audit, Kind::Figures];
+    pub(crate) const ALL: [Kind; 13] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore, Kind::Referee, Kind::Roundtable, Kind::Audit, Kind::Figures];
 
     /// The run's name, a key of `locales/en.json`.
     pub(crate) fn label(self) -> &'static str {
@@ -61,6 +63,7 @@ impl Kind {
             Kind::Complete => "补全题录",
             Kind::Explore => "探索",
             Kind::Referee => "审稿",
+            Kind::Roundtable => "圆桌",
             Kind::Audit => "数据核查",
             Kind::Figures => "图片比对",
         }
@@ -73,7 +76,7 @@ impl Kind {
             Kind::Translate => "条",
             Kind::Facing | Kind::Version => "段",
             Kind::Explore => "个思路",
-            Kind::Referee | Kind::Audit => "步",
+            Kind::Referee | Kind::Roundtable | Kind::Audit => "步",
             Kind::Figures => "个子图",
         }
     }
@@ -147,6 +150,11 @@ impl Library {
         if let Some(rv) = self.refereeing.as_ref().filter(|rv| rv.ran || rv.busy()) {
             let (done, total) = rv.run.progress();
             works.push(Work { kind: Kind::Referee, done, total: total.max(1), failed: rv.run.failed().len(), running: rv.busy(), error: rv.error.clone() });
+        }
+        // The steps of a talk, likewise.
+        if let Some(rt) = self.roundtable.as_ref().filter(|rt| rt.ran || rt.busy()) {
+            let (done, total) = rt.run.progress();
+            works.push(Work { kind: Kind::Roundtable, done, total: total.max(1), failed: rt.run.failed().len(), running: rt.busy(), error: rt.error.clone() });
         }
         // The steps of a check, likewise.
         if let Some(ck) = self.auditing.as_ref().filter(|ck| ck.ran || ck.busy()) {

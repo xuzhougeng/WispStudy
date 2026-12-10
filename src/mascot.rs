@@ -242,7 +242,7 @@ struct BeatClock {
 }
 
 impl Beats {
-    fn new(id: String, count: usize, draw: impl Fn(usize) -> AnyElement + 'static) -> Self {
+    pub(crate) fn new(id: String, count: usize, draw: impl Fn(usize) -> AnyElement + 'static) -> Self {
         Self { id: SharedString::from(id).into(), count: count.max(1), once: false, same: None, draw: Box::new(draw), every: BEAT_MS, together: false }
     }
 
@@ -253,19 +253,19 @@ impl Beats {
     }
 
     /// Beats of another length than a fifth of a second.
-    fn every(mut self, milliseconds: u64) -> Self {
+    pub(crate) fn every(mut self, milliseconds: u64) -> Self {
         self.every = milliseconds.max(1);
         self
     }
 
     /// Played once: it stays in its last beat.
-    fn once(mut self) -> Self {
+    pub(crate) fn once(mut self) -> Self {
         self.once = true;
         self
     }
 
     /// Beats that are one picture are not drawn twice: `same` tells them.
-    fn resting(mut self, same: impl Fn(usize, usize) -> bool + 'static) -> Self {
+    pub(crate) fn resting(mut self, same: impl Fn(usize, usize) -> bool + 'static) -> Self {
         self.same = Some(Box::new(same));
         self
     }
@@ -370,7 +370,7 @@ pub(crate) fn paint_rect(origin: Point<Pixels>, scale: f32, gx: f32, gy: f32, gw
 }
 
 /// Rows of glyphs, a rectangle for each run of one colour.
-fn paint_grid<Row: AsRef<[u8]>>(origin: Point<Pixels>, scale: f32, rows: &[Row], color_of: fn(u8) -> Option<Hsla>, window: &mut Window) {
+pub(crate) fn paint_grid<Row: AsRef<[u8]>>(origin: Point<Pixels>, scale: f32, rows: &[Row], color_of: impl Fn(u8) -> Option<Hsla>, window: &mut Window) {
     for (y, row) in rows.iter().enumerate() {
         let bytes = row.as_ref();
         let mut x = 0;
@@ -1497,6 +1497,39 @@ pub(crate) fn paint_face(origin: Point<Pixels>, cell: f32, look: Look, window: &
         Look::Down => (Pose { eyes: Eyes::Shut, ..STANDING }, b'+'),
     };
     paint_grid(origin, cell, &frame_of(pose, body), face_color, window);
+}
+
+/// Where the eyes of a guest of 圆桌 look (`stage.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gaze {
+    Left,
+    Right,
+    Up,
+    Down,
+    /// At the reader.
+    Out,
+    Shut,
+    /// Shut and pleased.
+    Glad,
+}
+
+/// How many cells the face is across and down.
+pub(crate) const FACE_CELLS: (usize, usize) = (INLINE_W, INLINE_H);
+
+/// The face as a guest of 圆桌 wears it: the researcher's shape in a colour of its own (`body`), its eyes where
+/// `gaze` says, a foot lifted as it walks, a cell lower as it gathers itself.
+pub(crate) fn paint_guest(origin: Point<Pixels>, cell: f32, gaze: Gaze, feet: [bool; 2], squat: bool, body: Hsla, window: &mut Window) {
+    let eyes = match gaze {
+        Gaze::Left => Eyes::At(0, false),
+        Gaze::Right => Eyes::At(2, false),
+        Gaze::Up => Eyes::At(1, true),
+        Gaze::Down => Eyes::At(1, false),
+        Gaze::Out => Eyes::Out,
+        Gaze::Shut => Eyes::Shut,
+        Gaze::Glad => Eyes::Glad,
+    };
+    let rows = frame_of(Pose { eyes, squat, feet, written: None }, b'*');
+    paint_grid(origin, cell, &rows, |glyph| if glyph == b'*' { Some(body) } else { face_color(glyph) }, window);
 }
 
 fn paint_inline(bounds: Bounds<Pixels>, cell: f32, activity: Activity, beat: usize, window: &mut Window) {
