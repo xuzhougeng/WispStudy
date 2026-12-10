@@ -40,11 +40,11 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 21 · Write</p>
     <h1>Revise with co-authors: Word comments and tracked changes</h1>
-    <p class="lead">Your advisor has sent the first draft back with a column of Word comments in the margin, and places in the text they changed with Track Changes on. This tutorial imports the .docx into the Writing page: your advisor's tracked changes are accepted or rejected one by one in track changes, the comments are worked through, and the assistant reviews it once more; you decide which changes to apply. Finally you export a Word file with tracked changes, your advisor accepts or rejects them one by one in Word, and the layout stays as it was.</p>
+    <p class="lead">Your advisor has sent the first draft back with a column of Word comments in the margin, and places in the text they changed with Track Changes on. This tutorial imports the .docx into the Writing page: your advisor's tracked changes are accepted or rejected one by one in track changes, the comments are worked through, and the assistant reviews it once more; you decide which changes to apply. Finally you export a Word file with tracked changes, your advisor accepts or rejects them one by one in Word, and the layout stays as it was. A co-author then sends a section whose citations are typed numbers, and those become citations of the library in one go.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>The introduction and methods of a paper on a single-nucleus atlas of the Arabidopsis root tip under osmotic stress, with 5 comments and four tracked changes from your advisor, Zhang Ming.</dd></div>
       <div><dt>Needs</dt><dd>A .docx manuscript; a model provider (for the review and the rewriting).</dd></div>
-      <div><dt>Time</dt><dd>About 15 minutes, of which less than a minute waiting for the model.</dd></div>
+      <div><dt>Time</dt><dd>About 20 minutes, of which less than two minutes waiting for the model.</dd></div>
     </dl>
   </header>
 
@@ -59,6 +59,7 @@
         <li><a href="#s5">Apply, undo or dismiss</a></li>
         <li><a href="#s6">Revise one spot as you tell it</a></li>
         <li><a href="#s7">Export Word with tracked changes</a></li>
+        <li><a href="#s8">Typed citations: make them citations of the library</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -215,6 +216,52 @@
         <aside class="note"><b>Tip</b>With the first export the changes leave no trace, and the old sentence survives only in the record of the assistant's comment. For a manuscript you send to your advisor for review, use the second.</aside>
       </section>
 
+      <section id="s8">
+        <h2><i>8</i>Typed citations: make them citations of the library</h2>
+        <p>Your co-author Wang Lei sends an introduction of his own, <code>root-waterlogging-intro_WL.docx</code>. He uses neither Zotero nor EndNote, so his citations are typed: numbers in brackets such as [1] and [2, 3] in the text, raised numbers in the last paragraph, and a numbered reference list of 10 entries at the end. In the manuscript such citations are plain words: an export does not restyle them, and the “References” tab does not count them.</p>
+        <p>Import it as in section 1. The note above the manuscript counts them:</p>
+        <blockquote><cite>Note</cite><p>This manuscript has 8 citations that look typed by hand (numbers in brackets, raised numbers) and a reference list of 10 entries. They are plain words, not citations of the library: an export does not restyle them.</p></blockquote>
+        <p>Only what matches the reference list is counted. The raised 5 of 10⁵ in the second paragraph is no citation, and neither is a number the list does not have.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/revise-11-typed.jpg" width="1372" height="867" loading="lazy" alt="The Writing page with the Chinese interface: the manuscript Single-nucleus transcriptomes of maize roots under waterlogging, its outline Introduction and References. The note above the manuscript says there are 8 citations that look typed and a list of 10 entries, with a green button at its lower right. Three paragraphs of text: the first with [1], [2, 3], [4], the second with [5], [6], [7] and the raised 5 of 10, the third ending sentences with raised 8, 1,9 and 10. Candidate sentences on the right.">
+          <figcaption><b>Figure 12.</b> After the import the note counts the typed citations and the entries of the list. For now they are plain black words.</figcaption>
+        </figure>
+
+        <p>Click “Make them citations of the library”. Nothing changes yet; the note says what will be done:</p>
+        <blockquote><cite>Note</cite><p>Of the list's 10 entries, the 3 the library does not hold yet come into it first (checked on Crossref). Then every typed citation whose works are all in the library becomes a citation of the library where it stands (7 can be now), with no other word changed; any it is unsure of stays as it is, and you are told which. Each section's text before is kept as a version, to undo.</p></blockquote>
+
+        <figure class="shot">
+          <img src="../../img/t/revise-12-offer.jpg" width="1372" height="867" loading="lazy" alt="The same manuscript; the note now says what it will do: 3 of the list's 10 entries come into the library first, checked on Crossref, and 7 citations can be linked now. Cancel and Replace at its lower right. The text is unchanged.">
+          <figcaption><b>Figure 13.</b> Before anything changes you are told which entries come in first and how many citations can be linked now.</figcaption>
+        </figure>
+
+        <p>Click “Replace”. It is done in a dozen seconds or so, with no model and no tokens:</p>
+        <ul>
+          <li>Each entry of the list is matched to a paper: by its DOI where it has one. Entry 9, Chau 2025, has no DOI, and was recognised as the library's paper by its title, first author and year.</li>
+          <li>Two entries were not in the library: Denyer 2019 and Shulse 2019. They were checked on Crossref and taken in, so [2, 3] could be linked too.</li>
+          <li>The note said 3, and 2 came in: entry 10 is “Wang L, Li H. Unpublished data.”, not a work anyone can look up, so it was not taken in. The raised 10 that cites it stays as typed.</li>
+          <li>Linked citations turn green, as a citation inserted on the Writing page is. The raised ⁸ and ¹˒⁹ are replaced together with their raising; 10⁵ is not touched.</li>
+        </ul>
+        <p>Then the note says what was done:</p>
+        <blockquote><cite>Note</cite><p>8 citations were linked, to 9 papers of the library (2 of them just came into the library). Of the list's 10 entries, 9 are cited by citations of the library now; 1 stay as typed: 1 cite works not in the library yet. The typed reference list's section is untouched; an export writes a list of its own in the citation style, so once you have checked, you can delete that section in the outline.</p></blockquote>
+
+        <figure class="shot">
+          <img src="../../img/t/revise-13-linked.jpg" width="1372" height="867" loading="lazy" alt="The manuscript after linking: [1], [2, 3], [4], [5], [6], [7], [8] and [1, 9] are green; the raised 10 at the end of the third paragraph is still black. The note says 8 citations were linked and 1 stays as typed, with the buttons Undo and Ask the assistant about the rest. The References tab on the right, headed References 9, lists the section's 9 papers in the citation style: Bawa 2022, Bi 2024, Chau 2025, Denyer 2019, Hill 2026, Liu 2024 and more, each with its citation key under it.">
+          <figcaption><b>Figure 14.</b> Once linked, the “References” tab lists the section's 9 cited papers in the citation style. The raised 10 that stayed is still plain words.</figcaption>
+        </figure>
+
+        <p>“Undo” takes each section back to its text before; the two papers taken in stay in the library. Wang Lei's typed “References” section is not touched: an export writes a list of its own at the end in the citation style, and once you have checked it you can delete that section in the outline.</p>
+        <p>When something stayed, the note has “Ask the assistant about the rest”. It switches to “Assistant writes” and asks <code>/linkcites</code>: the assistant looks at what stayed in its context, and asks before it changes the manuscript. This time it first asked to run “Link typed citations to the library” again, its card saying 0 citations could be linked; click “Allow”. About twenty seconds later it said it had linked nothing: entry 10 is unpublished data, with no paper to stand for it and nothing to take into the library, so it stays as typed, and whether to keep it that way in the export is yours to decide.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/revise-14-rest.jpg" width="1372" height="867" loading="lazy" alt="Assistant writes, Chinese interface: the question /linkcites, a line for the linking tool, and the answer: it linked nothing this time, the only typed citation left is entry 10, which it did not touch. It lists the reference list of 10 entries with 9 already cited from the library; entry 10 (Wang L, Li H. Unpublished data.) not linked because it is unpublished data with no matching paper; 0 papers taken in; nothing to check. The manuscript and the References tab on the right.">
+          <figcaption><b>Figure 15.</b> The rest handed to the assistant: it says why it links nothing, and invents no paper to fill the gap.</figcaption>
+        </figure>
+        <aside class="note"><b>Tip</b>Typing <code>/linkcites</code> in “Assistant writes” does the same: what the reference list settles is linked in one go first, and the assistant handles only the rest. The note appears only when the citations are numbers in brackets, raised numbers or author–year such as “(Zhang et al., 2024)”, and the file ends with a reference list.</aside>
+        <aside class="note warn"><b>Note</b>The entries the library does not hold yet are sent to Crossref to be checked: the DOI where there is one, the entry's words where there is not. “Ask the assistant about the rest” sends the manuscript and your question to the model provider configured in Settings.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -224,6 +271,7 @@
           <li>In a review the assistant answers your advisor first and then gives a “Suggested change”; you decide whether to apply it, and an applied change can be undone. A citation it cannot supply it says so, and does not invent.</li>
           <li>To change the manuscript from a sentence of yours, switch to “Assistant writes” (<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd>); every spot it changes gets a comment automatically.</li>
           <li>With track changes on, export “track changes as revisions”: your changes and the assistant's are tracked changes under your name, your advisor's are settled as you decided, and paragraphs you did not change stay exactly as they were.</li>
+          <li>A co-author's typed citations ([1], raised numbers, author–year): “Make them citations of the library” links them by the reference list in one go, with no model; any it is unsure of stays as typed, and the rest can go to the assistant.</li>
           <li>If the manuscript is not written yet, see <a href="write.html">Write a paper: candidate sentences, citations and sources</a>; once it is revised and you want to follow newly published papers, see <a href="follow.html">Keep up with new papers, and hand the library to other tools</a>.</li>
           <li>If your advisor uses Wisp Study too, Word is not needed: a manuscript package goes back and forth with everyone's name on their changes, see <a href="coauthor.html">Write one manuscript with a co-author</a>.</li>
         </ul>
@@ -249,7 +297,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots and numbers come from one real run on November 29, 2026 on macOS with the build released as v0.24.0, with the English interface and a real model, Claude Sonnet 5.5, called through a local gateway; the Chinese page is a run of its own with the same file. Your advisor's Word file was written by a script, its comments and tracked changes in the form Word writes them (<code>w:comment</code>, <code>w:ins</code>, <code>w:del</code>, author “Zhang Ming”). Figure 2 imports the same file with its heading styles removed. Figure 11 is the first page of the file exported in the run of the Chinese page, laid out by LibreOffice; it shows another application, not the interface. A model answers differently each time, so the wording will differ when you follow along; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots and numbers come from one real run on November 29, 2026 on macOS with the build released as v0.24.0, with the English interface and a real model, Claude Sonnet 5.5, called through a local gateway; the Chinese page is a run of its own with the same file. Your advisor's Word file was written by a script, its comments and tracked changes in the form Word writes them (<code>w:comment</code>, <code>w:ins</code>, <code>w:del</code>, author “Zhang Ming”). Figure 2 imports the same file with its heading styles removed. Figure 11 is the first page of the file exported in the run of the Chinese page, laid out by LibreOffice; it shows another application, not the interface. Section 8 is a later run, on December 9, 2026 on macOS with v0.34.0, in the Chinese interface, so figures 12 to 15 show it: Wang Lei's Word file was written by a script too, with typed numbers for citations; taking entries into the library asked Crossref over the network, and “Ask the assistant about the rest” used the same model. A model answers differently each time, so the wording will differ when you follow along; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
     </div>
   </div>
