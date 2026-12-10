@@ -163,6 +163,9 @@ struct Tried {
 /// The computer's own relay on the local network, and the address a phone reaches it at. Dropped, it stops.
 struct Near {
     url: String,
+    /// The same by the computer's address on the network when `url` is by its `.local` name (macOS), for Android
+    /// phones, which look up no such name (`wisp_net::relay::near_by_address`). Asked again for each pairing link.
+    address: Option<String>,
     _running: wisp_net::relay::Running,
 }
 
@@ -475,11 +478,14 @@ fn computer_name() -> String {
 
 /// A phone's question answered with an error in place of events.
 /// The relays a new pairing link names, `relay` and `near`: the far one with the computer's own beside it when that
-/// runs, and the computer's own alone when there is no far one (`docs/dev/mobile.md`, "Two relays", 1).
-fn link_relays(far: Option<&str>, near: Option<&str>) -> Option<(String, String)> {
+/// runs, and the computer's own alone when there is no far one (`docs/dev/mobile.md`, "Two relays", 1). The
+/// computer's own is `near` by `address` when it has one beside its `.local` name, which an Android phone cannot look
+/// up: the link is read before the computer knows which phone read it. Alone, it is `relay` by its name, which stays
+/// when the address changes, and `near` by its address.
+fn link_relays(far: Option<&str>, near: Option<&str>, address: Option<&str>) -> Option<(String, String)> {
     match (far, near) {
-        (Some(far), near) => Some((far.to_string(), near.unwrap_or_default().to_string())),
-        (None, Some(near)) => Some((near.to_string(), String::new())),
+        (Some(far), near) => Some((far.to_string(), address.or(near).unwrap_or_default().to_string())),
+        (None, Some(near)) => Some((near.to_string(), address.unwrap_or_default().to_string())),
         (None, None) => None,
     }
 }
@@ -499,7 +505,8 @@ fn start_near(desk: &Desk) -> Result<Near, String> {
     }
     let quiet: wisp_net::relay::Heard = Arc::new(|_: &str, _: &str, _: u16| {});
     let running = wisp_net::relay::start_own(&address, desk.opens(), quiet).map_err(|why| tf!("开不起来：{}", "It could not start: {}", why))?;
-    Ok(Near { url: format!("http://{}:{}", wisp_net::relay::near_host(), running.address().port()), _running: running })
+    let url = format!("http://{}:{}", wisp_net::relay::near_host(), running.address().port());
+    Ok(Near { address: wisp_net::relay::near_by_address(&url), url, _running: running })
 }
 
 fn refuse(reply: &Reply, code: &str, sentence: &str) {
@@ -881,8 +888,11 @@ impl Workspace {
             self.phones_desk(cx);
             self.phones_near();
         }
+        // The address may have changed since the relay started (another network): the link names the one now.
+        if let Some(near) = &mut self.phones.near { near.address = wisp_net::relay::near_by_address(&near.url) }
         let near = self.phones.near.as_ref().map(|near| near.url.as_str());
-        let made = match link_relays(far.then_some(relay.as_str()), near) {
+        let address = self.phones.near.as_ref().and_then(|near| near.address.as_deref());
+        let made = match link_relays(far.then_some(relay.as_str()), near, address) {
             Some((relay, near)) => Link::new(&relay, &computer_name()).map(|link| link.with_near(&near)),
             None => Err(self.phones.near_failed.clone().unwrap_or_else(|| t("本机网络没有开起来。").to_string())),
         };
@@ -1221,7 +1231,10 @@ impl Workspace {
         if !self.settings.phone_near || !self.settings.phone_on {
             return (t("在家里或办公室：手机和这台电脑连着同一个网络（同一个 Wi-Fi）时直接连过来，不需要别的东西。").into(), Theme::text_tertiary());
         }
-        if let Some(near) = &self.phones.near { return (tf!("在 {} 等手机连过来。", "Phones connect at {}.", near.url).into(), Theme::success()) }
+        if let Some(near) = &self.phones.near {
+            if let Some(address) = &near.address { return (tf!("在 {}（安卓手机用 {}）等手机连过来。", "Phones connect at {} (Android phones at {}).", near.url, address).into(), Theme::success()) }
+            return (tf!("在 {} 等手机连过来。", "Phones connect at {}.", near.url).into(), Theme::success())
+        }
         if let Some(why) = &self.phones.near_failed { return (why.clone().into(), Theme::danger()) }
         // The desk runs only with a phone to answer, and its relay with it.
         (t("有配对的手机时才运行。").into(), Theme::text_tertiary())
@@ -1396,10 +1409,15 @@ mod tests {
     #[test]
     fn a_link_names_the_far_relay_and_the_computers_own_beside_or_its_own_alone() {
         let (far, near) = ("https://relay.example.org", "http://mac-mini.local:4880");
-        assert_eq!(link_relays(Some(far), Some(near)), Some((far.to_string(), near.to_string())));
-        assert_eq!(link_relays(Some(far), None), Some((far.to_string(), String::new())));
-        assert_eq!(link_relays(None, Some(near)), Some((near.to_string(), String::new())));
-        assert_eq!(link_relays(None, None), None);
+        assert_eq!(link_relays(Some(far), Some(near), None), Some((far.to_string(), near.to_string())));
+        assert_eq!(link_relays(Some(far), None, None), Some((far.to_string(), String::new())));
+        assert_eq!(link_relays(None, Some(near), None), Some((near.to_string(), String::new())));
+        assert_eq!(link_relays(None, None, None), None);
+        // A `.local` name with an address beside it: an Android phone, which cannot look the name up, still has a way.
+        let address = "http://192.168.1.20:4880";
+        assert_eq!(link_relays(Some(far), Some(near), Some(address)), Some((far.to_string(), address.to_string())));
+        assert_eq!(link_relays(None, Some(near), Some(address)), Some((near.to_string(), address.to_string())));
+        assert!(Link::new(near, "Mac").unwrap().with_near(address).url().ends_with("&near=http%3A%2F%2F192.168.1.20%3A4880"));
         // As the phone reads it: `near` only beside a far relay.
         let link = Link::new(far, "Mac").unwrap().with_near(near);
         assert!(link.url().contains("&near=http%3A%2F%2Fmac-mini.local%3A4880"), "{}", link.url());

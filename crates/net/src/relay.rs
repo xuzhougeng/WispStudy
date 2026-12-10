@@ -479,6 +479,19 @@ pub fn near_host() -> String {
     near_address().map_or_else(|| "127.0.0.1".to_string(), |ip| ip.to_string())
 }
 
+/// The computer's own relay `near` by its address on the network rather than its `.local` name, for a phone that
+/// cannot look such a name up (Android asks no Bonjour, so `xxx.local` is no host to it); `None` when `near` is not
+/// by a `.local` name or the computer has no address on a network. Asked anew each time: the address may change
+/// while the name stays.
+pub fn near_by_address(near: &str) -> Option<String> {
+    let rest = near.trim().strip_prefix("http://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = authority.rsplit_once(':').map_or((authority, None), |(host, port)| (host, Some(port)));
+    if !host.to_ascii_lowercase().ends_with(".local") { return None }
+    let ip = match near_address()? { std::net::IpAddr::V4(ip) => ip.to_string(), std::net::IpAddr::V6(ip) => format!("[{ip}]") };
+    Some(port.map_or_else(|| format!("http://{ip}"), |port| format!("http://{ip}:{port}")))
+}
+
 /// This computer's address on the network it goes out by: the one a socket is given toward a far address, with
 /// nothing sent (UDP only connects in name).
 pub fn near_address() -> Option<std::net::IpAddr> {
@@ -627,6 +640,17 @@ mod tests {
         let heard = heard.lock().unwrap().join("\n");
         assert!(heard.contains("POST /v1/rooms/c0f8f4…/desk 200"), "{heard}");
         assert!(!heard.contains("secret-token") && !heard.contains(ROOM));
+    }
+
+    #[test]
+    fn a_local_name_is_given_by_address_too() {
+        // Only a `.local` name has an address beside it; an address is one already.
+        for already in ["http://192.168.1.20:4880", "http://[fe80::1]:4880", "https://relay.example.org", "http://desk.lan:4880"] { assert_eq!(near_by_address(already), None, "{already}") }
+        // On a machine with no network there is no address to give; otherwise the port is kept.
+        if let Some(ip) = near_address() {
+            let by = near_by_address("http://Desk-Mac.local:4880/").unwrap();
+            assert!(by.starts_with("http://") && by.ends_with(":4880") && !by.contains(".local") && by.contains(&ip.to_string()), "{by}");
+        }
     }
 
     #[test]
