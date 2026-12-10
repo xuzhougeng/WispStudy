@@ -1626,7 +1626,10 @@ impl Workspace {
 
     /// 后退 / 前进 (#194): the paper read before the one on show, or the one gone back from; one taken away
     /// since is passed over. Its file opens where it was left (`Library::keep_places`).
+    /// While 探索's canvas is the page on show, the keys and the mouse's side buttons step through what its column
+    /// showed (#673), and go on to the papers read only where the column has no step that way.
     pub(crate) fn step_history(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.explore_canvas_on_show() && self.explore_trail(forward, window, cx) { return }
         let Some(lib) = self.lib.as_mut() else { return };
         let to = loop {
             let Some(id) = (if forward { lib.forward.pop() } else { lib.back.pop() }) else { return };
