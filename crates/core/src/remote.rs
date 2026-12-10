@@ -103,7 +103,7 @@ pub const FAILED: &str = "failed";
 
 /// The tools a phone may call: they read and show, none writes and none waits for a yes (`ToolDef::writes`,
 /// `ToolDef::confirm`; held against both by a test).
-pub const ALLOWED: [&str; 15] = ["list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations"];
+pub const ALLOWED: [&str; 17] = ["list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes", "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations"];
 
 // ---- keys and sealing
 

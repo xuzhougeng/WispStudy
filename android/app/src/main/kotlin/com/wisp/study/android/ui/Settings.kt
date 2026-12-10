@@ -38,14 +38,15 @@ import java.net.URI
 import java.text.DateFormat
 import java.util.Date
 
-/** 设置: the computer paired and 取消配对, the PDF cache and clearing it, the update check, privacy and 关于. */
+/** 设置: the computer paired and 取消配对, the PDFs' and podcasts' cache and clearing it, the update check, privacy and 关于. */
 @Composable
 fun SettingsScreen(s: Screen) {
     val state = s.state
     val scope = rememberCoroutineScope()
     var cache by remember { mutableStateOf<Long?>(null) }
+    var sounds by remember { mutableStateOf<Long?>(null) }
     var unpairing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { cache = withContext(Dispatchers.IO) { state.cache.size() } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { cache = state.cache.size(); sounds = state.listening.cache.size() } }
 
     Column(Modifier.fillMaxSize()) {
         Bar(stringResource(R.string.settings), onBack = s.back)
@@ -75,8 +76,16 @@ fun SettingsScreen(s: Screen) {
 
             SectionHead(stringResource(R.string.cache))
             Labeled(stringResource(R.string.pdf_cache), cache?.let(::shownBytes) ?: "…")
-            Button(stringResource(R.string.clear_cache), "clear-cache", enabled = cache != null && cache != 0L) {
-                scope.launch { cache = withContext(Dispatchers.IO) { state.cache.clear(); state.cache.size() } }
+            Labeled(stringResource(R.string.podcast_cache), sounds?.let(::shownBytes) ?: "…")
+            Button(stringResource(R.string.clear_cache), "clear-cache", enabled = (cache ?: 0L) + (sounds ?: 0L) > 0L) {
+                // The sound playing now stays: what is cleared is what is not in use.
+                val playing = state.listening.inUse()
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        state.cache.clear(); state.listening.cache.clear(keep = playing)
+                        cache = state.cache.size(); sounds = state.listening.cache.size()
+                    }
+                }
             }
             Small(stringResource(R.string.cache_note))
 

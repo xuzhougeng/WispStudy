@@ -66,6 +66,8 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
             }
             "search_conversations" -> return CallAnswer(searchConversations(given))
             "search_fulltext" -> return CallAnswer(fixtures.searchFulltext(given))
+            "list_podcasts" -> return CallAnswer(fixtures.podcasts(given))
+            "read_podcast" -> return CallAnswer(fixtures.answer(tool, given) ?: throw PeerError(PeerError.Code.NOT_FOUND, "这篇文献还没有播客。"))
         }
         val answer = fixtures.answer(tool, given) ?: throw PeerError(PeerError.Code.NOT_IN_DEMO)
         return CallAnswer(answer)

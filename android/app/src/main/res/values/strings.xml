@@ -169,7 +169,7 @@
     <string name="cache">缓存</string>
     <string name="pdf_cache">PDF 缓存</string>
     <string name="clear_cache">清除缓存</string>
-    <string name="cache_note">读过的 PDF 留在这部手机上，下次打开不用再取；最多 300 MB，读得最早的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。</string>
+    <string name="cache_note">读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早读过、听过的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。</string>
     <string name="privacy">隐私</string>
     <string name="privacy_body">Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务，也不用 Google 的服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到，也不保存到磁盘上。</string>
     <string name="privacy_camera">相机只用来读配对二维码，画面不保存、不发送。</string>
@@ -232,4 +232,31 @@
     <string name="put_away">收起</string>
     <string name="notices_allow">电脑上做完事时，在通知栏也提醒我</string>
     <string name="notices_channel">电脑上做完的事</string>
+    <!-- 播客 -->
+    <string name="podcasts">播客</string>
+    <string name="podcast">播客</string>
+    <string name="podcast_row">播客 · %1$s</string>
+    <string name="podcasts_empty">还没有播客</string>
+    <string name="podcasts_empty_why">在电脑上打开一篇文献的 PDF，点工具栏的「播客」，两位主持人会把它聊一遍；做好的播客会在这里。</string>
+    <string name="podcast_playing">正在播放</string>
+    <string name="podcast_left_at">听到 %1$s</string>
+    <string name="podcast_heard">已听完</string>
+    <string name="podcast_made_on">%1$s 做的</string>
+    <string name="podcast_taking">正在取声音…</string>
+    <string name="podcast_waiting">等声音传过来…</string>
+    <string name="podcast_retrying">声音断了，正在接着取…</string>
+    <string name="podcast_failed">声音没取到</string>
+    <string name="podcast_no_script">这一档没有对话稿，声音照样能听。</string>
+    <string name="podcast_follow">回到正在听的</string>
+    <string name="podcast_cache">播客缓存</string>
+    <string name="back_15">后退 15 秒</string>
+    <string name="forward_15">前进 15 秒</string>
+    <string name="play">播放</string>
+    <string name="pause">暂停</string>
+    <string name="host_0">小星</string>
+    <string name="host_1">阿潮</string>
+    <string name="seconds_n">%d 秒</string>
+    <plurals name="minutes">
+        <item quantity="other">%d 分钟</item>
+    </plurals>
 </resources>

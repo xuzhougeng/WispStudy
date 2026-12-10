@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// 设置: the computer paired, 取消配对, the cache and clearing it, 关于 and privacy.
+/// 设置: the computer paired, 取消配对, the caches (PDFs, podcasts) and clearing them, 关于 and privacy.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var cache: Int?
+    @State private var podcastCache: Int?
     @State private var unpairing = false
 
     var body: some View {
@@ -40,17 +41,22 @@ struct SettingsView: View {
                     LabeledContent("PDF 缓存") {
                         Text(verbatim: cache.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
                     }
+                    LabeledContent("播客缓存") {
+                        Text(verbatim: podcastCache.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
+                    }
                     Button("清除缓存") {
                         Task {
                             await PDFCache.shared.clear()
-                            cache = await PDFCache.shared.size()
+                            // The sound playing is still read: it stays.
+                            await PodcastCache.shared.clear(keeping: model.player.inUse)
+                            await measure()
                         }
                     }
-                    .disabled(cache == 0)
+                    .disabled(cache == 0 && podcastCache == 0)
                 } header: {
                     Text("缓存")
                 } footer: {
-                    Text("读过的 PDF 留在这部手机上，下次打开不用再取；最多 300 MB，读得最早的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。")
+                    Text("读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早用过的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。")
                 }
                 Section {
                     Text("Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到，也不保存到磁盘上。")
@@ -79,7 +85,12 @@ struct SettingsView: View {
                     }
                 }
             }
-            .task { cache = await PDFCache.shared.size() }
+            .task { await measure() }
         }
+    }
+
+    private func measure() async {
+        cache = await PDFCache.shared.size()
+        podcastCache = await PodcastCache.shared.size()
     }
 }

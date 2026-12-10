@@ -35,9 +35,11 @@ final class DemoPeer: Peer, @unchecked Sendable {
             if let id = args["id"]?.string, let own = lock.withLock({ asked.first { $0.id == id } }) { return CallAnswer(json: own.json(libraryName: fixtures.libraryName(own.library))) }
         case "search_conversations": return CallAnswer(json: searchConversations(args))
         case "search_fulltext": return CallAnswer(json: fixtures.searchFulltext(args))
+        case "list_podcasts": return CallAnswer(json: fixtures.podcasts(args))
         default: break
         }
         guard let answer = fixtures.answer(tool, args) else {
+            if tool == "read_podcast" { throw PeerError(code: .notFound, message: String(localized: "这篇文献还没有播客。")) }
             throw PeerError(code: .notFound, message: String(localized: "演示里没有这一项。"))
         }
         return CallAnswer(json: answer)
@@ -323,9 +325,29 @@ struct DemoFixtures: Sendable {
         return nil
     }
 
-    /// A file of the demo: the sample article, under the id `get_paper` gave it.
+    /// A file of the demo, under the id `get_paper` gave it: the sample article, or another file `get_paper` names that
+    /// the fixtures hold under its title (a podcast's sound); a podcast's sound `get_paper` does not name is
+    /// `demo-podcast.wav`.
     func file(_ id: String) -> Data? {
-        let held = calls.contains { $0.tool == "get_paper" && $0.answer["files"].array.contains { $0["id"].text == id && $0["title"].text == "demo-article.pdf" } }
-        return held ? try? Data(contentsOf: folder.appendingPathComponent("demo-article.pdf")) : nil
+        for call in calls where call.tool == "get_paper" {
+            guard let named = call.answer["files"].array.first(where: { $0["id"].text == id }) else { continue }
+            let title = named["title"].text
+            guard !title.isEmpty, !title.contains("/"), !title.hasPrefix(".") else { continue }
+            if let data = try? Data(contentsOf: folder.appendingPathComponent(title)) { return data }
+        }
+        let sound = calls.contains { $0.tool == "list_podcasts" && $0.answer["podcasts"].array.contains { $0["sound"]["file"].text == id } }
+        return sound ? try? Data(contentsOf: folder.appendingPathComponent("demo-podcast.wav")) : nil
+    }
+
+    /// `list_podcasts`, from the kept list of the library's: one paper's alone when asked, only the count for a limit of 0.
+    /// No podcasts when none was kept.
+    func podcasts(_ args: [String: JSON]) -> JSON {
+        let library = args["library"]?.string ?? ""
+        let kept = answer("list_podcasts", ["library": .string(library)])?["podcasts"].array ?? []
+        let paper = args["paperId"]?.string ?? ""
+        let found = kept.filter { paper.isEmpty || $0["paperId"].text == paper }
+        let offset = max(args["offset"]?.int ?? 0, 0)
+        let limit = min(max(args["limit"]?.int ?? 100, 0), 500)
+        return ["total": .number(Double(found.count)), "offset": .number(Double(offset)), "podcasts": .array(Array(found.dropFirst(offset).prefix(limit)))]
     }
 }

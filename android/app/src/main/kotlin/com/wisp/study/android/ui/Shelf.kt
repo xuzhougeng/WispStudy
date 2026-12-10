@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Headphones
+import com.wisp.study.remote.Podcasts
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -100,6 +102,12 @@ fun ShelfScreen(s: Screen) {
     val query = s.keep("query") { Held("") }
     val held = s.keep("held") { Held<JsonElement?>(null) }
     val context = LocalContext.current
+    // How many podcasts every library has, asked of all at once whenever the computer said hello (a pull too).
+    val podcasts = s.keep("podcasts") { Held(0) }
+    LaunchedEffect(state.hello) {
+        val libraries = state.hello?.libraries.list.map { it.at("id").text }
+        if (libraries.isNotEmpty()) podcasts.value = Podcasts.count(s.peer, libraries)
+    }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
@@ -119,6 +127,7 @@ fun ShelfScreen(s: Screen) {
                     item { UpdateNote(state, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                     if (state.notices.recent.isNotEmpty()) item(key = "just-done") { JustDone(state.notices) }
                     item { NotesShortcuts(s) }
+                    if (podcasts.value > 0) item(key = "podcasts") { PodcastsShortcut(podcasts.value) { s.open(Route.Podcasts(null, "")) } }
                     if (!s.peer.isDemo) item {
                         PresenceBadge(state.presence, hello.name.ifEmpty { state.pairing?.name ?: "" }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("presence"))
                     }
@@ -214,6 +223,21 @@ private fun NotesShortcuts(s: Screen) {
                 }
             }
         }
+    }
+}
+
+/** 播客 beside the ways into 笔记, while some library has one: every library's podcasts, with how many. */
+@Composable
+private fun PodcastsShortcut(count: Int, open: () -> Unit) {
+    Row(
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 52.dp).background(wisp.bubble, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp)).clickable(onClick = open).padding(horizontal = 12.dp, vertical = 10.dp).testTag("podcasts-shortcut"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Headphones, contentDescription = null, tint = wisp.accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.size(10.dp))
+        Text(stringResource(R.string.podcasts), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        Text(count.toString(), style = MaterialTheme.typography.bodyMedium, color = wisp.muted)
     }
 }
 

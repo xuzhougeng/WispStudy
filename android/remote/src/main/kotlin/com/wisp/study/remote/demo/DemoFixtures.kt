@@ -95,6 +95,19 @@ class DemoFixtures(private val read: (String) -> ByteArray?) {
         return jsonOf("query" to query, "total" to hits.size, "hits" to hits)
     }
 
+    /**
+     * `list_podcasts`, from the library's kept answer when the fixtures have one, with a paper, a limit and an offset
+     * applied here; none otherwise.
+     */
+    fun podcasts(args: Map<String, JsonElement>): JsonElement {
+        val kept = answer("list_podcasts", args.filterKeys { it == "library" }).at("podcasts").list
+        val paper = args["paperId"].str
+        val rows = kept.filter { paper == null || it.at("paperId").text == paper }
+        val offset = args["offset"].int ?: 0
+        val limit = (args["limit"].int ?: 100).coerceIn(0, 500)
+        return jsonOf("total" to rows.size, "offset" to offset, "podcasts" to rows.drop(offset).take(limit))
+    }
+
     class DemoPaper(val library: String, val paper: String, val file: String, val title: String)
 
     /** The demo's own paper: the one whose PDF is in the app. */
@@ -106,8 +119,15 @@ class DemoFixtures(private val read: (String) -> ByteArray?) {
         null
     }
 
-    /** A file of the demo: the sample article, under the id `get_paper` gave it. */
-    fun file(id: String): ByteArray? = if (holds(id)) read(PDF_TITLE) else null
+    /**
+     * A file of the demo, under the id `get_paper` gave it: the sample article, or another file the fixtures keep
+     * under the title `get_paper` gave it (a podcast's sound).
+     */
+    fun file(id: String): ByteArray? {
+        if (holds(id)) return read(PDF_TITLE)
+        val title = calls.asSequence().filter { it.tool == "get_paper" }.flatMap { it.answer.at("files").list }.firstOrNull { it.at("id").text == id }?.at("title")?.str
+        return title?.takeIf { it.isNotEmpty() && '/' !in it && it != "calls.json" }?.let(read)
+    }
 
     fun holds(id: String): Boolean = calls.any { it.tool == "get_paper" && it.answer.at("files").list.any { f -> f.at("id").text == id && f.at("title").text == PDF_TITLE } }
 }

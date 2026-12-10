@@ -1691,16 +1691,6 @@
         }
       }
     },
-    "读过的 PDF 留在这部手机上，下次打开不用再取；最多 300 MB，读得最早的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PDFs you have read stay on this phone so they open without fetching again; up to 300 MB, the ones read longest ago go first. The system may also remove them when space runs low; they are fetched from the computer again when needed."
-          }
-        }
-      }
-    },
     "还有哪些分歧": {
       "localizations": {
         "en": {
@@ -2187,6 +2177,280 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose a paper on the left and it opens here."
+          }
+        }
+      }
+    },
+    "%lld 分钟": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld minute"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld minutes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld 秒": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld second"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld seconds"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "前进 15 秒": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forward 15 Seconds"
+          }
+        }
+      }
+    },
+    "后退 15 秒": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back 15 Seconds"
+          }
+        }
+      }
+    },
+    "回到正在说的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to What’s Being Said"
+          }
+        }
+      }
+    },
+    "在电脑上打开一篇文献的 PDF，点工具栏的「播客」，做好的播客会列在这里。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a paper’s PDF in Wisp Study on the computer and click Podcast in its toolbar: the podcasts made there are listed here."
+          }
+        }
+      }
+    },
+    "小星": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stella"
+          }
+        }
+      }
+    },
+    "阿潮": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tide"
+          }
+        }
+      }
+    },
+    "已暂停": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused"
+          }
+        }
+      }
+    },
+    "播客": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podcast"
+          }
+        }
+      }
+    },
+    "播客 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podcast · %@"
+          }
+        }
+      }
+    },
+    "播客缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podcast Cache"
+          }
+        }
+      }
+    },
+    "播放": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play"
+          }
+        }
+      }
+    },
+    "暂停": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        }
+      }
+    },
+    "正在取声音…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetching the sound…"
+          }
+        }
+      }
+    },
+    "正在取声音… %@ / %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetching the sound… %1$@ / %2$@"
+          }
+        }
+      }
+    },
+    "正在播放": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playing"
+          }
+        }
+      }
+    },
+    "电脑不在，等它回来再接着取…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer is away: fetching goes on when it is back…"
+          }
+        }
+      }
+    },
+    "等声音传过来…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the sound…"
+          }
+        }
+      }
+    },
+    "读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早用过的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDFs you read and podcasts you heard stay on this phone, so they open again without fetching; up to 300 MB of PDFs and 500 MB of podcasts, the ones used longest ago removed first. The system may also remove them when space runs low; they are fetched from the computer again when needed."
+          }
+        }
+      }
+    },
+    "还没有播客": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Podcasts Yet"
+          }
+        }
+      }
+    },
+    "这一档没有对话稿。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This podcast has no script."
+          }
+        }
+      }
+    },
+    "这篇文献还没有播客。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This paper has no podcast yet."
+          }
+        }
+      }
+    },
+    "进度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Position"
+          }
+        }
+      }
+    },
+    "速度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speed"
           }
         }
       }

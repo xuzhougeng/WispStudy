@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A paper: what `get_paper` gives (the record, the journal's metrics, abstract, notes, tags, files),
-/// its conversations and its marks as a list.
+/// its conversations and its marks as a list, and its podcast when it has one.
 struct PaperView: View {
     let library: String
     let paper: String
@@ -13,6 +13,7 @@ struct PaperView: View {
         var record: JSON
         var marks: [JSON]
         var conversations: [JSON]
+        var podcast: Podcast?
     }
 
     var body: some View {
@@ -43,6 +44,12 @@ struct PaperView: View {
                             Label { Text("读 PDF") } icon: { Image(systemName: "doc.richtext") }
                         }
                         .accessibilityIdentifier("read-pdf")
+                    }
+                    if let podcast = sheet.podcast {
+                        NavigationLink(value: Route.podcast(podcast)) {
+                            Label { Text("播客 · \(podcast.length)") } icon: { Image(systemName: "headphones") }
+                        }
+                        .accessibilityIdentifier("podcast")
                     }
                 }
                 if !record["journalMetrics"].isNull {
@@ -147,11 +154,13 @@ struct PaperView: View {
             async let record = peer.call("get_paper", ["library": .string(library), "id": .string(paper)])
             async let marks = peer.call("list_pdf_annotations", ["library": .string(library), "paperId": .string(paper), "limit": 200])
             async let talks = peer.call("list_note_sources", ["library": .string(library), "paperId": .string(paper)])
+            async let podcasts = Podcast.load(peer: peer, libraries: [(id: library, name: "")], paper: paper, limit: 1)
             let full = try await record.json
             // Marks and conversations are extras: the paper is shown without them when they fail.
             let marked = (try? await marks.json["annotations"].array) ?? []
             let talked = (try? await talks.json["conversations"].array) ?? []
-            return Sheet(record: full, marks: marked, conversations: talked)
+            let podcast = (try? await podcasts)?.first
+            return Sheet(record: full, marks: marked, conversations: talked, podcast: podcast)
         }
         if case .loading = fresh { return }
         load = fresh

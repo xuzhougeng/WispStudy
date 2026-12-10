@@ -279,8 +279,7 @@ pub(crate) fn podcast_list(lib: &Library) -> Vec<(&Paper, &PaperFile, Option<&Pa
 
 /// The podcast kept for a paper, the latest of each: its sound and its script (`podcast::kept`).
 pub(crate) fn podcast_files<'a>(lib: &'a Library, paper: &str) -> (Option<&'a PaperFile>, Option<&'a PaperFile>) {
-    let latest = |audio: bool| lib.paper_files(paper).into_iter().filter(|f| wisp_core::podcast::kept(&f.title, &f.format) == Some(audio)).max_by(|a, b| a.added_at.cmp(&b.added_at));
-    (latest(true), latest(false))
+    wisp_core::podcast::latest(lib.paper_files(paper))
 }
 
 /// The pages of a file read aloud or talked over: the text kept for it, else read off the file (on the

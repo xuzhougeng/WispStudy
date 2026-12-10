@@ -87,7 +87,8 @@ targets:
         NSMicrophoneUsageDescription: 按住对话按钮说话时，麦克风把你的问题听成文字；声音不保存。
         NSSpeechRecognitionUsageDescription: 按住对话按钮说的话由系统的语音识别转成文字，能在手机上识别时就在手机上识别；文字作为问题发给你电脑上的 Wisp Study。
         # 电脑上刚做完: a notice waiting on the relay is looked for now and then while the app is not open (Notices.swift).
-        UIBackgroundModes: [fetch]
+        # 播客: a podcast plays on with the app in the background and the phone locked (PodcastPlayer.swift).
+        UIBackgroundModes: [fetch, audio]
         BGTaskSchedulerPermittedIdentifiers: [com.wisp.study.ios.notices]
         CFBundleURLTypes:
           - CFBundleURLName: com.wisp.study.ios

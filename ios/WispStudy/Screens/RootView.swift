@@ -152,6 +152,8 @@ struct ShellView: View {
         case .conversation(let library, let id, let paper): ConversationView(library: library, id: id, paper: paper)
         case .figure(let library, let figure): FigureView(library: library, figure: figure)
         case .notes(let scope): NotesView(scope: scope)
+        case .podcasts(let library, let title): PodcastsView(library: library, title: title)
+        case .podcast(let podcast): PodcastScreen(podcast: podcast)
         }
     }
 }

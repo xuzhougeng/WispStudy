@@ -206,6 +206,24 @@ pub fn catalog() -> Vec<ToolDef> {
             &[],
         ),
         scoped(
+            "list_podcasts",
+            "播客",
+            "一个文献库里已经做好的播客，最近做的在前：每篇文献最新的一档（电脑上 PDF 工具栏的「播客」生成，存为这篇文献的附件）。每条有文献 paperId、题目 title、作者 authors、期刊 journal 和年份 year；sound 是声音附件（file 是附件 ID，可按附件取文件；bytes 字节数；seconds 时长；at 做好的时间），script 是对话稿附件的 ID（没有时为 null）。声音是 WAV：16 位单声道 PCM，24000 Hz，文件头 44 字节。total 是这个库一共有几档。",
+            json!({
+                "paperId": {"type": "string", "description": "只返回这篇文献的播客。"},
+                "limit": {"type": "integer", "description": "最多返回多少条，默认 100，最多 500；0 只要 total。"},
+                "offset": {"type": "integer", "description": "跳过多少条，用于翻页。"},
+            }),
+            &[],
+        ),
+        scoped(
+            "read_podcast",
+            "播客对话稿",
+            "一篇文献最新一档播客的对话稿，一轮一条：host 是谁说的（0 女主持小星，1 男主持阿潮），name 是主持人的名字，text 是说的话，start 和 end 是这一轮在声音里大约从第几秒到第几秒（声音里没有标记，按字数和换人时的停顿估出来的）。也有 list_podcasts 的 sound 和 script。这篇文献没有播客时报错。",
+            json!({"paperId": {"type": "string", "description": "文献 ID。"}}),
+            &["paperId"],
+        ),
+        scoped(
             "list_figures",
             "查询图片库",
             "查询图片库：用户收藏的图片，不是文献里有哪些图的清单（一篇文献在这里没有图片，只说明它的图没被收藏；文献自己的图见它的图注）。从文献 PDF 里截下来收藏的图片，各自的图号、图注、标签、备注，以及它出自哪篇文献的哪一页；drawn 为 true 的是生图模型按描述画的，uploaded 为 true 的是用户自己上传的（多半是自己的结果图，fileName 是原来的文件名），都不出自任何文献。file 是图片文件在本机的路径。address 是它在稿件里的地址：在稿件一节的正文里单独一行写 ![图注](address)，这张图就放在那里，导出 Word 时会嵌进文件；出自文献的图，图注里要引用那篇文献。回收站中文献的图片不返回。",
@@ -1032,10 +1050,10 @@ pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 /// contract with extensions (`OUTSIDE`).
 pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 
-/// The tools that hand a front end a list a person reads as a page of its own: 笔记 (`list_notes`), which the phone
-/// shows. An assistant reads the same through `get_paper` and `list_pdf_annotations`, so neither assistant of the
+/// The tools that hand a front end a list a person reads as a page of its own: 笔记 (`list_notes`) and 播客
+/// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows. An assistant reads the same through `get_paper` and `list_pdf_annotations`, so neither assistant of the
 /// window is given them and its requests stay as they were.
-pub const PAGES: [&str; 1] = ["list_notes"];
+pub const PAGES: [&str; 3] = ["list_notes", "list_podcasts", "read_podcast"];
 
 /// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
 /// outside draws. MCP does not list them (`mcp::handle`).
@@ -1679,6 +1697,8 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "list_introductions" => list_excerpts(store, info, crate::excerpt::INTRO, args),
         "list_pdf_annotations" => list_pdf_annotations(store, args),
         "list_notes" => list_notes(store, info, args),
+        "list_podcasts" => list_podcasts(store, args),
+        "read_podcast" => read_podcast(store, args),
         "get_paper" => get_paper(store, args),
         "mind_map" => mind_map(store, args),
         "journal_metrics" => journal_metrics(store, args),
@@ -1977,6 +1997,57 @@ fn list_notes(store: &Store, info: &LibraryInfo, args: &Value) -> Result<Value> 
     }).collect();
     let counts: serde_json::Map<String, Value> = crate::notebook::Kind::ALL.iter().map(|kind| (kind.key().to_string(), json!(counts[*kind as usize]))).collect();
     Ok(json!({"total": shown.len(), "offset": offset, "counts": counts, "notes": notes}))
+}
+
+/// Each paper's kept podcast (`podcast::latest`), the latest made first, as `list_podcasts` and `read_podcast` give it.
+fn podcasts(store: &Store, paper: &str) -> Result<Vec<(Paper, PaperFile, Option<PaperFile>)>> {
+    let mut papers = store.list_papers()?;
+    papers.extend(store.inbox()?);
+    papers.retain(|p| paper.is_empty() || p.id == paper);
+    let mut by_paper: std::collections::HashMap<&str, Vec<&PaperFile>> = std::collections::HashMap::new();
+    let files = store.list_files()?;
+    for file in &files { by_paper.entry(file.paper_id.as_str()).or_default().push(file) }
+    let mut kept: Vec<(Paper, PaperFile, Option<PaperFile>)> = papers.into_iter().filter_map(|p| {
+        let (sound, script) = crate::podcast::latest(by_paper.get(p.id.as_str())?.iter().copied());
+        let (sound, script) = (sound?.clone(), script.cloned());
+        Some((p, sound, script))
+    }).collect();
+    kept.sort_by(|a, b| b.1.added_at.cmp(&a.1.added_at));
+    Ok(kept)
+}
+
+/// A kept podcast's row: its paper and its two files.
+fn podcast_row(paper: &Paper, sound: &PaperFile, script: Option<&PaperFile>) -> Value {
+    let seconds = crate::podcast::samples(sound.size_bytes) as f64 / crate::speech::SAMPLE_RATE as f64;
+    json!({"paperId": paper.id, "title": paper.title, "authors": paper.authors, "journal": paper.journal, "year": paper.year,
+        "sound": {"file": sound.id, "bytes": sound.size_bytes, "seconds": (seconds * 10.).round() / 10., "at": sound.added_at}, "script": script.map(|f| f.id.as_str())})
+}
+
+/// 播客 as the phone lists it: each paper's latest kept podcast.
+fn list_podcasts(store: &Store, args: &Value) -> Result<Value> {
+    let kept = podcasts(store, text(args, "paperId")?)?;
+    let (limit, offset) = (number(args, "limit", 100, 500)?, number(args, "offset", 0, usize::MAX)?);
+    let rows: Vec<Value> = kept.iter().skip(offset).take(limit).map(|(paper, sound, script)| podcast_row(paper, sound, script.as_ref())).collect();
+    Ok(json!({"total": kept.len(), "offset": offset, "podcasts": rows}))
+}
+
+/// A paper's latest kept podcast with its script, each turn timed against the sound (`podcast::timings`).
+fn read_podcast(store: &Store, args: &Value) -> Result<Value> {
+    let id = text(args, "paperId")?;
+    if id.is_empty() { bail!("需要参数 paperId。") }
+    let (paper, sound, script) = podcasts(store, id)?.into_iter().next().ok_or_else(|| anyhow!("这篇文献还没有播客：在电脑上打开它的 PDF，点工具栏的「播客」生成。"))?;
+    let turns = match &script {
+        Some(file) => std::fs::read_to_string(store.file_path(file)).map_err(|e| anyhow!("对话稿「{}」读不出来：{e}", file.title))?,
+        None => String::new(),
+    };
+    let turns = crate::podcast::script(&turns).unwrap_or_default();
+    let rate = crate::speech::SAMPLE_RATE as f64;
+    let timed = crate::podcast::timings(&turns, crate::podcast::samples(sound.size_bytes));
+    let turns: Vec<Value> = turns.iter().zip(timed).map(|(turn, (start, end))| json!({"host": turn.host, "name": crate::podcast::HOSTS[turn.host].1, "text": turn.text,
+        "start": (start as f64 / rate * 100.).round() / 100., "end": (end as f64 / rate * 100.).round() / 100.})).collect();
+    let mut out = podcast_row(&paper, &sound, script.as_ref());
+    out["turns"] = json!(turns);
+    Ok(out)
 }
 
 /// A journal's metrics from the table the app carries, by its name, its ISSN or a paper of it.
@@ -3413,6 +3484,38 @@ pub(crate) mod tests {
         assert!(catalog().iter().any(|tool| tool.name == "read_table" && !tool.writes && !tool.confirm) && ACROSS.contains(&"read_table"));
         assert_eq!((describe_result(&Ok(top)), describe_result(&Ok(found)), describe_result(&Ok(none))), ("读了 50 行，共 302 行".to_string(), "找到 1 行".to_string(), "没有找到这样的行".to_string()));
         assert_eq!(describe_call("read_table", &json!({"resourceId": "R-1", "find": "FLC", "from": 51, "rows": 20})), "读取表格：FLC · R-1 · 第 51 行起 · 最多 20 行");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn podcasts_are_listed_the_latest_of_each_paper_and_read_with_their_turns_timed() {
+        let (root, paper) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        assert_eq!(call(&root, "list_podcasts", &json!({})).unwrap()["total"], 0);
+        assert!(call(&root, "read_podcast", &json!({"paperId": paper})).unwrap_err().contains("还没有播客"));
+        // Two seconds of sound and its script, kept as the window keeps them; an older sound beside them is passed over.
+        let keep = |name: &str, bytes: &[u8], store: &mut Store| { let path = root.join(name); std::fs::write(&path, bytes).unwrap(); store.import_file(&paper, &path, "other").unwrap() };
+        keep("播客 - Old.wav", &crate::podcast::wav(&[0; 4]), &mut store);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let sound = keep("播客 - Root stem cell niche.wav", &crate::podcast::wav(&vec![0; 2 * 48_000]), &mut store);
+        let turns = [crate::podcast::Turn { host: 0, text: "大家好。".into() }, crate::podcast::Turn { host: 1, text: "今天聊根的干细胞。".into() }];
+        let script = keep("播客 - Root stem cell niche.md", crate::podcast::transcript("Root stem cell niche", &turns, false).as_bytes(), &mut store);
+        keep("Podcasting notes.md", b"not a podcast", &mut store);
+        let listed = call(&root, "list_podcasts", &json!({})).unwrap();
+        assert_eq!((&listed["total"], &listed["podcasts"][0]["paperId"], &listed["podcasts"][0]["sound"]["file"], &listed["podcasts"][0]["sound"]["seconds"], &listed["podcasts"][0]["script"]),
+            (&json!(1), &json!(paper), &json!(sound.id), &json!(2.0), &json!(script.id)));
+        assert_eq!(call(&root, "list_podcasts", &json!({"limit": 0})).unwrap()["podcasts"], json!([]));
+        assert_eq!(call(&root, "list_podcasts", &json!({"paperId": "missing"})).unwrap()["total"], 0);
+        let read = call(&root, "read_podcast", &json!({"paperId": paper})).unwrap();
+        let said = read["turns"].as_array().unwrap();
+        assert_eq!((said.len(), &said[0]["name"], &said[1]["text"], &said[0]["start"], &said[1]["end"]), (2, &json!("小星"), &json!("今天聊根的干细胞。"), &json!(0.0), &json!(2.0)));
+        assert!(said[0]["end"].as_f64().unwrap() < said[1]["start"].as_f64().unwrap());
+        // Pages for a front end: they read, and neither assistant of the window is given them.
+        for name in ["list_podcasts", "read_podcast"] {
+            assert!(catalog().iter().any(|t| t.name == name && !t.writes && !t.confirm));
+            assert!(!library_catalog().iter().any(|t| t.name == name) && !draft_catalog().iter().any(|t| t.name == name));
+        }
         std::fs::remove_dir_all(root).ok();
     }
 
