@@ -1,10 +1,14 @@
 //! A PDF handed to the app to be read: one dropped on the home page, chosen in Finder or Explorer with
-//! 打开方式 › Wisp Study, or named on the command line. It opens in reading mode, in the library that
-//! already holds the same file (its bytes, `Store::paper_holding`; the conversation of an earlier reading
-//! included), or else in a new conversation named after the file (a draft, as a first question's PDF makes):
-//! Esc leaves the reading for that conversation, where the paper is asked about; 收进文献库 takes it into a library (shelve.rs).
-//! Left with nothing done in it, that conversation goes again, with its copy of the file (`wisp_core::glance`): a PDF
-//! only looked at leaves nothing behind. Several files handed over at once are put on PDF 模式's page instead.
+//! 打开方式 › Wisp Study, or named on the command line. It is a paper of the library that already holds the same
+//! file (its bytes, `Store::paper_holding`; the conversation of an earlier reading included), or else of a new
+//! conversation named after the file (a draft, as a first question's PDF makes); 收进文献库 takes that into a library
+//! (shelve.rs). Left with nothing done in it, that conversation goes again, with its copy of the file
+//! (`wisp_core::glance`): a PDF only looked at leaves nothing behind.
+//!
+//! Where it is read depends on where it came from. Dropped on the home page (or 阅读 on PDF 模式's page), it is read
+//! in the window it was dropped on, in reading mode: Esc leaves the reading for the conversation, where the paper is
+//! asked about. Handed over from outside, it is read in the reading window, a tab of it (`reading.rs`), and the
+//! library's window stays at whatever it was at. Several files handed over at once are put on PDF 模式's page instead.
 //!
 //! A `wisp-study://` link comes the same way (`wisp_core::openlink`): one an agent outside the window wrote beside what
 //! it cited, which opens the library at that paper and page, or at a figure of its 图片库. It travels with the files
@@ -76,23 +80,24 @@ impl Workspace {
         // On PDF 模式's page they are put in with those there.
         if self.pdf_mode_shown() && self.modal.is_none() { return self.pdf_mode_add(paths, cx) }
         let home = self.lib.is_none() && !self.home.open && self.settings_view.is_none();
-        if home && let [one] = paths.as_slice() && is_pdf(one) { return self.read_pdf(one.clone(), window, cx) }
+        if home && let [one] = paths.as_slice() && is_pdf(one) { return self.read_pdf(one.clone(), false, window, cx) }
         // Pictures dropped on a manuscript are its figures: kept in 资料库 and put in at the caret (write_figures.rs).
         if Self::pictures_by_name(&paths) && self.modal.is_none() && self.settings_view.is_none() && self.lib.as_ref().is_some_and(|lib| lib.page == crate::app::Page::Write && lib.writing.current().is_some()) { return self.write_figures_add(paths, true, cx) }
         self.import_paths(paths, cx)
     }
 
-    /// Files handed over from outside the window (Finder, Explorer, the command line): one PDF is read, several are put
-    /// together on PDF 模式's page, wherever the window was, and the window comes to the front.
+    /// Files handed over from outside the window (Finder, Explorer, the command line). One PDF is read in the reading
+    /// window, a tab of it, and this window stays as it is (`reading.rs`). Several are put together on PDF 模式's page,
+    /// wherever the window was, and the window comes to the front.
     pub(crate) fn open_handed(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         // A link among them is followed, the last if several came: each would put the window somewhere else.
         if let Some(target) = paths.iter().rev().find_map(|path| link_of(path)) { return self.open_link(target, window, cx) }
         let pdfs: Vec<PathBuf> = paths.into_iter().filter(|path| is_pdf(path)).collect();
         let Some(first) = pdfs.first().cloned() else { return };
+        if pdfs.len() == 1 { return self.read_pdf(first, true, window, cx) }
         window.activate_window();
         self.settings_view = None;
         self.modal = None;
-        if pdfs.len() == 1 { return self.read_pdf(first, window, cx) }
         self.run(Cmd::GoHome, window, cx);
         if self.tutorials.is_some() { self.run(Cmd::Tutorial(crate::tutorial::Do::Close), window, cx) }
         self.run(Cmd::PdfMode(crate::pdf_mode::Do::Open), window, cx);
@@ -136,8 +141,9 @@ impl Workspace {
     }
 
     /// The library that holds the file is looked for off the main thread (the one on show first, the
-    /// libraries before the conversations); the text of a file held nowhere is read there too.
-    pub(crate) fn read_pdf(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// libraries before the conversations); the text of a file held nowhere is read there too. `apart`: it is
+    /// read in the reading window and not in this one.
+    pub(crate) fn read_pdf(&mut self, path: PathBuf, apart: bool, window: &mut Window, cx: &mut Context<Self>) {
         let on_show = self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default();
         let mut places: Vec<(bool, bool, String, PathBuf)> = self.libraries.iter().map(|l| (l.id != on_show, l.draft, l.id.clone(), l.dir.clone())).collect();
         places.sort_by_key(|(away, draft, ..)| (*away, *draft));
@@ -154,7 +160,9 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let (held, pages) = work.await;
             this.update_in(cx, |this, window, cx| match (held, pages) {
+                (Some((library, paper)), _) if apart => this.tab_held(&library, &paper, window, cx),
                 (Some((library, paper)), _) => this.read_held(&library, &paper, window, cx),
+                (None, Some(pages)) if apart => this.tab_new(&path, pages, window, cx),
                 (None, Some(pages)) => this.read_new(&path, pages, window, cx),
                 (None, None) => {}
             })
@@ -225,17 +233,18 @@ impl Workspace {
                 // Taken into a library meanwhile, the paper is filled in there.
                 let (library, paper) = this.shelved_as(library, paper);
                 if let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) { lib.naming = false }
-                if let Some(found) = found { this.fill_read(&library, &paper, &stem, found, window, cx) }
+                if let Some(name) = found.and_then(|found| this.fill_read(&library, &paper, &stem, found, cx)) { window.set_window_title(&format!("{name} — Wisp Study")) }
             }).ok();
         })
         .detach();
     }
 
-    /// What the DOI's lookup found, into a record still as the file made it (its name for a title, no DOI).
-    fn fill_read(&mut self, library: &str, paper: &str, stem: &str, found: wisp_core::model::Paper, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_ref().filter(|lib| lib.info.id == library) else { return };
-        let Some(held) = lib.paper(paper).cloned() else { return };
-        if !held.doi.is_empty() { return }
+    /// What the DOI's lookup found, into a record still as the file made it (its name for a title, no DOI). The
+    /// conversation's new name, when that named it after the paper: the window it is on show in says it.
+    pub(crate) fn fill_read(&mut self, library: &str, paper: &str, stem: &str, found: wisp_core::model::Paper, cx: &mut Context<Self>) -> Option<String> {
+        let lib = self.lib.as_ref().filter(|lib| lib.info.id == library)?;
+        let held = lib.paper(paper).cloned()?;
+        if !held.doi.is_empty() { return None }
         // What the lookup writes is the app's doing: a conversation nothing was done in before it is one after it.
         let source = lib.info.glance.as_ref().map(|glance| glance.source.clone()).filter(|_| glance::untouched(&lib.info, &lib.store));
         let mut blank = held.clone();
@@ -243,12 +252,13 @@ impl Workspace {
         let mut merged = lookup::merge_lookup(blank, found);
         self.change(cx, |lib| lib.store.save_paper(&mut merged));
         // The conversation is named after the paper, unless it was renamed meanwhile.
-        let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+        let lib = self.lib.as_mut().filter(|lib| lib.info.id == library)?;
         let title = lib.paper(paper).map(|p| p.title.clone()).unwrap_or_default();
+        let mut named = None;
         if lib.info.draft && lib.info.name == libraries::draft_title(stem) && !title.is_empty() {
             lib.info.name = libraries::draft_title(&title);
             let _ = libraries::save(&lib.info);
-            window.set_window_title(&format!("{} — Wisp Study", lib.info.name));
+            named = Some(lib.info.name.clone());
             self.libraries = libraries::list(&self.root);
         }
         if let Some(source) = source && let Some(lib) = self.lib.as_mut() {
@@ -256,6 +266,7 @@ impl Workspace {
             self.libraries = libraries::list(&self.root);
         }
         cx.notify();
+        named
     }
 
     /// The paper on show in reading mode, at its PDF.

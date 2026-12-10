@@ -141,6 +141,8 @@ impl Workspace {
             [only] => Cmd::OpenMoved(to.clone(), only.paper.clone(), tab, reading),
             _ => Cmd::OpenLibrary(to.clone()),
         };
+        // Read in the reading window as well, they are no longer this library's there (`reading.rs`).
+        for paper in &papers { self.close_tab(&from.id, paper, cx) }
         if empty {
             self.close_library(cx);
             if let Err(err) = libraries::remove(&self.root, &from) { self.fail(format!("{err:#}"), cx) }

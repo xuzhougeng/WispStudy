@@ -208,7 +208,7 @@ impl Workspace {
         // One that is answering goes on where it is: what it writes next would be written into a folder put away.
         let on_show = self.lib.as_ref().is_some_and(|lib| lib.info.id == from);
         if crate::windows::holder(&from, cx.entity_id(), cx).is_some() { return self.modal_error = t("它正在另一个窗口里，先在那个窗口回到首页。").into() }
-        if self.parked.iter().any(|lib| lib.info.id == from) || (on_show && self.lib.as_ref().is_some_and(|lib| lib.at_work())) { return self.modal_error = t("它还在回答，结束后再绑定。").into() }
+        if self.lib.iter().chain(self.parked.iter()).any(|lib| lib.info.id == from && lib.at_work()) { return self.modal_error = t("它还在回答，结束后再绑定。").into() }
         if on_show { self.write_snapshot("leave") }
         let taken = match self.lib.as_mut().filter(|lib| lib.info.id == from) {
             Some(lib) => Store::open(&target.dir).and_then(|mut store| store.take_all(&mut lib.store)),
@@ -219,7 +219,10 @@ impl Workspace {
             Err(err) => return self.modal_error = format!("{err:#}"),
         };
         self.modal = None;
+        // Its papers read in the reading window go with it: its folder is put away (`reading.rs`).
+        self.tabs_gone(&from, cx);
         if on_show { self.close_library(cx) }
+        self.parked.retain(|lib| lib.info.id != from);
         if let Err(err) = libraries::remove(&self.root, &source) { self.fail(format!("{err:#}"), cx) }
         self.libraries = libraries::list(&self.root);
         self.home.listing = false;

@@ -111,6 +111,7 @@ mod picture;
 mod player;
 mod read_aloud;
 mod reader;
+mod reading;
 mod reflect;
 mod remote;
 mod retractions;

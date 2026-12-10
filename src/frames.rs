@@ -29,6 +29,8 @@ pub struct Frames {
     pub reader: Frame,
     /// The papers' windows, by paper. One that closed may still be here; the windows that are open say which count.
     pub readers: HashMap<String, Frame>,
+    /// The reading window (`reading.rs`): it opens where it last stood.
+    pub reading: Frame,
     /// The write that waits for a moved window to come to rest.
     due: Option<Task<()>>,
 }
@@ -99,7 +101,7 @@ impl Workspace {
     /// over, and from now on the window says where it is moved to.
     pub(crate) fn watch_frames(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let kept = Session::load(&wisp_core::settings::session_file());
-        (self.frames.window, self.frames.reader) = (kept.window, kept.reader);
+        (self.frames.window, self.frames.reader, self.frames.reading) = (kept.window, kept.reader, kept.tabs);
         cx.observe_window_bounds(window, |this, window, cx| {
             let frame = frame_of(window, cx);
             this.frame_moved(None, frame, cx);
@@ -117,6 +119,16 @@ impl Workspace {
                 self.frames.readers.insert(paper.to_string(), frame);
             }
         }
+        self.frame_due(cx);
+    }
+
+    /// The reading window was moved or sized.
+    pub(crate) fn reading_moved(&mut self, frame: Frame, cx: &mut Context<Self>) {
+        self.frames.reading = self.frames.reading.moved(frame);
+        self.frame_due(cx);
+    }
+
+    fn frame_due(&mut self, cx: &mut Context<Self>) {
         self.frames.due = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AT_REST).await;
             // `keep_session` hears it and writes.
@@ -132,18 +144,26 @@ impl Workspace {
             Some(kept) => opening(kept, READER_SIZE, READER_LEAST, None, &[], cx),
             None if scripted() => opening(&Frame::default(), READER_SIZE, READER_LEAST, None, &[], cx),
             None => {
-                let open = self.lib.iter().flat_map(|lib| &lib.windows);
+                let open = self.lib.iter().flat_map(|lib| &lib.windows).filter(|open| !open.tab);
                 let taken: Vec<Frame> = open.filter_map(|open| self.frames.readers.get(&open.paper).cloned()).collect();
                 opening(&self.frames.reader, READER_SIZE, READER_LEAST, window.display(cx).map(|display| display.id()), &taken, cx)
             }
         }
     }
 
+    /// Where a window of papers opens that is not one paper's: where `kept` says it stood, and never kept, in the
+    /// middle of another screen than this window's while there is one.
+    pub(crate) fn paper_opening_at(&self, kept: &Frame, window: &Window, cx: &App) -> (WindowBounds, Option<DisplayId>, Frame) {
+        if scripted() { return opening(&Frame::default(), READER_SIZE, READER_LEAST, None, &[], cx) }
+        opening(kept, READER_SIZE, READER_LEAST, window.display(cx).map(|display| display.id()), &[], cx)
+    }
+
     /// The windows as `session.json` keeps them. The library's window and where a paper's opens are kept whatever
     /// the settings say; the papers read in windows of their own belong to where the window was (`restore`).
     pub(crate) fn frames_into(&self, session: &mut Session, restore: bool, cx: &App) {
-        (session.window, session.reader) = (self.frames.window.clone(), self.frames.reader.clone());
+        (session.window, session.reader, session.tabs) = (self.frames.window.clone(), self.frames.reader.clone(), self.frames.reading.clone());
         let Some(lib) = self.lib.as_ref().filter(|_| restore) else { return };
-        session.readers = lib.windows.iter().map(|open| PaperFrame { paper: open.paper.clone(), file: open.view.read(cx).resource_id().to_string(), frame: self.frames.readers.get(&open.paper).cloned().unwrap_or_default() }).collect();
+        // A tab of the reading window is a file handed over, not a window of this library's: it does not come back.
+        session.readers = lib.windows.iter().filter(|open| !open.tab).map(|open| PaperFrame { paper: open.paper.clone(), file: open.view.read(cx).resource_id().to_string(), frame: self.frames.readers.get(&open.paper).cloned().unwrap_or_default() }).collect();
     }
 }
