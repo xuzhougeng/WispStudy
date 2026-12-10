@@ -55,9 +55,9 @@ pub struct Marked {
 }
 
 /// Whether a mark goes into an exported file: everything another reader should see, not a piece marked
-/// to be cut out later.
+/// to be cut out later, and not (yet) a picture pasted onto a page.
 pub fn exported(kind: Kind) -> bool {
-    kind != Kind::Cut
+    !matches!(kind, Kind::Cut | Kind::Picture)
 }
 
 /// The PDF `source` with `marks` written in, saved at `target` (never over `source`): written to a
@@ -243,7 +243,7 @@ fn annotation(doc: &mut Document, shared: &mut Shared, mark: &Annotation, page: 
             }
             bounds(place, &[[x0, y0, x1, y1]])
         }
-        Kind::Cut => return None,
+        Kind::Cut | Kind::Picture => return None,
     };
     if !mark.note.trim().is_empty() { dict.set("Contents", text(&mark.note)) }
     let [llx, lly, urx, ury] = rect;
@@ -631,7 +631,7 @@ mod tests {
         Annotation {
             id: format!("A-{}", kind.key()), paper_id: "P".into(), resource_id: "R".into(), page: 1, kind, quote: if kind.shape() { String::new() } else { "Roots".into() },
             boxes, note: note.into(), color: if matches!(kind, Kind::Highlight | Kind::Box) { "yellow".into() } else { String::new() },
-            style: (kind == Kind::Text).then(TextStyle::default), created_at: "2026-11-20T08:30:00.000Z".into(), updated_at: "2026-11-24T10:05:09.123Z".into(),
+            style: (kind == Kind::Text).then(TextStyle::default), picture: String::new(), created_at: "2026-11-20T08:30:00.000Z".into(), updated_at: "2026-11-24T10:05:09.123Z".into(),
         }
     }
 

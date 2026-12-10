@@ -260,6 +260,7 @@ fn kind_label(entry: &Entry) -> &'static str {
         Some(annotation::Kind::Text) => t("文本框"),
         Some(annotation::Kind::Box) => t("方框"),
         Some(annotation::Kind::Cut) => t("标记"),
+        Some(annotation::Kind::Picture) => t("图片"),
     }
 }
 

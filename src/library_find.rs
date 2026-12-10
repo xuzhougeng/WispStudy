@@ -532,6 +532,7 @@ impl Workspace {
                     Kind::Note => t("便签"),
                     Kind::Text => t("文本框"),
                     Kind::Cut => t("标记"),
+                    Kind::Picture => t("图片"),
                 };
                 // What was written on a highlight or an underline, apart from the text it marks.
                 if mark.written && matches!(mark.kind, Kind::Highlight | Kind::Underline) { tf!("{}的批注 · {}", "{} note · {}", kind, page) } else { tf!("{} · {}", "{} · {}", kind, page) }

@@ -16,7 +16,7 @@ use wisp_core::annotation::{Annotation, COLORS, Kind, TEXT_SIZES, TextPart, Text
 use wisp_core::citeref::{self, Cited};
 use wisp_core::figfind;
 use wisp_core::figref;
-use wisp_core::handles::{self, Grab};
+use wisp_core::handles::{self, Grab, Sizing};
 use wisp_core::pdflink::{self, Goes, Link, Verdict, Warning};
 use wisp_core::pdftext::{self, Mark};
 
@@ -28,7 +28,7 @@ use cites::CiteCard;
 pub use cites::Held;
 use links::LinkCard;
 
-actions!(pdf, [CopySelection, FindInPdf, RemoveChosen, UndoMark, RedoMark]);
+actions!(pdf, [CopySelection, FindInPdf, RemoveChosen, UndoMark, RedoMark, PastePicture]);
 
 /// What the viewer tells whoever shows it.
 pub enum PdfEvent {
@@ -93,6 +93,10 @@ pub enum PdfEvent {
     RestyleText { resource: String, id: String, style: TextStyle },
     /// A box moved or sized, a note moved, on its page.
     MoveShape { resource: String, id: String, rect: [f32; 4] },
+    /// A picture pasted onto a page (#710): its edges, and its bytes, a PNG or a JPEG (another kind is written as a PNG first).
+    AddPicture { paper: String, resource: String, page: usize, rect: [f32; 4], bytes: Vec<u8> },
+    /// Something asked of the viewer could not be done: a sentence for the person.
+    Failed(String),
     /// The number on the corner of a figure kept was clicked: its dialog, to change it or take it out.
     OpenFigure(String),
     /// The frame of the figure whose dialog is open was moved or sized: the piece it frames now, as a picture,
@@ -203,6 +207,8 @@ struct ShapeDrag {
     moved: bool,
     /// It was chosen before this press: a text box clicked again is written in.
     again: bool,
+    /// How its handles size it: a picture keeps its shape.
+    sizing: Sizing,
 }
 
 impl ShapeDrag {
@@ -212,15 +218,48 @@ impl ShapeDrag {
         let (dx, dy) = (x - self.from.0, y - self.from.1);
         if !self.moved && dx.abs().max(dy.abs()) * scale < 3. { return None }
         self.moved = true;
-        Some(handles::drag(self.rect, self.grab, self.from, (x, y), size, handles::MIN_SIDE))
+        Some(handles::sized_drag(self.rect, self.grab, self.from, (x, y), size, handles::MIN_SIDE, self.sizing))
     }
 }
 
 /// A mark that is one rectangle on its page, so it can be chosen with a click and sized by its handles: a
-/// box, a piece marked to be cut out, a text box. A new kind of the same sort is added here, and `shape_at`,
+/// box, a piece marked to be cut out, a text box, a picture. A new kind of the same sort is added here, and `shape_at`,
 /// `rect_grips`, the menu and the drag layer serve it as they are.
 fn sizable(kind: Kind) -> bool {
-    matches!(kind, Kind::Box | Kind::Cut | Kind::Text)
+    matches!(kind, Kind::Box | Kind::Cut | Kind::Text | Kind::Picture)
+}
+
+/// The longest side, in pixels, a picture pasted onto a page is drawn from: sharp on a page enlarged on a large screen.
+const PICTURE_EDGE: u32 = 2400;
+
+/// A picture as the clipboard gave it, as it is kept: a PNG or a JPEG as it came, anything else that can be read written
+/// anew as a PNG; with its width and height in pixels. `None` for what is no picture that can be read.
+fn pasted_picture(bytes: Vec<u8>) -> Option<(Vec<u8>, (u32, u32))> {
+    use wisp_core::figure::{picture_kind, picture_size};
+    if matches!(picture_kind(&bytes), Some("png" | "jpg")) && let Some(size) = picture_size(&bytes) && size.0 > 0 && size.1 > 0 { return Some((bytes, size)) }
+    let picture = image::load_from_memory(&bytes).ok()?;
+    let size = (picture.width(), picture.height());
+    let mut out = vec![];
+    picture.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some((out, size))
+}
+
+/// How a mark's handles size it: a picture by its four corners, keeping its shape (#710); the others freely.
+fn sizing(kind: Kind) -> Sizing {
+    if kind == Kind::Picture { Sizing::Kept } else { Sizing::Free }
+}
+
+/// What a rectangle placed on a page holds, for the pointer over it: nothing of its own (a box, whose inside is the
+/// page's), words (a text box: a click on it chosen writes), a picture (all of it to take hold of and move).
+#[derive(Clone, Copy, PartialEq)]
+enum Inside {
+    Hollow,
+    Words,
+    Picture,
+}
+
+fn inside(kind: Kind) -> Inside {
+    match kind { Kind::Text => Inside::Words, Kind::Picture => Inside::Picture, _ => Inside::Hollow }
 }
 
 /// The pointer's look over a part of a rectangle: a closed hand moving it, the arrows of the way a handle sizes it.
@@ -238,17 +277,20 @@ pub(crate) fn grab_cursor(grab: Grab) -> CursorStyle {
 /// says it can be taken (a pointing hand, an open hand once chosen) and, chosen, its handles show
 /// (`handles::handles`), each with the arrows of the way it sizes. It draws no outline of its own and takes
 /// no press: the viewer's press finds what is under the pointer (`shape_at`, `frame_at`), with the same reaches.
-/// A text box's inside is its own (`body`): a pointing hand says a click chooses it, and chosen, the text
-/// cursor that a click there writes in it.
-fn rect_grips(rect: [f32; 4], scale: f32, chosen: bool, body: bool) -> Div {
+/// A text box's inside is its own (`Inside::Words`): a pointing hand says a click chooses it, and chosen, the text
+/// cursor that a click there writes in it. A picture's is too (`Inside::Picture`), and chosen, the open hand that
+/// moves it; it shows its corners only, which size it as it is (`handles::Sizing::Kept`).
+fn rect_grips(rect: [f32; 4], scale: f32, chosen: bool, body: Inside) -> Div {
     let [x0, y0, x1, y1] = handles::normal(rect);
     let (w, h) = ((x1 - x0) * scale, (y1 - y0) * scale);
     let edge = if chosen { CursorStyle::OpenHand } else { CursorStyle::PointingHand };
-    let inside = body.then(|| div().absolute().inset_0().cursor(if chosen { CursorStyle::IBeam } else { CursorStyle::PointingHand }));
+    let held = match body { Inside::Words => CursorStyle::IBeam, _ => CursorStyle::OpenHand };
+    let inside = (body != Inside::Hollow).then(|| div().absolute().inset_0().cursor(if chosen { held } else { CursorStyle::PointingHand }));
+    let sizing = if body == Inside::Picture { Sizing::Kept } else { Sizing::Free };
     let strip = |left: f32, top: f32, width: f32, height: f32| div().absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height)).cursor(edge);
     let r = EDGE_REACH;
     let strips = [strip(-r, -r, w + 2. * r, 2. * r), strip(-r, h - r, w + 2. * r, 2. * r), strip(-r, r, 2. * r, (h - 2. * r).max(0.)), strip(w - r, r, 2. * r, (h - 2. * r).max(0.))];
-    let grips = chosen.then(|| handles::handles(rect, GRIP / scale).map(|handle| {
+    let grips = chosen.then(|| handles::sized_handles(rect, GRIP / scale, sizing).map(|handle| {
         let (hx, hy) = handles::handle_point(rect, handle);
         let (left, top) = ((hx - x0) * scale - HANDLE / 2., (hy - y0) * scale - HANDLE / 2.);
         div().absolute().left(px(left)).top(px(top)).size(px(HANDLE)).rounded(px(2.)).bg(Theme::handle_fill()).border_1().border_color(Theme::handle_ring()).shadow_sm().cursor(grab_cursor(Grab::Handle(handle.0, handle.1)))
@@ -1713,6 +1755,13 @@ pub struct PdfView {
     text_size_input: Entity<TextInput>,
     /// The text box written in a moment ago and put away with Esc: chosen once it is kept and has an id.
     text_choose: Option<(usize, [f32; 4])>,
+    /// Pictures pasted onto pages (#710): the library's folder their files are under (`set_pictures_root`), each picture
+    /// as drawn by its file, those being read and those that could not be; and the one just pasted, chosen once it is kept.
+    pictures_root: PathBuf,
+    pictures: HashMap<String, Arc<RenderImage>>,
+    pictures_pending: HashSet<String>,
+    pictures_broken: HashSet<String>,
+    picture_choose: Option<(usize, [f32; 4])>,
     /// Hears the text box's field lose the keyboard: what was written is kept then.
     text_blur: Option<Subscription>,
     focus: FocusHandle,
@@ -1831,6 +1880,7 @@ impl PdfView {
             for (_, image) in this.thumbs.drain() { cx.drop_image(image, None) }
             for (_, image) in this.foreign.drain(..) { cx.drop_image(image, None) }
             for image in this.gallery.drain() { cx.drop_image(image, None) }
+            for (_, image) in this.pictures.drain() { cx.drop_image(image, None) }
         })
         .detach();
         PdfView {
@@ -1923,6 +1973,11 @@ impl PdfView {
             text_palette: None,
             text_size_input,
             text_choose: None,
+            pictures_root: PathBuf::new(),
+            pictures: HashMap::new(),
+            pictures_pending: HashSet::new(),
+            pictures_broken: HashSet::new(),
+            picture_choose: None,
             text_blur: None,
             focus: cx.focus_handle(),
             finder: None,
@@ -2135,15 +2190,15 @@ impl PdfView {
     fn shape_at(&self, page: usize, x: f32, y: f32) -> Option<(String, Grab)> {
         let scale = self.scale_of(page);
         let (reach, grip) = (EDGE_REACH / scale, GRIP / scale);
-        if let Some(a) = self.chosen_mark().filter(|a| a.page == page + 1) && let Some(grab) = handles::grab_at(self.rect_of(a), (x, y), grip, reach) { return Some((a.id.clone(), grab)) }
+        if let Some(a) = self.chosen_mark().filter(|a| a.page == page + 1) && let Some(grab) = handles::sized_grab_at(self.rect_of(a), (x, y), grip, reach, sizing(a.kind)) { return Some((a.id.clone(), grab)) }
         self.annotations.iter().rev().filter(|a| a.page == page + 1 && a.kind.shape()).find_map(|a| {
             let rect = self.rect_of(a);
             if a.kind == Kind::Note {
                 let side = NOTE_ICON / scale;
                 return (x >= rect[0] && x <= rect[0] + side && y >= rect[1] && y <= rect[1] + side).then(|| (a.id.clone(), Grab::Body));
             }
-            // A text box is not hollow: what it holds is its own, so a press anywhere on it takes it.
-            let within = a.kind == Kind::Text && x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3];
+            // A text box or a picture is not hollow: what it holds is its own, so a press anywhere on it takes it.
+            let within = matches!(a.kind, Kind::Text | Kind::Picture) && x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3];
             (within || handles::on_edge(rect, (x, y), reach)).then(|| (a.id.clone(), Grab::Body))
         })
     }
@@ -2279,6 +2334,14 @@ impl PdfView {
         (self.shape_drag, self.shape_shown, self.drawing) = (None, None, None);
         // A box sized or recoloured stays chosen, to go on with it; one removed goes. A text box just written and put away with Esc is chosen.
         if let Some((page, rect)) = self.text_choose.take() && let Some(a) = self.annotations.iter().rev().find(|a| a.kind == Kind::Text && a.page == page + 1 && a.boxes.first().is_some_and(|b| same_place(*b, rect))) { self.chosen = Some(a.id.clone()) }
+        // A picture just pasted is chosen, its corners there to size it.
+        if let Some((page, rect)) = self.picture_choose.take() && let Some(a) = self.annotations.iter().rev().find(|a| a.kind == Kind::Picture && a.page == page && a.boxes.first().is_some_and(|b| same_place(*b, rect))) { self.chosen = Some(a.id.clone()) }
+        // A picture no mark shows any more is let go of; one removed and brought back by undo is read again. Called in the
+        // middle of an update (a click's), so through `let_go`.
+        let named: HashSet<&str> = self.annotations.iter().filter(|a| a.kind == Kind::Picture).map(|a| a.picture.as_str()).collect();
+        let gone: Vec<String> = self.pictures.keys().filter(|file| !named.contains(file.as_str())).cloned().collect();
+        crate::ui::let_go(gone.iter().filter_map(|file| self.pictures.remove(file)).collect::<Vec<_>>(), cx);
+        self.pictures_broken.retain(|file| named.contains(file.as_str()));
         if self.chosen_mark().is_none() { self.chosen = None }
         if self.text_palette.as_ref().is_some_and(|(id, _)| self.chosen.as_ref() != Some(id)) { self.text_palette = None }
         // A note just kept, or one whose text was saved, stays open to read; one gone goes with its card.
@@ -2303,6 +2366,75 @@ impl PdfView {
     /// The page at the top of the view, 1-based: of a split viewer, the half last worked in.
     pub fn current_page(&self) -> usize {
         self.list().logical_scroll_top().item_ix + 1
+    }
+
+    /// The library's folder the files of the pictures pasted onto pages are under.
+    pub fn set_pictures_root(&mut self, root: PathBuf) {
+        self.pictures_root = root;
+    }
+
+    /// The pictures pasted onto a 0-based page that are not drawn yet are read off the main thread, as large as a page
+    /// is drawn at most; each comes into `pictures` when read, or `pictures_broken` when its file cannot be.
+    fn read_pictures(&mut self, index: usize, cx: &mut Context<Self>) {
+        let wanted: Vec<String> = self.annotations.iter().filter(|a| a.kind == Kind::Picture && a.page == index + 1 && !a.picture.is_empty()).map(|a| a.picture.clone()).filter(|file| !self.pictures.contains_key(file) && !self.pictures_broken.contains(file) && !self.pictures_pending.contains(file)).collect();
+        for file in wanted {
+            self.pictures_pending.insert(file.clone());
+            let path = self.pictures_root.join(file.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let work = cx.background_executor().spawn(async move { std::fs::read(&path).ok().and_then(|bytes| crate::figures::pixels(&bytes, PICTURE_EDGE)) });
+            cx.spawn(async move |this, cx| {
+                let pixels = work.await;
+                this.update(cx, |this, cx| {
+                    this.pictures_pending.remove(&file);
+                    match pixels {
+                        Some(pixels) => {
+                            if let Some(old) = this.pictures.insert(file, Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))) { cx.drop_image(old, None) }
+                        }
+                        None => { this.pictures_broken.insert(file); }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// ⌘V / Ctrl+V on the pages (#710): a picture on the clipboard is pasted onto the page under the pointer, centred
+    /// there, or onto the middle of the page at the top of the view; without one the key goes on to the window.
+    fn paste_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let image = cx.read_from_clipboard().and_then(|item| item.into_entries().find_map(|entry| if let ClipboardEntry::Image(image) = entry { Some(image) } else { None }));
+        let Some(image) = image.filter(|_| !self.sizes.is_empty() && !self.gone) else { return cx.propagate() };
+        let under = self.locate(self.active.min(self.panes.len() - 1), window.mouse_position()).map(|(page, x, y)| (page, (x, y)));
+        self.place_picture(image.bytes, under, cx)
+    }
+
+    /// A picture's bytes go onto a 0-based page, centred on a point of it (`under`), or onto the middle of the page at the top
+    /// of the view; once kept it is chosen. Also the debug step `pdfpicture:<file>`.
+    pub fn place_picture(&mut self, bytes: Vec<u8>, under: Option<(usize, (f32, f32))>, cx: &mut Context<Self>) {
+        if self.sizes.is_empty() || self.gone { return }
+        let (page, at) = under.filter(|(page, _)| *page < self.sizes.len()).unwrap_or_else(|| {
+            let page = self.current_page().saturating_sub(1).min(self.sizes.len() - 1);
+            let (w, h) = self.page_size(page);
+            (page, (w / 2., h / 2.))
+        });
+        let (size, turned) = (self.page_size(page), self.turn_of(page) % 2 == 1);
+        let (paper, resource) = (self.paper_id.clone(), self.resource_id.clone());
+        // Read and, where it is not a PNG or a JPEG whose size can be told, written anew as a PNG off the main thread.
+        let work = cx.background_executor().spawn(async move { pasted_picture(bytes) });
+        cx.spawn(async move |this, cx| {
+            let read = work.await;
+            this.update(cx, |this, cx| match read {
+                Some((bytes, natural)) => {
+                    let rect = wisp_core::annotation::picture_place(natural, size, at, turned);
+                    (this.tool, this.cutting, this.chosen, this.mark_menu) = (Tool::Select, false, None, None);
+                    this.picture_choose = Some((page + 1, rect));
+                    cx.emit(PdfEvent::AddPicture { paper, resource, page: page + 1, rect, bytes });
+                }
+                None => cx.emit(PdfEvent::Failed(t("剪贴板里的图片读不出来").to_string())),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// A page's size in points, as the file has it.
@@ -3604,6 +3736,8 @@ impl PdfView {
         })).collect();
         // Boxes, hollow so what they frame stays clear. Over each, while the pointer selects, what its edge and
         // (the one chosen) its eight handles do (`rect_grips`), drawn after every mark so a handle is on top.
+        // The pictures pasted onto this page, read when not yet.
+        self.read_pictures(index, cx);
         let chosen = self.chosen.as_deref();
         let free = self.tool == Tool::Select && !cutting;
         // The pages taken hold of, or to be: a hand over the whole page, its marks too, which the press does not reach.
@@ -3614,7 +3748,7 @@ impl PdfView {
         let writing = self.text_edit.clone().filter(|edit| edit.page == index);
         let written = writing.as_ref().and_then(|edit| edit.id.clone());
         let rects: Vec<&Annotation> = self.annotations.iter().filter(|a| a.page == index + 1 && sizable(a.kind) && written.as_ref() != Some(&a.id)).collect();
-        let shapes: Vec<Div> = rects.iter().filter(|a| a.kind != Kind::Text).map(|a| {
+        let shapes: Vec<Div> = rects.iter().filter(|a| !matches!(a.kind, Kind::Text | Kind::Picture)).map(|a| {
             let rect = self.rect_of(a);
             let marked = a.kind == Kind::Cut;
             let color = if !marked { Theme::highlight_swatch(&a.color) } else if self.kept_at(index, rect) { Theme::success() } else { Theme::accent() };
@@ -3623,9 +3757,20 @@ impl PdfView {
             div().absolute().left(px(x0 * scale - 1.)).top(px(y0 * scale - 1.)).w(px((x1 - x0) * scale + 2.)).h(px((y1 - y0) * scale + 2.)).border_2().border_color(color).rounded(px(2.))
                 .when(marked, |d| d.border_dashed().when(self.tool == Tool::Select, |d| d.cursor_pointer()).when(picked, |d| d.bg(Theme::selection())))
         }).collect();
+        // Pictures pasted onto the page (#710), the last made on top, under the boxes and text boxes: as they are, filling
+        // their edges, which keep their shape. One still being read is a pale card; one whose file is gone says so.
+        let pasted: Vec<(String, [f32; 4])> = rects.iter().filter(|a| a.kind == Kind::Picture).map(|a| (a.picture.clone(), on(self.rect_of(a)))).collect();
+        let pictures: Vec<Div> = pasted.into_iter().map(|(file, [x0, y0, x1, y1])| {
+            let place = div().absolute().left(px(x0 * scale)).top(px(y0 * scale)).w(px((x1 - x0) * scale)).h(px((y1 - y0) * scale));
+            match self.pictures.get(&file).cloned() {
+                Some(image) => place.child(img(image).size_full().object_fit(ObjectFit::Contain)),
+                None if self.pictures_broken.contains(&file) => place.flex().items_center().justify_center().overflow_hidden().bg(Theme::bg_sunken()).border_1().border_dashed().border_color(Theme::line_strong()).child(ui::icon("image-broken", 16., Theme::text_placeholder())),
+                None => place.bg(Theme::bg_sunken()),
+            }
+        }).collect();
         // The chosen one's last, so its handles stand over a box that overlaps it.
-        let mut grips: Vec<Div> = if free { rects.iter().filter(|a| chosen != Some(a.id.as_str())).map(|a| rect_grips(on(self.rect_of(a)), scale, false, a.kind == Kind::Text)).collect() } else { vec![] };
-        if free && let Some(a) = rects.iter().find(|a| chosen == Some(a.id.as_str())) { grips.push(rect_grips(on(self.rect_of(a)), scale, true, a.kind == Kind::Text)) }
+        let mut grips: Vec<Div> = if free { rects.iter().filter(|a| chosen != Some(a.id.as_str())).map(|a| rect_grips(on(self.rect_of(a)), scale, false, inside(a.kind))).collect() } else { vec![] };
+        if free && let Some(a) = rects.iter().find(|a| chosen == Some(a.id.as_str())) { grips.push(rect_grips(on(self.rect_of(a)), scale, true, inside(a.kind))) }
         // Text boxes, their words on the page in their own colours, the last made on top; the one being written
         // holds its field, ringed in the accent, and a press on it is the field's (to place the caret, select words).
         let texts: Vec<Div> = rects.iter().filter(|a| a.kind == Kind::Text).map(|a| self.text_box(a.id.clone(), on(self.rect_of(a)), &a.style.clone().unwrap_or_default(), Some(a.note.clone().into()), scale, cx)).collect();
@@ -3663,7 +3808,7 @@ impl PdfView {
             let [x0, y0, x1, y1] = on(c.rect);
             div().absolute().left(px(x0 * scale)).top(px(y0 * scale)).w(px((x1 - x0) * scale)).h(px((y1 - y0) * scale)).border_2().border_color(Theme::accent()).bg(Theme::selection())
         });
-        if free && let Some(c) = self.collecting.as_ref().filter(|c| c.page == index + 1) { grips.push(rect_grips(on(c.rect), scale, true, false)) }
+        if free && let Some(c) = self.collecting.as_ref().filter(|c| c.page == index + 1) { grips.push(rect_grips(on(c.rect), scale, true, Inside::Hollow)) }
         // A box being drawn; a text box being drawn in the colours it will have.
         let drawing = self.drawing.filter(|(page, _)| *page == index).map(|(_, rect)| on(rect)).map(|[x0, y0, x1, y1]| {
             let frame = div().absolute().left(px(x0.min(x1) * scale)).top(px(y0.min(y1) * scale)).w(px((x1 - x0).abs() * scale)).h(px((y1 - y0).abs() * scale)).rounded(px(2.));
@@ -3744,7 +3889,7 @@ impl PdfView {
             return div().w_full().flex().pb(px(PAGE_GAP)).child(sheet).into_any_element();
         }
         let sheet = match image {
-            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, exact, sharp)).children(refs).children(links).children(cites).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing).children(hand),
+            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, exact, sharp)).children(refs).children(links).children(cites).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(pictures).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing).children(hand),
             None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(if self.broken.contains(&index) { tf!("第 {} 页无法渲染", "Cannot render page {}", index + 1) } else { tf!("第 {} 页", "Page {}", index + 1) }),
         };
         // Draw over the image without changing its size or covering the text.
@@ -3891,7 +4036,7 @@ impl PdfView {
         }
         // The frame of the figure in the dialog: its handles size it, its edge moves it.
         if let Some(grab) = self.frame_at(page, x, y) && let Some(c) = self.collecting.as_ref() {
-            self.frame_drag = Some(ShapeDrag { id: String::new(), page, rect: c.rect, grab, from: (x, y), moved: false, again: false });
+            self.frame_drag = Some(ShapeDrag { id: String::new(), page, rect: c.rect, grab, from: (x, y), moved: false, again: false, sizing: Sizing::Free });
             self.selecting = true;
             return cx.notify();
         }
@@ -3904,7 +4049,7 @@ impl PdfView {
             let again = self.chosen.as_deref() == Some(id.as_str()) || (a.kind == Kind::Text && event.click_count >= 2);
             if !again { self.text_palette = None }
             self.chosen = sizable(a.kind).then(|| id.clone());
-            self.shape_drag = Some(ShapeDrag { id, page, rect, grab, from: (x, y), moved: false, again });
+            self.shape_drag = Some(ShapeDrag { id, page, rect, grab, from: (x, y), moved: false, again, sizing: sizing(a.kind) });
             self.selecting = true;
             return cx.notify();
         }
@@ -5410,6 +5555,8 @@ impl PdfView {
             return Some(self.text_menu(mark, open, left, top.clamp(8., (self.height - tall - 8.).max(8.)), room, window, cx));
         }
         let marked = mark.kind == Kind::Cut;
+        // A picture has no colour to choose: its menu is 删除图片 alone.
+        let picture = mark.kind == Kind::Picture;
         let button = |id: &'static str, label: &'static str| div().id(id).flex().flex_none().items_center().h(text_px(26.)).px(px(9.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).child(label);
         let below = line_foot + gap;
         let top = if below + HEIGHT + 8. <= self.height { below } else { line_top - gap - HEIGHT };
@@ -5449,12 +5596,12 @@ impl PdfView {
                 // A press on the menu is not a press on the page; one anywhere else puts it away.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| if this.mark_menu.take().is_some() { cx.notify() }))
-                .when(!marked, |d| d.children(swatches))
+                .when(!marked && !picture, |d| d.children(swatches))
                 .when(marked, |d| d.child(button("pdf-mark-keep", t("收藏到图片库")).text_color(Theme::accent()).on_click(cx.listener(|this, _, _, cx| this.collect_mark(cx)))))
                 .when(marked && self.library_chat, |d| d.child(button("pdf-mark-library", t("截图加到文献库对话")).on_click(cx.listener(|this, _, _, cx| this.send_mark(true, cx)))).child(button("pdf-mark-paper", t("截图加到这篇的对话")).on_click(cx.listener(|this, _, _, cx| this.send_mark(false, cx)))))
                 .when(marked && !self.library_chat, |d| d.child(button("pdf-mark-paper", t("用这张截图提问")).on_click(cx.listener(|this, _, _, cx| this.send_mark(false, cx)))))
-                .child(div().flex_none().w(px(1.)).h(px(16.)).mx(px(4.)).bg(Theme::line()))
-                .child(div().id("pdf-mark-remove").flex().flex_none().items_center().h(text_px(26.)).px(px(9.)).rounded(px(6.)).cursor_pointer().text_color(Theme::danger()).hover(|s| s.bg(Theme::hover())).child(match mark.kind { Kind::Box => t("删除方框"), Kind::Cut => t("删除标记"), _ => t("删除高亮") }).on_click(cx.listener(|this, _, _, cx| this.remove_mark(cx))))
+                .when(!picture, |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).mx(px(4.)).bg(Theme::line())))
+                .child(div().id("pdf-mark-remove").flex().flex_none().items_center().h(text_px(26.)).px(px(9.)).rounded(px(6.)).cursor_pointer().text_color(Theme::danger()).hover(|s| s.bg(Theme::hover())).child(match mark.kind { Kind::Box => t("删除方框"), Kind::Cut => t("删除标记"), Kind::Picture => t("删除图片"), _ => t("删除高亮") }).on_click(cx.listener(|this, _, _, cx| this.remove_mark(cx))))
                 .into_any_element(),
         )
     }
@@ -5558,17 +5705,18 @@ impl PdfView {
                 let (page, top) = (annotation.page, annotation.boxes.first().map(|b| b[1]).unwrap_or(0.));
                 let note = annotation.note.clone();
                 let editing = self.annotation_edit.as_deref() == Some(id.as_str());
-                let kind = match annotation.kind { Kind::Underline => t("下划线"), Kind::Highlight => t("高亮"), Kind::Box => t("方框"), Kind::Note => t("便签"), Kind::Cut => t("截图标记"), Kind::Text => t("文本框") };
+                let kind = match annotation.kind { Kind::Underline => t("下划线"), Kind::Highlight => t("高亮"), Kind::Box => t("方框"), Kind::Note => t("便签"), Kind::Cut => t("截图标记"), Kind::Text => t("文本框"), Kind::Picture => t("图片") };
                 div().id(SharedString::from(id)).p(px(10.)).border_b_1().border_color(Theme::line()).flex().flex_col().gap(px(7.))
                     .child(div().flex().flex_wrap().items_center().gap(px(4.))
                         .children(matches!(annotation.kind, Kind::Highlight | Kind::Box).then(|| div().flex_none().size(px(8.)).mr(px(2.)).rounded_full().bg(Theme::highlight_swatch(&annotation.color))))
                         .child(div().flex_1().text_color(Theme::text_secondary()).child(tf!("第 {page} 页 · {kind}", "Page {page} · {kind}")))
                         .child(button("annotation-locate", t("定位")).on_click(cx.listener(move |this, _, _, cx| this.go_to_place(page, top, cx))))
-                        .child(button("annotation-edit", if annotation.kind == Kind::Text { t("文字") } else { t("笔记") }).on_click(cx.listener(move |this, _, _, cx| {
+                        // A picture has nothing written on it.
+                        .when(annotation.kind != Kind::Picture, |d| d.child(button("annotation-edit", if annotation.kind == Kind::Text { t("文字") } else { t("笔记") }).on_click(cx.listener(move |this, _, _, cx| {
                             this.annotation_edit = Some(edit_id.clone());
                             this.annotation_note.update(cx, |input, cx| input.set_text(&note, cx));
                             cx.notify();
-                        })))
+                        }))))
                         .child(button("annotation-delete", t("删除")).on_click(cx.listener(move |this, _, _, cx| cx.emit(PdfEvent::RemoveAnnotation { resource: this.resource_id.clone(), id: remove_id.clone() })))))
                     .when(!annotation.quote.is_empty(), |d| d.child(div().max_h(px(100.)).overflow_hidden().child(annotation.quote.clone())))
                     .when(!editing && !annotation.note.is_empty(), |d| d.child(div().text_color(Theme::text_secondary()).child(wisp_core::math::worded(&annotation.note).into_owned())))
@@ -5579,7 +5727,7 @@ impl PdfView {
                         .child(button("annotation-cancel", t("取消")).on_click(cx.listener(|this, _, _, cx| { this.annotation_edit = None; cx.notify(); })))))
             });
             div().id("pdf-annotations-list").w_full().max_h(px((self.height - 70.).max(0.))).overflow_y_scroll().bg(Theme::bg_body()).border_1().border_color(Theme::line_strong()).rounded(px(8.))
-                .when(self.annotations.is_empty(), |d| d.child(div().p(px(12.)).text_color(Theme::text_secondary()).child(t("选中 PDF 文字后，可添加下划线或高亮；「方框」「便签」「文本框」三个工具可以框出区域、在任意位置记笔记，或直接把字写在页面上。"))))
+                .when(self.annotations.is_empty(), |d| d.child(div().p(px(12.)).text_color(Theme::text_secondary()).child(t("选中 PDF 文字后，可添加下划线或高亮；「方框」「便签」「文本框」三个工具可以框出区域、在任意位置记笔记，或直接把字写在页面上。")).child(div().mt(px(6.)).child(t("复制的图片或截图，在页面上按 ⌘V / Ctrl+V 直接贴上去。")))))
                 .children(rows)
                 // The marks go with a copy of the file, for other readers and other people; pieces marked to be cut out stay here.
                 .when(self.has_exported_marks(), |d| d.child(div().p(px(6.)).flex().child(button("annotation-export", t("导出带标注的 PDF…")).text_color(Theme::accent()).on_click(cx.listener(|_, _, _, cx| cx.emit(PdfEvent::ExportMarked))))))
@@ -5798,6 +5946,8 @@ impl Render for PdfView {
             // Delete (or Backspace) removes the mark chosen, or the highlight whose menu is open; with neither, the key
             // goes on to the window (the paper selected to the trash). A text field of the viewer hears its own first.
             .on_action(cx.listener(|this, _: &RemoveChosen, _, cx| if this.menu_id().is_some() { this.remove_mark(cx) } else { cx.propagate() }))
+            // A picture on the clipboard goes onto the page; anything else, to the window (a text field of the viewer hears its own first).
+            .on_action(cx.listener(|this, _: &PastePicture, window, cx| this.paste_picture(window, cx)))
             // The marks' undo; a text field of the viewer (a note, a text box being written) hears its own first.
             .on_action(cx.listener(|_, _: &UndoMark, _, cx| cx.emit(PdfEvent::StepMarks(true))))
             .on_action(cx.listener(|_, _: &RedoMark, _, cx| cx.emit(PdfEvent::StepMarks(false))))

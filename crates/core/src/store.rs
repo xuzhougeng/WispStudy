@@ -714,7 +714,7 @@ fn check_schema_version(found: i32, supported: i32) -> Result<()> {
 /// paper's record otherwise).
 fn hand_file(db: &Connection, file: &str, paper: &str, kind: &str) -> Result<()> {
     db.execute("UPDATE resources SET paper_id = ?2, resource_type = ?3 WHERE id = ?1", params![file, paper, kind])?;
-    for table in ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts", "figures", "excerpts"] {
+    for table in ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts", "pdf_pictures", "figures", "excerpts"] {
         db.execute(&format!("UPDATE {table} SET paper_id = ?2 WHERE resource_id = ?1"), params![file, paper])?;
     }
     Ok(())
@@ -1144,17 +1144,18 @@ impl Store {
         tx.commit()?;
         for path in paths {
             let inside = !path.is_empty() && Path::new(&path).components().all(|c| matches!(c, std::path::Component::Normal(_)));
-            // A file another paper or picture still names stays; when that cannot be told, it stays too.
-            let held = self.db.query_row("SELECT EXISTS(SELECT 1 FROM resources WHERE local_path = ?1) OR EXISTS(SELECT 1 FROM figures WHERE local_path = ?1)", [&path], |r| r.get::<_, bool>(0)).unwrap_or(true);
+            // A file another paper, figure or picture on a page still names stays; when that cannot be told, it stays too.
+            let held = self.db.query_row("SELECT EXISTS(SELECT 1 FROM resources WHERE local_path = ?1) OR EXISTS(SELECT 1 FROM figures WHERE local_path = ?1) OR EXISTS(SELECT 1 FROM pdf_pictures WHERE file = ?1)", [&path], |r| r.get::<_, bool>(0)).unwrap_or(true);
             if inside && !held { let _ = std::fs::remove_file(self.root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR))); }
         }
         Ok(ids.len())
     }
 
-    /// The files and pictures of a paper, relative to the library folder.
+    /// The files and pictures of a paper, its figures' and those pasted onto its pages, relative to the library folder.
     fn paper_paths(&self, id: &str) -> Result<Vec<String>> {
         let mut paths: Vec<String> = self.paper_files(id)?.into_iter().map(|file| file.local_path).collect();
         paths.extend(self.figure_files(id)?);
+        paths.extend(self.db.prepare("SELECT DISTINCT file FROM pdf_pictures WHERE paper_id = ?1")?.query_map([id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
         Ok(paths)
     }
 

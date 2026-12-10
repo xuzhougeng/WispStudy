@@ -88,7 +88,7 @@ fn still(info: &LibraryInfo, store: &Store) -> Result<bool> {
 pub fn worked(store: &Store) -> bool {
     let holds = |sql: &str| store.db.query_row(&format!("SELECT EXISTS({sql})"), [], |row| row.get::<_, bool>(0)).unwrap_or(false);
     holds("SELECT 1 FROM conversations WHERE questions > 0")
-        || ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts", "figures", "excerpts"].iter().any(|table| holds(&format!("SELECT 1 FROM {table}")))
+        || ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts", "pdf_pictures", "figures", "excerpts"].iter().any(|table| holds(&format!("SELECT 1 FROM {table}")))
         || store.papers_with_inbox().is_ok_and(|papers| papers.iter().any(|paper| !paper.notes.trim().is_empty() || !paper.tags.is_empty() || paper.starred))
 }
 

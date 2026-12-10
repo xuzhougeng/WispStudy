@@ -1818,6 +1818,17 @@ impl Workspace {
                     if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.dev_write(arg, cx)) }
                     return;
                 }
+                // `pdfpicture:<file>` pastes the picture of the file onto the page at the top of the PDF on show, as ⌘V does with
+                // a picture on the clipboard (the clipboard itself is left alone); `pdfpicture:<file>;<page>;<x>;<y>` centres it
+                // on a point of a 1-based page, in the page's points.
+                "pdfpicture" => {
+                    let mut parts = arg.split(';');
+                    let bytes = std::fs::read(parts.next().unwrap_or_default()).unwrap_or_default();
+                    let numbers: Vec<f32> = parts.filter_map(|n| n.parse().ok()).collect();
+                    let under = match numbers[..] { [page, x, y] if page >= 1. => Some((page as usize - 1, (x, y))), _ => None };
+                    if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.place_picture(bytes, under, cx)) }
+                    return;
+                }
                 // `readfile:<n>` reads the n-th PDF of the selected paper (0 its main text, then its attachments) in the viewer.
                 "readfile" => self.lib.as_ref().and_then(|lib| {
                     let paper = lib.selected.as_deref()?;
