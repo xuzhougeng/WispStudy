@@ -350,6 +350,8 @@ pub enum Cmd {
     OfferTag(String),
     /// A tag taken off the one paper that holds it, from its menu in the detail panel: the paper, the tag.
     DropTag(String, String),
+    /// One tag of one paper under another name (the dialog, #709): a double click on it, or 编辑这个标签 in its menu.
+    EditPaperTag(String, String),
     /// What is done in 管理标签 (`tag_form.rs`).
     TagForm(crate::tag_form::Do),
     /// The toast's 撤销 after tags were put on several papers or taken off them.
@@ -1678,7 +1680,7 @@ impl Workspace {
             Cmd::Select(id) => self.select(Some(id), window, cx),
             Cmd::TagForm(what) => self.run_tag_form(what, window, cx),
             Cmd::AskPapers(_) | Cmd::StarPapers(..) | Cmd::ReadPapers(..) | Cmd::FindPdfsOf(_) | Cmd::AskTrashPapers(_) | Cmd::TrashPapers(_) => self.run_batch(cmd, window, cx),
-            Cmd::TagPapers(_) | Cmd::TagShown | Cmd::OfferTag(_) | Cmd::DropTag(..) | Cmd::UndoTagging(_) => self.run_tagging(cmd, window, cx),
+            Cmd::TagPapers(_) | Cmd::TagShown | Cmd::OfferTag(_) | Cmd::DropTag(..) | Cmd::EditPaperTag(..) | Cmd::UndoTagging(_) => self.run_tagging(cmd, window, cx),
             Cmd::OpenPaper(id, tab) => {
                 self.select(Some(id), window, cx);
                 self.run(Cmd::SetTab(tab), window, cx);

@@ -3258,6 +3258,8 @@
   "只带正文 PDF 和读出的文字；标注和笔记留在原来的文献库": "Only the main PDF and the text read from it come; marks and notes stay in the library they are in",
   "管理标签": "Manage tags",
   "管理标签…": "Manage tags…",
+  "编辑标签": "Edit tag",
+  "编辑这个标签": "Edit this tag",
   "输入标签，回车加上": "Type a tag, Enter to add",
   "加上写的标签（回车）": "Add what is typed (Enter)",
   "新标签": "new",

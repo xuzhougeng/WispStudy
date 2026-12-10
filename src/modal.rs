@@ -107,6 +107,8 @@ pub enum Modal {
     Confirm { title: String, message: String, action: String, cmd: Cmd },
     /// Another name for a tag, on every paper that has it.
     Tag { tag: String, name: Entity<TextInput> },
+    /// Another name for one tag of one paper (#709), the library's other papers left as they are.
+    PaperTag { id: String, tag: String, name: Entity<TextInput> },
     /// The two ends of a filter by year or by impact factor (`FilterKey::Year`, `FilterKey::Impact`); either may be left empty.
     Range { key: FilterKey, low: Entity<TextInput>, high: Entity<TextInput> },
     /// 跳到第几页: the page of the PDF on show to go to, of `count`.
@@ -701,6 +703,10 @@ impl Workspace {
                     self.run(Cmd::CloseModal, window, cx);
                     if into.is_some() { self.say(tf!("「{tag}」已并入「{name}」。", "“{tag}” is merged into “{name}”."), cx) }
                 }
+            }
+            Modal::PaperTag { id, tag, name } => {
+                let (id, tag, name) = (id.clone(), tag.clone(), text(name, cx));
+                self.retag_paper(id, tag, name, window, cx);
             }
             Modal::PdfPage { page, count } => {
                 let (typed, count) = (text(page, cx), *count);

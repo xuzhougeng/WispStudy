@@ -834,7 +834,7 @@ impl Workspace {
                     None
                 }
                 "tagtext" => {
-                    let name = match &self.modal { Some(Modal::TagPapers(form)) => Some(form.name.clone()), Some(Modal::Tag { name, .. }) => Some(name.clone()), _ => None };
+                    let name = match &self.modal { Some(Modal::TagPapers(form)) => Some(form.name.clone()), Some(Modal::Tag { name, .. } | Modal::PaperTag { name, .. }) => Some(name.clone()), _ => None };
                     if let Some(name) = name { name.update(cx, |input, cx| input.set_text(arg, cx)) }
                     self.tag_typed(cx);
                     None
