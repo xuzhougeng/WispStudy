@@ -10,6 +10,7 @@ use crate::shortcuts::{ZoomFit, ZoomIn, ZoomOut};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use wisp_core::screens::PaperFrame;
 
 pub struct Reader {
     workspace: WeakEntity<Workspace>,
@@ -28,6 +29,12 @@ impl Reader {
             closing.update(cx, |workspace, cx| workspace.paper_window_closed(&which, cx)).ok();
             true
         });
+        // Moved or sized: the library's window keeps where, for the next start and the next such window (`frames.rs`).
+        cx.observe_window_bounds(window, |this, window, cx| {
+            let frame = crate::frames::frame_of(window, cx);
+            this.workspace.update(cx, |workspace, cx| workspace.frame_moved(Some(&this.paper), frame, cx)).ok();
+        })
+        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
         Reader { workspace, paper, title, view, focus }
@@ -107,29 +114,46 @@ impl Workspace {
     /// Read a paper in a window of its own (#194). Of the paper on show, the file being read at the place it is read
     /// at, and its panel closes: the library's window is free again. A paper already in a window brings that window up.
     pub(crate) fn open_paper_window(&mut self, paper: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.paper_window(paper, None, window, cx)
+    }
+
+    /// A window of the last session, opened again with the library: the file that was read in it, where the window
+    /// stood. The paper on show stays where it is, the keyboard with the library's window, and a paper or a file
+    /// that is gone since is passed over without a word.
+    pub(crate) fn reopen_paper_window(&mut self, kept: &PaperFrame, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lib.as_ref().is_some_and(|lib| lib.paper(&kept.paper).is_some()) { self.paper_window(kept.paper.clone(), Some(kept), window, cx) }
+    }
+
+    fn paper_window(&mut self, paper: String, kept: Option<&PaperFrame>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         if let Some(open) = lib.windows.iter().find(|w| w.paper == paper) {
-            open.window.update(cx, |_, window, _| window.activate_window()).ok();
+            if kept.is_none() { open.window.update(cx, |_, window, _| window.activate_window()).ok(); }
             return;
         }
-        let on_show = lib.selected.as_deref() == Some(paper.as_str());
+        let on_show = kept.is_none() && lib.selected.as_deref() == Some(paper.as_str());
         let shown = lib.pdf.as_ref().filter(|_| on_show).map(|view| { let view = view.read(cx); (view.resource_id().to_string(), view.place()) });
         if let Some((file, place)) = &shown { lib.file_places.insert(file.clone(), *place); }
-        let file = match &shown {
-            Some((id, _)) => lib.files.iter().find(|f| &f.id == id).cloned(),
-            None => lib.pdf_file(&paper).cloned(),
+        let file = match (&shown, kept) {
+            (Some((id, _)), _) => lib.files.iter().find(|f| &f.id == id).cloned(),
+            (None, Some(kept)) => lib.files.iter().find(|f| f.id == kept.file && f.paper_id == paper && f.format == "pdf").or(lib.pdf_file(&paper)).cloned(),
+            (None, None) => lib.pdf_file(&paper).cloned(),
         };
-        let Some(file) = file else { return self.fail(t("这篇文献还没有 PDF，没有可以在窗口里读的页面。"), cx) };
+        let Some(file) = file else {
+            if kept.is_none() { self.fail(t("这篇文献还没有 PDF，没有可以在窗口里读的页面。"), cx) }
+            return;
+        };
         let title: SharedString = lib.paper(&paper).map_or(String::new(), |p| p.title.clone()).into();
         let Some((view, events)) = self.pdf_view(&file, cx) else { return };
         let workspace = cx.entity().downgrade();
+        let (bounds, display_id, frame) = self.paper_opening(kept.map(|kept| &kept.frame), window, cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(900.), px(1000.)), cx))),
+            window_bounds: Some(bounds),
+            display_id,
             app_id: Some(crate::APP_ID.into()),
             titlebar: Some(TitlebarOptions { title: Some(title.clone()), appears_transparent: ui::custom_titlebar(), traffic_light_position: Some(point(px(14.), px(11.))) }),
-            window_min_size: Some(size(px(480.), px(360.))),
-            // As the library's window: a scripted debug start takes no keyboard.
-            focus: wisp_core::settings::env("DEV").is_none(),
+            window_min_size: Some(size(px(crate::frames::READER_LEAST.0 as f32), px(crate::frames::READER_LEAST.1 as f32))),
+            // As the library's window: a scripted debug start takes no keyboard. Nor does a window that comes back with the library.
+            focus: kept.is_none() && wisp_core::settings::env("DEV").is_none(),
             ..Default::default()
         };
         let (shown_view, which) = (view.clone(), paper.clone());
@@ -140,6 +164,7 @@ impl Workspace {
         };
         let Some(lib) = self.lib.as_mut() else { return };
         lib.windows.push(crate::app::PaperWindow { paper: paper.clone(), view, _events: events, window: handle });
+        self.frames.readers.insert(paper.clone(), frame);
         // The paper is read there now: the library's window goes back to its list.
         if on_show {
             lib.reading = false;
@@ -153,6 +178,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(at) = lib.windows.iter().position(|w| w.paper == paper) else { return };
         let closed = lib.windows.remove(at);
+        self.frames.readers.remove(paper);
         let view = closed.view.read(cx);
         let place = (view.resource_id().to_string(), view.place());
         lib.file_places.insert(place.0.clone(), place.1);

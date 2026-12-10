@@ -645,6 +645,8 @@ pub struct Workspace {
     pub update_told: Option<String>,
     /// Where the window is, as last written to `session.json` (`keep_session`).
     pub(crate) session: Session,
+    /// Where the windows stand on the screens (`frames.rs`), a part of what `session.json` keeps.
+    pub(crate) frames: crate::frames::Frames,
     pub modal: Option<Modal>,
     pub modal_error: String,
     pub modal_subscriptions: Vec<Subscription>,
@@ -1085,7 +1087,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), phones: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), phones: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1120,11 +1122,14 @@ impl Workspace {
     /// Once the window is there: go back to where it was last (回到上次的界面), and from now on keep where it is.
     pub fn start_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A scripted debug start says itself where it begins (its `restore` step is this).
+        self.watch_frames(window, cx);
         if self.settings.restore_session && wisp_core::settings::env("DEV").is_none() { self.restore_session(window, cx) }
-        cx.observe_self(|this, _| this.keep_session()).detach();
-        // Quitting with a paper open: its file opens where it was left next time too (#194).
+        cx.observe_self(|this, cx| this.keep_session(cx)).detach();
+        // Quitting with a paper open: its file opens where it was left next time too (#194). A window moved a
+        // moment ago is written now, before the glance's library goes.
         cx.on_app_quit(|this, cx| {
             if let Some(lib) = this.lib.as_mut() { lib.keep_places(cx) }
+            this.keep_session(cx);
             if this.lib.as_ref().is_some_and(|lib| lib.info.glance.is_some() || lib.info.blank) && let Some(lib) = this.lib.take() { this.let_glance_go(lib, cx) }
             async {}
         })
@@ -1132,11 +1137,13 @@ impl Workspace {
     }
 
     /// Write down where the window is whenever that changed, so the next start (after quitting,
-    /// an update or a crash) can be the same place: the library, its page, the paper on show.
-    // ponytail: the window's size, the scroll positions and the PDF's page are not kept; fields of `Session` when they are missed.
-    fn keep_session(&mut self) {
-        if !self.settings.restore_session { return }
-        let now = self.lib.as_ref().map(|lib| Session { library: lib.info.id.clone(), page: lib.page.key().into(), paper: lib.selected.clone().unwrap_or_default(), tab: lib.tab.key().into(), wide: lib.wide, reading: lib.reading, conversation: lib.talk_on_show(self.settings.agent_writing).map(|talk| lib.chat(talk).id.clone()).unwrap_or_default() }).unwrap_or_default();
+    /// an update or a crash) can be the same place: the library, its page, the paper on show, and the papers read in
+    /// windows of their own. Where the windows stand on the screens is kept with 回到上次的界面 off too (`frames.rs`).
+    // ponytail: the scroll positions are not kept; fields of `Session` when they are missed.
+    fn keep_session(&mut self, cx: &App) {
+        let restore = self.settings.restore_session;
+        let mut now = self.lib.as_ref().filter(|_| restore).map(|lib| Session { library: lib.info.id.clone(), page: lib.page.key().into(), paper: lib.selected.clone().unwrap_or_default(), tab: lib.tab.key().into(), wide: lib.wide, reading: lib.reading, conversation: lib.talk_on_show(self.settings.agent_writing).map(|talk| lib.chat(talk).id.clone()).unwrap_or_default(), ..Default::default() }).unwrap_or_default();
+        self.frames_into(&mut now, restore, cx);
         if now != self.session {
             let _ = now.save(&session_file());
             self.session = now;
@@ -1155,6 +1162,8 @@ impl Workspace {
             self.run(Cmd::SetTab(Tab::from_key(&session.tab)), window, cx);
             if let Some(lib) = self.lib.as_mut() { (lib.wide, lib.reading) = (session.wide, session.reading) }
         }
+        // The papers that were read in windows of their own, each where its window stood.
+        for kept in &session.readers { self.reopen_paper_window(kept, window, cx) }
     }
 
     pub fn say(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {

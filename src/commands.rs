@@ -20,7 +20,7 @@ use wisp_core::ai::{self, Protocol};
 use wisp_core::filter::{self, Filters, View};
 use wisp_core::libraries;
 use wisp_core::model::*;
-use wisp_core::settings::{Language, Session, Task, session_file};
+use wisp_core::settings::{Language, Task};
 use wisp_core::store::SavedSearch;
 use wisp_core::{complete, time, zotero};
 
@@ -1141,9 +1141,7 @@ impl Workspace {
             Cmd::ToggleRestoreSession => {
                 self.settings.restore_session = !self.settings.restore_session;
                 self.save_settings(cx);
-                // Off: nothing is kept. On: `keep_session` writes where the window is now.
-                let _ = std::fs::remove_file(session_file());
-                self.session = Session::default();
+                // `keep_session` hears it: off, only where the windows stand is kept; on, where the window is now.
             }
             Cmd::ToggleKeepRunning => {
                 self.settings.keep_running = !self.settings.keep_running;

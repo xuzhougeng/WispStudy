@@ -23,6 +23,7 @@ mod menus;
 mod modal;
 mod paper_files;
 mod places;
+mod frames;
 mod play;
 mod plugin_runtime;
 mod plugins;
@@ -180,13 +181,15 @@ fn main() {
     });
     app.run(|cx: &mut App| {
         background::install(cx);
-        let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
+        // Where it stood when it was last seen, on the screen it stood on (`frames.rs`).
+        let (bounds, display_id) = frames::main_opening(cx);
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(bounds),
+                display_id,
                 app_id: Some(APP_ID.into()),
                 titlebar: Some(TitlebarOptions { title: Some("Wisp Study".into()), appears_transparent: ui::custom_titlebar(), traffic_light_position: Some(point(px(14.), px(11.))) }),
-                window_min_size: Some(size(px(900.), px(560.))),
+                window_min_size: Some(size(px(frames::MAIN_LEAST.0 as f32), px(frames::MAIN_LEAST.1 as f32))),
                 focus: wisp_core::settings::env("DEV").is_none(),
                 ..Default::default()
             },
