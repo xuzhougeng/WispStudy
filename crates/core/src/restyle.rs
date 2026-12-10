@@ -662,6 +662,40 @@ fn searched(text: &str, fetch: Fetch) -> Result<Option<Record>, String> {
     }))
 }
 
+/// Words by which an entry of a list says it is no work anyone can look up: data or results not published, a
+/// personal communication, a manuscript in preparation or only submitted. Not `unpublished` alone: APA writes an
+/// unpublished thesis so, and a thesis is a work.
+const NO_WORK: [&str; 20] = ["unpublished data", "unpublished results", "unpublished observations", "unpublished observation", "unpublished manuscript", "unpublished work", "personal communication", "pers. comm", "pers comm", "in preparation", "manuscript in preparation", "in prep", "submitted for publication", "manuscript submitted", "data not shown", "未发表", "待发表", "个人通讯", "私人通信", "个人交流"];
+
+/// The entry plainly is no work to be looked up or taken into a library (`NO_WORK`), and names no DOI or PMID. Words
+/// in Latin letters count where they stand apart, with no letter right before or after them: a title may say them
+/// among its own (`Advances in preparation of …`, `Using unpublished data in meta-analyses`).
+fn no_work(text: &str, parsed: &Parsed) -> bool {
+    if !parsed.doi.is_empty() || !parsed.pmid.is_empty() { return false }
+    let lower = text.to_lowercase();
+    let apart = |at: usize, len: usize| !lower[..at].trim_end().ends_with(char::is_alphabetic) && !lower[at + len..].trim_start().starts_with(char::is_alphabetic);
+    NO_WORK.iter().any(|words| lower.match_indices(words).any(|(at, _)| !words.is_ascii() || apart(at, words.len())))
+}
+
+/// What taking a file's list into a library (`works`, with the network) makes of an entry the library has no paper
+/// of, told from the entry as `inspect` read it without the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coming {
+    /// It comes in: read from its own words, or named by a DOI or PMID to look up.
+    Read,
+    /// It comes in only if Crossref finds a work by its words whose title it says.
+    Searched,
+    /// It stays out: it plainly is no work (`NO_WORK`), or it has no words.
+    Never,
+}
+
+pub fn coming(entry: &Entry) -> Coming {
+    if entry.record.is_some() { return Coming::Read }
+    if entry.text.trim().is_empty() { return Coming::Never }
+    let parsed = parse_entry(&entry.text);
+    if no_work(&entry.text, &parsed) { Coming::Never } else if !parsed.doi.is_empty() || !parsed.pmid.is_empty() { Coming::Read } else { Coming::Searched }
+}
+
 /// One entry of the file's list as a record, by the best way there is.
 fn resolve(entry: &mut Entry, papers: &[Paper], given: Option<&Record>, fetch: Option<Fetch>) {
     let parsed = parse_entry(&entry.text);
@@ -672,6 +706,11 @@ fn resolve(entry: &mut Entry, papers: &[Paper], given: Option<&Record>, fetch: O
     }
     if let Some((paper, sure)) = held(&entry.text, &parsed, papers) {
         (entry.origin, entry.sure, entry.paper, entry.record) = (LIBRARY, sure, paper.id.clone(), Some(with_id(filled(csl::record_of(paper), &parsed), &entry.id)));
+        return;
+    }
+    // `Smith J. Unpublished data. 2020.` reads as a paper by rule: it is none, and nothing is asked about it.
+    if no_work(&entry.text, &parsed) {
+        (entry.origin, entry.sure, entry.note) = (UNRESOLVED, "", "未发表的资料、私人通信之类，不是能查到的文献".into());
         return;
     }
     let mut notes: Vec<String> = vec![];
@@ -2095,6 +2134,27 @@ mod tests {
         // Without being asked nothing is looked up, and a file without a list is said to have none.
         assert_eq!(inspect(&source, &[], &[], None).unwrap().entries.iter().filter(|entry| entry.record.is_some()).count(), 0);
         assert!(inspect(&file(&p("No list here [1]."), ""), &[], &[], None).unwrap_err().to_string().contains("参考文献表"));
+    }
+
+    #[test]
+    fn data_not_published_is_no_work_and_nothing_is_asked_about_it() {
+        let body = format!(
+            "{}{}{}{}{}{}",
+            p("Roots grow down [1], [2], [3] and [4]."),
+            p("References"),
+            p("1. Smith J. Unpublished data. 2020."),
+            p("2. Wang L, personal communication, 2021."),
+            p("3. Li Q, Wang F. Using unpublished data in meta-analyses of roots. Plant Cell. 2019;31:1-9."),
+            p("4. 王磊. 未发表数据."),
+        );
+        let source = file(&body, "");
+        let fetch = |url: &str| -> Result<String, String> { if url.contains("Smith") || url.contains("Wang") || url.contains("%E7%8E%8B") { Err(format!("asked about {url}")) } else { Ok(r#"{"message": {"items": []}}"#.into()) } };
+        let found = inspect(&source, &[], &[], Some(&fetch)).unwrap();
+        // The first reads as a paper by rule and is none; the third is a paper whose title says the words among its own.
+        assert_eq!(found.entries.iter().map(|entry| entry.origin).collect::<Vec<_>>(), [UNRESOLVED, UNRESOLVED, TEXT, UNRESOLVED]);
+        assert!(found.entries.iter().filter(|entry| entry.origin == UNRESOLVED).all(|entry| entry.note.contains("未发表")), "{:?}", found.entries.iter().map(|entry| &entry.note).collect::<Vec<_>>());
+        assert_eq!(found.entries.iter().map(coming).collect::<Vec<_>>(), [Coming::Never, Coming::Never, Coming::Read, Coming::Never]);
+        assert_eq!(works(&found, Some(&fetch), &[]).iter().filter(|work| work.paper.is_some()).map(|work| work.n).collect::<Vec<_>>(), [3]);
     }
 
     #[test]

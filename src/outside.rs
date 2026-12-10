@@ -13,6 +13,8 @@ impl Workspace {
         announce_wisp();
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() { this.catch_up_outside(cx) }
+            // Another window may have made, named or removed a library meanwhile (`windows.rs`).
+            if window.is_window_active() && this.has_other_windows(cx) { this.libraries = wisp_core::libraries::list(&this.root) }
             // Back from the system's own settings, maybe with another default there.
             if window.is_window_active() && this.settings_view.is_some() {
                 this.read_default_reader(cx);

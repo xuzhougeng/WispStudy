@@ -196,6 +196,7 @@ impl Workspace {
             fixed.push(("message-square", "助手：所有对话", "", Cmd::Talks(crate::talks::Do::Open)));
             fixed.push(("pen-line", "写一篇稿件", "", Cmd::Draft(crate::draft::Do::Write)));
         }
+        fixed.push(("app-window", "新建窗口", "new-window", Cmd::NewWindow));
         fixed.push(("folder-open", "数据目录", "", Cmd::RevealFolder));
         // Typed in either language, a fixed label is found.
         let mut rows: Vec<Row> = fixed.into_iter().filter(|(_, label, ..)| holds(&format!("{} {label}", t(label)), query)).map(|(icon, label, shortcut, cmd)| Row { icon, label: t(label).to_string().into(), note: key(shortcut).into(), place: None, cmd }).collect();

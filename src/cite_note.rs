@@ -57,8 +57,10 @@ pub struct Linked {
 pub enum Linking {
     #[default]
     Offered,
-    /// Asked: of the list's entries, those not in the library yet, and the citations that would change now.
-    Asking { entries: usize, unheld: usize, citations: usize },
+    /// Asked: of the list's entries, those not in the library yet that taking the list in adds (`unfound` of them
+    /// only if Crossref finds them by their words), those plainly no work that stay out, and the citations that
+    /// would change now.
+    Asking { entries: usize, unheld: usize, unfound: usize, no_works: usize, citations: usize },
     Running,
     Done(Linked),
     Failed(String),
@@ -125,8 +127,20 @@ impl CiteNote {
     fn said_linking(&self, said: &mut String) {
         match &self.linking {
             Linking::Offered => {}
-            Linking::Asking { entries, unheld, citations } => {
-                if *unheld > 0 { said.push_str(&tf!("参考文献表 {} 条里，文献库还没有的 {} 条会先收进文献库（联网到 Crossref 核对）。", "Of the list's {} entries, the {} the library does not hold yet come into it first (checked on Crossref).", entries, unheld)) }
+            Linking::Asking { entries, unheld, unfound, no_works, citations } => {
+                if *unheld > 0 || *no_works > 0 { said.push_str(&tf!("参考文献表 {} 条里，", "Of the list's {} entries, ", entries)) }
+                if *unheld > 0 {
+                    said.push_str(&tf!("文献库还没有的 {} 条会先收进文献库（联网到 Crossref 核对", "the {} the library does not hold yet come into it first (checked on Crossref", unheld));
+                    if *unfound > 0 { said.push_str(&tf!("，其中 {} 条要在 Crossref 按文字查到才收得进来", "; {} of them only if Crossref finds them by their words", unfound)) }
+                    said.push_str(if crate::i18n::is_english() { ")" } else { "）" });
+                    if *no_works > 0 { said.push_str(if crate::i18n::is_english() { "; " } else { "；" }) }
+                }
+                if *no_works == 1 {
+                    said.push_str(&tf!("{} 条是未发表的资料、私人通信之类，不是能查到的文献，不会收进来，正文里引到的地方保持原样", "{} is unpublished data, a personal communication or the like, no work to look up: it does not come in, and where the text cites it stays as typed", no_works));
+                } else if *no_works > 1 {
+                    said.push_str(&tf!("{} 条是未发表的资料、私人通信之类，不是能查到的文献，不会收进来，正文里引到的地方保持原样", "{} are unpublished data, a personal communication or the like, no work to look up: they do not come in, and where the text cites them stays as typed", no_works));
+                }
+                if *unheld > 0 || *no_works > 0 { said.push_str(if crate::i18n::is_english() { ". " } else { "。" }) }
                 said.push_str(&tf!("然后正文里所引文献都在文献库里的手打引用就地换成文献库的引用（现在能换的有 {} 处），其余文字不动；拿不准的保持原样，换完告诉你。每节改动前的文字留作版本，可以撤销。", "Then every typed citation whose works are all in the library becomes a citation of the library where it stands ({} can be now), with no other word changed; any it is unsure of stays as it is, and you are told which. Each section's text before is kept as a version, to undo.", citations));
             }
             Linking::Running => said.push_str(t("正在把参考文献表收进文献库，再替换手打的引用……")),
@@ -170,7 +184,7 @@ impl Workspace {
             Do::Link => {
                 // What it would do now, read off the file and the library: nothing written.
                 let linking = match wisp_core::compose::planned(&lib.store, &manuscript) {
-                    Ok(plan) => Linking::Asking { entries: plan.inspected.entries.len(), unheld: plan.linking.unheld, citations: plan.linking.places },
+                    Ok(plan) => Linking::Asking { entries: plan.inspected.entries.len(), unheld: plan.linking.unheld, unfound: plan.linking.unfound, no_works: plan.linking.no_works, citations: plan.linking.places },
                     Err(error) => Linking::Failed(format!("{error:#}")),
                 };
                 if let Some(note) = lib.writing.cite_notes.get_mut(&manuscript) { note.linking = linking }
@@ -326,8 +340,13 @@ mod tests {
     #[test]
     fn a_note_says_what_linking_did() {
         let typed = Some(TypedCites { bracketed: 140, entries: 114, ..Default::default() });
-        let asking = CiteNote { typed, linking: Linking::Asking { entries: 114, unheld: 60, citations: 70 }, ..Default::default() }.said();
-        assert!(asking.starts_with("参考文献表 114 条里，文献库还没有的 60 条会先收进文献库") && asking.contains("现在能换的有 70 处"), "{asking}");
+        let asking = CiteNote { typed, linking: Linking::Asking { entries: 114, unheld: 60, unfound: 0, no_works: 0, citations: 70 }, ..Default::default() }.said();
+        assert!(asking.starts_with("参考文献表 114 条里，文献库还没有的 60 条会先收进文献库（联网到 Crossref 核对）。然后") && asking.contains("现在能换的有 70 处"), "{asking}");
+        // Entries plainly no work are not counted as coming in, and those only a search may find are said to be so.
+        let asking = CiteNote { typed, linking: Linking::Asking { entries: 10, unheld: 2, unfound: 1, no_works: 1, citations: 7 }, ..Default::default() }.said();
+        assert!(asking.starts_with("参考文献表 10 条里，文献库还没有的 2 条会先收进文献库（联网到 Crossref 核对，其中 1 条要在 Crossref 按文字查到才收得进来）；1 条是未发表的资料、私人通信之类，不是能查到的文献，不会收进来，正文里引到的地方保持原样。然后"), "{asking}");
+        let asking = CiteNote { typed, linking: Linking::Asking { entries: 10, unheld: 0, unfound: 0, no_works: 1, citations: 7 }, ..Default::default() }.said();
+        assert!(asking.starts_with("参考文献表 10 条里，1 条是未发表的资料"), "{asking}");
         let done = Linked { places: 138, papers: 110, added: 60, entries: 114, cited: 110, left: 2, reasons: vec!["2 处所引的文献还不在文献库里".into()], undo: vec![1, 2] };
         let said = CiteNote { typed, linking: Linking::Done(done.clone()), ..Default::default() }.said();
         assert_eq!(said, "换了 138 处引用，关联到文献库的 110 篇文献（其中 60 篇刚收进文献库）。参考文献表 114 条，正文引用的 110 条已经是文献库的引用；2 处保持原样：2 处所引的文献还不在文献库里。手打的参考文献表那一节没有动，导出时文末会另有一份按引用格式排出的，确认无误后可以在大纲里删掉。");

@@ -26,6 +26,11 @@ use wisp_core::zotero;
 impl Workspace {
     pub fn dev_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(steps) = wisp_core::settings::env("DEV") else { return };
+        self.dev_steps(&steps, window, cx);
+    }
+
+    /// The steps of a script, in this window: the app's own, or the ones `newwindow:` gives the window it opens.
+    fn dev_steps(&mut self, steps: &str, window: &mut Window, cx: &mut Context<Self>) {
         for step in steps.split(',') {
             // `8@shot:/tmp/a.png` takes the step eight seconds after the start: what it is
             // to show (an import, an answer) needs that long to come about.
@@ -869,6 +874,26 @@ impl Workspace {
                     if let Ok(stroke) = Keystroke::parse(arg) { cx.defer(move |cx| { handle.update(cx, |_, window, cx| { window.dispatch_keystroke(stroke, cx); }).ok(); }) }
                     return;
                 }
+                // `newwindow` opens another window of the app (新建窗口). `newwindow:open:1|page:write|2@shot:/tmp/b.png`
+                // runs steps in it as a script's are run in the first, `|` between them: its `shot:` draws that window.
+                "newwindow" => {
+                    let Some(other) = crate::windows::open_another(window, cx) else { return eprintln!("newwindow: not opened") };
+                    let steps = arg.replace('|', ",");
+                    cx.defer(move |cx| {
+                        let handle = other.read(cx).main_window;
+                        handle.update(cx, |_, window, cx| other.update(cx, |other, cx| other.dev_steps(&steps, window, cx))).ok();
+                    });
+                    return;
+                }
+                // `closewindow`: the close button of the window the step runs in (the first one, or with
+                // `newwindow:…|3@closewindow` the one opened beside it).
+                "closewindow" => {
+                    let (workspace, first, handle) = (cx.entity(), self.first, self.main_window);
+                    cx.defer(move |cx| {
+                        handle.update(cx, |_, window, cx| if crate::background::should_close(&workspace, first, window, cx) { window.remove_window() }).ok();
+                    });
+                    return;
+                }
                 // `windowsize:<w>;<h>` sizes the last paper window, as a drag of its corner does: where it stands is kept (`frames.rs`).
                 "windowsize" => {
                     let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)).or(self.reading.map(AnyWindowHandle::from)) else { eprintln!("windowsize: no paper window"); return };
@@ -1296,7 +1321,7 @@ impl Workspace {
                 // `screen:unincluded` asks to move the decided papers not included to the trash.
                 // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;
                 // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones; `screen:translate` is its 翻译题目;
-                // `screen:close` the × of 确认's row in full under the list; `screen:undo` takes the visit's last step back, as Z does.
+                // `screen:close` the × of 确认's row in full under the list; `screen:pick;<n>` a click on the n-th row of 批量; `screen:undo` takes the visit's last step back, as Z does.
                 // 筛选记录 is `menu:record`.
                 "screen" => Some(match arg {
                     "decided" => Cmd::ScreenRecheck(false),
@@ -1331,6 +1356,12 @@ impl Workspace {
                     "close" => Cmd::ConfirmClose,
                     "undo" => Cmd::ScreenUndo,
                     go if go.starts_with("go;") => Cmd::ScreenGo(go[3..].parse().unwrap_or(0)),
+                    // `screen:pick;<n>` clicks the n-th row of 批量's queue.
+                    pick if pick.starts_with("pick;") => {
+                        let Some(lib) = self.lib.as_ref() else { return };
+                        let Some(paper) = lib.screen_view().0.get(pick[5..].parse().unwrap_or(0)).copied() else { return eprintln!("screen:pick: no such row") };
+                        Cmd::Select(paper.id.clone())
+                    }
                     _ => Cmd::ScreenStart,
                 }),
                 // 提取: `extract` is the dialog for the list on show (`extract:marked` for the marked papers), `submit` starts it;
@@ -2319,8 +2350,8 @@ impl Workspace {
                 // asking while an answer is under way (`background::ask_first`; the system's dialog, out of a `shot:`).
                 "close" => {
                     let keep = crate::background::SUPPORTED && self.settings.keep_running;
-                    if !keep && crate::background::ask_first(self.answering(), window, cx, |cx| cx.quit()) { return }
-                    if crate::background::close(self.settings.keep_running, window, cx) { window.remove_window() }
+                    if !keep && crate::background::ask_first(self.answering_everywhere(cx), window, cx, |cx| cx.quit()) { return }
+                    if crate::background::close(self.settings.keep_running, false, window, cx) { window.remove_window() }
                     return;
                 }
                 // `addid:<DOI or PMID>` opens 通过 DOI / PMID 添加 with that typed; `submit` then looks it up.

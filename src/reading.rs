@@ -80,6 +80,14 @@ impl Workspace {
     pub(crate) fn tab_held(&mut self, library: &str, paper: &str, window: &mut Window, cx: &mut Context<Self>) {
         // On show in the library's window with its pages in sight, it is read there already.
         if self.lib.as_ref().is_some_and(|lib| lib.info.id == library && lib.selected.as_deref() == Some(paper) && lib.pdf.is_some() && lib.pdf_on_show()) { return window.activate_window() }
+        // Another window has its library (`windows.rs`), and a library is in one window at a time: it is read there,
+        // where its marks are kept, and that window comes to the front.
+        if let Some((handle, workspace)) = crate::windows::holder(library, cx.entity_id(), cx) {
+            let (library, paper) = (library.to_string(), paper.to_string());
+            return cx.defer(move |cx| {
+                handle.update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.tab_to_main(&library, &paper, false, window, cx))).ok();
+            });
+        }
         if !self.load_aside(library, window, cx) { return }
         self.back_to(library);
         let place = self.reading_opening(window, cx);
@@ -155,9 +163,9 @@ impl Workspace {
             return false;
         };
         let title: SharedString = lib.paper(paper).map_or(String::new(), |p| p.title.clone()).into();
-        let loose = read_alone(lib) == Some(paper);
+        let (loose, accent) = (read_alone(lib) == Some(paper), lib.info.color.clone());
         let Some((view, events)) = self.pdf_view(&file, cx) else { return false };
-        let leaf = Leaf::new(library, paper.to_string(), title.clone(), view.clone(), loose);
+        let leaf = Leaf::new(library, paper.to_string(), title.clone(), accent, view.clone(), loose);
         let handle = match self.reading.filter(|open| open.update(cx, |_, _, _| ()).is_ok()) {
             Some(open) => {
                 open.update(cx, |reader, window, cx| {
@@ -267,7 +275,8 @@ impl Workspace {
                 let found = this.lib.as_ref().and_then(|lib| Some((lib.pdf_file(paper)?.clone(), lib.paper(paper)?.title.clone(), read_alone(lib) == Some(paper))));
                 let made = found.and_then(|(file, title, loose)| Some((this.pdf_view_at(&file, Some(tab.zoom), Some(tab.place), cx)?, title, loose)));
                 let Some(((view, events), title, loose)) = made else { left.push((tab.window, tab.paper.clone())); continue };
-                let leaf = Leaf::new(library.to_string(), paper.to_string(), title.into(), view.clone(), loose);
+                let accent = this.lib.as_ref().map(|lib| lib.info.color.clone()).unwrap_or_default();
+                let leaf = Leaf::new(library.to_string(), paper.to_string(), title.into(), accent, view.clone(), loose);
                 tab.window.update(cx, |reader, window, cx| reader.replace(from, &tab.paper, leaf, window, cx)).ok();
                 let Some(lib) = this.lib.as_mut() else { continue };
                 lib.windows.push(PaperWindow { paper: paper.to_string(), view, _events: events, window: tab.window, tab: true });

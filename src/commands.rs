@@ -106,6 +106,7 @@ pub enum Cmd {
     /// The home page's libraries as rows (true) or as cards: the switch over them, kept in the settings.
     HomeList(bool),
     NewLibrary,
+    NewWindow,
     EditLibrary(String),
     AskRemoveLibrary(String),
     RemoveLibrary(String),
@@ -1043,6 +1044,10 @@ impl Workspace {
                 }
             }
             Cmd::NewLibrary => self.library_dialog(None, window, cx),
+            // 新建窗口: another window of the app, at the home page (`windows.rs`).
+            Cmd::NewWindow => {
+                if crate::windows::open_another(window, cx).is_none() { self.fail(t("无法打开新窗口。"), cx) }
+            }
             Cmd::EditLibrary(id) => self.library_dialog(Some(id), window, cx),
             Cmd::AskRemoveLibrary(id) => {
                 let Some(info) = self.libraries.iter().find(|l| l.id == id).or(self.lib.as_ref().map(|l| &l.info)) else { return };
@@ -1066,6 +1071,8 @@ impl Workspace {
             }
             Cmd::RemoveLibrary(id) => {
                 self.modal = None;
+                // Another window has it: its folder is not moved from under that window (`windows.rs`).
+                if self.elsewhere(&id, cx) { return }
                 // The database must be closed before its folder can move; one answering off screen goes with it.
                 self.tabs_gone(&id, cx);
                 if self.lib.as_ref().is_some_and(|l| l.info.id == id) && let Some(mut lib) = self.lib.take() { lib.let_pictures_go(cx) }
@@ -2993,6 +3000,7 @@ impl Workspace {
             "settings" if !in_settings => Cmd::OpenSettings(SettingsPage::General),
             "home" => Cmd::GoHome,
             "new-library" if !in_settings && self.lib.is_none() => Cmd::NewLibrary,
+            "new-window" => Cmd::NewWindow,
             // On the home side, "ask the assistant" is its page.
             "ask" if !in_settings && self.lib.is_none() => Cmd::Draft(crate::draft::Do::Begin),
             // 收藏 of every library has a search of its own.

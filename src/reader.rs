@@ -28,6 +28,8 @@ pub struct Leaf {
     pub library: String,
     pub paper: String,
     pub title: SharedString,
+    /// The colour of the paper's library, which the window draws in whatever another window is at (`windows.rs`).
+    pub accent: String,
     pub view: Entity<PdfView>,
     /// It is in no library yet (a conversation that is this one PDF, `shelve::read_alone`): 收进文献库 stands on the strip.
     pub loose: bool,
@@ -36,8 +38,8 @@ pub struct Leaf {
 }
 
 impl Leaf {
-    pub fn new(library: String, paper: String, title: SharedString, view: Entity<PdfView>, loose: bool) -> Self {
-        Leaf { library, paper, title, view, loose, sat: Sat::default() }
+    pub fn new(library: String, paper: String, title: SharedString, accent: String, view: Entity<PdfView>, loose: bool) -> Self {
+        Leaf { library, paper, title, accent, view, loose, sat: Sat::default() }
     }
 }
 
@@ -395,6 +397,8 @@ pub const CLOSE_KEY: &str = "secondary-w";
 
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The colour of the library of the paper read: of the tab in front, in the reading window.
+        if let Some(leaf) = self.leaves.get(self.on) { theme::set_accent(&leaf.accent) }
         let width = f32::from(window.viewport_size().width);
         let in_front = window.is_window_active();
         let Some(leaf) = self.leaves.get_mut(self.on) else { return div().id("reader").size_full().bg(Theme::bg_body()) };
@@ -507,13 +511,13 @@ impl Workspace {
             return;
         };
         let title: SharedString = lib.paper(&paper).map_or(String::new(), |p| p.title.clone()).into();
-        let library = lib.info.id.clone();
+        let (library, accent) = (lib.info.id.clone(), lib.info.color.clone());
         let Some((view, events)) = self.pdf_view(&file, cx) else { return };
         let workspace = cx.entity().downgrade();
         let (bounds, display_id, frame) = self.paper_opening(kept.map(|kept| &kept.frame), window, cx);
         // As the library's window: a scripted debug start takes no keyboard. Nor does a window that comes back with the library.
         let options = reader_options(title.clone(), bounds, display_id, kept.is_none());
-        let leaf = Leaf::new(library, paper.clone(), title, view.clone(), false);
+        let leaf = Leaf::new(library, paper.clone(), title, accent, view.clone(), false);
         let opened = cx.open_window(options, move |window, cx| cx.new(|cx| Reader::new(workspace, leaf, false, window, cx)));
         let handle = match opened {
             Ok(handle) => handle,

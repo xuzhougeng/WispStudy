@@ -88,6 +88,14 @@ pub fn main_opening(cx: &App) -> (WindowBounds, Option<DisplayId>) {
     (bounds, display)
 }
 
+/// Where a window opened beside another (新建窗口, `windows.rs`) stands: in the middle of another screen than `from`
+/// is on while there is one, else of that one, a step aside from the windows (`taken`) that stand where it would.
+pub fn another_opening(from: &Window, taken: &[Frame], cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    let away_from = if scripted() { None } else { from.display(cx).map(|display| display.id()) };
+    let (bounds, display, _) = opening(&Frame::default(), MAIN_SIZE, MAIN_LEAST, away_from, taken, cx);
+    (bounds, display)
+}
+
 impl Workspace {
     /// Once the window is there: what was kept of the windows is known again, so that nothing of it is written
     /// over, and from now on the window says where it is moved to.
