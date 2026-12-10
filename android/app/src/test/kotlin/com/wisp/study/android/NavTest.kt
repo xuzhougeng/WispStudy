@@ -49,6 +49,23 @@ class NavTest {
     }
 
     @Test
+    fun theListPutAwayComesBackWithNothingOpen() {
+        val nav = nav(Panes.TWO, library, paper("P-1"))
+        nav.listHidden = true
+        // Another paper, or a PDF over it, keeps the list away.
+        nav.push(paper("P-2"), from = nav.list)
+        assertTrue(nav.listHidden)
+        nav.push(Route.Pdf(com.wisp.study.android.ui.PdfTarget("L-1", "P-2", "R-1")), from = nav.top)
+        nav.back()
+        assertTrue(nav.listHidden)
+        // The paper closed: the list is back, and stays for the next paper opened.
+        nav.close(nav.top)
+        assertFalse(nav.listHidden)
+        nav.push(paper("P-3"), from = nav.list)
+        assertFalse(nav.listHidden)
+    }
+
+    @Test
     fun aListFromTheLeftStaysOnTheLeft() {
         val nav = nav(Panes.TWO, library, paper("P-1"))
         nav.push(Route.History("L-1", null, "根尖"), from = nav.list)

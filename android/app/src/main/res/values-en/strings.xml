@@ -24,6 +24,9 @@
     <string name="back">Back</string>
     <string name="close">Close</string>
     <string name="nothing_open">Choose a paper on the left and it opens here.</string>
+    <string name="hide_list">Hide list</string>
+    <string name="show_list">Show list</string>
+    <string name="swap_panes">Swap sides</string>
     <string name="presence_here">Online</string>
     <string name="presence_connecting">Connecting</string>
     <string name="presence_away">Away</string>

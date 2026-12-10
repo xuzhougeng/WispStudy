@@ -919,6 +919,16 @@
         }
       }
     },
+    "收起列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide list"
+          }
+        }
+      }
+    },
     "收起工具调用": {
       "localizations": {
         "en": {
@@ -1015,6 +1025,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Methods and Data"
+          }
+        }
+      }
+    },
+    "显示列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show list"
           }
         }
       }
