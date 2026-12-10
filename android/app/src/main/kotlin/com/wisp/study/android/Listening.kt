@@ -30,6 +30,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.wisp.study.remote.Peer
+import com.wisp.study.remote.cacheScope
 import com.wisp.study.remote.PeerError
 import com.wisp.study.remote.Podcast
 import com.wisp.study.remote.PodcastCache
@@ -150,7 +151,7 @@ class Listening(private val context: Context, private val scope: CoroutineScope)
         now = podcast
         this.peer = peer
         ended = false
-        val sound = cache.open(podcast.sound, peer.isDemo, podcast.bytes)
+        val sound = cache.open(podcast.sound, peer.cacheScope, podcast.bytes)
         this.sound = sound
         held = sound.held
         whole = sound.whole

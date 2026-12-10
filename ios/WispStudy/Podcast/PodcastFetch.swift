@@ -109,7 +109,8 @@ final class GrowingFile: @unchecked Sendable {
 
 /// The podcasts the phone heard whole, kept in Caches under a size cap, the ones played longest ago going first; a
 /// sound being fetched is `<id>.part` beside them and goes on from its size. 设置's cache line counts and clears it with
-/// the PDFs.
+/// the PDFs. Names begin with the computer's scope (`Peer.cacheScope`), and the sounds kept for listening offline
+/// (留着离线看) are pinned, as the PDFs are.
 actor PodcastCache {
     static let shared = PodcastCache()
 
@@ -122,16 +123,16 @@ actor PodcastCache {
         try? FileManager.default.createDirectory(at: self.folder, withIntermediateDirectories: true)
     }
 
-    nonisolated func name(_ file: String, demo: Bool) -> String {
-        (demo ? "demo-" : "") + file.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+    nonisolated func name(_ file: String, scope: String) -> String {
+        scope + file.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
     }
 
-    nonisolated func whole(_ file: String, demo: Bool) -> URL { folder.appendingPathComponent(name(file, demo: demo) + ".wav") }
-    nonisolated func part(_ file: String, demo: Bool) -> URL { folder.appendingPathComponent(name(file, demo: demo) + ".part") }
+    nonisolated func whole(_ file: String, scope: String) -> URL { folder.appendingPathComponent(name(file, scope: scope) + ".wav") }
+    nonisolated func part(_ file: String, scope: String) -> URL { folder.appendingPathComponent(name(file, scope: scope) + ".part") }
 
     /// The sound kept whole, touched so that it is among the last to go; nil when it is not kept.
-    nonisolated func cached(_ file: String, demo: Bool) -> URL? {
-        let url = whole(file, demo: demo)
+    nonisolated func cached(_ file: String, scope: String) -> URL? {
+        let url = whole(file, scope: scope)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return url
@@ -141,14 +142,17 @@ actor PodcastCache {
         files().reduce(0) { $0 + $1.size }
     }
 
-    /// Everything but the files of `keep` (the sound playing, which is still read).
-    func clear(keeping keep: Set<URL> = []) {
-        for file in files() where !keep.contains(file.url.standardizedFileURL) { try? FileManager.default.removeItem(at: file.url) }
+    /// Everything but the files of `keep` (the sound playing, which is still read), or only those of one computer
+    /// (`scope`), with their pins.
+    func clear(keeping keep: Set<URL> = [], scope: String? = nil) {
+        for file in files() where !keep.contains(file.url.standardizedFileURL) && (scope.map { file.url.lastPathComponent.hasPrefix($0) } ?? true) { try? FileManager.default.removeItem(at: file.url) }
+        pinned = pinned.filter { name in scope.map { !name.hasPrefix($0) } ?? false }
     }
 
-    /// Takes the sounds played longest ago until the cache is under its cap; `keep` stays whatever it holds.
+    /// Takes the sounds played longest ago until the cache is under its cap; `keep` and the pinned stay whatever they hold.
     func trim(cap: Int = PodcastCache.cap, keeping keep: Set<URL> = []) {
-        var files = self.files().filter { !keep.contains($0.url.standardizedFileURL) }.sorted { $0.date > $1.date }
+        let pins = pinned
+        var files = self.files().filter { !keep.contains($0.url.standardizedFileURL) && !pins.contains($0.url.deletingPathExtension().lastPathComponent) }.sorted { $0.date > $1.date }
         var total = self.files().reduce(0) { $0 + $1.size }
         while total > cap, let oldest = files.popLast() {
             try? FileManager.default.removeItem(at: oldest.url)
@@ -156,9 +160,26 @@ actor PodcastCache {
         }
     }
 
+    /// The names (`name(_:scope:)`) of the sounds kept for listening offline, in `pinned.txt` beside them.
+    var pinned: Set<String> {
+        get {
+            let text = (try? String(contentsOf: folder.appendingPathComponent("pinned.txt"), encoding: .utf8)) ?? ""
+            return Set(text.split(separator: "\n").map(String.init))
+        }
+        set {
+            let file = folder.appendingPathComponent("pinned.txt")
+            if newValue.isEmpty { try? FileManager.default.removeItem(at: file); return }
+            try? newValue.sorted().joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
+    }
+
+    func pin(_ file: String, scope: String) { pinned.insert(name(file, scope: scope)) }
+
+    func unpin(_ file: String, scope: String) { pinned.remove(name(file, scope: scope)) }
+
     private func files() -> [(url: URL, size: Int, date: Date)] {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
-        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
+        let urls = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []).filter { $0.pathExtension != "txt" }
         return urls.map { url in
             let values = try? url.resourceValues(forKeys: Set(keys))
             return (url.standardizedFileURL, values?.fileSize ?? 0, values?.contentModificationDate ?? .distantPast)
@@ -193,7 +214,7 @@ final class PodcastFetch: @unchecked Sendable {
         self.podcast = podcast
         self.peer = peer
         self.cache = cache
-        file = try GrowingFile(url: cache.part(podcast.sound, demo: peer.isDemo))
+        file = try GrowingFile(url: cache.part(podcast.sound, scope: peer.cacheScope))
         // Before the first part says it: the size the list gave.
         if podcast.bytes > 0 { file.total = podcast.bytes }
     }
@@ -299,7 +320,7 @@ final class PodcastFetch: @unchecked Sendable {
                     continue
                 }
                 try file.close()
-                let whole = cache.whole(podcast.sound, demo: peer.isDemo)
+                let whole = cache.whole(podcast.sound, scope: peer.cacheScope)
                 try? FileManager.default.removeItem(at: whole)
                 try FileManager.default.moveItem(at: file.url, to: whole)
                 await cache.trim(keeping: [whole.standardizedFileURL])

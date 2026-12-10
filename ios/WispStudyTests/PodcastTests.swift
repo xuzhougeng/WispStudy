@@ -179,9 +179,9 @@ final class PodcastTests: XCTestCase {
         // The beginning from 0, and again from the two parts kept; the tail beside it.
         let tail = data.count - PodcastFetch.tail
         XCTAssertEqual(peer.asked.filter { $0 != tail }, [0, 64 * 1024])
-        let kept = try XCTUnwrap(cache.cached("R-sound", demo: false))
+        let kept = try XCTUnwrap(cache.cached("R-sound", scope: ""))
         XCTAssertEqual(try Data(contentsOf: kept), data)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.part("R-sound", demo: false).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.part("R-sound", scope: "").path))
         // The reader still reads it where it went.
         XCTAssertEqual(fetch.file.read(0..<4), Data("RIFF".utf8))
     }
@@ -204,7 +204,7 @@ final class PodcastTests: XCTestCase {
         await fulfillment(of: [tailFirst, whole], timeout: 10)
         XCTAssertEqual(Set(peer.asked), [0, data.count - PodcastFetch.tail])
         XCTAssertEqual(fetch.file.read(data.count - 10..<data.count), data.suffix(10))
-        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(cache.cached("R-sound", demo: false))), data)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(cache.cached("R-sound", scope: ""))), data)
     }
 
     func testAWrongSoundIsFetchedAgainFromItsStart() async throws {
@@ -218,7 +218,7 @@ final class PodcastTests: XCTestCase {
         fetch.start()
         await fulfillment(of: [whole], timeout: 10)
         XCTAssertEqual(peer.asked, [0, 0])
-        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(cache.cached("R-sound", demo: false))), data)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(cache.cached("R-sound", scope: ""))), data)
     }
 
     /// AVPlayer reads a sound through the loader before most of it came: it knows the whole length at once, is ready

@@ -102,7 +102,6 @@
     <string name="settings">Settings</string>
     <string name="shelf_empty">No libraries on the computer yet</string>
     <string name="shelf_empty_why">Create a library in Wisp Study on the computer and it will appear here.</string>
-    <string name="shelf_away">While the computer is away, this is what was read last. Open Wisp Study on the computer, then pull down to refresh.</string>
     <string name="history">History</string>
     <string name="paper_history">History of this paper</string>
     <string name="ask_assistant">Ask the Assistant</string>
@@ -198,7 +197,17 @@
     <string name="cache">Cache</string>
     <string name="pdf_cache">PDF cache</string>
     <string name="clear_cache">Clear Cache</string>
-    <string name="cache_note">PDFs you have read and podcasts you have heard stay on this phone so they open without fetching again; up to 300 MB of PDFs and 500 MB of podcasts, the ones used longest ago go first. The system may also remove them when space runs low; they are fetched from the computer again when needed.</string>
+    <string name="cache_note">PDFs you have read and podcasts you have heard stay on this phone so they open without fetching again; up to 300 MB of PDFs and 500 MB of podcasts, the ones used longest ago go first, but not what you kept with Keep for Offline (a long press on a paper or a library). While the computer is away you see the libraries, papers, notes and conversations as you last read them (Seen last, up to 50 MB). Clear Cache removes all of these; the system may also remove PDFs and podcasts when space runs low, and they are fetched from the computer again when needed.</string>
+    <string name="offline_banner">The computer isn’t there: this is what you saw last</string>
+    <string name="keep_offline">Keep for Offline</string>
+    <string name="keep_offline_stop">Stop Keeping for Offline</string>
+    <string name="keeping_start">Saving for offline…</string>
+    <string name="keeping_progress">Saving for offline · %1$d of %2$d</string>
+    <string name="kept_done">Saved %d to read while the computer is away</string>
+    <string name="keeping_wifi">Saves only on Wi‑Fi, and there is none now</string>
+    <string name="keeping_stopped">Not finished: %s</string>
+    <string name="keeping_wifi_lost">The Wi‑Fi went; the rest is saved next time.</string>
+    <string name="offline_cache">Seen last</string>
     <string name="privacy">Privacy</string>
     <string name="privacy_body">Wisp Study collects nothing: no account, no analytics, no third-party services, and no Google services. What passes between the phone and the computer is encrypted on its way through the relay; the relay cannot read it and does not keep it on disk.</string>
     <string name="privacy_camera">The camera is used only to read the pairing QR code; nothing it sees is kept or sent.</string>

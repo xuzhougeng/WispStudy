@@ -40,6 +40,7 @@ struct ShellView: View {
         // The banner stands above the stack, so the stack's bar and its buttons are laid out under it.
         VStack(spacing: 0) {
             if peer.isDemo { DemoBanner { model.leaveDemo() } }
+            OfflineBanner(peer: peer)
             stack
         }
         .environment(\.peer, peer)

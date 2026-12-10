@@ -206,7 +206,7 @@ class RelayPeerTest {
         val folder = Files.createTempDirectory("pdf").toFile()
         val cache = PdfCache(folder)
         // A break after the first part: the part file holds 256 KB.
-        File(folder, "R-1.part").writeBytes(FILE.copyOf(PART))
+        File(folder, cache.name("R-1", peer.cacheScope) + ".part").writeBytes(FILE.copyOf(PART))
         var last = 0L to 0L
         val file = cache.fetch("R-1", "L-1", "P-1", peer) { held, total -> last = held to total }
         assertArrayEquals(FILE, file.readBytes())
@@ -236,7 +236,7 @@ class RelayPeerTest {
         for ((n, name) in listOf("a", "b", "c").withIndex()) {
             File(folder, "$name.pdf").apply { writeBytes(ByteArray(100)); setLastModified(1_000_000L + n * 1000) }
         }
-        cache.cached("a", demo = false)
+        cache.cached("a", scope = "")
         cache.trim()
         assertEquals(listOf("a.pdf", "c.pdf"), folder.list()!!.sorted())
     }

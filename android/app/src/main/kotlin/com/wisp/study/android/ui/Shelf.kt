@@ -72,7 +72,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.R
 import com.wisp.study.remote.PeerError
-import com.wisp.study.remote.Presence
 import com.wisp.study.remote.at
 import com.wisp.study.remote.int
 import com.wisp.study.remote.list
@@ -137,9 +136,6 @@ fun ShelfScreen(s: Screen) {
                     items(libraries, key = { it.at("id").text }) { library ->
                         LibraryRow(library, hold = { held.value = library }) { s.open(Route.Library(library.at("id").text, library.at("name").text)) }
                         HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
-                    }
-                    if (!s.peer.isDemo && (state.presence == Presence.AWAY || state.presence == Presence.OFFLINE)) item {
-                        Text(stringResource(R.string.shelf_away), style = MaterialTheme.typography.bodySmall, color = wisp.muted, modifier = Modifier.padding(16.dp))
                     }
                 }
             }

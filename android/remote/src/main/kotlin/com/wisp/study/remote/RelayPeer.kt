@@ -97,9 +97,13 @@ class RelayPeer(
     private val localNetwork: () -> Boolean = { true },
     /** The computer's own relay as a `hello` told it (null: it runs none now), for the pairing to keep. */
     private val nearLearnt: (String?) -> Unit = {},
+    /** Where the shelves of kept answers are (the app's `files/offline`); null, a folder of its own in the temporary directory (the tests). */
+    offline: java.io.File? = null,
 ) : Peer {
     override val isDemo = false
     val keys = RemoteKeys(requireNotNull(pairing.secretBytes?.takeIf { it.size == 32 }) { "a pairing's secret is 32 bytes" })
+    /** What this computer answered, kept on the phone for when it cannot be reached. */
+    val shelf = OfflineShelf(offline ?: kotlin.io.path.createTempDirectory("offline").toFile(), keys.room)
     private val device = jsonOf("id" to deviceId, "name" to deviceName, "app" to appVersion, "platform" to "android")
 
     /** One relay of the pairing as the phone reaches it: the room there, and the last frame read from it (under `lock`). */
@@ -142,15 +146,16 @@ class RelayPeer(
 
     override suspend fun hello(): Hello {
         saidHello = true
-        val answer = request(mapOf("do" to "hello", "device" to device))
-        (answer.json as? JsonObject)?.get("near")?.let(::learnNear)
+        val answer = shelf.answer("hello", JsonObject(emptyMap()), { state.value }) {
+            request(mapOf("do" to "hello", "device" to device)).also { (it.json as? JsonObject)?.get("near")?.let(::learnNear) }
+        }
         return Hello.of(answer.json)
     }
 
     override suspend fun call(tool: String, args: JsonObject): CallAnswer {
         // A tool the computer would refuse is not sent: the phone only reads (`remote::ALLOWED`).
         if (tool !in ALLOWED) throw PeerError(PeerError.Code.REFUSED)
-        return request(mapOf("do" to "call", "tool" to tool, "args" to args))
+        return shelf.answer(tool, args, { state.value }) { request(mapOf("do" to "call", "tool" to tool, "args" to args)) }
     }
 
     override fun file(library: String, paper: String, file: String, from: Long): Flow<FilePart> {
