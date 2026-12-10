@@ -62,7 +62,7 @@ is yours to check.
 
 ## Where it stands
 
-- **Builds 1 to 9 of 0.1.0 are taken.** Build 1 was uploaded on 2026-12-08 (app record 6844782211, signed with a
+- **Builds 1 to 10 of 0.1.0 are taken.** Build 1 was uploaded on 2026-12-08 (app record 6844782211, signed with a
   cloud-managed Apple Distribution certificate and the profile "iOS Team Store Provisioning Profile:
   com.wisp.study.ios"). Build 3 was uploaded from elsewhere; App Store Connect then refused build 2 ("The bundle
   version must be higher than the previously uploaded version"), so a number left out below the highest is lost.
@@ -71,18 +71,18 @@ is yours to check.
   Build 8, uploaded by the script on 2026-12-09 from the branch of PR 677, is the first with 播客 (podcasts made on the
   computer, heard while they come) and a podcast in the demo. Build 9, uploaded by the script on 2026-12-10 from `main` at the merge of PR 694, is the first with 添加文献 and 生成播客 from
   the phone, the PDF reader (目录, 找字, the page left at, selection), the offline shelf, Mermaid drawn on the phone and
-  paper titles in Spotlight. The next upload of 0.1.0 is build **10**:
-  `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 10 --upload`. Ask App Store Connect (TestFlight › Builds) for the
+  paper titles in Spotlight. Build 10, uploaded on 2026-12-10 from `main` at the merge of PR 700, is the first with the
+  share extension and the 待发箱 (and the reader of PRs 698 and 699). The next upload of 0.1.0 is build **11**:
+  `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 11 --upload`. Ask App Store Connect (TestFlight › Builds) for the
   highest number before choosing one: an upload from another Mac or checkout does not show here.
-- **The share extension needs an App Group first** (待发箱, `docs/dev/mobile.md`). From the PR that added it on, the app
-  and its extension `WispStudyShare` share `group.com.wisp.study.ios`. On 2026-12-10 `archive.sh 10` (no upload) passed
-  the unit tests, registered the App ID `com.wisp.study.ios.share` and made a profile for each, and then failed: neither
-  profile carries the group (「doesn't match the entitlements file's value for the
-  com.apple.security.application-groups entitlement」), since `-allowProvisioningUpdates` does not register a group.
-  Once, on developer.apple.com › Certificates, Identifiers & Profiles › Identifiers: add an App Group
-  `group.com.wisp.study.ios`; then on the App IDs `com.wisp.study.ios` and `com.wisp.study.ios.share` turn on App Groups
-  and tick it. Then `archive.sh 10 --upload` again makes profiles that carry it. Until then no build of `main` can be
-  signed. Build 10 is still free: nothing was uploaded.
+- **The App Group** `group.com.wisp.study.ios`, which the app and its share extension `WispStudyShare` share
+  (待发箱, `docs/dev/mobile.md`), was made by hand on 2026-12-10 on developer.apple.com and ticked on the App IDs
+  `com.wisp.study.ios` and `com.wisp.study.ios.share`; `-allowProvisioningUpdates` registers an App ID but never a group.
+  Profiles Xcode had made before that keep their old entitlements and fail the archive (「doesn't match the entitlements
+  file's value for the com.apple.security.application-groups entitlement」): moved out of
+  `~/Library/Developer/Xcode/UserData/Provisioning Profiles`, they were made again with the group. That day Apple's
+  services dropped the connection (-1005) on four exports in a row; the signed archive was then uploaded alone, by the
+  script's last step (`xcodebuild -exportArchive … upload.plist`), at the first try.
 - That upload was done by hand, not by the script: the script of that day said "uploaded" when it had sent nothing.
   The export writes its own `ExportOptions.plist` into its export path, over the one the script had written there,
   and the script's `sed` from `export` to `upload` then matched nothing. Now the script keeps its options in
