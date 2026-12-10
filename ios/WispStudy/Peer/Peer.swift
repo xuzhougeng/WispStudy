@@ -81,6 +81,8 @@ struct Hello: Sendable, Equatable {
     var libraries: JSON
     /// The computer's own relay on the local network, as this answer said it.
     var near: NearSaid
+    /// What the computer takes with a question beside its words; nil from a computer of an earlier build.
+    var takes: Takes?
 
     init(_ ok: JSON) {
         name = ok["name"].text
@@ -88,6 +90,7 @@ struct Hello: Sendable, Equatable {
         contract = ok["contract"].int ?? 0
         libraries = ok["libraries"]
         near = NearSaid(ok)
+        takes = Takes(ok["takes"])
     }
 }
 
@@ -138,6 +141,10 @@ struct Question: Sendable, Equatable {
     /// The conversation gone on with, or nil for a new one.
     var conversation: String?
     var text: String
+    /// Passages quoted from a PDF for it (引用给助手).
+    var quotes: [Passage] = []
+    /// Pieces of pages cut out for it (框一块问).
+    var pictures: [Cut] = []
 }
 
 /// An `ask` under way: its id (for `stop`) and its events.

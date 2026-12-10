@@ -20,7 +20,9 @@ final class DemoPeer: Peer, @unchecked Sendable {
 
     func hello() async throws -> Hello {
         try await pause(0.25)
-        return Hello(["name": .string(String(localized: "演示电脑")), "app": "demo", "contract": 1, "libraries": fixtures.answer("list_libraries", [:])?["libraries"] ?? []])
+        let takes = Takes.demo
+        return Hello(["name": .string(String(localized: "演示电脑")), "app": "demo", "contract": 1, "libraries": fixtures.answer("list_libraries", [:])?["libraries"] ?? [],
+                      "takes": ["quotes": .number(Double(takes.quotes)), "quoteChars": .number(Double(takes.quoteChars)), "pictures": .number(Double(takes.pictures)), "pictureBytes": .number(Double(takes.pictureBytes))]])
     }
 
     func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer {
@@ -36,6 +38,8 @@ final class DemoPeer: Peer, @unchecked Sendable {
         case "search_conversations": return CallAnswer(json: searchConversations(args))
         case "search_fulltext": return CallAnswer(json: fixtures.searchFulltext(args))
         case "list_podcasts": return CallAnswer(json: fixtures.podcasts(args))
+        // The demo's computer has translated nothing: the reader says so when 对照译文 is tapped.
+        case "read_pdf_translation": return CallAnswer(json: fixtures.answer(tool, args) ?? ["paragraphs": 0, "translated": 0, "passages": []])
         default: break
         }
         guard let answer = fixtures.answer(tool, args) else {

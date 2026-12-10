@@ -91,6 +91,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `list_notes` | 只读列出一个文献库的笔记，和电脑上「笔记」页一样是一张表：文献自己的笔记，以及 PDF 上写了东西的标注（批注、高亮、下划线；没写字的方框和截图标记不算）。可按 `--paper-id`、`--kind`（`notes`、`comments`、`highlights`、`underlines`）、`--query` 筛选，用 `--limit`（默认 100，最多 500）、`--offset` 分页；返回每条的类型、文献、附件、页码、原文 `quote`、笔记 `note`、颜色和时间，以及筛类型之前各类的条数 `counts`。手机的「笔记」读的就是它；内置助手不用它（标注用 `list_pdf_annotations` 读） |
 | `list_podcasts` | 只读列出一个文献库里做好的播客，最近做的在前，每篇文献一档（最新的那档）：文献的 `paperId`、题目、作者、期刊、年份，声音附件 `sound`（附件 ID `file`、字节数 `bytes`、时长 `seconds`、做好的时间 `at`）和对话稿附件的 ID `script`。可按 `--paper-id` 筛选，`--limit`（默认 100，最多 500；0 只要 `total`）、`--offset` 分页。声音是 WAV（16 位单声道 PCM，24000 Hz）。手机的「播客」读的就是它；内置助手不用它 |
 | `read_podcast` | 只读：一篇文献（`--paper-id`）最新一档播客的对话稿，一轮一条：`host`（0 女主持小星，1 男主持阿潮）、`name`、`text`，以及这一轮在声音里大约从第几秒到第几秒（`start`、`end`；声音里没有标记，按字数和换人时的停顿估出来）；也带着 `list_podcasts` 的那些字段。手机播放时用它让对话稿跟着声音走 |
+| `read_pdf_translation` | 只读：电脑上「对照译文」已经译好的一份 PDF（`--paper-id`，`--file-id` 省略时是这篇的全文 PDF）的译文，一段一条：页码 `page`、这段在页上的位置 `rect`（`[左, 上, 右, 下]`，从页的左上角量起，单位是点）、原文的字号 `size`、是不是标题 `heading`、译文 `text`；还有一共几段 `paragraphs`、译好了几段 `translated`。没译过的段不在里面，这里也不会去译。手机的「对照译文」读的就是它；内置助手不用它 |
 | `create_citing_library` | 把引用一篇文献的文献建成新文献库（`--library`、`--paperId`）：按 `list_citing` 的办法取 `--limit` 篇（默认 100，最多 1000，`--order cited|newest`），连同这篇文献本身放进新库的文献列表，只有题录。`--name` 省略时是「引用：题目」。返回新库 ID；原来的文献库不变 |
 | `create_library` | 新建文献库；`--name` 必填，`--topic`、`--color` 可选（`blue`、`green` 等自带的颜色，或 `#RRGGBB`），返回新库 ID（会创建文件和数据库） |
 | `export_library` | 把整个文献库导出为 `.wispstudy` 文件，`--path` 必填，已有文件不覆盖；`--attachments false` 不带 PDF 等附件 |

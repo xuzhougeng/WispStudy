@@ -122,4 +122,33 @@ class NavTest {
         assertEquals(library, nav.list.route)
         assertEquals(talk, nav.opened?.route)
     }
+
+    @Test
+    fun aQuoteFromAPdfOpensThePapersConversation() {
+        val pdf = Route.Pdf(com.wisp.study.android.ui.PdfTarget("L-1", "P-1", "R-1"))
+        val ask = Route.Assistant("L-1", "P-1", null, "题目 P-1")
+        // One pane: the conversation goes over the PDF; from there back is to the PDF.
+        var nav = nav(Panes.ONE, library, paper("P-1"), pdf)
+        nav.talkOver(nav.top, ask)
+        assertEquals(listOf(Route.Shelf, library, paper("P-1"), pdf, ask), nav.routes())
+        // The PDF opened from the paper's conversation: it closes to show it, and the next quote finds it there.
+        nav = nav(Panes.ONE, library, paper("P-1"), ask, pdf)
+        nav.talkOver(nav.top, ask.copy(title = ""))
+        assertEquals(listOf(Route.Shelf, library, paper("P-1"), ask), nav.routes())
+        // Three panes: a new conversation goes under the PDF, which stays beside it; once there, nothing moves.
+        nav = nav(Panes.THREE, library, paper("P-1"), pdf)
+        nav.talkOver(nav.top, ask)
+        assertEquals(listOf(Route.Shelf, library, paper("P-1"), ask, pdf), nav.routes())
+        assertTrue(nav.beside)
+        nav.talkOver(nav.top, ask)
+        assertEquals(listOf(Route.Shelf, library, paper("P-1"), ask, pdf), nav.routes())
+        // A conversation of another paper under the PDF is not this paper's.
+        nav = nav(Panes.THREE, library, Route.Assistant("L-1", null, null, "根尖"), pdf)
+        nav.talkOver(nav.top, ask)
+        assertEquals(listOf(Route.Shelf, library, Route.Assistant("L-1", null, null, "根尖"), ask, pdf), nav.routes())
+        // Two panes: the PDF stands alone on the right; the conversation goes over it.
+        nav = nav(Panes.TWO, library, pdf)
+        nav.talkOver(nav.top, ask)
+        assertEquals(listOf(Route.Shelf, library, pdf, ask), nav.routes())
+    }
 }

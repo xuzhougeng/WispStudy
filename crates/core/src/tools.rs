@@ -6,6 +6,7 @@
 //! Mutating tools are marked for the read-only MCP mode and the window's
 //! confirmation flow. Reading a stored PDF may also fill its text cache.
 
+mod facing;
 mod local;
 mod look;
 mod outside;
@@ -221,6 +222,16 @@ pub fn catalog() -> Vec<ToolDef> {
             "播客对话稿",
             "一篇文献最新一档播客的对话稿，一轮一条：host 是谁说的（0 女主持小星，1 男主持阿潮），name 是主持人的名字，text 是说的话，start 和 end 是这一轮在声音里大约从第几秒到第几秒（声音里没有标记，按字数和换人时的停顿估出来的）。也有 list_podcasts 的 sound 和 script。这篇文献没有播客时报错。",
             json!({"paperId": {"type": "string", "description": "文献 ID。"}}),
+            &["paperId"],
+        ),
+        scoped(
+            "read_pdf_translation",
+            "PDF 的对照译文",
+            "一篇文献 PDF 的对照译文：电脑上 PDF 工具栏的「译文」已经翻好的段落，每段有所在页 page（1 起）、它在页上的方框 rect（[左, 上, 右, 下]，单位是点，从页面左上角量起）、放进方框的字号 size、是否是标题 heading 和译文 text，按页面顺序。只给已经翻好的：paragraphs 是这份 PDF 里一共有几段要翻，translated 是翻好了几段；没翻好的段落不返回，这里也不会去翻。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "fileId": {"type": "string", "description": "哪一份 PDF（get_paper 给的附件 ID）；不填是正文 PDF。"},
+            }),
             &["paperId"],
         ),
         scoped(
@@ -1053,7 +1064,7 @@ pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 /// The tools that hand a front end a list a person reads as a page of its own: 笔记 (`list_notes`) and 播客
 /// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows. An assistant reads the same through `get_paper` and `list_pdf_annotations`, so neither assistant of the
 /// window is given them and its requests stay as they were.
-pub const PAGES: [&str; 3] = ["list_notes", "list_podcasts", "read_podcast"];
+pub const PAGES: [&str; 4] = ["list_notes", "list_podcasts", "read_podcast", "read_pdf_translation"];
 
 /// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
 /// outside draws. MCP does not list them (`mcp::handle`).
@@ -1707,6 +1718,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "list_notes" => list_notes(store, info, args),
         "list_podcasts" => list_podcasts(store, args),
         "read_podcast" => read_podcast(store, args),
+        "read_pdf_translation" => facing::read_pdf_translation(store, info, args),
         "get_paper" => get_paper(store, args),
         "mind_map" => mind_map(store, args),
         "journal_metrics" => journal_metrics(store, args),
@@ -3524,6 +3536,40 @@ pub(crate) mod tests {
             assert!(catalog().iter().any(|t| t.name == name && !t.writes && !t.confirm));
             assert!(!library_catalog().iter().any(|t| t.name == name) && !draft_catalog().iter().any(|t| t.name == name));
         }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_pdf_s_translation_is_read_as_the_window_kept_it_paragraph_by_paragraph_in_place() {
+        let (root, paper) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        assert!(call(&root, "read_pdf_translation", &json!({"paperId": paper})).unwrap_err().contains("没有 PDF"));
+        let first = "Root stem cells sit in a niche at the tip of the root, where a few quiescent cells\nkeep the cells around them from dividing and becoming something else for weeks.";
+        let second = "The niche is kept by signals from the quiescent centre, and when those signals\nare lost the stem cells around it become columella cells within two days.";
+        let source = root.join("translated.pdf");
+        std::fs::write(&source, crate::fulltext::text_pdf(&[first, second])).unwrap();
+        let file = store.import_file(&paper, &source, "fulltext").unwrap();
+        let passages = crate::translation::passages(&pdftext::file_marks(std::fs::read(&source).unwrap()).unwrap());
+        assert_eq!(passages.len(), 2, "{passages:?}");
+        // Nothing translated yet: the count says so, and nothing is asked for.
+        let none = call(&root, "read_pdf_translation", &json!({"paperId": paper})).unwrap();
+        assert_eq!((&none["paragraphs"], &none["translated"], &none["passages"], &none["fileId"]), (&json!(2), &json!(0), &json!([]), &json!(file.id)));
+        // The second paragraph translated as the window keeps it, under the instructions in force.
+        let key = crate::store::translation_key(&passages[1].text, crate::ai::TRANSLATION_PROMPT);
+        store.save_translation(&key, "生态位由静止中心发出的信号维持。", "test").unwrap();
+        let read = call(&root, "read_pdf_translation", &json!({"paperId": paper, "fileId": file.id})).unwrap();
+        assert_eq!((&read["paragraphs"], &read["translated"]), (&json!(2), &json!(1)));
+        let row = &read["passages"][0];
+        assert_eq!((&row["page"], &row["text"], &row["heading"]), (&json!(2), &json!("生态位由静止中心发出的信号维持。"), &json!(false)));
+        let rect: Vec<f64> = row["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        assert_eq!(rect, passages[1].rect.iter().map(|v| *v as f64).collect::<Vec<_>>());
+        assert!(rect[0] > 60. && rect[1] > 60. && rect[2] > rect[0] && rect[3] > rect[1], "{rect:?}");
+        assert!(row["size"].as_f64().unwrap() > 0.);
+        assert!(call(&root, "read_pdf_translation", &json!({"paperId": paper, "fileId": "R-missing"})).unwrap_err().contains("R-missing"));
+        // A page for a front end: it reads, and neither assistant of the window is given it.
+        assert!(catalog().iter().any(|t| t.name == "read_pdf_translation" && !t.writes && !t.confirm));
+        assert!(!library_catalog().iter().any(|t| t.name == "read_pdf_translation") && !draft_catalog().iter().any(|t| t.name == "read_pdf_translation"));
         std::fs::remove_dir_all(root).ok();
     }
 

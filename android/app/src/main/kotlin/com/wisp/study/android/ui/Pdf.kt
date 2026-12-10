@@ -104,6 +104,7 @@ import com.wisp.study.remote.Finds
 import com.wisp.study.remote.OutlineEntry
 import com.wisp.study.remote.PdfOutline
 import com.wisp.study.remote.PdfPlaces
+import com.wisp.study.remote.PdfTranslation
 import com.wisp.study.remote.PeerError
 import com.wisp.study.remote.at
 import com.wisp.study.remote.jsonOf
@@ -146,6 +147,7 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
     /** The file shown: a citation without one is given the paper's first PDF. */
     val file = s.keep("file") { Held(target.file) }
     val reader = s.keep("reader") { PdfReader() }
+    val asking = s.keep("asking") { PdfAsk() }
     val noPdf = stringResource(R.string.no_pdf)
     LaunchedEffect(retry.value) {
         if (fetch.value is Fetch.Ready) return@LaunchedEffect
@@ -178,6 +180,7 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
                 if (readsText) IconButton(onClick = { if (reader.searching) reader.end() else reader.searching = true }, modifier = Modifier.testTag("pdf-find")) {
                     Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.pdf_find))
                 }
+                AskButtons(s, asking)
             }
         }
         when (val state = fetch.value) {
@@ -188,7 +191,7 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
                 if (state.total > 0) Text("${shownBytes(state.held)} / ${shownBytes(state.total)}", style = MaterialTheme.typography.bodySmall, color = wisp.muted)
                 Text(stringResource(R.string.taking_pdf), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
             }
-            is Fetch.Ready -> PdfPages(s, state.file, file.value, target, reader, current, count)
+            is Fetch.Ready -> PdfPages(s, state.file, file.value, target, reader, asking, current, count)
             is Fetch.Failed -> Failed(state.error) { retry.value++ }
         }
     }
@@ -249,6 +252,19 @@ private class Document(file: File) : AutoCloseable {
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(android.graphics.Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap
+            }
+        }
+    }
+
+    /** A piece of a page (in its points) drawn at [scale] pixels a point, for 框一块问. */
+    suspend fun cut(index: Int, left: Float, top: Float, right: Float, bottom: Float, scale: Float): Bitmap? = lock.withLock {
+        if (closed) return null
+        withContext(Dispatchers.IO) {
+            renderer.openPage(index).use { page ->
+                val bitmap = Bitmap.createBitmap(((right - left) * scale).toInt().coerceAtLeast(1), ((bottom - top) * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.WHITE)
+                page.render(bitmap, null, android.graphics.Matrix().apply { setScale(scale, scale); postTranslate(-left * scale, -top * scale) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bitmap
             }
         }
@@ -340,7 +356,7 @@ private fun pdfPlaces(context: Context): PdfPlaces {
 }
 
 @Composable
-private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, reader: PdfReader, current: Held<Int>, count: Held<Int>) {
+private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, reader: PdfReader, asking: PdfAsk, current: Held<Int>, count: Held<Int>) {
     val context = LocalContext.current
     val document = remember(file) { runCatching { Document(file) }.getOrNull() }
     DisposableEffect(document) { onDispose { document?.close() } }
@@ -404,6 +420,10 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
         reader.shown++
     }
 
+    ReadTranslation(s, target, fileId, asking)
+    val notYet = stringResource(R.string.computer_not_yet)
+    val tooSmall = stringResource(R.string.box_too_small)
+    val refusal: (Int) -> String = { id -> context.getString(id, s.state.takes?.let { if (id == R.string.quote_too_long) it.quoteChars else if (id == R.string.quote_too_many) it.quotes else it.pictures } ?: 0) }
     val view = LocalView.current
     val menu = remember(view) { SelectionMenu(view) }
     DisposableEffect(menu) { onDispose { menu.hide() } }
@@ -416,7 +436,12 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
         val selection = reader.selection?.takeIf { it.done } ?: run { menu.hide(); return@LaunchedEffect }
         val actions = withContext(Dispatchers.Default) { smartActions(context, selection.text) }
         if (reader.selection !== selection) return@LaunchedEffect
-        menu.show(selection.text, actions, rect = {
+        // 引用给助手: not while the translation stands over the text selected.
+        val quote = if (asking.facing) null else { ->
+            reader.selection = null
+            if (asking.ready(s, notYet)) asking.give(s, target, passageOf(selection.text, selection.page, fileId), refusal)
+        }
+        menu.show(selection.text, actions, quote, rect = {
             val coordinates = laidOut[selection.page]?.takeIf { it.isAttached } ?: return@show null
             val size = document.sizes[selection.page]
             val scale = coordinates.size.width / size.width
@@ -489,6 +514,7 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                             end = { scope.launch { choosing[0]?.join(); reader.selection?.let { reader.selection = Picked(it.page, it.start, it.stop, it.text, it.marks, done = true) } } },
                         ) else null,
                         laidOut = laidOut,
+                        facing = asking.facingOn(index),
                     )
                 }
             }
@@ -501,6 +527,18 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                     list.scrollToItem(page, offset)
                 }
             }
+            if (asking.boxing) BoxOverlay(asking) { box, layer ->
+                val (index, points) = pageUnder(box, layer, laidOut) { document.sizes[it].width } ?: return@BoxOverlay
+                if (points.width < 12f || points.height < 12f) { asking.say(tooSmall); return@BoxOverlay }
+                val held = s.state.quoting.chips(target.library, target.paper).sumOf { it.cut?.bytes?.size ?: 0 }
+                val budget = (s.state.takes?.pictureBytes ?: 0) - held
+                scope.launch {
+                    val bytes = encodeCut({ scale -> document.cut(index, points.left, points.top, points.right, points.bottom, scale) }, maxOf(points.width, points.height), budget)
+                    if (bytes == null) asking.say(tooSmall)
+                    else asking.give(s, target, com.wisp.study.android.Quoting.Chip(cut = com.wisp.study.remote.Cut("image/jpeg", bytes, index + 1)), refusal)
+                }
+            }
+            Said(asking)
             when (quote) {
                 Quote.NotFound -> Toast(stringResource(R.string.quote_not_found), Modifier.align(Alignment.BottomCenter))
                 Quote.CannotLook -> QuoteNote(target, Modifier.align(Alignment.BottomCenter))
@@ -516,7 +554,7 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
 private class Selecting(val start: (Offset) -> Unit, val move: (Offset) -> Unit, val end: () -> Unit)
 
 @Composable
-private fun PageImage(document: Document, index: Int, size: Size, width: Int, marks: List<Mark>, select: Selecting?, laidOut: HashMap<Int, LayoutCoordinates>) {
+private fun PageImage(document: Document, index: Int, size: Size, width: Int, marks: List<Mark>, select: Selecting?, laidOut: HashMap<Int, LayoutCoordinates>, facing: List<PdfTranslation.Paragraph> = emptyList()) {
     val label = stringResource(R.string.page_n, index + 1)
     val bitmap by produceState<Bitmap?>(null, document, index, width) {
         // Drawn at twice the screen's width at most, so a page read zoomed stays sharp enough.
@@ -545,6 +583,7 @@ private fun PageImage(document: Document, index: Int, size: Size, width: Int, ma
                 size = Size((mark.rect.right - mark.rect.left) * scale, (mark.rect.bottom - mark.rect.top) * scale),
             )
         }
+        if (facing.isNotEmpty()) FacingText(facing, size.width, bitmap)
     }
 }
 
@@ -623,7 +662,7 @@ private class SelectionMenu(private val view: View) {
     private var mode: ActionMode? = null
     private var hiding = false
 
-    fun show(text: String, actions: List<RemoteAction>, rect: () -> Rect?, gone: () -> Unit) {
+    fun show(text: String, actions: List<RemoteAction>, quote: (() -> Unit)?, rect: () -> Rect?, gone: () -> Unit) {
         hide()
         val context = view.context
         val manager = context.packageManager
@@ -632,6 +671,7 @@ private class SelectionMenu(private val view: View) {
             .getOrDefault(emptyList()).filter { it.loadLabel(manager).toString() !in titles }
         val callback = object : ActionMode.Callback2() {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                if (quote != null) menu.add(Menu.NONE, QUOTE, 0, context.getString(R.string.quote_to_assistant))
                 menu.add(Menu.NONE, COPY, 0, context.getString(R.string.copy))
                 menu.add(Menu.NONE, SHARE, 1, context.getString(R.string.share))
                 actions.forEachIndexed { i, action -> menu.add(Menu.NONE, ACTION + i, 2 + i, action.title) }
@@ -645,6 +685,7 @@ private class SelectionMenu(private val view: View) {
                 val id = item.itemId
                 runCatching {
                     when {
+                        id == QUOTE -> quote?.invoke()
                         id == COPY -> context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(null, text))
                         id == SHARE -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
                         id - ACTION in actions.indices -> send(context, actions[id - ACTION])
@@ -695,6 +736,7 @@ private class SelectionMenu(private val view: View) {
     }
 
     private companion object {
+        const val QUOTE = 3
         const val COPY = 1
         const val SHARE = 2
         const val ACTION = 100
