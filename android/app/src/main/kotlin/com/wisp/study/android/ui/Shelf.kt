@@ -124,6 +124,8 @@ fun ShelfScreen(s: Screen) {
                 val libraries = hello.libraries.list
                 LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = ASK_ROOM)) {
                     item { UpdateNote(state, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                    if (state.clipOffer != null) item(key = "clip") { ClipRow(state) }
+                    item(key = "outbox") { OutboxShelfRow(state) { s.open(Route.Outbox) } }
                     if (state.notices.recent.isNotEmpty()) item(key = "just-done") { JustDone(state.notices) }
                     item { NotesShortcuts(s) }
                     if (podcasts.value > 0) item(key = "podcasts") { PodcastsShortcut(podcasts.value) { s.open(Route.Podcasts(null, "")) } }

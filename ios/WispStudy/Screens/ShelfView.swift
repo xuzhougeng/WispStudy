@@ -22,6 +22,8 @@ struct ShelfView: View {
             } else {
                 List {
                     if !model.notices.recent.isEmpty { JustDone(notices: model.notices) }
+                    if !model.outbox.open.isEmpty { OutboxShelfRow(outbox: model.outbox) }
+                    ClipboardRow()
                     Section {
                         NotesShortcuts(podcasts: podcasts)
                             .listRowInsets(EdgeInsets())
@@ -334,5 +336,92 @@ private struct ShelfSearch: View {
         }
         if case .loading = fresh { return }
         load = fresh
+    }
+}
+
+/// 「待发 N 项」: on the shelf while anything in the outbox waits or is not done, opening 待发箱.
+private struct OutboxShelfRow: View {
+    let outbox: Outbox
+
+    var body: some View {
+        let open = outbox.open
+        Section {
+            NavigationLink(value: Route.outbox) {
+                HStack(spacing: 12) {
+                    Image(systemName: open.contains { $0.state == .sending } ? "arrow.up.circle" : "tray.and.arrow.up")
+                        .foregroundStyle(Palette.accent)
+                        .frame(width: 22)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("待发 \(open.count) 项")
+                            .font(.subheadline.weight(.medium))
+                        if let line = line(open) {
+                            line.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("outbox-shelf")
+        }
+    }
+
+    private func line(_ open: [OutboxItem]) -> Text? {
+        if open.contains(where: { $0.state == .sending }) { return Text("正在发给电脑…") }
+        if open.contains(where: \.unread) { return Text("有公众号文章要在手机上打开") }
+        if open.contains(where: { $0.state == .failed || $0.state == .refused }) { return Text("有没发成的，点开看看") }
+        return Text("电脑在时自动发过去")
+    }
+}
+
+/// 「剪贴板里有一个链接」: when the clipboard holds an address not offered before, told by its pattern without reading it;
+/// it is read only through the system's paste button, which opens the add sheet with it. Not offered again for the same
+/// copy (`changeCount`), added or put away.
+private struct ClipboardRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("clipboardOffered") private var offered = -1
+    /// The clipboard's `changeCount` when it holds a link to offer; nil when there is none.
+    @State private var link: Int?
+
+    var body: some View {
+        Group {
+            if let link, link != offered {
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.on.clipboard")
+                            .foregroundStyle(Palette.accent)
+                            .frame(width: 22)
+                            .accessibilityHidden(true)
+                        Text("剪贴板里有一个链接")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        PasteButton(payloadType: String.self) { strings in
+                            Task { @MainActor in
+                                offered = link
+                                if let text = strings.first, !text.isEmpty { model.incoming = Incoming(text: text) }
+                            }
+                        }
+                        .labelStyle(.titleOnly)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityIdentifier("clipboard-paste")
+                        Button { offered = link } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(Text("不用了"))
+                    }
+                }
+                .accessibilityIdentifier("clipboard-row")
+            }
+        }
+        .task(id: phase) { await look() }
+    }
+
+    private func look() async {
+        guard phase == .active, !model.isDemoMode else { return }
+        let board = UIPasteboard.general
+        let count = board.changeCount
+        guard count != offered, board.hasURLs || board.hasStrings else { link = nil; return }
+        // There is no pattern for a DOI: a bare one is pasted in the add sheet.
+        let found = (try? await board.detectedPatterns(for: [\UIPasteboard.DetectedValues.probableWebURL]))?.contains(\UIPasteboard.DetectedValues.probableWebURL) ?? false
+        link = found ? count : nil
     }
 }

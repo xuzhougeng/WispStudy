@@ -1,5 +1,8 @@
 # Made by `xcodegen` from project.yml
 WispStudy.xcodeproj/
 WispStudy/Info.plist
+WispStudy/WispStudy.entitlements
+WispStudyShare/Info.plist
+WispStudyShare/WispStudyShare.entitlements
 # xcodebuild -derivedDataPath
 build/

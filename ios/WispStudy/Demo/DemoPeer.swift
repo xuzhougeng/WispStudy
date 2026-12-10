@@ -119,10 +119,17 @@ final class DemoPeer: Peer, @unchecked Sendable {
     }
 
     /// The demo's libraries are what the fixtures kept: nothing is added to them.
-    func add(library: String, text: String) async throws -> Added {
+    func add(library: String, text: String, id: String, article: ReadArticle?) async throws -> Added {
         try await pause(0.6)
         throw PeerError(code: .refused, message: String(localized: "演示里不能往文献库里添加文献。"))
     }
+
+    /// Nothing is sent in the demo: its outbox (`Outbox.demo`) only shows what one looks like.
+    func put(_ part: PutPart) async throws -> PutAnswer {
+        throw PeerError(code: .refused, message: String(localized: "演示里不能往文献库里添加文献。"))
+    }
+
+    func seenNow() async -> Presence { .here }
 
     /// No podcast is made in the demo; its paper has one already.
     func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> {

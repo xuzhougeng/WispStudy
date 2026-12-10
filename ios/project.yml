@@ -36,6 +36,8 @@ targets:
       - path: WispStudy
         excludes:
           - "Web/**"
+      # The outbox's files and the state the share extension reads, compiled into both.
+      - path: Shared
       # The answer's renderer: markdown-it and KaTeX with its fonts, read by the web view from the bundle.
       - path: WispStudy/Web
         type: folder
@@ -93,8 +95,92 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.wisp.study.ios
             CFBundleURLSchemes: [wisp-study]
+        # 「用其他应用打开」 offers Wisp Study for a PDF or a file of references (微信 hands files over so): the system puts a
+        # copy in Documents/Inbox and the app opens the add sheet with it, to go to the computer through the outbox.
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: References
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.wisp.study.ris, com.wisp.study.enw, com.wisp.study.nbib, com.wisp.study.bib, com.wisp.study.ciw, public.xml]
+        # The files of references by their extensions, which the system knows no type for.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.wisp.study.references
+            UTTypeDescription: References
+            UTTypeConformsTo: [public.data]
+          - UTTypeIdentifier: com.wisp.study.ris
+            UTTypeDescription: RIS
+            UTTypeConformsTo: [com.wisp.study.references, public.text]
+            UTTypeTagSpecification: {public.filename-extension: [ris], public.mime-type: [application/x-research-info-systems]}
+          - UTTypeIdentifier: com.wisp.study.enw
+            UTTypeDescription: EndNote
+            UTTypeConformsTo: [com.wisp.study.references, public.text]
+            UTTypeTagSpecification: {public.filename-extension: [enw], public.mime-type: [application/x-endnote-refer]}
+          - UTTypeIdentifier: com.wisp.study.nbib
+            UTTypeDescription: PubMed NBIB
+            UTTypeConformsTo: [com.wisp.study.references, public.text]
+            UTTypeTagSpecification: {public.filename-extension: [nbib], public.mime-type: [application/nbib]}
+          - UTTypeIdentifier: com.wisp.study.bib
+            UTTypeDescription: BibTeX
+            UTTypeConformsTo: [com.wisp.study.references, public.text]
+            UTTypeTagSpecification: {public.filename-extension: [bib], public.mime-type: [application/x-bibtex]}
+          - UTTypeIdentifier: com.wisp.study.ciw
+            UTTypeDescription: Web of Science
+            UTTypeConformsTo: [com.wisp.study.references, public.text]
+            UTTypeTagSpecification: {public.filename-extension: [ciw]}
+    # 待发箱: the App Group whose container the app and its share extension both reach (OutboxStore.group). A signed
+    # build needs the group on the team's App ID and in the provisioning profiles of both (ios/TESTFLIGHT.md).
+    entitlements:
+      path: WispStudy/WispStudy.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.wisp.study.ios]
+    dependencies:
+      - target: WispStudyShare
     configFiles: {}
     postCompileScripts: []
+  # 分享到 Wisp Study: web addresses, texts, PDFs and files of references written into the outbox; the app sends them.
+  WispStudyShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WispStudyShare
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wisp.study.ios.share
+        PRODUCT_NAME: WispStudyShare
+        INFOPLIST_KEY_CFBundleDisplayName: Wisp Study
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: WispStudyShare/WispStudyShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.wisp.study.ios]
+    info:
+      path: WispStudyShare/Info.plist
+      properties:
+        CFBundleDisplayName: Wisp Study
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleLocalizations: [zh-Hans, en]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # A web address, a text, a PDF or a file of references (the types the app declares below), one at a time.
+            NSExtensionActivationRule: >-
+              SUBQUERY (extensionItems, $extensionItem, SUBQUERY ($extensionItem.attachments, $attachment,
+              ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
+              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text"
+              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf"
+              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.xml"
+              || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.wisp.study.references"
+              ).@count >= 1).@count >= 1
   WispStudyTests:
     type: bundle.unit-test
     platform: iOS

@@ -545,10 +545,31 @@ pub enum Request {
     File { id: String, library: String, paper: String, file: String, from: u64 },
     Ask(Ask),
     Stop { id: String, ask: String },
-    /// 添加文献: a paper added to `library` by what the person typed or shared (`adding` reads it).
-    Add { id: String, library: String, text: String },
+    /// 添加文献: a paper added to `library` by what the person typed or shared (`adding` reads it). `article` is the
+    /// page as the phone's own web view read it, for a page the computer cannot (微信 answers no client but a browser).
+    Add { id: String, library: String, text: String, article: Option<webpage::Article> },
     /// 生成播客: the podcast of `paper` made on the computer (the window's, as an `ask` is).
     Podcast { id: String, library: String, paper: String },
+    /// A part of a file the phone sends to `library` (待发箱: a PDF or a file of references shared to the phone), the
+    /// upload named by `upload`, the bytes in `body` (`request_of`).
+    Put(Put),
+}
+
+/// One part of a file a phone sends (`Request::Put`), as a `file` part is described.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Put {
+    pub id: String,
+    /// The outbox item's own id: the same for every part and every attempt.
+    pub upload: String,
+    pub library: String,
+    /// The file's name as it came.
+    pub name: String,
+    pub from: u64,
+    pub size: u64,
+    pub total: u64,
+    /// Of the whole file, in every part.
+    pub sha256: String,
+    pub body: Vec<u8>,
 }
 
 impl Request {
@@ -556,6 +577,7 @@ impl Request {
         match self {
             Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } | Request::Add { id, .. } | Request::Podcast { id, .. } => id,
             Request::Ask(ask) => &ask.id,
+            Request::Put(put) => &put.id,
         }
     }
 }
@@ -580,18 +602,35 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
             Request::Ask(Ask { library: words("library"), paper: named("paper"), conversation: named("conversation"), text: words("text"), quotes, pictures: vec![], id })
         }
         "stop" => Request::Stop { ask: words("ask"), id },
-        "add" => Request::Add { library: words("library"), text: words("text"), id },
+        "add" => Request::Add { library: words("library"), text: words("text"), article: article_of(&head["article"]), id },
         "podcast" => Request::Podcast { library: words("library"), paper: words("paper"), id },
+        "put" => {
+            let part = &head["part"];
+            Request::Put(Put { upload: words("upload"), library: words("library"), name: words("name"), from: part["from"].as_u64().unwrap_or(0), size: part["size"].as_u64().unwrap_or(0), total: part["total"].as_u64().unwrap_or(0), sha256: part["sha256"].as_str().unwrap_or_default().to_ascii_lowercase(), body: vec![], id })
+        }
         other => return Err(Some(error(&id, REFUSED, &format!("这台电脑上的 Wisp Study 不认识请求「{other}」：请把它升级到最新版本。")))),
     })
 }
 
+/// The article a phone read in its web view (`add`'s `article`: `title`, `site`, `date`, `text`, `links`), when it
+/// holds words.
+fn article_of(said: &Value) -> Option<webpage::Article> {
+    let words = |key: &str| said[key].as_str().unwrap_or_default().trim().to_string();
+    let text = words("text");
+    if text.is_empty() { return None }
+    let date: String = words("date").chars().take(10).collect();
+    let links = said["links"].as_array().map(|links| links.iter().filter_map(Value::as_str).filter(|link| webpage::is_address(link)).take(500).map(String::from).collect()).unwrap_or_default();
+    Some(webpage::Article { title: words("title"), site: words("site"), year: date.get(..4).and_then(|year| year.parse().ok()), date, text, links, blocked: false })
+}
+
 /// The request a whole frame holds: `request` of its head, and for an `ask` the pictures its body carries
-/// (`pictures`). What the computer reads every frame from the phone with.
+/// (`pictures`), for a `put` its bytes. What the computer reads every frame from the phone with.
 pub fn request_of(frame: &Frame) -> Result<Request, Option<Frame>> {
     let mut request = request(&frame.head)?;
-    if let Request::Ask(ask) = &mut request {
-        ask.pictures = pictures(&frame.head, &frame.body).map_err(|sentence| Some(error(&ask.id, REFUSED, &sentence)))?;
+    match &mut request {
+        Request::Ask(ask) => ask.pictures = pictures(&frame.head, &frame.body).map_err(|sentence| Some(error(&ask.id, REFUSED, &sentence)))?,
+        Request::Put(put) => put.body = frame.body.clone(),
+        _ => {}
     }
     Ok(request)
 }
@@ -741,8 +780,8 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
             send(ok(id, json!({})));
             None
         }
-        Request::Add { id, library, text } => {
-            send(match add(desk, library, text) {
+        Request::Add { id, library, text, article } => {
+            send(match add(desk, library, text, article.as_ref()) {
                 Ok(row) => ok(id, row),
                 Err((code, sentence)) => error(id, code, &sentence),
             });
@@ -750,6 +789,13 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
         }
         Request::Podcast { id, .. } => {
             send(error(id, REFUSED, "这台电脑上的 Wisp Study 还不能从手机生成播客。"));
+            None
+        }
+        Request::Put(part) => {
+            send(match put(desk, part) {
+                Ok(row) => ok(&part.id, row),
+                Err((code, sentence)) => error(&part.id, code, &sentence),
+            });
             None
         }
     }
@@ -798,17 +844,192 @@ fn arxiv_number(word: &str) -> Option<&str> {
     (head.len() == 4 && digits(head) && digits(tail) && (tail.len() == 5 || labelled && tail.len() == 4)).then_some(number)
 }
 
+/// The most an `add` takes, articles with several papers included: the phone waits 180 s for an answer, and its
+/// 待发箱 asks again past that.
+const TIME_FOR_ADD: std::time::Duration = std::time::Duration::from_secs(150);
+/// The most papers an article's text names that are added from it, in the order it names them.
+pub const ARTICLE_PAPERS_MOST: usize = 5;
+
 /// 添加文献: the paper `text` names added to `library` (not a draft), and its PDF looked for; the row of `import_url`.
-fn add(desk: &Desk, library: &str, text: &str) -> Result<Value, (&'static str, String)> {
+/// A page that names no paper by its tags is read as an article (`article`).
+fn add(desk: &Desk, library: &str, text: &str, read: Option<&webpage::Article>) -> Result<Value, (&'static str, String)> {
     let info = tools::find_library(desk.root, library).map_err(|sentence| (NOT_FOUND, sentence))?;
     if info.draft { return Err((NOT_FOUND, "电脑上没有这个文献库：它可能已经被移除了。".into())) }
-    let row = match adding(text).ok_or((REFUSED, ADD_UNREAD.to_string()))? {
-        Adding::Id(id) => tools::add_identified(desk.root, &info.id, &id, desk.fetch, desk.download),
-        Adding::Address(url) => tools::call_with(desk.root, "import_url", &json!({"library": info.id, "url": url}), desk.fetch, desk.download, desk.reach),
-    };
-    let mut row = row.map_err(|sentence| (FAILED, sentence))?;
+    let adding = adding(text).ok_or((REFUSED, ADD_UNREAD.to_string()))?;
+    let mut row = crate::sources::within(TIME_FOR_ADD, || {
+        // A 公众号 article is not asked for: 微信 answers no client but a browser. The phone's reading of it is taken,
+        // and without one it is said what to do.
+        if let Adding::Address(url) = &adding && wechat(url) {
+            return match read {
+                Some(read) => from_article(desk, &info.id, url, read.clone()),
+                None => Ok(json!({"url": url, "outcome": "failed", "reason": WECHAT_UNREAD})),
+            };
+        }
+        let row = added(desk, &info.id, &adding)?;
+        match &adding {
+            Adding::Address(url) if row["outcome"] == "not_recognised" => match read {
+                Some(read) => from_article(desk, &info.id, url, read.clone()),
+                None => article(desk, &info.id, url, row),
+            },
+            _ => Ok(row),
+        }
+    }).map_err(|sentence| (FAILED, sentence))?;
     row["library"] = json!(info.id);
     Ok(row)
+}
+
+/// A number or an address added to `library`: the row of `add_identified` or `import_url`.
+fn added(desk: &Desk, library: &str, adding: &Adding) -> Result<Value, String> {
+    match adding {
+        Adding::Id(id) => tools::add_identified(desk.root, library, id, desk.fetch, desk.download),
+        Adding::Address(url) => tools::call_with(desk.root, "import_url", &json!({"library": library, "url": url}), desk.fetch, desk.download, desk.reach),
+    }
+}
+
+/// The papers an article names, at most `ARTICLE_PAPERS_MOST`, in the order it names them: DOIs in its words, its
+/// links to doi.org, PubMed or arXiv, `PMID: …` and arXiv numbers in its words. A number named twice is one paper.
+pub fn papers_named(article: &webpage::Article) -> Vec<Adding> {
+    let mut named: Vec<(usize, Adding)> = vec![];
+    let text = &article.text;
+    let put = |at: usize, adding: Adding, named: &mut Vec<(usize, Adding)>| if !named.iter().any(|(_, had)| *had == adding) { named.push((at, adding)) };
+    for doi in lookup::find_dois(text) {
+        let at = text.to_lowercase().find(&doi).unwrap_or(usize::MAX);
+        put(at, Adding::Id(Identifier::Doi(doi)), &mut named);
+    }
+    let lower = text.to_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("pmid") {
+        let start = from + at + 4;
+        let digits: String = text[start..].trim_start_matches([':', '：', ' ']).chars().take_while(char::is_ascii_digit).collect();
+        if (1..=9).contains(&digits.len()) { put(start, Adding::Id(Identifier::Pmid(digits)), &mut named) }
+        from = start;
+    }
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '（' | '）' | '(' | ')' | '，' | '。' | '：')) {
+        if let Some(number) = arxiv_number(word) { put(text.find(word).unwrap_or(usize::MAX), Adding::Address(format!("https://arxiv.org/abs/{number}")), &mut named) }
+    }
+    // Links come after the words: what the text names is what its writer meant to point at first.
+    for (n, link) in article.links.iter().enumerate() {
+        let place = usize::MAX / 2 + n;
+        if let Some(id) = lookup::parse_identifier(link) { put(place, Adding::Id(id), &mut named) }
+        else if webpage::host(link).ends_with("arxiv.org") && let Some(number) = link.rsplit('/').next().and_then(arxiv_number) { put(place, Adding::Address(format!("https://arxiv.org/abs/{number}")), &mut named) }
+    }
+    named.sort_by_key(|(at, _)| *at);
+    named.into_iter().map(|(_, adding)| adding).take(ARTICLE_PAPERS_MOST).collect()
+}
+
+/// An address whose page names no paper by its tags, read as an article (`webpage::article`): the papers its words
+/// and links name added, each noting where it was met; or, when it names none, the article itself kept. `failed`
+/// for a check in its place (微信's 「环境异常」), worth trying again; `row` is `import_url`'s answer, kept when the
+/// page could not be read at all.
+fn article(desk: &Desk, library: &str, url: &str, row: Value) -> Result<Value, String> {
+    // The page not reached at all is a network's trouble, worth trying again: not a page that names nothing.
+    let bytes = match (desk.download)(url) {
+        Ok(bytes) => bytes,
+        Err(trouble) => return Ok(json!({"url": url, "outcome": "failed", "reason": format!("打开网页：{trouble}")})),
+    };
+    if crate::openaccess::is_pdf(&bytes) { return Ok(row) }
+    let read = webpage::article(&String::from_utf8_lossy(&bytes), url);
+    if read.blocked {
+        return Ok(json!({"url": url, "outcome": "failed", "reason": "打开的是验证页，不是文章：过一会儿会再试。"}));
+    }
+    from_article(desk, library, url, read)
+}
+
+/// Said of a 公众号 article sent without the phone's reading of it.
+pub const WECHAT_UNREAD: &str = "公众号文章只能在手机上打开：请在手机上的 Wisp Study 里打开这个链接再添加。";
+
+/// Whether `url` is a 公众号 article of 微信.
+fn wechat(url: &str) -> bool {
+    webpage::host(url).eq_ignore_ascii_case("mp.weixin.qq.com")
+}
+
+/// An article read (by the computer, or by the phone's web view): the papers it names added, or the article kept.
+fn from_article(desk: &Desk, library: &str, url: &str, read: webpage::Article) -> Result<Value, String> {
+    let named = papers_named(&read);
+    if named.is_empty() { return tools::keep_article(desk.root, library, url, &read) }
+    let met = format!("来自：《{}》 {url}", if read.title.is_empty() { webpage::host(url) } else { &read.title });
+    let mut rows = vec![];
+    for adding in &named {
+        if crate::sources::time_up() { break }
+        let mut row = added(desk, library, adding).unwrap_or_else(|sentence| json!({"outcome": "failed", "reason": sentence}));
+        if row["outcome"] == "added" && let Some(paper) = row["paperId"].as_str() { let _ = tools::note_met(desk.root, library, paper, &met); }
+        if row["outcome"] == "not_recognised" { row["outcome"] = json!("not_found") }
+        rows.push(row);
+    }
+    let first = rows.iter().find(|row| row["outcome"] == "added" || row["outcome"] == "held").or(rows.first()).cloned().unwrap_or_default();
+    let mut answer = first;
+    answer["papers"] = json!(rows);
+    answer["article"] = json!({"title": read.title, "site": read.site, "url": url});
+    Ok(answer)
+}
+
+/// The most a phone may send of one file.
+pub const UPLOAD_MOST: u64 = 200 << 20;
+/// The sentence for a file `put` cannot take in.
+pub const PUT_UNREAD: &str = "这种文件还不能加进文献库：手机能发 PDF，和 RIS、EndNote、BibTeX、NBIB 这些参考文献文件。";
+
+/// Where the files phones send are put together until they are taken in.
+fn incoming() -> std::path::PathBuf { std::env::temp_dir().join("wisp-incoming") }
+
+/// A part of a file a phone sends (`Request::Put`): written at `have`, answered `{have}`; the last checked against its
+/// `sha256` and taken into the library (`tools::take_sent_file`), answered with its row.
+fn put(desk: &Desk, part: &Put) -> Result<Value, (&'static str, String)> {
+    let named = !part.upload.is_empty() && part.upload.len() <= ID_MOST && part.upload.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !named { return Err((REFUSED, "请求读不出来。".into())) }
+    if part.total == 0 { return Err((REFUSED, "发来的文件是空的。".into())) }
+    if part.total > UPLOAD_MOST { return Err((REFUSED, format!("文件太大：最多 {} MB。", UPLOAD_MOST >> 20))) }
+    let info = tools::find_library(desk.root, &part.library).map_err(|sentence| (NOT_FOUND, sentence))?;
+    if info.draft { return Err((NOT_FOUND, "电脑上没有这个文献库：它可能已经被移除了。".into())) }
+    let folder = incoming();
+    std::fs::create_dir_all(&folder).map_err(|e| (FAILED, format!("电脑上存不下发来的文件：{e}")))?;
+    let path = folder.join(&part.upload);
+    if !path.exists() { clear_incoming(&folder) }
+    let mut have = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    if have < part.total {
+        if part.size == 0 || part.from != have { return Ok(json!({"have": have})) }
+        if part.body.len() as u64 != part.size || have + part.size > part.total { return Err((FAILED, "这一段没有传完整，请再发一次。".into())) }
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| (FAILED, format!("电脑上存不下发来的文件：{e}")))?;
+        std::io::Write::write_all(&mut file, &part.body).map_err(|e| (FAILED, format!("电脑上存不下发来的文件：{e}")))?;
+        have += part.size;
+        if have < part.total { return Ok(json!({"have": have})) }
+    }
+    // The whole file: checked, taken in, and gone from here whatever came of it.
+    let taken = (|| {
+        let mut hasher = Sha256::new();
+        let mut file = std::fs::File::open(&path).map_err(|e| (FAILED, format!("读不到发来的文件：{e}")))?;
+        std::io::copy(&mut file, &mut hasher).map_err(|e| (FAILED, format!("读不到发来的文件：{e}")))?;
+        let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if digest != part.sha256 { return Err((FAILED, "文件在路上传坏了，请再发一次。".to_string())) }
+        let name: String = part.name.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { ' ' } else { c }).collect();
+        let name = if name.trim().is_empty() { "手机发来的文件".to_string() } else { name.trim().to_string() };
+        let room = folder.join(format!("{}.d", part.upload));
+        let _ = std::fs::create_dir_all(&room);
+        let named = room.join(&name);
+        std::fs::rename(&path, &named).map_err(|e| (FAILED, format!("电脑上存不下发来的文件：{e}")))?;
+        let row = crate::sources::within(TIME_FOR_ADD, || tools::take_sent_file(desk.root, &info.id, &name, &named, desk.fetch));
+        let _ = std::fs::remove_dir_all(&room);
+        match row {
+            Ok(Some(mut row)) => {
+                row["library"] = json!(info.id);
+                Ok(row)
+            }
+            Ok(None) => Err((REFUSED, PUT_UNREAD.to_string())),
+            Err(sentence) => Err((FAILED, sentence)),
+        }
+    })();
+    let _ = std::fs::remove_file(&path);
+    taken
+}
+
+/// What was left of uploads untouched for a day, removed.
+fn clear_incoming(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age.as_secs() > 24 * 3600);
+        if !old { continue }
+        let path = entry.path();
+        let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+    }
 }
 
 /// A tool's result as the phone is answered: a picture (`tools::IMAGE`) taken out of the JSON and sent as the body, and
@@ -1343,8 +1564,92 @@ mod tests {
     #[test]
     fn adding_and_a_podcast_are_requests_of_their_own() {
         let head = json!({"v": 1, "id": "a1", "do": "add", "library": "L", "text": "10.1/abc"});
-        assert_eq!(request(&head), Ok(Request::Add { id: "a1".into(), library: "L".into(), text: "10.1/abc".into() }));
+        assert_eq!(request(&head), Ok(Request::Add { id: "a1".into(), library: "L".into(), text: "10.1/abc".into(), article: None }));
         let head = json!({"v": 1, "id": "p1", "do": "podcast", "library": "L", "paper": "P"});
         assert_eq!(request(&head), Ok(Request::Podcast { id: "p1".into(), library: "L".into(), paper: "P".into() }));
+    }
+
+    #[test]
+    fn an_article_names_its_papers_in_the_order_it_names_them() {
+        let read = webpage::Article {
+            text: "解读 arXiv:2401.01234 的方法，原文 https://doi.org/10.1038/s41586-020-2649-2 ，另一篇 PMID: 32939066，再提 10.1038/S41586-020-2649-2。".into(),
+            links: vec!["https://pubmed.ncbi.nlm.nih.gov/32939066/".into(), "https://arxiv.org/abs/2312.12345".into(), "https://mp.weixin.qq.com/s/x".into()],
+            ..Default::default()
+        };
+        assert_eq!(papers_named(&read), vec![
+            Adding::Address("https://arxiv.org/abs/2401.01234".into()),
+            Adding::Id(Identifier::Doi("10.1038/s41586-020-2649-2".into())),
+            Adding::Id(Identifier::Pmid("32939066".into())),
+            Adding::Address("https://arxiv.org/abs/2312.12345".into()),
+        ]);
+        assert!(papers_named(&webpage::Article { text: "一篇没有编号的随笔，2024.5 万字".into(), ..Default::default() }).is_empty());
+    }
+
+    /// A data folder with one library, its id, and a desk on it whose network gives `pages` by address.
+    fn desk_with(pages: Vec<(&'static str, &'static str)>) -> (std::path::PathBuf, String, impl Fn(&str) -> Result<Vec<u8>, String>) {
+        let root = std::env::temp_dir().join(format!("wisp-remote-{}", crate::model::new_id("T")));
+        let info = crate::libraries::create(&root, "收集", "", "blue").unwrap();
+        let download = move |url: &str| pages.iter().find(|(address, _)| *address == url).map(|(_, page)| page.as_bytes().to_vec()).ok_or_else(|| "连不上".to_string());
+        (root, info.id, download)
+    }
+
+    #[test]
+    fn a_phone_sends_a_file_in_parts_and_it_is_taken_in_once() {
+        let (root, library, download) = desk_with(vec![]);
+        let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
+        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let ris = "TY  - JOUR\nTI  - Roots bend toward water\nAU  - Zhang, Wei\nPY  - 2021\nDO  - 10.1000/roots\nER  - \n\nTY  - JOUR\nTI  - Leaves in shade\nAU  - Li, Na\nPY  - 2020\nER  - \n";
+        let bytes = ris.as_bytes();
+        let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let upload = crate::model::new_id("U").replace('-', "");
+        let part = |id: &str, from: usize, size: usize| Put { id: id.into(), upload: upload.clone(), library: library.clone(), name: "导出.ris".into(), from: from as u64, size: size as u64, total: bytes.len() as u64, sha256: sha.clone(), body: bytes[from..from + size].to_vec() };
+        let answer = |part: Put| { let mut said = None; answer(&Request::Put(part), &desk, &mut |frame: Frame| { said = Some(frame.head); true }); said.unwrap() };
+        // Asked how far it came: nothing yet. A part out of place is not written.
+        assert_eq!(answer(part("p0", 0, 0))["ok"], json!({"have": 0}));
+        assert_eq!(answer(part("p1", 40, 10))["ok"], json!({"have": 0}));
+        assert_eq!(answer(part("p2", 0, 40))["ok"], json!({"have": 40}));
+        let last = answer(part("p3", 40, bytes.len() - 40));
+        assert_eq!((last["ok"]["kind"].as_str(), last["ok"]["outcome"].as_str(), last["ok"]["count"].as_u64(), last["ok"]["held"].as_u64()), (Some("references"), Some("added"), Some(2), Some(0)));
+        // The same file sent again, as an outbox does after a lost answer: nothing comes in twice.
+        let upload = crate::model::new_id("U").replace('-', "");
+        let again = answer(Put { upload, ..part("p4", 0, bytes.len()) });
+        assert_eq!((again["ok"]["outcome"].as_str(), again["ok"]["count"].as_u64(), again["ok"]["held"].as_u64()), (Some("held"), Some(0), Some(2)));
+        // A file that is neither a PDF nor references, and one broken on the way.
+        let other = Put { upload: "u2".into(), name: "photo.jpg".into(), total: 4, size: 4, from: 0, sha256: Sha256::digest(b"\xff\xd8\xff\xe0").iter().map(|b| format!("{b:02x}")).collect(), body: b"\xff\xd8\xff\xe0".to_vec(), ..part("p5", 0, 0) };
+        assert_eq!(answer(other)["code"], REFUSED);
+        let broken = Put { upload: "u3".into(), total: 4, size: 4, from: 0, sha256: "00".into(), body: b"TY  ".to_vec(), ..part("p6", 0, 0) };
+        assert_eq!(answer(broken)["code"], FAILED);
+        assert_eq!(answer(Put { upload: "u4".into(), total: UPLOAD_MOST + 1, ..part("p7", 0, 0) })["code"], REFUSED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_article_that_names_no_paper_is_kept_with_its_words() {
+        let page = r#"<html><head><meta property="og:title" content="读博第三年的一点体会"></head><body>
+            <script>var nickname = htmlDecode("实验室日常"); var ct = "1733788800";</script>
+            <div id="js_content"><p>写给刚开始做实验的人。</p><p>第二段。</p></div><script></script></body></html>"#;
+        let (root, library, download) = desk_with(vec![("https://mp.weixin.qq.com/s/abc", page), ("https://blog.example.org/check", "<html><body>环境异常 完成验证后即可继续访问</body></html>")]);
+        let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
+        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let read = webpage::article(page, "https://mp.weixin.qq.com/s/abc");
+        let row = add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read)).unwrap();
+        assert_eq!((row["outcome"].as_str(), row["kind"].as_str(), row["title"].as_str()), (Some("added"), Some("article"), Some("读博第三年的一点体会")));
+        let paper = tools::call(&root, "get_paper", &json!({"library": library, "id": row["paperId"]}), &fetch, &download).unwrap();
+        assert_eq!((paper["journal"].as_str(), paper["year"].as_i64()), (Some("实验室日常"), Some(2024)));
+        let text = tools::call(&root, "read_fulltext", &json!({"library": library, "paperId": row["paperId"]}), &fetch, &download).unwrap();
+        assert!(text.to_string().contains("写给刚开始做实验的人"), "{text}");
+        assert_eq!(add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read)).unwrap()["outcome"], "held");
+        // A 公众号 article the phone did not read is not asked for (微信 answers no client but a browser): it says so.
+        let unread = add(&desk, &library, "看看这篇 https://mp.weixin.qq.com/s/check", None).unwrap();
+        assert_eq!((unread["outcome"].as_str(), unread["reason"].as_str()), (Some("failed"), Some(WECHAT_UNREAD)));
+        // A page not reached at all is worth trying again too, not "not recognised".
+        assert_eq!(add(&desk, &library, "https://blog.example.org/unreachable", None).unwrap()["outcome"], "failed");
+        // Another site's page is read by the computer, a check in its place worth trying again.
+        assert_eq!(add(&desk, &library, "https://blog.example.org/check", None).unwrap()["outcome"], "failed");
+        // The phone's reading as it comes in the request.
+        let head = json!({"v": 1, "id": "a2", "do": "add", "library": "L", "text": "https://mp.weixin.qq.com/s/abc", "article": {"title": "T", "site": "号", "date": "2024-12-10", "text": "正文", "links": ["https://doi.org/10.1/x", "javascript:;"]}});
+        let Ok(Request::Add { article: Some(said), .. }) = request(&head) else { panic!() };
+        assert_eq!((said.year, said.links.len()), (Some(2024), 1));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

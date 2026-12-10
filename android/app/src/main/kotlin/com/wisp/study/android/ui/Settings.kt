@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.AppState
@@ -79,6 +80,14 @@ fun SettingsScreen(s: Screen) {
                 Button(stringResource(R.string.unpair), "unpair", danger = true) { unpairing = true }
                 Small(stringResource(R.string.unpair_note))
             }
+
+            SectionHead(stringResource(R.string.outbox))
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { s.open(Route.Outbox) }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("settings-outbox"), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.outbox), style = MaterialTheme.typography.bodyLarge, color = wisp.accent, modifier = Modifier.weight(1f))
+                val open = state.outboxItems.count { it.open }
+                if (open > 0) Text(pluralStringResource(R.plurals.outbox_open, open, open), style = MaterialTheme.typography.bodyMedium, color = wisp.muted)
+            }
+            Small(stringResource(R.string.outbox_settings_note))
 
             SectionHead(stringResource(R.string.cache))
             Labeled(stringResource(R.string.pdf_cache), cache?.let(::shownBytes) ?: "…")

@@ -23,6 +23,29 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
+import com.wisp.study.android.Incoming
+import com.wisp.study.android.Shared
+import com.wisp.study.android.SharedFile
+import com.wisp.study.android.Sharing
+import com.wisp.study.remote.OutboxItem
+import com.wisp.study.remote.Presence
+import com.wisp.study.remote.WeChat
+import androidx.compose.ui.res.pluralStringResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,7 +77,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.AppState
-import com.wisp.study.android.Makings
 import com.wisp.study.android.R
 import com.wisp.study.remote.Added
 import com.wisp.study.remote.Peer
@@ -64,63 +87,103 @@ import com.wisp.study.remote.text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** One 添加文献 as the sheet follows it: what is typed, the library it goes to, and what came of it. */
-private class Adding(text: String, library: String?) {
+/** One 添加文献 as the sheet follows it: what is typed or shared, the library it goes to, and what came of it. */
+private class Adding(text: String, files: List<SharedFile>, notes: List<String>, library: String?) {
     sealed class Phase {
         data object Typing : Phase()
+        /** The demo: the add asked of the demo's peer, which adds nothing. */
         data object Waiting : Phase()
-        data class Came(val added: Added) : Phase()
+        /** A 公众号 article of the items read in the app's web view before they go. */
+        data class Reading(val ids: List<String>, val item: String, val url: String) : Phase()
+        /** The items made of it in the 待发箱, followed there until the computer answered each. */
+        data class Sent(val ids: List<String>) : Phase()
         data class Failed(val error: PeerError) : Phase()
     }
 
     var text by mutableStateOf(text)
+    val files = mutableStateListOf<SharedFile>().apply { addAll(files) }
+    /** Why some files were left out. */
+    var notes by mutableStateOf(notes)
     var library by mutableStateOf(library)
     var phase by mutableStateOf<Phase>(Phase.Typing)
+    /** The items seen on their way: one of them waiting again means the computer went away meanwhile. */
+    val seen = mutableStateListOf<String>()
 }
 
 /**
  * 添加文献: a paper added to a library of the computer by what the person types, pastes or shares (a DOI, a PMID, an
- * arXiv number, the address of its page or PDF). The computer looks the record up, adds it, and looks for an open PDF
- * of it; that takes up to two minutes, and goes on when the sheet is closed (the library's list is read again when it
- * is done). [library] is the library it goes to; null offers the computer's libraries to choose from (text shared
- * from another app). [open] opens the paper added.
+ * arXiv number, the address of its page, its PDF or an article that names it), or by files (PDFs, a file of
+ * references). It goes by the 待发箱: with the computer there the sheet waits for its answer as the computer looks the
+ * record up and a PDF (up to two minutes, going on when the sheet is closed); with it away the sheet says the item
+ * waits on the phone and closes. [library] is the library it goes to; null offers the libraries to choose from (shared
+ * from another app: the last used is chosen; offline, the libraries the shelf kept). [open] opens the paper added.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun AddPaperSheet(state: AppState, peer: Peer, library: String?, text: String = "", libraryName: String = "", open: (Route) -> Unit, close: () -> Unit) {
+fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared? = null, libraryName: String = "", open: (Route) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
-    val adding = remember { Adding(text, library) }
+    val adding = remember { Adding(shared?.text ?: "", shared?.files.orEmpty(), shared?.notes.orEmpty(), library) }
     val libraries = state.hello?.libraries.list
-    // Shared from another app: the library last opened, else the first.
+    // Shared from another app: the library last used, else the first.
     LaunchedEffect(libraries) {
         if (adding.library == null && libraries.isNotEmpty()) {
             adding.library = libraries.firstOrNull { it.at("id").text == LastLibrary.get(context) }?.at("id")?.text ?: libraries.first().at("id").text
         }
     }
     LaunchedEffect(Unit) { if (library == null && state.hello == null) state.sayHello() }
+    val scope = rememberCoroutineScope()
+    // Files chosen here are copied at once, as shared ones are.
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val copied = withContext(Dispatchers.IO) { uris.map { Incoming.copy(context, it) } }
+            adding.files.addAll(copied.mapNotNull { it.first })
+            adding.notes = adding.notes + copied.mapNotNull { it.second }
+        }
+    }
+    val leave = {
+        // What was shared and not added is let go; what went into the 待发箱 is the 待发箱's.
+        if (adding.phase == Adding.Phase.Typing) Incoming.letGo(adding.files)
+        close()
+    }
+
+    /** The items made go: the sheet waits for their answers with the computer there, else says they wait and closes. */
+    fun go(ids: List<String>) {
+        if (state.presence == Presence.HERE || state.presence == Presence.CONNECTING) {
+            adding.seen.clear()
+            adding.phase = Adding.Phase.Sent(ids)
+            state.sendOutbox()
+        } else {
+            Toast.makeText(context, R.string.outbox_away, Toast.LENGTH_LONG).show()
+            close()
+        }
+    }
 
     fun send() {
         val to = adding.library ?: return
         val typed = adding.text.trim()
-        if (typed.isEmpty()) return
-        adding.phase = Adding.Phase.Waiting
-        // On the app's scope: the computer goes on when the sheet is closed, and the library is read again after.
-        state.scope.launch {
-            adding.phase = try {
-                val added = peer.add(to, typed)
-                if (added.inLibrary) state.addedTo(to)
-                Adding.Phase.Came(added)
-            } catch (e: PeerError) {
-                Adding.Phase.Failed(e)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Adding.Phase.Failed(PeerError(PeerError.Code.FAILED, e.message))
+        if (typed.isEmpty() && adding.files.isEmpty()) return
+        LastLibrary.set(context, to)
+        if (peer.isDemo) {
+            adding.phase = Adding.Phase.Waiting
+            state.scope.launch {
+                adding.phase = try { peer.add(to, typed); Adding.Phase.Typing } catch (e: PeerError) { Adding.Phase.Failed(e) } catch (e: CancellationException) { throw e } catch (e: Exception) { Adding.Phase.Failed(PeerError(PeerError.Code.FAILED, e.message)) }
             }
+            return
         }
+        val name = libraries.firstOrNull { it.at("id").text == to }?.at("name")?.text ?: libraryName.ifEmpty { to }
+        val (made, notes) = state.addToOutbox(to, name, typed, adding.files.toList())
+        adding.files.clear()
+        adding.notes = notes
+        if (made.isEmpty()) return
+        adding.text = ""
+        // A 公众号 article is read here first, where a browser is: 微信 shows it to nothing else.
+        val unread = made.firstOrNull { it.needsReading }
+        if (unread != null) adding.phase = Adding.Phase.Reading(made.map { it.id }, unread.id, WeChat.address(unread.text) ?: unread.text)
+        else go(made.map { it.id })
     }
 
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = wisp.ground) {
+    ModalBottomSheet(onDismissRequest = leave, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = wisp.ground) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 16.dp).testTag("add-paper"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -132,47 +195,117 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, text: String = 
             when (val phase = adding.phase) {
                 Adding.Phase.Typing -> {
                     if (library == null) Chooser(state, libraries, adding.library) { adding.library = it }
+                    for (file in adding.files) FileChip(file) { adding.files.remove(file); Incoming.letGo(listOf(file)) }
+                    for (note in adding.notes) Text(note, style = MaterialTheme.typography.bodyMedium, color = wisp.warn, modifier = Modifier.testTag("add-file-note"))
                     OutlinedTextField(
                         value = adding.text, onValueChange = { adding.text = it },
                         placeholder = { Text(stringResource(R.string.add_hint)) },
-                        minLines = 3, maxLines = 8, shape = RoundedCornerShape(12.dp),
+                        minLines = if (adding.files.isEmpty()) 3 else 1, maxLines = 8, shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = wisp.line),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                         modifier = Modifier.fillMaxWidth().testTag("add-text"),
                     )
-                    Text(stringResource(R.string.add_note), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(if (adding.files.isEmpty()) R.string.add_note else R.string.add_files_note), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
+                    FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
                         TextButton(onClick = { paste(context)?.let { adding.text = it } }) {
                             Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
                             Text(stringResource(R.string.paste))
                         }
+                        TextButton(onClick = { pick.launch(Sharing.PICKED) }, modifier = Modifier.testTag("add-attach")) {
+                            Icon(Icons.Outlined.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(stringResource(R.string.add_attach))
+                        }
                         Spacer(Modifier.weight(1f))
-                        Button(onClick = ::send, enabled = adding.text.isNotBlank() && adding.library != null, shape = RoundedCornerShape(14.dp), modifier = Modifier.testTag("add")) {
+                        Button(onClick = ::send, enabled = (adding.text.isNotBlank() || adding.files.isNotEmpty()) && adding.library != null, shape = RoundedCornerShape(14.dp), modifier = Modifier.testTag("add")) {
                             Text(stringResource(R.string.add))
                         }
                     }
                 }
-                Adding.Phase.Waiting -> Row(Modifier.fillMaxWidth().heightIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                    Spacer(Modifier.size(14.dp))
-                    Text(stringResource(R.string.add_waiting), style = MaterialTheme.typography.bodyLarge, color = wisp.muted)
-                }
-                is Adding.Phase.Came -> {
-                    val added = phase.added
-                    Outcome(added)
-                    Buttons(
-                        open = if (added.inLibrary) ({ close(); open(Route.Paper(added.library.ifEmpty { adding.library ?: "" }, added.paperId, added.title)) }) else null,
-                        again = if (added.mayPass) ::send else null,
-                        another = { if (added.inLibrary) adding.text = ""; adding.phase = Adding.Phase.Typing },
-                        done = close,
+                Adding.Phase.Waiting -> Waiting(stringResource(R.string.add_waiting))
+                is Adding.Phase.Reading -> {
+                    DisposableEffect(phase.item) {
+                        state.readingArticle = phase.item
+                        onDispose { if (state.readingArticle == phase.item) state.readingArticle = null }
+                    }
+                    ArticleReader(
+                        phase.url,
+                        read = { article -> state.outbox?.read(phase.item, article); go(phase.ids) },
+                        // No network: the item waits unread; the 待发箱 opens it once the phone is online.
+                        failed = { Toast.makeText(context, R.string.outbox_read_later, Toast.LENGTH_LONG).show(); close() },
                     )
+                    Buttons(open = null, again = null, another = null, done = close)
                 }
+                is Adding.Phase.Sent -> Sent(state, adding, phase, open = { route -> close(); open(route) }, done = close)
                 is Adding.Phase.Failed -> {
                     Said(Icons.Outlined.ErrorOutline, wisp.warn, if (phase.error.code == PeerError.Code.NOT_IN_DEMO) stringResource(R.string.add_demo) else words(phase.error), null)
-                    Buttons(open = null, again = if (Makings.mayPass(phase.error)) ::send else null, another = { adding.phase = Adding.Phase.Typing }, done = close)
+                    Buttons(open = null, again = null, another = { adding.phase = Adding.Phase.Typing }, done = close)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Waiting(said: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+        Spacer(Modifier.size(14.dp))
+        Text(said, style = MaterialTheme.typography.bodyLarge, color = wisp.muted)
+    }
+}
+
+/** A file shared in or chosen, with its size, and the way to leave it out. */
+@Composable
+private fun FileChip(file: SharedFile, remove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(wisp.bubble, RoundedCornerShape(10.dp)).padding(start = 12.dp, top = 4.dp, bottom = 4.dp).testTag("add-file"), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (file.name.lowercase().endsWith(".pdf")) Icons.Outlined.PictureAsPdf else Icons.Outlined.Description, contentDescription = null, tint = wisp.muted, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(shownBytes(file.size), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
+        }
+        IconButton(onClick = remove) { Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.add_remove_file), tint = wisp.muted, modifier = Modifier.size(18.dp)) }
+    }
+}
+
+/**
+ * The items of this add as the 待发箱 follows them: a spinner while the computer works, then what it made of them. One
+ * text is said as before (已加入 with what became of the PDF, or why not); files and several items as the 待发箱's rows.
+ * The computer gone away meanwhile: the items wait on the phone, and the sheet says so.
+ */
+@Composable
+private fun Sent(state: AppState, adding: Adding, phase: Adding.Phase.Sent, open: (Route) -> Unit, done: () -> Unit) {
+    val items = phase.ids.mapNotNull { id -> state.outboxItems.firstOrNull { it.id == id } }
+    LaunchedEffect(items) { items.filter { it.state == OutboxItem.State.SENDING && it.id !in adding.seen }.forEach { adding.seen += it.id } }
+    val away = items.any { it.state == OutboxItem.State.WAITING && it.id in adding.seen } ||
+        (items.any { !it.ended && it.state != OutboxItem.State.FAILED } && state.presence in setOf(Presence.AWAY, Presence.OFFLINE, Presence.UNPAIRED))
+    val settled = items.all { it.ended || it.state == OutboxItem.State.FAILED }
+    val another = { adding.phase = Adding.Phase.Typing }
+    when {
+        items.isEmpty() -> Buttons(open = null, again = null, another = another, done = done)
+        away -> {
+            Said(Icons.Outlined.Schedule, wisp.muted, stringResource(R.string.outbox_away), null)
+            Buttons(open = null, again = null, another = another, done = done)
+        }
+        !settled -> {
+            Waiting(stringResource(if (items.any { it.isFile }) R.string.add_sending else R.string.add_waiting))
+            if (items.size > 1 || items.any { it.isFile }) for (item in items) OutboxRow(item, again = null, open = null)
+        }
+        items.size == 1 && !items[0].isFile -> {
+            val item = items[0]
+            val added = item.answer
+            if (added != null) Outcome(added) else Said(Icons.Outlined.ErrorOutline, wisp.warn, item.error?.let { words(it) } ?: stringResource(R.string.add_failed), null)
+            Buttons(
+                open = opener(item)?.let { route -> { open(route) } },
+                again = if (item.state == OutboxItem.State.FAILED) ({ adding.seen.remove(item.id); again(state, item) }) else null,
+                another = another, done = done,
+            )
+        }
+        else -> {
+            for (item in items) OutboxRow(item, again = { adding.seen.remove(item.id); again(state, item) }, open = opener(item)?.let { route -> { open(route) } })
+            Buttons(open = null, again = null, another = another, done = done)
         }
     }
 }
@@ -212,7 +345,17 @@ private fun Outcome(added: Added) {
                 Added.Pdf.NONE -> if (added.pdfReason.isEmpty()) stringResource(R.string.add_pdf_none_plain) else stringResource(R.string.add_pdf_none, added.pdfReason)
                 null -> null
             }
-            Said(if (added.outcome == Added.Outcome.ADDED) Icons.Outlined.CheckCircle else Icons.Outlined.Info, wisp.accent, said, pdf)
+            // An article kept as it is, or one whose papers were added: said as such, with where the papers came from.
+            val fromArticle = added.article?.takeIf { added.kind != "article" && added.papers.isNotEmpty() }
+            val shown = when {
+                added.kind == "article" && added.outcome == Added.Outcome.ADDED -> stringResource(R.string.outbox_with_reason, stringResource(R.string.outbox_article), title)
+                fromArticle != null -> added.papers.count { it.inLibrary }.let { n -> pluralStringResource(R.plurals.outbox_from_article_papers, n, n, fromArticle.title) }
+                else -> said
+            }
+            val under = listOfNotNull(
+                if (fromArticle != null) added.papers.joinToString("\n") { "· " + it.title.ifEmpty { it.reason } } else pdf.takeIf { added.kind != "article" },
+            ).joinToString("\n").ifEmpty { null }
+            Said(if (added.outcome == Added.Outcome.ADDED) Icons.Outlined.CheckCircle else Icons.Outlined.Info, wisp.accent, shown, under)
         }
         else -> Said(Icons.Outlined.ErrorOutline, wisp.warn, added.reason.ifEmpty { stringResource(if (added.outcome == Added.Outcome.NOT_FOUND) R.string.add_not_found else R.string.add_failed) }, null)
     }
@@ -233,9 +376,9 @@ private fun Said(icon: ImageVector, tint: androidx.compose.ui.graphics.Color, sa
 /** 打开 (the paper, when there is one), 再试一次 (when it may pass), 再添加一篇 and 完成. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Buttons(open: (() -> Unit)?, again: (() -> Unit)?, another: () -> Unit, done: () -> Unit) {
+private fun Buttons(open: (() -> Unit)?, again: (() -> Unit)?, another: (() -> Unit)?, done: () -> Unit) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
-        TextButton(onClick = another, modifier = Modifier.testTag("add-another")) { Text(stringResource(R.string.add_another)) }
+        if (another != null) TextButton(onClick = another, modifier = Modifier.testTag("add-another")) { Text(stringResource(R.string.add_another)) }
         if (again != null) TextButton(onClick = again) { Text(stringResource(R.string.try_again)) }
         if (open != null) TextButton(onClick = open, modifier = Modifier.testTag("add-open")) { Text(stringResource(R.string.open)) }
         Button(onClick = done, shape = RoundedCornerShape(14.dp), modifier = Modifier.testTag("add-done")) { Text(stringResource(R.string.done)) }

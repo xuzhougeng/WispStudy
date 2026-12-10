@@ -115,7 +115,7 @@ impl Desk {
         // The key goes to the relay it is of, the one paired through; the computer's own takes none.
         let paired_through = phone.relays(None).remove(0);
         let vias = phone.relays(near.as_deref()).into_iter().map(|url| Ok(Via { client: Client::new(&url, &keys.room, &keys.token)?.with_key(if url == paired_through { &phone.relay_key } else { "" }), url, outbox: Outbox::default() })).collect::<Result<Vec<Via>, String>>()?;
-        let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, phone: phone.clone(), device: Mutex::new(phone.device.clone()), posting: AtomicUsize::new(vias.len()), vias, last: AtomicUsize::new(0), seen: Mutex::default(), finished: Mutex::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), working: AtomicUsize::new(0), told_seen: Mutex::new(None), shared: self.shared.clone() });
+        let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, phone: phone.clone(), device: Mutex::new(phone.device.clone()), posting: AtomicUsize::new(vias.len()), vias, last: AtomicUsize::new(0), seen: Mutex::default(), finished: Mutex::default(), adding: Mutex::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), working: AtomicUsize::new(0), told_seen: Mutex::new(None), shared: self.shared.clone() });
         for via in 0..pairing.vias.len() {
             let (poller, poster) = (pairing.clone(), pairing.clone());
             let fetching = std::thread::Builder::new().name("wisp-remote-fetch".into()).spawn(move || poller.fetching(via));
@@ -341,6 +341,9 @@ struct Pairing {
     seen: Mutex<Seen>,
     /// The last frame of the latest `ask`s, by their ids.
     finished: Mutex<VecDeque<(String, Frame)>>,
+    /// The `add`s and uploads being worked on now, by what the phone names them: one sent again meanwhile waits for
+    /// the answer on its way, and one sent again after it ended without an answer kept (`failed`) is answered anew.
+    adding: Mutex<std::collections::HashSet<String>>,
     /// The posters still at work: the last to end marks the pairing stopped.
     posting: AtomicUsize,
     stopped: AtomicBool,
@@ -518,13 +521,28 @@ impl Pairing {
                 return;
             }
         };
+        // A part of a file already taken in (the phone asks again how far it came, or sends the last part again):
+        // the answer it had, under this request's id.
+        if let Request::Put(part) = &request && let Some(mut last) = self.finished(&part.upload) {
+            last.head["re"] = json!(part.id);
+            self.push(via, last, false);
+            return;
+        }
         let arrived = self.seen.lock().unwrap_or_else(PoisonError::into_inner).arrived(request.id(), via);
         match (arrived, &request) {
+            // An outbox sends a paper again under its own id when it missed the answer: the answer it had, or, while it
+            // is being added, the answer on its way. One that ended `failed` kept nothing, and is added anew.
+            (Arrived::Again | Arrived::Moved, Request::Add { .. }) => {
+                if let Some(last) = self.finished(request.id()) {
+                    self.push(via, last, false);
+                    return;
+                }
+                if self.adding.lock().unwrap_or_else(PoisonError::into_inner).contains(request.id()) { return }
+            }
             (Arrived::Again, _) => return,
             // A question is not asked twice: its events go where the phone is now, and when it ended already, its last
-            // frame is sent again there.
-            // Nor is a paper added twice, or a podcast made twice: their frames go where the phone is now as well.
-            (Arrived::Moved, Request::Ask(_) | Request::Add { .. } | Request::Podcast { .. }) => {
+            // frame is sent again there. Nor is a podcast made twice: its frames go where the phone is now as well.
+            (Arrived::Moved, Request::Ask(_) | Request::Podcast { .. }) => {
                 if let Some(last) = self.finished(request.id()) { self.push(via, last, false); }
                 return;
             }
@@ -578,18 +596,31 @@ impl Pairing {
         let near = self.shared.near.read().unwrap_or_else(PoisonError::into_inner).clone();
         let device = self.device();
         let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
-        let added = match &request { Request::Add { id, library, .. } => Some((id.clone(), library.clone())), _ => None };
+        // What is kept to be sent again, by what the phone names it: an `add` by its id, a file by its upload; and the
+        // library a paper may come into.
+        let added = match &request {
+            Request::Add { id, library, .. } => Some((id.clone(), library.clone())),
+            Request::Put(part) => Some((part.upload.clone(), part.library.clone())),
+            _ => None,
+        };
         let mut changed = false;
+        if let Some((id, _)) = &added { self.adding.lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone()); }
         let mut send = |frame: Frame| match &added {
+            // A part of a file that is not the last is answered where it came from, and not kept.
+            Some(_) if frame.head["ok"].get("have").is_some() => self.push(via, frame, true),
             Some((id, _)) => {
                 changed |= frame.head["ok"]["outcome"] == "added";
-                self.finish(id, frame.clone());
+                // What may pass is not kept: the same id or upload sent again is tried anew (an upload from its start,
+                // its bytes gone).
+                let passing = frame.head["code"] == remote::FAILED || frame.head["code"] == remote::BUSY || frame.head["ok"]["outcome"] == "failed";
+                if !passing { self.finish(id, frame.clone()) }
                 self.push(self.last.load(Ordering::SeqCst), frame, true)
             }
             None => self.push(via, frame, true),
         };
         let mut said = None;
         (self.shared.around)(&mut || said = remote::answer(&request, &desk, &mut send));
+        if let Some((id, _)) = &added { self.adding.lock().unwrap_or_else(PoisonError::into_inner).remove(id); }
         if let Some((_, library)) = added.filter(|_| changed) { self.tell(Heard::Changed { library }); }
         let Some(phone) = said else { return };
         let first = {
@@ -995,6 +1026,32 @@ impl PhoneSide {
         let id = self.send(json!({"do": "add", "library": library, "text": text}))?;
         let answer = self.answer(&id, Duration::from_secs(300))?;
         ok_of(answer).map(|(value, _)| value)
+    }
+
+    /// 待发箱's file: `bytes` sent to `library` as `name`, in parts (`put`), each after the last was answered, from where
+    /// the computer says it has come (a part of size 0 asks first). `upload` names it, the same on every attempt. The
+    /// row of the last part, as `add` answers.
+    pub fn put(&mut self, library: &str, upload: &str, name: &str, bytes: &[u8]) -> Result<Value, String> {
+        let sha256 = wisp_core::update::sha256(bytes);
+        let total = bytes.len() as u64;
+        let part = |from: u64, size: u64, this: &mut Self| -> Result<Value, String> {
+            let head = json!({"do": "put", "upload": upload, "library": library, "name": name, "part": {"from": from, "size": size, "total": total, "sha256": sha256, "last": from + size == total}});
+            let (id, _) = this.seal(head.clone());
+            let mut frame = Frame::new(head);
+            frame.head["v"] = json!(remote::V);
+            frame.head["id"] = json!(id);
+            frame.body = bytes[from as usize..(from + size) as usize].to_vec();
+            let sealed = this.keys.seal_frame(Side::Desk, &frame);
+            this.pending.push((id.clone(), sealed.clone()));
+            this.post(&sealed)?;
+            ok_of(this.answer(&id, Duration::from_secs(300))?).map(|(value, _)| value)
+        };
+        let mut said = part(0, 0, self)?;
+        while let Some(have) = said["have"].as_u64() {
+            let size = (total - have).min(remote::PART_MOST as u64);
+            said = part(have, size, self)?;
+        }
+        Ok(said)
     }
 
     /// 生成播客: the podcast of `paper` made on the computer; each event handed to `heard`, until `done` or `failed`.

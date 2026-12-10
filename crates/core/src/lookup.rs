@@ -260,10 +260,36 @@ pub fn find_doi(text: &str) -> Option<String> {
     None
 }
 
+/// Every DOI in `text`, each once, in the order they first come (`find_doi` gives the first).
+pub fn find_dois(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut found: Vec<String> = vec![];
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("10.") {
+        let start = from + at;
+        let run = doi_run(&lower[start..]);
+        let doi = normalize_doi(run);
+        if valid_doi(&doi) && doi.split_once('/').is_some_and(|(_, suffix)| suffix.len() >= 3) {
+            if !found.contains(&doi) { found.push(doi) }
+            from = start + run.len().max(3);
+        } else {
+            from = start + 3;
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_doi_in_a_text_once() {
+        let text = "见 https://doi.org/10.1038/s41586-020-2649-2 和 doi:10.1126/science.abc1234。再提一次 10.1038/S41586-020-2649-2，以及价格 10.5 元。";
+        assert_eq!(find_dois(text), vec!["10.1038/s41586-020-2649-2".to_string(), "10.1126/science.abc1234".to_string()]);
+        assert!(find_dois("没有编号").is_empty());
+    }
 
     #[test]
     fn identifiers() {

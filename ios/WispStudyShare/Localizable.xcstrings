@@ -1,0 +1,146 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "文件太大了：最多 200 MB。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is too large: 200 MB at most."
+          }
+        }
+      }
+    },
+    "这个文件是空的。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is empty."
+          }
+        }
+      }
+    },
+    "这个文件读不出来。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file can’t be read."
+          }
+        }
+      }
+    },
+    "先配对": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair first"
+          }
+        }
+      }
+    },
+    "在 Wisp Study 里和电脑配对之后，分享来的链接和文件才有地方去：它们会加到电脑上的文献库。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once Wisp Study is paired with the computer, what you share here has somewhere to go: it is added to a library on the computer."
+          }
+        }
+      }
+    },
+    "这里收网页链接、文字、PDF 和参考文献文件（RIS、EndNote、BibTeX、NBIB、Web of Science），这次分享的不是这些。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This takes web links, text, PDFs and reference files (RIS, EndNote, BibTeX, NBIB, Web of Science); what was shared is none of these."
+          }
+        }
+      }
+    },
+    "文献库": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Library"
+          }
+        }
+      }
+    },
+    "已存进待发箱，打开 Wisp Study 时发到电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the outbox: sent to the computer when you open Wisp Study"
+          }
+        }
+      }
+    },
+    "打开 Wisp Study 时发到电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent to the computer when you open Wisp Study"
+          }
+        }
+      }
+    },
+    "添加到 Wisp Study": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to Wisp Study"
+          }
+        }
+      }
+    },
+    "取消": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        }
+      }
+    },
+    "完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "好": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
