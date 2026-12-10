@@ -70,6 +70,7 @@ import com.wisp.study.android.Listening
 import com.wisp.study.android.R
 import com.wisp.study.remote.Podcast
 import com.wisp.study.remote.Podcasts
+import com.wisp.study.remote.cacheScope
 import com.wisp.study.remote.Script
 import com.wisp.study.remote.Turn
 import com.wisp.study.remote.at
@@ -206,7 +207,7 @@ fun PodcastScreen(s: Screen, route: Route.Podcast) {
                 ) { Text(stringResource(R.string.podcast_follow)) }
             }
             HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
-            Controls(listening, podcast, mine, s.peer.isDemo) { listening.play(podcast, s.peer) }
+            Controls(listening, podcast, mine, s.peer.cacheScope) { listening.play(podcast, s.peer) }
         }
     }
 }
@@ -227,10 +228,10 @@ private fun TurnRow(turn: Turn, heard: Boolean, onClick: () -> Unit) {
 
 /** The place in the sound with what came of it, the time heard and the whole, play and pause, 15 s either way, and the speed. */
 @Composable
-private fun Controls(listening: Listening, podcast: Podcast, mine: Boolean, demo: Boolean, start: () -> Unit) {
+private fun Controls(listening: Listening, podcast: Podcast, mine: Boolean, scope: String, start: () -> Unit) {
     val total = podcast.seconds.coerceAtLeast(0.1)
     val position = if (mine) listening.position else Podcasts.resumeAt(listening.left(podcast), podcast.seconds)
-    val kept = remember(podcast.key, mine) { !mine && listening.cache.kept(podcast.sound, demo) }
+    val kept = remember(podcast.key, mine) { !mine && listening.cache.kept(podcast.sound, scope) }
     val arrived = if (!mine) (if (kept) total else 0.0) else if (listening.whole) total else Podcasts.heardUpTo(listening.held).coerceAtMost(total)
     Column(Modifier.fillMaxWidth().background(wisp.ground).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // What the sound is doing, when it is not simply playing.

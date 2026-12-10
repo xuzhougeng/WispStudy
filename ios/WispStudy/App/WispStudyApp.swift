@@ -102,7 +102,7 @@ final class AppModel {
 
     /// The computer through its relays; a near relay its `hello` tells of (or forgets) is kept with the pairing.
     private func relayPeer(_ pairing: Pairing) -> RelayPeer? {
-        RelayPeer(pairing: pairing, deviceName: UIDevice.current.name) { [weak self] near in
+        RelayPeer(pairing: pairing, deviceName: UIDevice.current.name, offline: OfflineShelf.root) { [weak self] near in
             Task { @MainActor in self?.keep(near: near, of: pairing.secret) }
         }
     }
@@ -182,6 +182,7 @@ final class AppModel {
 
     /// The computer ended the pairing: the secret is forgotten and the welcome screen says so.
     private func ended() {
+        if let relay = peer as? RelayPeer { Task { await relay.forgetKept() } }
         notices.forget()
         Keychain.pairing = nil
         pairing = nil

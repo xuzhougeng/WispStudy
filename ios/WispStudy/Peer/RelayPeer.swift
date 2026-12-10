@@ -10,6 +10,8 @@ final class RelayPeer: Peer, @unchecked Sendable {
     let isDemo = false
     let pairing: Pairing
     let keys: RemoteKeys
+    /// What this computer answered, kept on the phone for when it cannot be reached.
+    let shelf: OfflineShelf
     private let link: Link
     private var foreground: NSObjectProtocol?
 
@@ -20,12 +22,14 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     /// `watchNetwork` false (the tests) leaves the system's network and the app's coming to the front unwatched;
     /// `localNetwork` then says whether the phone is on Wi-Fi or Ethernet. `onNear` hears the near relay a `hello`
-    /// told of (nil: forgotten), to be kept with the pairing.
-    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, onNear: (@Sendable (URL?) -> Void)? = nil) {
+    /// told of (nil: forgotten), to be kept with the pairing. `offline` is where the shelves of kept answers are
+    /// (`OfflineShelf.root` for the app); nil, a folder of its own in the temporary directory (the tests).
+    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, offline: URL? = nil, onNear: (@Sendable (URL?) -> Void)? = nil) {
         guard let secret = pairing.secretBytes, secret.count == 32 else { return nil }
         guard RelayAddress.usable(pairing.relay) else { return nil }
         self.pairing = pairing
         self.keys = RemoteKeys(secret: secret)
+        self.shelf = OfflineShelf(room: keys.room, root: offline ?? FileManager.default.temporaryDirectory.appendingPathComponent("offline-" + UUID().uuidString, isDirectory: true))
         let session = session ?? {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 45
@@ -51,11 +55,13 @@ final class RelayPeer: Peer, @unchecked Sendable {
     }
 
     func hello() async throws -> Hello {
-        try await link.hello()
+        let link = self.link
+        return Hello(try await shelf.answer("hello", [:], presence: { await link.state }) { try await link.hello() }.json)
     }
 
     func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer {
-        try await link.request(["do": "call", "tool": .string(tool), "args": .object(args)])
+        let link = self.link
+        return try await shelf.answer(tool, args, presence: { await link.state }) { try await link.request(["do": "call", "tool": .string(tool), "args": .object(args)]) }
     }
 
     func file(library: String, paper: String, file: String, from: Int) -> AsyncThrowingStream<FilePart, Error> {
@@ -133,6 +139,7 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     func unpair() async {
         await link.unpair()
+        await forgetKept()
     }
 
     func reach() -> AsyncStream<Reach> {
@@ -380,11 +387,10 @@ extension RelayPeer {
         // MARK: requests
 
         /// `hello`; what it says of the near relay is taken.
-        func hello() async throws -> Hello {
+        func hello() async throws -> CallAnswer {
             let answer = try await request(["do": "hello", "device": device])
-            let hello = Hello(answer.json)
-            await learn(hello.near)
-            return hello
+            await learn(Hello(answer.json).near)
+            return answer
         }
 
         /// Sends a request and waits for the one frame that answers it.

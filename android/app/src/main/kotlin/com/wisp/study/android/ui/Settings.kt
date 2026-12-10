@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.wisp.study.android.AppState
 import com.wisp.study.android.BuildConfig
 import com.wisp.study.android.R
+import com.wisp.study.remote.OfflineShelf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,8 +46,9 @@ fun SettingsScreen(s: Screen) {
     val scope = rememberCoroutineScope()
     var cache by remember { mutableStateOf<Long?>(null) }
     var sounds by remember { mutableStateOf<Long?>(null) }
+    var kept by remember { mutableStateOf<Long?>(null) }
     var unpairing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { cache = state.cache.size(); sounds = state.listening.cache.size() } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { cache = state.cache.size(); sounds = state.listening.cache.size(); kept = OfflineShelf.size(state.offline) } }
 
     Column(Modifier.fillMaxSize()) {
         Bar(stringResource(R.string.settings), onBack = s.back)
@@ -77,13 +79,14 @@ fun SettingsScreen(s: Screen) {
             SectionHead(stringResource(R.string.cache))
             Labeled(stringResource(R.string.pdf_cache), cache?.let(::shownBytes) ?: "…")
             Labeled(stringResource(R.string.podcast_cache), sounds?.let(::shownBytes) ?: "…")
-            Button(stringResource(R.string.clear_cache), "clear-cache", enabled = (cache ?: 0L) + (sounds ?: 0L) > 0L) {
+            Labeled(stringResource(R.string.offline_cache), kept?.let(::shownBytes) ?: "…")
+            Button(stringResource(R.string.clear_cache), "clear-cache", enabled = (cache ?: 0L) + (sounds ?: 0L) + (kept ?: 0L) > 0L) {
                 // The sound playing now stays: what is cleared is what is not in use.
                 val playing = state.listening.inUse()
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        state.cache.clear(); state.listening.cache.clear(keep = playing)
-                        cache = state.cache.size(); sounds = state.listening.cache.size()
+                        state.cache.clear(); state.listening.cache.clear(keep = playing); OfflineShelf.clear(state.offline)
+                        cache = state.cache.size(); sounds = state.listening.cache.size(); kept = OfflineShelf.size(state.offline)
                     }
                 }
             }

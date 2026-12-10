@@ -86,6 +86,7 @@ fun Shell(state: AppState, peer: Peer) {
     }
     Column(Modifier.fillMaxSize()) {
         if (peer.isDemo) DemoBanner { state.leaveDemo() }
+        OfflineBanner(state, peer)
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // One pane to a screen of a tri-fold: folded (a phone, about 340 dp) one; half open (about 680 dp, nearly
             // square) two; all open (about 1060 dp) three, a third each, so the panes meet at the hinges. A phone on its

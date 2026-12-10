@@ -40,10 +40,6 @@ struct ShelfView: View {
                                 .textCase(nil)
                                 .accessibilityIdentifier("presence")
                         }
-                    } footer: {
-                        if model.presence == .away || model.presence == .offline {
-                            Text("电脑不在时，这里是上次读到的；打开电脑上的 Wisp Study 后下拉刷新。")
-                        }
                     }
                 }
                 .listStyle(.insetGrouped)

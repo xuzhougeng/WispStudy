@@ -230,7 +230,7 @@ final class RelayPeerTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let cache = PDFCache(folder: folder)
         // A break after the first part: the part file holds 256 KB.
-        let base = folder.appendingPathComponent("R-1.part")
+        let base = folder.appendingPathComponent(await cache.name("R-1", scope: peer.cacheScope) + ".part")
         try Self.file.prefix(256 * 1024).write(to: base)
         let progress = Held()
         let url = try await cache.fetch("R-1", library: "L-1", paper: "P-1", peer: peer) { held, total in

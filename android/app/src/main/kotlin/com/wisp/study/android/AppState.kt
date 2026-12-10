@@ -38,6 +38,10 @@ class AppState(private val context: Context) {
     val updates = Updates(context, scope)
     /** 播客: the player, which plays on while the screens come and go. */
     val listening = Listening(context, scope)
+    /** 留着离线看: papers and libraries fetched ahead of time on Wi‑Fi. */
+    val keeping = Keeping(context, scope, cache, listening.cache)
+    /** Where the pairings' shelves of what the computer answered are kept (`OfflineShelf`), in the app's own files. */
+    val offline = File(context.filesDir, "offline")
     val http = UrlHttp("WispStudy-Android/${BuildConfig.VERSION_NAME}")
 
     var mode by mutableStateOf(Mode.WELCOME); private set
@@ -102,7 +106,7 @@ class AppState(private val context: Context) {
         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
 
     private fun relayPeer(pairing: Pairing): RelayPeer? = try {
-        RelayPeer(pairing, http, store.deviceId, deviceName(), BuildConfig.VERSION_NAME, localNetwork = { localNetwork }, nearLearnt = { near -> scope.launch { learntNear(pairing.secret, near) } })
+        RelayPeer(pairing, http, store.deviceId, deviceName(), BuildConfig.VERSION_NAME, localNetwork = { localNetwork }, nearLearnt = { near -> scope.launch { learntNear(pairing.secret, near) } }, offline = offline)
     } catch (_: IllegalArgumentException) { null }
 
     /** The computer's own relay as its `hello` said it now, kept with the pairing for the next start. */
@@ -141,6 +145,7 @@ class AppState(private val context: Context) {
 
     fun unpair() {
         val peer = peer
+        forgetKept(peer)
         notices.forget()
         NoticeJob.cancel(context)
         store.pairing = null
@@ -191,6 +196,7 @@ class AppState(private val context: Context) {
 
     /** The computer ended the pairing: the secret is forgotten and the welcome screen says so. */
     private fun ended() {
+        forgetKept(peer)
         notices.forget()
         NoticeJob.cancel(context)
         store.pairing = null
@@ -213,6 +219,17 @@ class AppState(private val context: Context) {
         if (close) peer?.close()
         peer = null
         hello = null
+    }
+
+    /** Everything kept of a computer this phone is no longer paired with: its answers, PDFs and podcasts. */
+    private fun forgetKept(peer: Peer?) {
+        val shelf = (peer as? RelayPeer)?.shelf ?: return
+        keeping.stop()
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            shelf.forget()
+            cache.clear(shelf.scope)
+            listening.cache.clear(scope = shelf.scope)
+        }
     }
 
     /** The job that looks while the app is closed: one look at the relay, and a moment for what it found to be taken. */

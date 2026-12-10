@@ -113,6 +113,7 @@ fun PaperActions(s: Screen, library: String, paper: JsonElement, close: () -> Un
         if (paper.at("fulltext").text != "missing") SheetRow(Icons.Outlined.PictureAsPdf, stringResource(R.string.read_pdf)) { go(Route.Pdf(PdfTarget(library, id, "", title))) }
         SheetRow(Icons.AutoMirrored.Outlined.Notes, stringResource(R.string.notes)) { go(Route.Notes(library, id, title)) }
         SheetRow(Icons.Outlined.History, stringResource(R.string.history_conversations)) { go(Route.History(library, id, title)) }
+        KeepOfflineRow(s, library, id, close) { icon, label, onClick -> SheetRow(icon, label, onClick) }
         HorizontalDivider(Modifier.padding(vertical = 6.dp), color = wisp.line, thickness = 0.5.dp)
         SheetRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy_title)) { close(); copyText(context, title) }
         if (doi.isNotEmpty()) {
@@ -143,6 +144,7 @@ fun LibraryActions(s: Screen, library: JsonElement, close: () -> Unit) {
         HorizontalDivider(Modifier.padding(vertical = 6.dp), color = wisp.line, thickness = 0.5.dp)
         SheetRow(Icons.AutoMirrored.Outlined.Notes, stringResource(R.string.notes)) { go(Route.Notes(id, null, name)) }
         SheetRow(Icons.Outlined.History, stringResource(R.string.history_conversations)) { go(Route.History(id, null, name)) }
+        KeepOfflineRow(s, id, null, close) { icon, label, onClick -> SheetRow(icon, label, onClick) }
     }
 }
 

@@ -124,17 +124,18 @@ class PodcastCache(val folder: File, private val cap: Long = CAP) {
 
     private val locks = HashMap<String, Mutex>()
 
-    private fun name(file: String, demo: Boolean) = (if (demo) "demo-" else "") + file.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+    /** A sound's name: its computer's scope ([cacheScope]) before its id, so that two paired computers keep theirs apart. */
+    fun name(file: String, scope: String) = scope + file.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 
     private fun lockOf(name: String) = synchronized(locks) { locks.getOrPut(name) { Mutex() } }
 
     /** Whether the sound of [file] is kept whole. */
-    fun kept(file: String, demo: Boolean): Boolean = File(folder, name(file, demo) + ".wav").isFile
+    fun kept(file: String, scope: String): Boolean = File(folder, name(file, scope) + ".wav").isFile
 
     /** The sound of [file]: whole when it is kept (touched, among the last to go), else what a break left of it. */
-    fun open(file: String, demo: Boolean, total: Long): Sound {
+    fun open(file: String, scope: String, total: Long): Sound {
         folder.mkdirs()
-        val base = name(file, demo)
+        val base = name(file, scope)
         val done = File(folder, "$base.wav")
         if (done.isFile) {
             done.setLastModified(System.currentTimeMillis())
@@ -152,7 +153,7 @@ class PodcastCache(val folder: File, private val cap: Long = CAP) {
      * carry; when it does not match it is thrown away and fetched once more. A break leaves what came, to go on from.
      */
     suspend fun fetch(sound: Sound, library: String, paper: String, file: String, peer: Peer) {
-        val base = name(file, peer.isDemo)
+        val base = name(file, peer.cacheScope)
         lockOf(base).withLock {
             if (sound.whole) return
             withContext(Dispatchers.IO) {
@@ -202,12 +203,16 @@ class PodcastCache(val folder: File, private val cap: Long = CAP) {
     /** The bytes the cache holds. */
     fun size(): Long = files().sumOf { it.length() }
 
-    /** Everything but [keep] (the sound playing now) goes. */
-    fun clear(keep: Set<File> = emptySet()) { files().filter { it !in keep }.forEach { it.delete() } }
+    /** Everything but [keep] (the sound playing now) goes, or only the sounds of one computer ([scope]); with their pins. */
+    fun clear(keep: Set<File> = emptySet(), scope: String? = null) {
+        files().filter { it !in keep && (scope == null || it.name.startsWith(scope)) }.forEach { it.delete() }
+        pinned = if (scope == null) emptySet() else pinned.filterNot { it.startsWith(scope) }.toSet()
+    }
 
-    /** Takes the sounds played longest ago until the cache is under its cap; never [keep]. */
+    /** Takes the sounds played longest ago until the cache is under its cap; never [keep] nor the pinned. */
     fun trim(cap: Long = this.cap, keep: Set<File> = emptySet()) {
-        val files = files().filter { it !in keep }.sortedByDescending { it.lastModified() }.toMutableList()
+        val pins = pinned
+        val files = files().filter { it !in keep && it.nameWithoutExtension !in pins }.sortedByDescending { it.lastModified() }.toMutableList()
         var total = size()
         while (total > cap && files.isNotEmpty()) {
             val oldest = files.removeAt(files.size - 1)
@@ -216,7 +221,24 @@ class PodcastCache(val folder: File, private val cap: Long = CAP) {
         }
     }
 
-    private fun files(): List<File> = folder.listFiles()?.filter { it.isFile }.orEmpty()
+
+    /** The names of the files kept for reading offline (留着离线看), in `pinned.txt` beside them: the cap takes none of them. */
+    var pinned: Set<String>
+        get() = synchronized(locks) { File(folder, "pinned.txt").takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toSet() ?: emptySet() }
+        set(value) {
+            synchronized(locks) {
+                val file = File(folder, "pinned.txt")
+                if (value.isEmpty()) file.delete() else { folder.mkdirs(); file.writeText(value.sorted().joinToString("\n")) }
+            }
+        }
+
+    fun pin(file: String, scope: String) { synchronized(locks) { pinned = pinned + name(file, scope) } }
+
+    fun unpin(file: String, scope: String) { synchronized(locks) { pinned = pinned - name(file, scope) } }
+
+    fun isPinned(file: String, scope: String): Boolean = name(file, scope) in pinned
+
+    private fun files(): List<File> = folder.listFiles()?.filter { it.isFile && it.extension != "txt" }.orEmpty()
 }
 
 internal fun sha256Of(file: File): String {

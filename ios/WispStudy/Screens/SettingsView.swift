@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var cache: Int?
     @State private var podcastCache: Int?
+    @State private var offlineCache: Int?
     @State private var unpairing = false
 
     var body: some View {
@@ -44,19 +45,24 @@ struct SettingsView: View {
                     LabeledContent("播客缓存") {
                         Text(verbatim: podcastCache.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
                     }
+                    LabeledContent("上次看到的") {
+                        Text(verbatim: offlineCache.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
+                    }
+                    .accessibilityIdentifier("offline-cache")
                     Button("清除缓存") {
                         Task {
                             await PDFCache.shared.clear()
                             // The sound playing is still read: it stays.
                             await PodcastCache.shared.clear(keeping: model.player.inUse)
+                            OfflineShelf.clear()
                             await measure()
                         }
                     }
-                    .disabled(cache == 0 && podcastCache == 0)
+                    .disabled(cache == 0 && podcastCache == 0 && offlineCache == 0)
                 } header: {
                     Text("缓存")
                 } footer: {
-                    Text("读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早用过的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。")
+                    Text("读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早用过的先删掉，长按文献或文献库选「留着离线看」存下的不删。电脑不在时，看到的是上次读到的文献库、文献、笔记和对话（「上次看到的」，最多 50 MB）。清除缓存把这些都删掉；系统空间不够时也可能删掉 PDF 和播客，需要时会从电脑重新取。")
                 }
                 Section {
                     Text("Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到，也不保存到磁盘上。")
@@ -92,5 +98,6 @@ struct SettingsView: View {
     private func measure() async {
         cache = await PDFCache.shared.size()
         podcastCache = await PodcastCache.shared.size()
+        offlineCache = OfflineShelf.size()
     }
 }

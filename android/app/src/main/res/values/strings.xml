@@ -80,7 +80,6 @@
     <string name="settings">设置</string>
     <string name="shelf_empty">电脑上还没有文献库</string>
     <string name="shelf_empty_why">在电脑上的 Wisp Study 里建一个文献库，这里就会出现。</string>
-    <string name="shelf_away">电脑不在时，这里是上次读到的；打开电脑上的 Wisp Study 后下拉刷新。</string>
     <string name="history">历史</string>
     <string name="paper_history">这篇文献的历史</string>
     <string name="ask_assistant">问助手</string>
@@ -169,7 +168,17 @@
     <string name="cache">缓存</string>
     <string name="pdf_cache">PDF 缓存</string>
     <string name="clear_cache">清除缓存</string>
-    <string name="cache_note">读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早读过、听过的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。</string>
+    <string name="cache_note">读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早读过、听过的先删掉，长按文献或文献库选「留着离线看」存下的不删。电脑不在时，看到的是上次读到的文献库、文献、笔记和对话（「上次看到的」，最多 50 MB）。清除缓存把这些都删掉；系统空间不够时也可能删掉 PDF 和播客，需要时会从电脑重新取。</string>
+    <string name="offline_banner">电脑不在，这是上次看到的</string>
+    <string name="keep_offline">留着离线看</string>
+    <string name="keep_offline_stop">不再留着离线看</string>
+    <string name="keeping_start">正在存下来离线看…</string>
+    <string name="keeping_progress">正在存下来离线看 · %1$d / %2$d 篇</string>
+    <string name="kept_done">存好了 %d 篇，电脑不在时也能看</string>
+    <string name="keeping_wifi">连着 Wi‑Fi 时才存，现在没有 Wi‑Fi</string>
+    <string name="keeping_stopped">没有存完：%s</string>
+    <string name="keeping_wifi_lost">Wi‑Fi 断了，没存完的下次再存。</string>
+    <string name="offline_cache">上次看到的</string>
     <string name="privacy">隐私</string>
     <string name="privacy_body">Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务，也不用 Google 的服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到，也不保存到磁盘上。</string>
     <string name="privacy_camera">相机只用来读配对二维码，画面不保存、不发送。</string>
