@@ -283,6 +283,11 @@ pub struct Chat {
     /// The step whose request the service failed, by where its answer piece stood among `messages`: everything before it is
     /// in `wire`, so 继续 sends the request again from there and the calls already run stay done (`Workspace::continue_chat`).
     pub(crate) stalled: Option<usize>,
+    /// Taken up from where it was kept while its last answer was not over (`Transcript::unfinished`): it offers 继续,
+    /// a question that has the model finish the one before (`Workspace::continue_chat`), until another is asked.
+    pub(crate) cut_off: bool,
+    /// The next question sent is that 继续: the note that says so goes with it (`chat_run::RESUME_NOTE`).
+    pub(crate) resuming: bool,
     /// What the model was given, built with the first question.
     pub ctx: Option<ai::Context>,
     /// The tools its requests carry, settled when a question is asked and the same for every step of its answer
@@ -511,6 +516,8 @@ impl Chat {
             protocol: None,
             steps: 0,
             stalled: None,
+            cut_off: false,
+            resuming: false,
             ctx: None,
             table: ai::Table::default(),
             busy: false,
@@ -665,6 +672,7 @@ impl Chat {
         self.wire.clear();
         self.protocol = None;
         self.stalled = None;
+        self.cut_off = false;
         self.held = None;
         // A summary that stood for more than is left stands for nothing: what is left is sent as it was said.
         if self.compacted.as_ref().is_some_and(|compacted| compacted.at > at) {
@@ -707,7 +715,10 @@ impl Chat {
             compacted.at = self.messages[..compacted.at.min(self.messages.len())].iter().filter_map(said).count();
             compacted
         });
-        ai::Transcript::of(items, self.sources(), compacted)
+        let mut transcript = ai::Transcript::of(items, self.sources(), compacted);
+        // Kept mid-answer (it is kept from the question on) or after an error: if the program ends now, it was cut off.
+        transcript.unfinished = self.busy || self.stalled.is_some() || self.cut_off;
+        transcript
     }
 
     pub(crate) fn reset(&mut self, cx: &mut App) {
@@ -717,6 +728,8 @@ impl Chat {
         self.protocol = None;
         self.steps = 0;
         self.stalled = None;
+        self.cut_off = false;
+        self.resuming = false;
         self.ctx = None;
         self.busy = false;
         self.error.clear();

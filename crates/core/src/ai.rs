@@ -2005,6 +2005,10 @@ pub struct Transcript {
     /// A build from before this was kept reads the rest and sends the conversation whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compacted: Option<crate::compact::Compaction>,
+    /// Kept while its last answer was not over (the program closed under it, or an error stopped it): taken up
+    /// again, the conversation offers to go on with it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unfinished: bool,
 }
 
 impl Transcript {
@@ -2058,7 +2062,7 @@ impl Transcript {
         // One source a label: a build before this one could list a paper of another library twice.
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let sources = sources.iter().filter(|source| (!source.library.is_empty() || named.contains(&source.label.to_ascii_uppercase())) && seen.insert(&source.label)).cloned().collect();
-        Transcript { items, sources, compacted }
+        Transcript { items, sources, compacted, unfinished: false }
     }
 }
 
@@ -3796,17 +3800,24 @@ mod tests {
             ],
             sources: vec![Source { label: "P1".into(), paper_id: "a".into(), title: "Alpha".into(), ..Default::default() }],
             compacted: None,
+            unfinished: false,
         };
         let text = serde_json::to_string(&transcript).unwrap();
         assert!(text.contains(r#""kind":"user""#) && text.contains(r#""paperId":"a""#) && !text.contains("compacted"));
         assert_eq!(serde_json::from_str::<Transcript>(&text).unwrap(), transcript);
+        // Kept mid-answer it says so; an answer that ended says nothing of it.
+        assert!(!text.contains("unfinished"));
+        let cut_off = Transcript { unfinished: true, ..transcript.clone() };
+        let kept = serde_json::to_string(&cut_off).unwrap();
+        assert!(kept.contains(r#""unfinished":true"#));
+        assert_eq!(serde_json::from_str::<Transcript>(&kept).unwrap(), cut_off);
         // A compacted conversation keeps its summary and where it stands.
         let compacted = Transcript { compacted: Some(crate::compact::Compaction { at: 3, summary: "1. 用户问了一张图。".into(), before: 9000, after: 400, dropped: 0 }), ..transcript.clone() };
         assert_eq!(serde_json::from_str::<Transcript>(&serde_json::to_string(&compacted).unwrap()).unwrap(), compacted);
         assert_eq!((transcript.title(), transcript.questions()), ("这张图 说明了什么？".to_string(), 1));
         // Kept by an older build, or damaged: what is missing is empty, not an error.
         assert_eq!(serde_json::from_str::<Transcript>("{}").unwrap(), Transcript::default());
-        let pictures = Transcript { items: vec![Said::User { text: String::new(), images: vec!["I-1".into()], files: vec![], prompt: String::new() }], sources: vec![], compacted: None };
+        let pictures = Transcript { items: vec![Said::User { text: String::new(), images: vec!["I-1".into()], files: vec![], prompt: String::new() }], sources: vec![], compacted: None, unfinished: false };
         assert_eq!((pictures.title(), Transcript::default().title()), ("（图片）".to_string(), "未命名对话".to_string()));
     }
 }

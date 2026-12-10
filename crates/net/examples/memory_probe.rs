@@ -487,7 +487,7 @@ fn plant(store: &mut Store) -> Result<Vec<String>, String> {
     ];
     let mut ids = vec![];
     for (about, items, sources) in conversations {
-        let mut conversation = Conversation { paper_id: about.to_string(), transcript: Transcript { items, sources, compacted: None }, ..Default::default() };
+        let mut conversation = Conversation { paper_id: about.to_string(), transcript: Transcript { items, sources, ..Default::default() }, ..Default::default() };
         store.save_conversation(&mut conversation).map_err(said)?;
         ids.push(conversation.id);
     }
