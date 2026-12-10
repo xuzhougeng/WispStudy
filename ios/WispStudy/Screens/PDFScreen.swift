@@ -450,12 +450,17 @@ struct PDFKitView: UIViewRepresentable {
         /// The pages drawn again in a new tint, the place kept.
         @MainActor func redraw(_ view: PDFView) {
             guard let document = view.document else { return }
+            // The view's own scroll view keeps the place to the point; `currentDestination` is a page's corner, and
+            // going there moved the reader by a page or two.
+            let scroll = view.subviews.compactMap { $0 as? UIScrollView }.first
+            let offset = scroll?.contentOffset
             let destination = view.currentDestination
             let scale = view.scaleFactor
             view.document = nil
             view.document = document
             view.scaleFactor = scale
-            if let destination { view.go(to: destination) }
+            view.layoutDocumentView()
+            if let scroll, let offset { scroll.contentOffset = offset } else if let destination { view.go(to: destination) }
         }
     }
 }

@@ -24,6 +24,8 @@ tasks.test {
     systemProperty("wisp.demo", repository.resolve("ios/Demo/fixtures").path)
     systemProperty("wisp.layout", repository.resolve("crates/core/data/layout_sample.json").path)
     inputs.file(repository.resolve("crates/core/data/remote_vectors.json"))
+    systemProperty("wisp.remote", repository.resolve("crates/core/src/remote.rs").path)
     inputs.file(repository.resolve("crates/core/data/layout_sample.json"))
+    inputs.file(repository.resolve("crates/core/src/remote.rs"))
     inputs.dir(repository.resolve("ios/Demo/fixtures"))
 }

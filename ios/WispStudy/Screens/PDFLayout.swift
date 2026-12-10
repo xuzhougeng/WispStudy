@@ -29,6 +29,8 @@ struct PDFLayout: Sendable {
         let page: Int
         /// What to look at: the figure with its caption, or the figure and then its caption on another page.
         let pieces: [Spot]
+        /// The picture alone, without its caption.
+        var picture: Spot? = nil
     }
 
     struct Spot: Hashable, Sendable {
@@ -85,7 +87,8 @@ struct PDFLayout: Sendable {
         }
         figures = json["figures"].array.map { f in
             Figure(key: f["key"].text, label: f["label"].text, legend: f["legend"].text, page: (f["page"].int ?? 1) - 1,
-                   pieces: f["pieces"].array.compactMap { p in box(p["box"]).map { Spot(page: (p["page"].int ?? 1) - 1, box: $0) } })
+                   pieces: f["pieces"].array.compactMap { p in box(p["box"]).map { Spot(page: (p["page"].int ?? 1) - 1, box: $0) } },
+                   picture: box(f["picture"]["box"]).map { Spot(page: (f["picture"]["page"].int ?? 1) - 1, box: $0) })
         }
         mentions = json["mentions"].array.map { m in ((m["page"].int ?? 0) - 1, m["boxes"].array.compactMap(box), m["figures"].array.compactMap(\.int)) }
         cites = json["cites"].array.map { c in
@@ -140,7 +143,9 @@ struct PDFLayout: Sendable {
 
     /// The parts of a page that are pictures, kept in their own colours when the page is tinted dark.
     func naturals(page: Int) -> [CGRect] {
-        reading.filter { $0.page == page && $0.kind == .figure }.map(\.box) + figures.flatMap { $0.pieces.filter { $0.page == page }.map(\.box) }
+        // The pictures, not their captions (a figure's piece of `reading` holds its caption): a caption is text, and dark
+        // like the rest.
+        figures.compactMap(\.picture).filter { $0.page == page }.map(\.box)
     }
 
     /// The piece of `reading` a figure is shown in: the piece on its page that holds most of it.

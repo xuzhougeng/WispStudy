@@ -76,6 +76,8 @@ final class PDFLayoutTests: XCTestCase {
         XCTAssertEqual(layout.piece(of: figure).map { layout.reading[$0].kind }, .figure)
         XCTAssertFalse(layout.naturals(page: 1).isEmpty)
         XCTAssertTrue(layout.naturals(page: 0).isEmpty)
+        // The caption under the picture is text, dark like the rest.
+        XCTAssertTrue(layout.naturals(page: 1).allSatisfy { $0.maxY <= 380 })
     }
 
     func testAnOlderComputersAnswerIsNoLayout() throws {

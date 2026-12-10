@@ -75,6 +75,8 @@ class PdfLayoutTest {
         assertEquals(PieceKind.FIGURE, layout.reading[layout.pieceOf(figure)!!].kind)
         assertTrue(layout.naturals(1).isNotEmpty())
         assertTrue(layout.naturals(0).isEmpty())
+        // The caption under the picture is text, dark like the rest.
+        assertTrue(layout.naturals(1).all { it.bottom <= 380f })
     }
 
     @Test
@@ -86,6 +88,14 @@ class PdfLayoutTest {
         assertEquals(LayoutTap.Cited(6, null), near.tap(0, 12f, 12f, 8f))
         assertEquals(LayoutTap.Cited(7, null), near.tap(0, 17.5f, 12f, 8f))
         assertNull(near.tap(1, 12f, 12f, 8f))
+    }
+
+    @Test
+    fun thePhoneCallsWhatTheComputerAllows() {
+        // The app refuses a tool before sending it unless it is in its own copy of `remote::ALLOWED`.
+        val source = File(System.getProperty("wisp.remote")!!).readText()
+        val listed = Regex("""pub const ALLOWED: \[&str; \d+] = \[([^\]]*)]""").find(source)!!.groupValues[1]
+        assertEquals(Regex("\"([a-z_]+)\"").findAll(listed).map { it.groupValues[1] }.toSet(), ALLOWED)
     }
 
     @Test

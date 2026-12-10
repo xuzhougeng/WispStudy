@@ -524,8 +524,10 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
         count.value = document.count
         val page = visible
         if (page == null) { if (current.value == 0) current.value = list.firstVisibleItemIndex + 1; return@LaunchedEffect }
+        // While the columns are followed, the page read is theirs (`ColumnPages`).
+        if (reader.following != null) return@LaunchedEffect
         current.value = page
-        if (reader.following == null) reader.top = page - 1
+        reader.top = page - 1
         places.keep(page, target.library, target.paper, fileId, s.peer.isDemo)
     }
     // The layout the computer read of the file. A computer that does not know the tool, or a PDF it cannot read, leaves
@@ -668,7 +670,10 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
             }
             val layout = reader.layout
             val following = reader.following
-            if (layout != null && following != null) ColumnPages(document, layout, reader, following, width - 2 * inset.toInt(), constraints.maxHeight)
+            if (layout != null && following != null) ColumnPages(document, layout, reader, following, width - 2 * inset.toInt()) { page ->
+                current.value = page + 1
+                places.keep(page + 1, target.library, target.paper, fileId, s.peer.isDemo)
+            }
             when (val tapped = reader.tapped) {
                 is LayoutTap.Cited -> CiteCard(tapped.number, tapped.reference, close = { reader.tapped = null }) { paper -> reader.tapped = null; s.open(Route.Paper(target.library, paper, "")) }
                 is LayoutTap.Figure -> FigureCard(document, tapped.figure, reader.tint, width, close = { reader.tapped = null }) {
@@ -749,10 +754,15 @@ private fun PageImage(
  * A double tap goes back to the pages, at the place tapped; a tap on a citation or a figure's name shows its card.
  */
 @Composable
-private fun ColumnPages(document: Document, layout: PdfLayout, reader: PdfReader, following: Follow, width: Int, height: Int) {
+private fun ColumnPages(document: Document, layout: PdfLayout, reader: PdfReader, following: Follow, width: Int, shown: (Int) -> Unit) {
     val columns = remember { LazyListState(following.index, following.offset) }
     LaunchedEffect(following) { columns.scrollToItem(following.index, following.offset) }
-    LaunchedEffect(columns.firstVisibleItemIndex) { reader.top = columns.firstVisibleItemIndex }
+    // The page of the piece at the top is the page read: the bar says it and it is kept for next time.
+    LaunchedEffect(columns.firstVisibleItemIndex) {
+        val page = layout.reading.getOrNull(columns.firstVisibleItemIndex)?.page ?: return@LaunchedEffect
+        reader.top = page
+        shown(page)
+    }
     val density = LocalDensity.current.density
     LazyColumn(
         Modifier.fillMaxSize().background(reader.tint.ground()).testTag("pdf-columns"),

@@ -31,7 +31,7 @@ enum class PieceKind { COLUMN, ACROSS, FIGURE }
 data class LayoutPiece(val page: Int, val kind: PieceKind, val box: Box)
 
 /** A figure or table where the PDF shows it: what to look at, each piece on its page (from 0), figure before caption. */
-data class LayoutFigure(val key: String, val label: String, val legend: String, val page: Int, val pieces: List<Pair<Int, Box>>)
+data class LayoutFigure(val key: String, val label: String, val legend: String, val page: Int, val pieces: List<Pair<Int, Box>>, val picture: Pair<Int, Box>? = null)
 
 /** An entry of the paper's reference list, with the paper of the library it is, if any. */
 data class Reference(val number: Int?, val text: String, val doi: String, val paperId: String?)
@@ -94,8 +94,9 @@ class PdfLayout(
 
     /** The parts of a page (from 0) that are pictures, kept in their own colours when the page is tinted dark. */
     fun naturals(page: Int): List<Box> =
-        reading.filter { it.page == page && it.kind == PieceKind.FIGURE }.map { it.box } +
-            figures.flatMap { figure -> figure.pieces.filter { it.first == page }.map { it.second } }
+        // The pictures, not their captions (a figure's piece of [reading] holds its caption): a caption is text, and dark
+        // like the rest.
+        figures.mapNotNull { it.picture }.filter { it.first == page }.map { it.second }
 
     /** The piece of [reading] a figure is shown in: the piece on its page that holds most of it. */
     fun pieceOf(figure: LayoutFigure): Int? {
@@ -121,6 +122,7 @@ class PdfLayout(
                 LayoutFigure(
                     f.at("key").text, f.at("label").text, f.at("legend").text, (f.at("page").int ?: 1) - 1,
                     f.at("pieces").list.mapNotNull { piece -> Box.of(piece.at("box"))?.let { (piece.at("page").int ?: 1) - 1 to it } },
+                    Box.of(f.at("picture").at("box"))?.let { (f.at("picture").at("page").int ?: 1) - 1 to it },
                 )
             }
             val mentions = json.at("mentions").list.map { m ->

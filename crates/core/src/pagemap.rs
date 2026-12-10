@@ -264,6 +264,8 @@ impl Map {
             "legend": place.shown.legend,
             "page": place.apart.map_or(place.page, |(page, _)| page) + 1,
             "pieces": place.pieces(size).into_iter().map(|(page, rect)| json!({"page": page + 1, "box": rounded(rect)})).collect::<Vec<_>>(),
+            // The picture alone, without its caption: what a dark page keeps in its own colours.
+            "picture": place.apart.or(place.shown.figure.map(|rect| (place.page, rect))).map(|(page, rect)| json!({"page": page + 1, "box": rounded(rect)})),
         })).collect();
         let mentions: Vec<Value> = self.mentions.iter().filter_map(|(page, boxes, said)| {
             let to: Vec<usize> = said.iter().filter_map(|key| keys.iter().position(|had| had == key)).collect();
@@ -457,6 +459,9 @@ pub(crate) mod tests {
         assert_eq!(answer["columns"], 2);
         assert_eq!(answer["figures"][0]["key"], "figure 1");
         assert_eq!(answer["figures"][0]["page"], 2);
+        // The picture without its caption, which is under it (the fill's foot is 372 points from the top).
+        let picture: Vec<f64> = answer["figures"][0]["picture"]["box"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        assert!(picture[3] <= 380. && picture[1] <= 200., "{picture:?}");
         // Fig. 1 on the first page and again under the figure; its caption is no way to it.
         let mentions: Vec<i64> = answer["mentions"].as_array().unwrap().iter().map(|m| m["page"].as_i64().unwrap()).collect();
         assert_eq!(mentions, [1, 2]);
