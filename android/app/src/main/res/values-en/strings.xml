@@ -149,7 +149,7 @@
     <string name="send">Send</string>
     <string name="open_address_title">Open this address?</string>
     <string name="open">Open</string>
-    <string name="mermaid_note">Source of the diagram (not drawn on the phone yet)</string>
+    <string name="mermaid_note">This diagram could not be drawn; here is its source</string>
     <string name="no_pdf">This paper has no PDF.</string>
     <string name="taking_pdf">Fetching this PDF from the computer</string>
     <string name="quote_not_found">The quoted sentence was not found on this page</string>
@@ -165,6 +165,7 @@
     <string name="route_far">Relay · %1$s</string>
     <string name="paired_on">Paired on</string>
     <string name="computer_version">Version on the computer</string>
+    <string name="shortcut_unpaired">No longer paired with the computer</string>
     <string name="unpair">Unpair</string>
     <string name="unpair_title">Unpair from this computer?</string>
     <string name="unpair_note">After unpairing, this phone forgets the pairing key and the computer stops answering it. To connect again, pair anew on the computer.</string>

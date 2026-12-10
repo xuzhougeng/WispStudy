@@ -12,6 +12,8 @@ final class RelayPeer: Peer, @unchecked Sendable {
     let keys: RemoteKeys
     private let link: Link
     private var foreground: NSObjectProtocol?
+    /// Hears each answer to a `call` (the papers it showed go into the system's search, `Spotlight`).
+    private let onAnswer: (@Sendable (String, [String: JSON], JSON) -> Void)?
 
     /// How long a `call` or a `hello` waits for its answer before the computer counts as away.
     static let answerWait: Duration = .seconds(40)
@@ -20,11 +22,12 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     /// `watchNetwork` false (the tests) leaves the system's network and the app's coming to the front unwatched;
     /// `localNetwork` then says whether the phone is on Wi-Fi or Ethernet. `onNear` hears the near relay a `hello`
-    /// told of (nil: forgotten), to be kept with the pairing.
-    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, onNear: (@Sendable (URL?) -> Void)? = nil) {
+    /// told of (nil: forgotten), to be kept with the pairing. `onAnswer` hears each tool, its arguments and what it answered.
+    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, onNear: (@Sendable (URL?) -> Void)? = nil, onAnswer: (@Sendable (String, [String: JSON], JSON) -> Void)? = nil) {
         guard let secret = pairing.secretBytes, secret.count == 32 else { return nil }
         guard RelayAddress.usable(pairing.relay) else { return nil }
         self.pairing = pairing
+        self.onAnswer = onAnswer
         self.keys = RemoteKeys(secret: secret)
         let session = session ?? {
             let configuration = URLSessionConfiguration.ephemeral
@@ -55,7 +58,9 @@ final class RelayPeer: Peer, @unchecked Sendable {
     }
 
     func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer {
-        try await link.request(["do": "call", "tool": .string(tool), "args": .object(args)])
+        let answer = try await link.request(["do": "call", "tool": .string(tool), "args": .object(args)])
+        onAnswer?(tool, args, answer.json)
+        return answer
     }
 
     func file(library: String, paper: String, file: String, from: Int) -> AsyncThrowingStream<FilePart, Error> {
