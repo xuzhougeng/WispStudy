@@ -21,6 +21,11 @@
 //! relay"): sent with every `PUT` that opens the room there, never in the link. Without `--relay`, its own relay is then
 //! set up with that key.
 //!
+//! `--far <url>` is the far relay the computer uses now, as 设置 › 手机's 中转服务器 is: every pairing is answered
+//! there as well, and `hello` tells the phone of it (`relay`), so a phone paired through `--near` alone (or another
+//! relay) moves to it. Run first with `--near` alone, pair, then again with `--near --far <url>`: the phone learns of
+//! the far one and goes on through it off the local network.
+//!
 //! `--notice <seconds>` tells the phone, every that many seconds, that the assistant answered in the first library
 //! (its latest conversation), as the window does when something ends while it is not in front: for trying a phone's
 //! reminders with the app in the background.
@@ -77,7 +82,9 @@ fn main() -> Result<(), String> {
 
     // The pairing kept from an earlier run through this relay, else a new one.
     settings.phones.retain(|phone| !phone.expired());
-    let kept = settings.phones.iter().rev().find(|phone| phone.relay == relay).cloned();
+    // A pairing that moved to `--far` is kept there.
+    let far = flag(&args, "--far").map(|far| far.trim_end_matches('/').to_string());
+    let kept = settings.phones.iter().rev().find(|phone| phone.relay == relay || Some(&phone.relay) == far.as_ref()).cloned();
     let phone = match kept.filter(|_| !args.iter().any(|a| a == "--new")) {
         Some(phone) => phone,
         None => {
@@ -92,6 +99,7 @@ fn main() -> Result<(), String> {
     eprintln!("data folder {}, relay {relay}{}{}", root.display(), near_url.as_ref().filter(|near| **near != relay).map(|near| format!(", its own {near}")).unwrap_or_default(), if phone.device.is_empty() { ", waiting for a phone's hello".to_string() } else { format!(", paired with {}", phone.name) });
 
     desk.set_near(near_url.as_deref());
+    desk.set_far(far.as_deref().map(|far| (far, "")));
     // The key goes with the pairing to the desk, never into the link or the settings file of this example.
     desk.pair(&Phone { relay_key: flag(&args, "--relay-key").unwrap_or_default(), ..phone.clone() })?;
     let stops: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
@@ -154,6 +162,11 @@ fn listen(hear: &async_channel::Receiver<Heard>, root: &std::path::Path, setting
                 std::thread::spawn(move || wisp_net::remote::play_mock_podcast(&root, &library, &paper, &reply, std::time::Duration::from_millis(1500)));
             }
             Heard::Changed { library } => eprintln!("a paper was added to {library}"),
+            Heard::Moved { secret, relay } => {
+                eprintln!("the phone moved to {relay}");
+                if let Some(phone) = settings.phones.iter_mut().find(|p| p.secret == secret) { phone.relay = relay }
+                let _ = settings.save(file);
+            }
             Heard::Stop { ask, .. } => {
                 eprintln!("stop {ask}");
                 if let Some(stop) = stops.lock().unwrap_or_else(|p| p.into_inner()).get(&ask) { stop.store(true, Ordering::SeqCst) }

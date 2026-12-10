@@ -126,12 +126,15 @@ final class AppModel {
         start(peer, mode: .paired)
     }
 
-    /// The computer through its relays; a near relay its `hello` tells of (or forgets) is kept with the pairing.
+    /// The computer through its relays; a near relay its `hello` tells of (or forgets), and a far relay it moves the
+    /// pairing to, are kept with the pairing.
     private func relayPeer(_ pairing: Pairing) -> RelayPeer? {
         RelayPeer(pairing: pairing, deviceName: UIDevice.current.name, offline: OfflineShelf.root, onNear: { [weak self] near in
             Task { @MainActor in self?.keep(near: near, of: pairing.secret) }
         }, onAnswer: { [weak self] tool, args, answer in
             Task { @MainActor in self?.saw(tool: tool, args: args, answer: answer, of: pairing.secret) }
+        }, onRelay: { [weak self] relay in
+            Task { @MainActor in self?.keep(relay: relay, of: pairing.secret) }
         })
     }
 
@@ -140,6 +143,13 @@ final class AppModel {
         guard mode == .paired, pairing?.secret == secret else { return }
         let names = Dictionary(hello?.libraries.array.map { ($0["id"].text, $0["name"].text) } ?? [], uniquingKeysWith: { first, _ in first })
         Spotlight.shared.saw(tool: tool, args: args, answer: answer, names: names)
+    }
+
+    private func keep(relay: URL, of secret: String) {
+        guard var pairing, pairing.secret == secret, pairing.relay != relay else { return }
+        pairing.relay = relay
+        self.pairing = pairing
+        Keychain.pairing = pairing
     }
 
     private func keep(near: URL?, of secret: String) {

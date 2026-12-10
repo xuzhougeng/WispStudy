@@ -24,10 +24,11 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     /// `watchNetwork` false (the tests) leaves the system's network and the app's coming to the front unwatched;
     /// `localNetwork` then says whether the phone is on Wi-Fi or Ethernet. `onNear` hears the near relay a `hello`
-    /// told of (nil: forgotten), to be kept with the pairing. `onAnswer` hears each tool, its arguments and what it answered.
+    /// told of (nil: forgotten), to be kept with the pairing; `onRelay` the far relay a `hello` moved the pairing to, to
+    /// be kept as the pairing's relay. `onAnswer` hears each tool, its arguments and what it answered.
     /// `offline` is where the shelves of kept answers are (`OfflineShelf.root` for the app); nil, a folder of its own in
     /// the temporary directory (the tests).
-    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, offline: URL? = nil, onNear: (@Sendable (URL?) -> Void)? = nil, onAnswer: (@Sendable (String, [String: JSON], JSON) -> Void)? = nil) {
+    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, offline: URL? = nil, onNear: (@Sendable (URL?) -> Void)? = nil, onAnswer: (@Sendable (String, [String: JSON], JSON) -> Void)? = nil, onRelay: (@Sendable (URL) -> Void)? = nil) {
         guard let secret = pairing.secretBytes, secret.count == 32 else { return nil }
         guard RelayAddress.usable(pairing.relay) else { return nil }
         self.pairing = pairing
@@ -43,7 +44,7 @@ final class RelayPeer: Peer, @unchecked Sendable {
         }()
         let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
         let near = pairing.near.flatMap { RelayAddress.usable($0) && $0 != pairing.relay ? $0 : nil }
-        let link = Link(far: pairing.relay, near: near, keys: keys, session: session, device: ["id": .string(deviceId), "name": .string(deviceName ?? "iPhone"), "app": .string(app), "platform": "ios"], watchNetwork: watchNetwork, localNetwork: localNetwork, onNear: onNear)
+        let link = Link(far: pairing.relay, near: near, keys: keys, session: session, device: ["id": .string(deviceId), "name": .string(deviceName ?? "iPhone"), "app": .string(app), "platform": "ios"], watchNetwork: watchNetwork, localNetwork: localNetwork, onNear: onNear, onRelay: onRelay)
         self.link = link
         if watchNetwork {
             foreground = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in
@@ -311,6 +312,7 @@ extension RelayPeer {
         private var monitor: NWPathMonitor?
         private let watchNetwork: Bool
         private let onNear: (@Sendable (URL?) -> Void)?
+        private let onRelay: (@Sendable (URL) -> Void)?
         /// The relay in use refused to open the room for want of its key (`RelayClient.Failure.keyed`): the poll waits
         /// in the backoff, and whatever opens the room first (a request, the presence loop) ends that wait.
         private var refusedKey = false
@@ -318,7 +320,7 @@ extension RelayPeer {
         private(set) var dropped = 0
         private var closed = false
 
-        init(far: URL, near: URL?, keys: RemoteKeys, session: URLSession, device: JSON, watchNetwork: Bool, localNetwork: Bool, onNear: (@Sendable (URL?) -> Void)?) {
+        init(far: URL, near: URL?, keys: RemoteKeys, session: URLSession, device: JSON, watchNetwork: Bool, localNetwork: Bool, onNear: (@Sendable (URL?) -> Void)?, onRelay: (@Sendable (URL) -> Void)? = nil) {
             self.keys = keys
             self.session = session
             self.far = Route(client: RelayClient(base: far, room: keys.room, token: keys.relayToken, session: session))
@@ -327,6 +329,7 @@ extension RelayPeer {
             self.watchNetwork = watchNetwork
             self.local = localNetwork
             self.onNear = onNear
+            self.onRelay = onRelay
         }
 
         func close() {
@@ -360,18 +363,20 @@ extension RelayPeer {
             }
         }
 
-        /// How the computer is reached: directly when the relay in use is on the local network (the near one, or
-        /// the computer's own given as the only relay).
+        /// How the computer is reached: directly when the relay in use is the near one, only on the local network when
+        /// the computer's own is the pairing's only relay (no relay elsewhere was learnt), else through the far one.
         var reach: Reach {
-            way == .near || RelayAddress.isLocal(far.client.base.host(percentEncoded: false) ?? "") ? .direct : .relayed
+            if RelayAddress.isLocal(far.client.base.host(percentEncoded: false) ?? "") { return .localOnly }
+            return way == .near ? .direct : .relayed
         }
 
         /// Chooses the relay (docs/dev/mobile.md, step 5): the near one when the phone is on Wi-Fi or Ethernet and
         /// `GET /` there answers within 1.5 s, otherwise the far one. A choice under way is waited for, then made again.
-        func choose() async {
+        /// `anew`: the far relay is another one now, so choosing it again is a move as well.
+        func choose(anew: Bool = false) async {
             while let choice { await choice.value }
             guard !closed else { return }
-            let task = Task { await self.decide() }
+            let task = Task { await self.decide(anew: anew) }
             choice = task
             await task.value
             choice = nil
@@ -384,10 +389,10 @@ extension RelayPeer {
             await choose()
         }
 
-        private func decide() async {
+        private func decide(anew: Bool = false) async {
             var want = Way.far
             if let near, local, await near.client.answers() { want = .near }
-            if closed || (chosen && want == way) { return }
+            if closed || (chosen && want == way && !(anew && want == .far)) { return }
             let first = !chosen
             chosen = true
             await move(to: want, first: first)
@@ -414,7 +419,7 @@ extension RelayPeer {
             if let sealed = try? seal(["do": "hello", "device": device], id: id) {
                 Task { [weak self] in
                     guard let frame = try? await Self.whole(Self.answer(of: Self.watched(frames, silence: RelayPeer.answerWait))), Self.error(of: frame) == nil else { return }
-                    await self?.learn(Hello(frame.head["ok"]).near)
+                    await self?.learn(Hello(frame.head["ok"]))
                 }
                 await postOnce(sealed, id: id)
             }
@@ -444,6 +449,25 @@ extension RelayPeer {
             let before = way
             await choose()
             return way != before
+        }
+
+        /// What a `hello` said of the relays: the far one first (it may be the old far one's place the near one is
+        /// learnt into), then the near one.
+        func learn(_ hello: Hello) async {
+            await learn(relay: hello.relay)
+            await learn(hello.near)
+        }
+
+        /// A `hello` named the far relay the computer goes through now: one this pairing does not use yet takes the
+        /// far one's place (a pairing made on the local network alone, or through an earlier relay), is kept with the
+        /// pairing, and is moved to when the far relay is the one in use. The computer answers the pairing there
+        /// already; it keeps the pairing there once it hears the phone by it. nil, or the one in use: nothing changes.
+        func learn(relay url: URL?) async {
+            guard let url, url != far.client.base, url != near?.client.base else { return }
+            far = Route(client: RelayClient(base: url, room: keys.room, token: keys.relayToken, session: session))
+            onRelay?(url)
+            for (_, watcher) in reachWatchers { watcher.yield(reach) }
+            if chosen { Task { await self.choose(anew: true) } }
         }
 
         /// A `hello` said the near relay is there, or gone, or nothing of it.
@@ -478,10 +502,10 @@ extension RelayPeer {
 
         // MARK: requests
 
-        /// `hello`; what it says of the near relay is taken.
+        /// `hello`; what it says of the relays is taken.
         func hello() async throws -> CallAnswer {
             let answer = try await request(["do": "hello", "device": device])
-            await learn(Hello(answer.json).near)
+            await learn(Hello(answer.json))
             return answer
         }
 
@@ -595,10 +619,10 @@ extension RelayPeer {
             }
         }
 
-        /// What a request that reached no relay says: when the only relay is the computer's own, how to let the
-        /// phone reach it.
+        /// What a request that reached no relay says: when the pairing knows no relay but the computer's own, how to
+        /// let the phone reach it, and how to reach it from elsewhere.
         private var offline: PeerError {
-            near == nil && RelayAddress.isLocal(far.client.base.host(percentEncoded: false) ?? "") ? .offlineNear() : .offline()
+            reach == .localOnly ? .offlineNear() : .offline()
         }
 
         // MARK: the poll

@@ -446,13 +446,16 @@ impl Phone {
         Phone { secret: crate::oauth::base64url(&link.secret), relay: link.relay.clone(), near: link.near.clone(), paired_at: crate::time::now_iso(), ..Default::default() }
     }
 
-    /// Every relay of this pairing, the one it was paired through first (`RELAY` when it named none), and `near`, the
-    /// computer's own relay now, when there is one: each said once.
-    pub fn relays(&self, near: Option<&str>) -> Vec<String> {
+    /// Every relay of this pairing: the one it was paired through first (`RELAY` when it named none), then `far`, the
+    /// relay a pairing made now would go through, when there is one (a phone paired another way learns of it from
+    /// `hello` and moves to it), and `near`, the computer's own relay now, when there is one: each said once.
+    pub fn relays(&self, far: Option<&str>, near: Option<&str>) -> Vec<String> {
         let mut relays = vec![if self.relay.is_empty() { RELAY.to_string() } else { self.relay.trim_end_matches('/').to_string() }];
         // The near one the link offered is the computer's own: it is answered on while the computer runs it, which
         // `near` says. One that is gone is not asked again and again.
-        if let Some(near) = near.map(|near| near.trim().trim_end_matches('/')).filter(|near| !near.is_empty()) && !relays.iter().any(|relay| relay == near) { relays.push(near.to_string()) }
+        for other in [far, near] {
+            if let Some(other) = other.map(|other| other.trim().trim_end_matches('/')).filter(|other| !other.is_empty()) && !relays.iter().any(|relay| relay == other) { relays.push(other.to_string()) }
+        }
         relays
     }
 
@@ -736,6 +739,10 @@ pub struct Desk<'a> {
     /// The same relay by the computer's address on the network, when `near` is by a `.local` name: what `hello` tells
     /// an Android phone, which cannot look such a name up (`wisp_net::relay::near_by_address`).
     pub near_address: Option<&'a str>,
+    /// The far relay a pairing made now would go through (`Settings::phone_relay`), which `hello` tells the phone so a
+    /// pairing made another way (through the computer's own relay alone, or an earlier relay) moves to it; `None`
+    /// when the computer uses none.
+    pub far: Option<&'a str>,
     pub fetch: Fetch<'a>,
     pub download: Download<'a>,
     pub reach: Reach<'a>,
@@ -764,7 +771,7 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
                 return None;
             }
             let libraries = tools::call(desk.root, "list_libraries", &json!({}), desk.fetch, desk.download).map(|listed| listed["libraries"].clone()).unwrap_or_else(|_| json!([]));
-            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near_for(device), "takes": takes()})));
+            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near_for(device), "relay": desk.far, "takes": takes()})));
             Some(device.clone())
         }
         Request::Call { id, tool, args } => {
@@ -1342,11 +1349,15 @@ mod tests {
         // A pairing answers on the relay it was paired through and on the computer's own while it runs one.
         let phone = Phone::waiting(&link);
         assert_eq!(phone.near, "http://desk.local:4880");
-        assert_eq!(phone.relays(None), vec!["https://relay.example.org"]);
-        assert_eq!(phone.relays(Some("http://desk.local:4880/")), vec!["https://relay.example.org", "http://desk.local:4880"]);
+        assert_eq!(phone.relays(None, None), vec!["https://relay.example.org"]);
+        assert_eq!(phone.relays(None, Some("http://desk.local:4880/")), vec!["https://relay.example.org", "http://desk.local:4880"]);
         let own = Phone::waiting(&alone);
-        assert_eq!(own.relays(Some("http://192.168.1.20:4880")), vec!["http://192.168.1.20:4880"]);
-        assert_eq!(Phone::default().relays(None), vec![RELAY]);
+        assert_eq!(own.relays(None, Some("http://192.168.1.20:4880")), vec!["http://192.168.1.20:4880"]);
+        assert_eq!(Phone::default().relays(None, None), vec![RELAY]);
+        // And on the far relay the computer uses now, when it is another: a phone paired through the computer's own
+        // relay alone, or through an earlier relay, is answered where `hello` tells it to go.
+        assert_eq!(own.relays(Some("https://relay.example.org/"), Some("http://192.168.1.20:4880")), vec!["http://192.168.1.20:4880", "https://relay.example.org"]);
+        assert_eq!(phone.relays(Some("https://relay.example.org"), None), vec!["https://relay.example.org"]);
         // A settings file of an earlier build has no `near`, and one without writes none.
         let earlier: Phone = serde_json::from_value(json!({"secret": "s", "relay": "https://r"})).unwrap();
         assert!(earlier.near.is_empty() && serde_json::to_value(&earlier).unwrap().get("near").is_none());
@@ -1414,7 +1425,7 @@ mod tests {
         let no_fetch = |_: &str| -> Result<String, String> { Err("offline".into()) };
         let no_download = |_: &str| -> Result<Vec<u8>, String> { Err("offline".into()) };
         let root = std::path::PathBuf::from("unused");
-        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: Some("http://desk.local:4880"), near_address: Some("http://192.168.1.20:4880"), fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
+        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: Some("http://desk.local:4880"), near_address: Some("http://192.168.1.20:4880"), far: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
         let device = |platform: &str| Device { id: "D".into(), platform: platform.into(), ..Default::default() };
         assert_eq!(desk.near_for(&device("android")), Some("http://192.168.1.20:4880"));
         // An iPhone looks the name up, which stays when the address changes; a phone that did not say is taken as one.
@@ -1569,7 +1580,7 @@ mod tests {
         drop(store);
         let no_fetch = |_: &str| -> Result<String, String> { Err("offline".into()) };
         let no_download = |_: &str| -> Result<Vec<u8>, String> { Err("offline".into()) };
-        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: None, near_address: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
+        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: None, near_address: None, far: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
         let ask = |paper: &str| {
             let mut frames = vec![];
             answer(&Request::Call { id: "r1".into(), tool: "read_layout".into(), args: json!({"library": info.id, "paperId": paper}) }, &desk, &mut |frame| { frames.push(frame); true });
@@ -1624,7 +1635,7 @@ mod tests {
     fn a_phone_sends_a_file_in_parts_and_it_is_taken_in_once() {
         let (root, library, download) = desk_with(vec![]);
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
-        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let ris = "TY  - JOUR\nTI  - Roots bend toward water\nAU  - Zhang, Wei\nPY  - 2021\nDO  - 10.1000/roots\nER  - \n\nTY  - JOUR\nTI  - Leaves in shade\nAU  - Li, Na\nPY  - 2020\nER  - \n";
         let bytes = ris.as_bytes();
         let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
@@ -1657,7 +1668,7 @@ mod tests {
             <div id="js_content"><p>写给刚开始做实验的人。</p><p>第二段。</p></div><script></script></body></html>"#;
         let (root, library, download) = desk_with(vec![("https://mp.weixin.qq.com/s/abc", page), ("https://blog.example.org/check", "<html><body>环境异常 完成验证后即可继续访问</body></html>")]);
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
-        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let read = webpage::article(page, "https://mp.weixin.qq.com/s/abc");
         let row = add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read)).unwrap();
         assert_eq!((row["outcome"].as_str(), row["kind"].as_str(), row["title"].as_str()), (Some("added"), Some("article"), Some("读博第三年的一点体会")));

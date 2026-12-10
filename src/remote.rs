@@ -290,16 +290,27 @@ pub fn pairing_offered(settings: &Settings) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// A pairing heard on the far relay `relay` kept there from now on, with `key` when that is the relay used now
+/// (`far`); whether anything changed.
+pub fn moved(phones: &mut [Phone], secret: &str, relay: &str, far: &str, key: &str) -> bool {
+    let Some(phone) = phones.iter_mut().find(|phone| phone.secret == secret) else { return false };
+    if phone.relay.trim_end_matches('/') == relay { return false }
+    phone.relay = relay.to_string();
+    phone.relay_key = if relay == far { key.to_string() } else { String::new() };
+    true
+}
+
 /// How a paired phone's way to the computer differs from the one a new pairing takes, as a key for `t`; nothing when it
-/// does not. A pairing keeps the relay it was paired through (`Phone::relay`): a far relay set later is not its way.
+/// does not. A pairing goes on through the relay it was paired through (`Phone::relay`) until the phone, told of the
+/// far relay set later by `hello`, is heard there (`Heard::Moved`): it moves the next time it reaches the computer.
 pub fn route_said(phone: &Phone, settings: &Settings) -> Option<&'static str> {
     if !ways(settings).far || phone.relay.trim_end_matches('/') == relay_of(settings) { return None }
     Some(if own_relay(&phone.relay) {
-        "只走本机网络，要在外面也连得到，得重新配对"
+        "只走本机网络，下次在本机网络里连上时换上中转"
     } else if phone.near.is_empty() {
-        "还走配对时的中转服务器，要改走新的，得重新配对"
+        "还走配对时的中转服务器，下次连上时换到新的"
     } else {
-        "还走配对时的中转服务器，在家里也走本机网络；要改走新的，得重新配对"
+        "还走配对时的中转服务器，在家里也走本机网络；下次连上时换到新的"
     })
 }
 
@@ -589,6 +600,12 @@ impl Workspace {
             return;
         }
         self.phones_desk(cx);
+        // The far relay a new pairing goes through: every pairing is answered there too, and a phone paired another way
+        // learns of it from `hello` and moves to it.
+        if let Some(desk) = &self.phones.desk {
+            let far = ways(&self.settings).far.then(|| relay_of(&self.settings));
+            desk.set_far(far.as_deref().map(|far| (far, self.settings.phone_relay_key.as_str())));
+        }
         self.phones_near();
         let Some(desk) = &self.phones.desk else { return };
         let mut failed = None;
@@ -674,6 +691,11 @@ impl Workspace {
                 self.phones_tend(cx);
             }
             Heard::Podcast { library, paper, reply, .. } => self.phone_podcast(library, paper, reply, cx),
+            // The phone learnt of the far relay from `hello` and was heard there: the pairing is kept there, with its key.
+            Heard::Moved { secret, relay } => {
+                let (far, key) = (relay_of(&self.settings), self.settings.phone_relay_key.clone());
+                if moved(&mut self.settings.phones, &secret, &relay, &far, &key) { self.save_settings(cx) }
+            }
             // A phone added a paper: the library is read again where the window holds it, as one written from outside.
             Heard::Changed { library } => {
                 self.in_library(&library, cx, |this, cx| { this.change(cx, |_| Ok(())); });
@@ -1055,7 +1077,7 @@ impl Workspace {
         } else if !moved {
             t("已换上新的密钥。").to_string()
         } else if behind > 0 {
-            tn!("已换成这个中转，以后配对的手机经过它连过来。之前配对的 {n} 台手机还走原来的路，列表里写着；要让一台换过来，在那台手机上取消配对，再扫一次码。", "Now using this relay for phones paired from now on. {n} paired before keep their way, as the list says; to move one over, unpair it on the phone and scan a code again.", behind, "phone")
+            tn!("已换成这个中转。之前配对的 {n} 台手机下次连上这台电脑时跟着换过来，列表里写着它们现在走的路；一直没换过来的，在手机上取消配对，再扫一次码。", "Now using this relay. {n} paired before move to it the next time they reach this computer; the list says their way now. One that never moves over: unpair it on the phone and scan a code again.", behind, "phone")
         } else {
             t("已换成这个中转：以后配对的手机经过它连到这台电脑。").to_string()
         };
@@ -1146,12 +1168,13 @@ impl Workspace {
         };
         let wrong_key = matches!(tried.map(|tried| &tried.why), Some(Greet::KeyWanted | Greet::KeyRefused(_)));
         let (address, key) = (field(&self.phones.relay, problem.is_some() || (tried.is_some() && !wrong_key)), field(&self.phones.relay_key, wrong_key));
-        // Said before the change is taken: the phones paired through the relay kept now do not follow it.
+        // Said before the change is taken: the phones paired through the relay kept now follow it only once they reached
+        // the computer again, through this relay or at home.
         let mut use_lines = vec![];
         if changed && typed != self.settings.phone_relay && ways(&self.settings).far {
             let (through, home) = paired_through(&self.settings.phones, &relay);
             if through > 0 {
-                let mut warned = tn!("换过去之后，经现在这个中转配对的 {n} 台手机不会跟着换：要在外面连，得在手机上取消配对，再扫一次码。", "After the change, {n} paired through the current relay will not follow it: to reach this computer from outside, unpair on the phone and scan a code again.", through, "phone");
+                let mut warned = tn!("换过去之后，经现在这个中转配对的 {n} 台手机要再连上这台电脑一次，才跟着换过去：现在这个中转先停了的话，它们只能在本机网络里连上，或者重新扫码。", "After the change, {n} paired through the current relay move over only once they reach this computer again: if the current relay stops first, they can reach it only over Local network, or by scanning a code again.", through, "phone");
                 if home > 0 { warned = format!("{warned}{}", tn!("其中 {n} 台也走本机网络，在家里照常能用。", " Of these, {n} can still reach it over Local network at home.", home, "phone")) }
                 use_lines.push(small(warned.into(), Theme::text_secondary()));
             }
@@ -1378,7 +1401,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{Code, Hello, QUIET, Ways, answer_after, app_sources, forget, hello, left, line_state, link_relays, link_said, paired, pairing_offered, platform_word, paired_through, relay_of, relay_problem, route_said, runs, seen, ways};
+    use super::{Code, Hello, QUIET, Ways, answer_after, app_sources, forget, hello, left, line_state, link_relays, link_said, moved, paired, pairing_offered, platform_word, paired_through, relay_of, relay_problem, route_said, runs, seen, ways};
     use crate::chat_state::ChatItem;
     use std::time::Duration;
     use wisp_core::remote::{self, Device, Link, Phone};
@@ -1445,15 +1468,31 @@ mod tests {
         let nearby_far = Phone { relay: "http://127.0.0.1:4891".into(), ..phone("c", "C") };
         // Paired through the relay set now: nothing to say.
         assert_eq!(route_said(&far, &settings), None);
-        // Paired on the local network alone: it reaches no farther than that until paired again.
-        assert_eq!(route_said(&near, &settings), Some("只走本机网络，要在外面也连得到，得重新配对"));
+        // Paired on the local network alone: it reaches no farther than that until it learns of the relay.
+        assert_eq!(route_said(&near, &settings), Some("只走本机网络，下次在本机网络里连上时换上中转"));
+        // Heard on the relay set now (`Heard::Moved`), it is kept there: nothing to say any more.
+        assert_eq!(route_said(&Phone { relay: "https://relay.example.org".into(), ..near.clone() }, &settings), None);
         settings.phone_relay = "https://wisp.someone.workers.dev".into();
-        assert_eq!(route_said(&far, &settings), Some("还走配对时的中转服务器，要改走新的，得重新配对"));
-        assert_eq!(route_said(&nearby_far, &settings), Some("还走配对时的中转服务器，要改走新的，得重新配对"));
+        assert_eq!(route_said(&far, &settings), Some("还走配对时的中转服务器，下次连上时换到新的"));
+        assert_eq!(route_said(&nearby_far, &settings), Some("还走配对时的中转服务器，下次连上时换到新的"));
         // No relay set at all: the local network is the only way there is, and no phone is behind.
         settings.phone_relay = String::new();
         assert_eq!(route_said(&near, &settings), None);
         assert_eq!(route_said(&far, &settings), None);
+    }
+
+    #[test]
+    fn a_phone_heard_on_the_relay_now_is_kept_there_with_its_key() {
+        let far = "https://relay.example.org";
+        let mut phones = vec![Phone { relay: format!("http://192.168.1.20:{}", remote::NEAR_PORT), ..phone("a", "A") }, phone("b", "B")];
+        assert!(moved(&mut phones, "a", far, far, "k"));
+        assert_eq!((phones[0].relay.as_str(), phones[0].relay_key.as_str()), (far, "k"));
+        // Told again, or of a pairing not here: nothing changes.
+        assert!(!moved(&mut phones, "a", far, far, "k"));
+        assert!(!moved(&mut phones, "z", far, far, "k"));
+        // A relay that is not the one used now (the setting changed meanwhile) takes no key of another.
+        assert!(moved(&mut phones, "b", "https://other.example.org", far, "k"));
+        assert_eq!((phones[1].relay.as_str(), phones[1].relay_key.as_str()), ("https://other.example.org", ""));
     }
 
     #[test]

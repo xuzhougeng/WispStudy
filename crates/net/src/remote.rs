@@ -56,6 +56,10 @@ pub enum Heard {
     Podcast { secret: String, library: String, paper: String, reply: Reply },
     /// A phone added a paper to `library` (`add`): the window reads the library again where it holds it.
     Changed { library: String },
+    /// The phone was heard by the far relay the computer uses now (`Desk::set_far`), which is not the one it was
+    /// paired through: it learnt of it from `hello` and moved. The window keeps `relay` as the pairing's, with that
+    /// relay's key, so the pairing stays there when the computer later uses another. Told once a pairing.
+    Moved { secret: String, relay: String },
     /// The phone ended the pairing; it was let go here, and the window forgets it.
     Unpaired { secret: String },
     /// The pairing waited `remote::PAIRING_SECS` for a phone that never said hello; it was let go here.
@@ -83,6 +87,8 @@ struct Shared {
     heard: async_channel::Sender<Heard>,
     /// The relay the computer runs itself now (`Desk::set_near`), which `hello` tells a phone of.
     near: RwLock<Option<String>>,
+    /// The far relay a pairing made now goes through, and its key (`Desk::set_far`), which `hello` tells a phone of.
+    far: RwLock<Option<(String, String)>>,
 }
 
 /// Every pairing of this computer, while it runs.
@@ -95,7 +101,7 @@ impl Desk {
     /// A desk with no pairing yet, and where it tells the window what is the window's.
     pub fn start(config: Config) -> (Desk, async_channel::Receiver<Heard>) {
         let (heard, hear) = async_channel::unbounded();
-        let shared = Arc::new(Shared { root: RwLock::new(config.root), name: config.name, app: config.app, around: config.around, heard, near: RwLock::new(None) });
+        let shared = Arc::new(Shared { root: RwLock::new(config.root), name: config.name, app: config.app, around: config.around, heard, near: RwLock::new(None), far: RwLock::new(None) });
         (Desk { shared, pairings: Arc::default() }, hear)
     }
 
@@ -104,18 +110,21 @@ impl Desk {
     }
 
     /// Answer the phone `phone` from now on, one already paired or a new pairing waiting for its first hello, on every
-    /// relay of it (`Phone::relays`: the one it was paired through and the computer's own while it runs one). One
-    /// running already goes on as it was.
+    /// relay of it (`Phone::relays`: the one it was paired through, the far one the computer uses now and the
+    /// computer's own while it runs one). One running already goes on as it was.
     pub fn pair(&self, phone: &Phone) -> Result<(), String> {
         let mut pairings = self.pairings();
         pairings.retain(|_, pairing| !pairing.stopped.load(Ordering::SeqCst));
         if pairings.contains_key(&phone.secret) { return Ok(()) }
         let keys = phone.keys().ok_or("这次配对的密钥读不出来。")?;
         let near = self.near();
-        // The key goes to the relay it is of, the one paired through; the computer's own takes none.
-        let paired_through = phone.relays(None).remove(0);
-        let vias = phone.relays(near.as_deref()).into_iter().map(|url| Ok(Via { client: Client::new(&url, &keys.room, &keys.token)?.with_key(if url == paired_through { &phone.relay_key } else { "" }), url, outbox: Outbox::default() })).collect::<Result<Vec<Via>, String>>()?;
-        let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, phone: phone.clone(), device: Mutex::new(phone.device.clone()), posting: AtomicUsize::new(vias.len()), vias, last: AtomicUsize::new(0), seen: Mutex::default(), finished: Mutex::default(), adding: Mutex::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), working: AtomicUsize::new(0), told_seen: Mutex::new(None), shared: self.shared.clone() });
+        let (far, far_key) = self.far().unzip();
+        // The key goes to the relay it is of: the pairing's to the one paired through, the setting's to the far one
+        // used now; the computer's own takes none.
+        let paired_through = phone.relays(None, None).remove(0);
+        let key = |url: &str| if url == paired_through { phone.relay_key.clone() } else if far.as_deref() == Some(url) { far_key.clone().unwrap_or_default() } else { String::new() };
+        let vias = phone.relays(far.as_deref(), near.as_deref()).into_iter().map(|url| Ok(Via { client: Client::new(&url, &keys.room, &keys.token)?.with_key(&key(&url)), url, outbox: Outbox::default() })).collect::<Result<Vec<Via>, String>>()?;
+        let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, phone: phone.clone(), device: Mutex::new(phone.device.clone()), posting: AtomicUsize::new(vias.len()), vias, last: AtomicUsize::new(0), seen: Mutex::default(), finished: Mutex::default(), adding: Mutex::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), working: AtomicUsize::new(0), told_seen: Mutex::new(None), told_moved: AtomicBool::new(false), shared: self.shared.clone() });
         for via in 0..pairing.vias.len() {
             let (poller, poster) = (pairing.clone(), pairing.clone());
             let fetching = std::thread::Builder::new().name("wisp-remote-fetch".into()).spawn(move || poller.fetching(via));
@@ -184,6 +193,30 @@ impl Desk {
             if *kept == near { return }
             *kept = near;
         }
+        self.again();
+    }
+
+    /// The far relay a pairing made now goes through, and its key; `None` when the computer uses none.
+    pub fn far(&self) -> Option<(String, String)> {
+        self.shared.far.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The computer goes through the far relay `far` (with its key) from now on, or none: every pairing is answered on
+    /// it as well, beside the relay it was paired through, and `hello` tells the phone of it, so a phone paired through
+    /// the computer's own relay alone, or through another relay, moves to it the next time it reaches the computer
+    /// (`Heard::Moved`). Each pairing is taken up anew, as `set_near` does.
+    pub fn set_far(&self, far: Option<(&str, &str)>) {
+        let far = far.map(|(url, key)| (url.trim().trim_end_matches('/').to_string(), key.to_string())).filter(|(url, _)| !url.is_empty());
+        {
+            let mut kept = self.shared.far.write().unwrap_or_else(PoisonError::into_inner);
+            if *kept == far { return }
+            *kept = far;
+        }
+        self.again();
+    }
+
+    /// Every pairing taken up anew on the relays it has now.
+    fn again(&self) {
         let running: Vec<Arc<Pairing>> = self.pairings().drain().map(|(_, pairing)| pairing).collect();
         for pairing in running {
             // One that ended by itself (unpaired, lapsed) stays ended.
@@ -353,6 +386,8 @@ struct Pairing {
     working: AtomicUsize,
     /// When the window was last told the phone asked something.
     told_seen: Mutex<Option<Instant>>,
+    /// The window was told the phone moved to the far relay used now (`Heard::Moved`).
+    told_moved: AtomicBool,
     shared: Arc<Shared>,
 }
 
@@ -508,6 +543,12 @@ impl Pairing {
         let Some(frame) = self.keys.open_frame(Side::Desk, sealed) else { return };
         // The phone is there now: what the computer sends by itself goes there.
         self.last.store(via, Ordering::SeqCst);
+        // By the far relay used now, not the one it was paired through: it learnt of it from `hello`, and the pairing
+        // is kept there from now on.
+        let paired_through = self.phone.relays(None, None).remove(0);
+        if let Some(url) = self.vias.get(via).map(|via| &via.url) && *url != paired_through && self.shared.far.read().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|(far, _)| far == url) && !self.told_moved.swap(true, Ordering::SeqCst) {
+            self.tell(Heard::Moved { secret: self.secret.clone(), relay: url.clone() });
+        }
         if frame.head["note"]["kind"] == "unpaired" {
             self.delete_rooms();
             self.end(None);
@@ -594,9 +635,10 @@ impl Pairing {
     fn answer_here(&self, via: usize, request: Request) {
         let root = self.shared.root.read().unwrap_or_else(PoisonError::into_inner).clone();
         let near = self.shared.near.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let far = self.shared.far.read().unwrap_or_else(PoisonError::into_inner).as_ref().map(|(url, _)| url.clone());
         let device = self.device();
         let near_address = near.as_deref().and_then(crate::relay::near_by_address);
-        let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), near_address: near_address.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
+        let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), near_address: near_address.as_deref(), far: far.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
         // What is kept to be sent again, by what the phone names it: an `add` by its id, a file by its upload; and the
         // library a paper may come into.
         let added = match &request {
@@ -958,12 +1000,26 @@ impl PhoneSide {
         }
     }
 
-    /// `hello`: what the computer says of itself. Its `near` is the computer's own relay as it is now: kept, `null`
-    /// forgetting it; an answer without it (an older computer) leaves what the link said.
+    /// The far relay as the phone knows it (from the link, then from each `hello`).
+    pub fn far(&self) -> &str {
+        &self.far.url
+    }
+
+    /// `hello`: what the computer says of itself. Its `relay` is the far relay the computer goes through now: one the
+    /// phone does not use yet takes the place of its far one (a pairing made through the computer's own relay alone,
+    /// or through an earlier relay), `null` and none leaving it. Its `near` is the computer's own relay as it is now:
+    /// kept, `null` forgetting it; an answer without it (an older computer) leaves what the link said.
     pub fn hello(&mut self, device: &Device) -> Result<Value, String> {
         self.device = Some(device.clone());
         let id = self.send(json!({"do": "hello", "device": device}))?;
         let (ok, _) = ok_of(self.answer(&id, Duration::from_secs(60))?)?;
+        if let Some(relay) = ok["relay"].as_str().map(|relay| relay.trim_end_matches('/')).filter(|relay| remote::relay_allowed(relay) && *relay != self.far.url) {
+            self.far = Way::new(relay, &self.keys)?;
+            if !self.on_near {
+                self.moved.push(format!("now through {}", self.relay()));
+                let _ = self.far.client.open();
+            }
+        }
         match ok.get("near") {
             Some(Value::String(near)) if self.near().is_none_or(|known| known != near.trim_end_matches('/')) => self.near = Some(Way::new(near, &self.keys)?),
             Some(Value::Null) if self.near.is_some() => {
