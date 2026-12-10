@@ -1,13 +1,16 @@
 import SwiftUI
 
 /// A paper: what `get_paper` gives (the record, the journal's metrics, abstract, notes, tags, files),
-/// its conversations and its marks as a list, and its podcast when it has one.
+/// its conversations and its marks as a list, and its podcast when it has one, or 生成播客 when it has none.
 struct PaperView: View {
     let library: String
     let paper: String
     let title: String
     @Environment(\.peer) private var peer
+    @Environment(AppModel.self) private var model
     @State private var load: Load<Sheet> = .loading
+    /// 生成播客 was tapped: the cost is said and a yes waited for.
+    @State private var confirmingPodcast = false
 
     struct Sheet {
         var record: JSON
@@ -50,6 +53,8 @@ struct PaperView: View {
                             Label { Text("播客 · \(podcast.length)") } icon: { Image(systemName: "headphones") }
                         }
                         .accessibilityIdentifier("podcast")
+                    } else {
+                        MakePodcastRow(state: making, make: { confirmingPodcast = true }, retry: makePodcast)
                     }
                 }
                 if !record["journalMetrics"].isNull {
@@ -137,6 +142,30 @@ struct PaperView: View {
             }
         }
         .task { await reload() }
+        .alert("生成这篇的播客？", isPresented: $confirmingPodcast) {
+            Button("生成", action: makePodcast)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("电脑会用它的模型把这篇写成两位主持人的对话，再用 DeepSeek 的语音服务读出来，按用量计费，要几分钟。做好后存为电脑上这篇文献的附件，手机上就能听。")
+        }
+        // Made: its podcasts are read again, and the row becomes the podcast's.
+        .onChange(of: making) { _, now in
+            if case .done = now { Task { await reload() } }
+        }
+        // A run about this paper ended while it is on screen (a podcast another phone asked for): read again.
+        .onChange(of: model.notices.freshened) { _, notice in
+            if let notice, notice.what == .run, notice.library == library, notice.paper == paper { Task { await reload() } }
+        }
+        .onDisappear { model.makings.forgetFailure(library: library, paper: paper) }
+    }
+
+    /// The podcast being made of this paper from here, how far it got, or why it was not.
+    private var making: PodcastMakings.State? {
+        model.makings.state(library: library, paper: paper)
+    }
+
+    private func makePodcast() {
+        model.makings.start(peer: peer, library: library, paper: paper)
     }
 
     private func source(_ record: JSON) -> String {
@@ -164,6 +193,53 @@ struct PaperView: View {
         }
         if case .loading = fresh { return }
         load = fresh
+    }
+}
+
+/// 生成播客, in the place of the podcast's row on a paper that has none: a tap asks (the cost said first); while the
+/// computer makes it, how far it got; once made, a moment until the paper's podcasts are read again; or why not, with
+/// 再试一次 when asking again may help.
+private struct MakePodcastRow: View {
+    let state: PodcastMakings.State?
+    let make: () -> Void
+    let retry: () -> Void
+
+    var body: some View {
+        switch state {
+        case nil:
+            Button(action: make) {
+                Label { Text("生成播客") } icon: { Image(systemName: "waveform.badge.plus") }
+            }
+            .accessibilityIdentifier("make-podcast")
+        case .starting:
+            working(Text("正在电脑上生成播客…"))
+        case .making(let turns, let seconds):
+            working(turns > 0 ? Text("已写好并读出 \(turns) 段 · \(Clock.text(seconds))") : Text("正在电脑上生成播客…"))
+        case .done(let seconds):
+            Label { Text("播客做好了 · \(Clock.text(seconds))") } icon: { Image(systemName: "checkmark.circle").foregroundStyle(Palette.accent) }
+                .foregroundStyle(.secondary)
+        case .failed(let error):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
+                Text(verbatim: error.message).font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if error.mayPass {
+                    Button("再试一次", action: retry).font(.footnote)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("make-podcast-again")
+                }
+            }
+            .accessibilityIdentifier("make-podcast-failed")
+        }
+    }
+
+    private func working(_ said: Text) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            said.foregroundStyle(.secondary).monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("making-podcast")
     }
 }
 

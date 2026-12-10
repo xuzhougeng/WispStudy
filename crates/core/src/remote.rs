@@ -3,11 +3,14 @@
 //! the relay, the token both sides show it, and a key for each way. A frame is a head of JSON and a body of bytes
 //! (`Frame`), sealed with ChaCha20-Poly1305 as CryptoKit seals it, so the relay (`relay`) carries what it cannot read.
 //!
-//! What a phone may ask is answered here (`answer`): `hello`, the tools of `ALLOWED` (which read, never write), and a
-//! file of a paper in parts. A question to the assistant (`ask`) is the window's: the link in `wisp_net::remote` hands
+//! What a phone may ask is answered here (`answer`): `hello`, the tools of `ALLOWED` (which read, never write), a
+//! file of a paper in parts, and a paper added to a library by its DOI, PMID or address (`add`, the one thing a phone
+//! writes by itself: the person's own tap). A podcast made of a paper (`podcast`) is the window's, as a question is. A question to the assistant (`ask`) is the window's: the link in `wisp_net::remote` hands
 //! it over. An answer of the assistant cites by labels the phone is not taught; `shown` rewrites them as links.
 
 use crate::ai::{self, Source};
+use crate::lookup::{self, Identifier};
+use crate::webpage;
 use crate::relay::Side;
 use crate::sources::{Download, Fetch};
 use crate::store::Store;
@@ -493,12 +496,16 @@ pub enum Request {
     File { id: String, library: String, paper: String, file: String, from: u64 },
     Ask(Ask),
     Stop { id: String, ask: String },
+    /// 添加文献: a paper added to `library` by what the person typed or shared (`adding` reads it).
+    Add { id: String, library: String, text: String },
+    /// 生成播客: the podcast of `paper` made on the computer (the window's, as an `ask` is).
+    Podcast { id: String, library: String, paper: String },
 }
 
 impl Request {
     pub fn id(&self) -> &str {
         match self {
-            Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } => id,
+            Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } | Request::Add { id, .. } | Request::Podcast { id, .. } => id,
             Request::Ask(ask) => &ask.id,
         }
     }
@@ -521,6 +528,8 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
         "file" => Request::File { library: words("library"), paper: words("paper"), file: words("file"), from: head["from"].as_u64().unwrap_or(0), id },
         "ask" => Request::Ask(Ask { library: words("library"), paper: named("paper"), conversation: named("conversation"), text: words("text"), id }),
         "stop" => Request::Stop { ask: words("ask"), id },
+        "add" => Request::Add { library: words("library"), text: words("text"), id },
+        "podcast" => Request::Podcast { library: words("library"), paper: words("paper"), id },
         other => return Err(Some(error(&id, REFUSED, &format!("这台电脑上的 Wisp Study 不认识请求「{other}」：请把它升级到最新版本。")))),
     })
 }
@@ -625,7 +634,74 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
             send(ok(id, json!({})));
             None
         }
+        Request::Add { id, library, text } => {
+            send(match add(desk, library, text) {
+                Ok(row) => ok(id, row),
+                Err((code, sentence)) => error(id, code, &sentence),
+            });
+            None
+        }
+        Request::Podcast { id, .. } => {
+            send(error(id, REFUSED, "这台电脑上的 Wisp Study 还不能从手机生成播客。"));
+            None
+        }
     }
+}
+
+/// What a phone's 添加文献 names: a paper by its number, or the address of its page (or of its PDF).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Adding {
+    Id(Identifier),
+    Address(String),
+}
+
+/// The sentence for a text `adding` finds nothing in.
+pub const ADD_UNREAD: &str = "没有认出要添加的文献：请输入 DOI、PMID、arXiv 编号，或者文献网页（或 PDF）的链接。";
+
+/// What a text typed or shared on a phone names, in this order: a DOI or PMID as the whole of it (bare, labelled or as
+/// a doi.org / PubMed link), the first address in it (a page shared from a browser often comes with its title before
+/// it), an arXiv number (its page), and a DOI printed anywhere in it. `None` when it names none of these: a title alone
+/// is not looked for, since a search may find another paper than the one meant.
+pub fn adding(text: &str) -> Option<Adding> {
+    let text = text.trim();
+    if text.is_empty() { return None }
+    if let Some(id) = lookup::parse_identifier(text) { return Some(Adding::Id(id)) }
+    let words = || text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '「' | '」' | '“' | '”'));
+    if let Some(address) = words().find(|word| webpage::is_address(word)) {
+        let address = address.trim_end_matches(['.', ',', ';', ')', '。', '，', '；', '）']);
+        if let Some(id) = lookup::parse_identifier(address) { return Some(Adding::Id(id)) }
+        return Some(Adding::Address(address.to_string()));
+    }
+    if let Some(arxiv) = words().find_map(arxiv_number) { return Some(Adding::Address(format!("https://arxiv.org/abs/{arxiv}"))) }
+    lookup::find_doi(text).map(|doi| Adding::Id(Identifier::Doi(doi)))
+}
+
+/// A new-style arXiv number (`2401.12345`, `arXiv:2401.12345v2`), without its label. A bare one has five digits after
+/// the point (every number since 2015): with four, a decimal would pass for one; with the label, four do.
+fn arxiv_number(word: &str) -> Option<&str> {
+    let labelled = word.get(..6).is_some_and(|label| label.eq_ignore_ascii_case("arxiv:"));
+    let number = if labelled { &word[6..] } else { word }.trim_end_matches(['.', ',', ';', ')', '。', '，', '；', '）']);
+    let (head, rest) = number.split_once('.')?;
+    let tail = match rest.split_once(['v', 'V']) {
+        Some((digits, version)) if !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()) => digits,
+        Some(_) => return None,
+        None => rest,
+    };
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    (head.len() == 4 && digits(head) && digits(tail) && (tail.len() == 5 || labelled && tail.len() == 4)).then_some(number)
+}
+
+/// 添加文献: the paper `text` names added to `library` (not a draft), and its PDF looked for; the row of `import_url`.
+fn add(desk: &Desk, library: &str, text: &str) -> Result<Value, (&'static str, String)> {
+    let info = tools::find_library(desk.root, library).map_err(|sentence| (NOT_FOUND, sentence))?;
+    if info.draft { return Err((NOT_FOUND, "电脑上没有这个文献库：它可能已经被移除了。".into())) }
+    let row = match adding(text).ok_or((REFUSED, ADD_UNREAD.to_string()))? {
+        Adding::Id(id) => tools::add_identified(desk.root, &info.id, &id, desk.fetch, desk.download),
+        Adding::Address(url) => tools::call_with(desk.root, "import_url", &json!({"library": info.id, "url": url}), desk.fetch, desk.download, desk.reach),
+    };
+    let mut row = row.map_err(|sentence| (FAILED, sentence))?;
+    row["library"] = json!(info.id);
+    Ok(row)
 }
 
 /// A tool's result as the phone is answered: a picture (`tools::IMAGE`) taken out of the JSON and sent as the body, and
@@ -1064,5 +1140,34 @@ mod tests {
         // A label cut short is held back, not sent as another.
         assert_eq!(shown_so_far("see [P1", &sources(), "L", &no_attachment), "see ");
         assert_eq!(settled("plain text"), 10);
+    }
+
+    #[test]
+    fn a_phone_adds_a_paper_by_its_number_or_its_page() {
+        let doi = |d: &str| Some(Adding::Id(Identifier::Doi(d.into())));
+        let page = |u: &str| Some(Adding::Address(u.into()));
+        assert_eq!(adding(" 10.1038/s41586-020-2649-2 "), doi("10.1038/s41586-020-2649-2"));
+        assert_eq!(adding("https://doi.org/10.1038/S41586-020-2649-2"), doi("10.1038/s41586-020-2649-2"));
+        assert_eq!(adding("PMID: 32939066"), Some(Adding::Id(Identifier::Pmid("32939066".into()))));
+        assert_eq!(adding("https://pubmed.ncbi.nlm.nih.gov/32939066/"), Some(Adding::Id(Identifier::Pmid("32939066".into()))));
+        // A page shared from a browser comes with its title; the address is taken, its full stop left.
+        assert_eq!(adding("Array programming with NumPy | Nature https://www.nature.com/articles/s41586-020-2649-2."), page("https://www.nature.com/articles/s41586-020-2649-2"));
+        assert_eq!(adding("arXiv:2401.01234v2"), page("https://arxiv.org/abs/2401.01234v2"));
+        assert_eq!(adding("看看 2312.12345 这篇"), page("https://arxiv.org/abs/2312.12345"));
+        assert_eq!(adding("arxiv:1501.0001"), page("https://arxiv.org/abs/1501.0001"));
+        // A DOI printed inside a longer text.
+        assert_eq!(adding("Harris CR et al. Nature 2020. doi:10.1038/s41586-020-2649-2"), doi("10.1038/s41586-020-2649-2"));
+        // A title alone, a decimal, nothing: not looked for.
+        assert_eq!(adding("Array programming with NumPy"), None);
+        assert_eq!(adding("price 2023.1234"), None);
+        assert_eq!(adding("  "), None);
+    }
+
+    #[test]
+    fn adding_and_a_podcast_are_requests_of_their_own() {
+        let head = json!({"v": 1, "id": "a1", "do": "add", "library": "L", "text": "10.1/abc"});
+        assert_eq!(request(&head), Ok(Request::Add { id: "a1".into(), library: "L".into(), text: "10.1/abc".into() }));
+        let head = json!({"v": 1, "id": "p1", "do": "podcast", "library": "L", "paper": "P"});
+        assert_eq!(request(&head), Ok(Request::Podcast { id: "p1".into(), library: "L".into(), paper: "P".into() }));
     }
 }

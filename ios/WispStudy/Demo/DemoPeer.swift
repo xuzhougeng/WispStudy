@@ -114,6 +114,25 @@ final class DemoPeer: Peer, @unchecked Sendable {
         lock.withLock { _ = stopped.insert(ask) }
     }
 
+    /// The demo's libraries are what the fixtures kept: nothing is added to them.
+    func add(library: String, text: String) async throws -> Added {
+        try await pause(0.6)
+        throw PeerError(code: .refused, message: String(localized: "演示里不能往文献库里添加文献。"))
+    }
+
+    /// No podcast is made in the demo; its paper has one already.
+    func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> {
+        let pace = self.pace
+        return AsyncStream { continuation in
+            let task = Task {
+                if pace > 0 { try? await Task.sleep(for: .milliseconds(Int(600 * pace))) }
+                continuation.yield(.failed(PeerError(code: .refused, message: String(localized: "演示里不能生成播客：演示的文献已经带着一期播客。"))))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     func presence() -> AsyncStream<Presence> {
         AsyncStream { continuation in
             continuation.yield(.here)

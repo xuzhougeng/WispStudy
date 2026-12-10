@@ -28,7 +28,7 @@ import kotlinx.serialization.json.JsonArray
 
 /**
  * What the computer told of by itself ([Notice]): shown as a notification, kept on the shelf under 电脑上刚做完 until it
- * is opened or put away, and opened where it leads (接力: the conversation, or the library). docs/dev/mobile.md, "Told
+ * is opened or put away, and opened where it leads (接力: the conversation, the paper a run names, or the library). docs/dev/mobile.md, "Told
  * when something is done". [store] is null in tests: nothing is kept or posted.
  */
 class Notices(private val context: Context?, private val store: Store? = context?.let { Store.of(it) }) {
@@ -56,6 +56,8 @@ class Notices(private val context: Context?, private val store: Store? = context
     var toOpen by mutableStateOf<Notice?>(null)
     /** The conversation on screen, which a notice about is not shown. */
     @Volatile var showing: String? = null
+    /** The paper on screen whose podcast the phone follows (`library/paper`): a run's notice about it is not shown. */
+    @Volatile var showingPaper: String? = null
     /** The last notice about the conversation on screen: it reads itself again, to show what was added. */
     var freshened by mutableStateOf<Notice?>(null); private set
     /** The ids of notices already heard, so one read again from another relay, or after a launch, is not shown twice. */
@@ -71,6 +73,8 @@ class Notices(private val context: Context?, private val store: Store? = context
             freshened = notice
             return false
         }
+        // A podcast asked from the phone ended: its paper on screen says so itself.
+        if (active && notice.what == Notice.What.RUN && notice.paper.isNotEmpty() && "${notice.library}/${notice.paper}" == showingPaper) return false
         // A newer word of the same conversation takes the place of the one before.
         recent = (listOf(notice) + recent.filterNot { notice.conversation.isNotEmpty() && it.conversation == notice.conversation && it.library == notice.library }).take(KEPT)
         save()

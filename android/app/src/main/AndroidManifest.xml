@@ -52,6 +52,12 @@
                 <data android:scheme="wisp-study" android:host="pair" />
                 <data android:scheme="wisp-study" android:host="open" />
             </intent-filter>
+            <!-- 添加文献: text shared from another app (a browser shares a page's title and address, a DOI copied). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- Looks at the relay for the computer's notices now and then while the app is not open (Notices.kt). -->

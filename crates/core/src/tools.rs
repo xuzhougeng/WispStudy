@@ -1457,6 +1457,14 @@ pub fn call_with(root: &Path, name: &str, args: &Value, fetch: Fetch, download: 
     call_in_with(&mut store, &info, name, args, fetch, download, reach)
 }
 
+/// A paper added to `library` by its DOI or PMID, with its open PDF when there is one: what a phone's 添加文献 does
+/// (`remote::Request::Add`). The row is `import_url`'s (`outcome`, `paperId`, `title`, `pdf`, `reason`, `pdfReason`).
+pub fn add_identified(root: &Path, library: &str, id: &crate::lookup::Identifier, fetch: Fetch, download: Download) -> Result<Value, String> {
+    let info = find_library(root, library)?;
+    let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+    web::add_identified(&mut store, id, fetch, download).map_err(|e| format!("{e:#}"))
+}
+
 /// Run a library tool on a library that is already open.
 pub fn call_in(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fetch: Fetch, download: Download) -> Result<Value, String> {
     call_in_with(store, info, name, args, fetch, download, Reach::default())

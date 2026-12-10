@@ -1,5 +1,6 @@
 package com.wisp.study.remote.demo
 
+import com.wisp.study.remote.Added
 import com.wisp.study.remote.AskEvent
 import com.wisp.study.remote.Asking
 import com.wisp.study.remote.CallAnswer
@@ -7,6 +8,7 @@ import com.wisp.study.remote.FilePart
 import com.wisp.study.remote.Hello
 import com.wisp.study.remote.Peer
 import com.wisp.study.remote.PeerError
+import com.wisp.study.remote.PodcastEvent
 import com.wisp.study.remote.Presence
 import com.wisp.study.remote.Question
 import com.wisp.study.remote.at
@@ -120,6 +122,17 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
     }
 
     override suspend fun stop(ask: String) { stopped += ask }
+
+    /** The demo's libraries are read only. */
+    override suspend fun add(library: String, text: String): Added {
+        pause(0.4)
+        throw PeerError(PeerError.Code.NOT_IN_DEMO)
+    }
+
+    override fun podcast(library: String, paper: String): Flow<PodcastEvent> = flow {
+        pause(0.4)
+        emit(PodcastEvent.Failed(PeerError(PeerError.Code.NOT_IN_DEMO)))
+    }
 
     override fun presence(): Flow<Presence> = flowOf(Presence.HERE)
 

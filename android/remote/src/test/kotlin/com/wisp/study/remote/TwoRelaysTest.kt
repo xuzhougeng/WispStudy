@@ -77,8 +77,9 @@ class TwoRelaysTest {
                     }
                     "call" -> listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to mapOf("query" to head.at("args").at("query")))))
                     "file" -> RelayPeerTest.parts(id, RelayPeerTest.FILE, (head.at("from").long ?: 0).toInt())
-                    // An ask is not asked twice: once it ended, its last frame alone comes again.
-                    "ask" -> if (asks.containsKey(id)) listOfNotNull(asks[id]) else { asks[id] = null; emptyList() }
+                    // An ask is not asked twice: once it ended, its last frame alone comes again. Nor is a paper
+                    // added twice, or a podcast made twice.
+                    "ask", "add", "podcast" -> if (asks.containsKey(id)) listOfNotNull(asks[id]) else { asks[id] = null; emptyList() }
                     else -> emptyList()
                 }
             }
@@ -93,6 +94,19 @@ class TwoRelaysTest {
             }
             relay(to).deskSays(frame)
         }
+
+        /** The answer of the request `id` (an `add`), sent where the phone is now and kept as its last frame. */
+        fun answer(id: String, ok: Map<String, Any?>) {
+            val frame = Frame(jsonOf("v" to 1, "re" to id, "ok" to ok))
+            val to = synchronized(this) {
+                asks[id] = frame
+                last!!
+            }
+            relay(to).deskSays(frame)
+        }
+
+        /** The id of the latest request of this `do` the computer read. */
+        fun latest(what: String): String? = synchronized(this) { (near.heads + far.heads).lastOrNull { it.at("do").text == what }?.at("id")?.text }
     }
 
     @After
@@ -216,6 +230,50 @@ class TwoRelaysTest {
         val done = all.last() as AskEvent.Done
         assertEquals("九类细胞", done.shown)
         assertEquals("not asked twice", 1, desk.asks.size)
+    }
+
+    @Test
+    fun aPodcastBegunOnOneRelayEndsOnTheOtherOnce() = test {
+        val peer = peer()
+        peer.hello()
+        val events = async { peer.podcast("L-1", "P-1").toList() }
+        eventually("the podcast reached the near relay") { desk.latest("podcast") != null }
+        val id = desk.latest("podcast")!!
+        desk.event(id, jsonOf("kind" to "started"))
+        desk.event(id, jsonOf("kind" to "progress", "turns" to 1, "seconds" to 9.5))
+        eventually("the first events read") { near.requests.count { it.startsWith("GET") } > 2 }
+
+        // Off Wi-Fi: the request is sent again by the far relay with its id, and the making goes on there.
+        onWifi = false
+        peer.networkChanged()
+        eventually("the podcast sent again by the far relay") { far.got(id) }
+        desk.event(id, jsonOf("kind" to "progress", "turns" to 2, "seconds" to 20.0))
+        desk.event(id, jsonOf("kind" to "done", "sound" to "F-s", "script" to "F-t", "seconds" to 20.0))
+        val all = events.await()
+        assertEquals(PodcastEvent.Done("F-s", "F-t", 20.0), all.last())
+        assertEquals(1, all.count { it is PodcastEvent.Done })
+        assertEquals(PodcastEvent.Progress(2, 20.0), all[all.size - 2])
+        assertEquals("not made twice", 1, desk.asks.size)
+    }
+
+    @Test
+    fun aPaperAddedWhileTheRelayChangesIsAnsweredOnceOnTheOther() = test {
+        val peer = peer()
+        peer.hello()
+        val added = async { peer.add("L-1", "10.1038/s41586-020-2649-2") }
+        eventually("the add reached the near relay") { desk.latest("add") != null }
+        val id = desk.latest("add")!!
+        // The near relay dies while the computer looks the paper up: the phone finds the far one, sends the add again
+        // there, and the computer, which does not add it twice, answers there when it is done.
+        near.down = true
+        eventually("the add sent again by the far relay") { far.got(id) }
+        desk.answer(id, mapOf("outcome" to "added", "paperId" to "P-9", "title" to "Array programming with NumPy", "pdf" to "saved", "library" to "L-1"))
+        val answer = added.await()
+        assertEquals(Added.Outcome.ADDED, answer.outcome)
+        assertEquals("P-9", answer.paperId)
+        assertEquals(Added.Pdf.SAVED, answer.pdf)
+        assertEquals(1, desk.asks.size)
+        assertEquals(Route(false, FAR), peer.routeNow)
     }
 
     @Test

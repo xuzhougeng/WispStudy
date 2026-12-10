@@ -14,8 +14,8 @@ class NoticesTest {
         override var heard = ""
     }
 
-    private fun notice(id: String, conversation: String = "C-1", what: String = "answer") =
-        Notice.of(jsonOf("kind" to "notice", "id" to id, "at" to "2026-12-08T09:30:00.000Z", "library" to "L-1", "libraryName" to "根尖", "what" to what, "conversation" to conversation, "paper" to "", "said" to "助手答完了", "error" to false))!!
+    private fun notice(id: String, conversation: String = "C-1", what: String = "answer", paper: String = "") =
+        Notice.of(jsonOf("kind" to "notice", "id" to id, "at" to "2026-12-08T09:30:00.000Z", "library" to "L-1", "libraryName" to "根尖", "what" to what, "conversation" to conversation, "paper" to paper, "said" to "助手答完了", "error" to false))!!
 
     @Test
     fun aNoticeIsShownOnceAndNotForTheConversationOnScreen() {
@@ -45,8 +45,21 @@ class NoticesTest {
     }
 
     @Test
-    fun aNoticeOpensItsConversationOrItsLibrary() {
+    fun aNoticeOpensItsConversationItsPaperOrItsLibrary() {
         assertEquals(listOf(com.wisp.study.android.ui.Route.Library("L-1", "根尖"), com.wisp.study.android.ui.Route.Conversation("L-1", "C-1", null)), com.wisp.study.android.ui.noticeRoutes(notice("N-1")))
         assertEquals(listOf(com.wisp.study.android.ui.Route.Library("L-1", "根尖")), com.wisp.study.android.ui.noticeRoutes(notice("N-2", "", "run")))
+        // A run that names a paper (its podcast made) opens the paper.
+        assertEquals(listOf(com.wisp.study.android.ui.Route.Library("L-1", "根尖"), com.wisp.study.android.ui.Route.Paper("L-1", "P-1", "")), com.wisp.study.android.ui.noticeRoutes(notice("N-3", "", "run", "P-1")))
+    }
+
+    @Test
+    fun aPodcastsEndIsNotShownWhileItsPaperSaysIt() {
+        val notices = Notices(null, Memory())
+        notices.showingPaper = "L-1/P-1"
+        assertFalse(notices.take(notice("N-1", "", "run", "P-1"), active = true))
+        assertTrue(notices.recent.isEmpty())
+        // Another paper's, or with the app in the background, is told.
+        assertTrue(notices.take(notice("N-2", "", "run", "P-2"), active = true))
+        assertTrue(notices.take(notice("N-3", "", "run", "P-1"), active = false))
     }
 }

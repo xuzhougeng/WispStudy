@@ -16,6 +16,13 @@ protocol Peer: AnyObject, Sendable {
     func ask(_ question: Question) -> Asking
     /// `stop`: the `ask` of this id ends with `done` and `stopped: true`.
     func stop(ask: String) async
+    /// `add` (添加文献): the paper `text` names (a DOI, a PMID, an arXiv number, the address of its page or PDF, also
+    /// inside a longer text) looked up by the computer, added to `library`, and its open PDF looked for. One answer,
+    /// which may take a minute or two.
+    func add(library: String, text: String) async throws -> Added
+    /// `podcast` (生成播客): the computer makes the paper's podcast and keeps it as the paper's attachments. The events
+    /// end with `done` or `failed`; leaving them stops nothing on the computer.
+    func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent>
     /// Whether the computer is there, as it changes. The first value is the present state.
     func presence() -> AsyncStream<Presence>
     /// Ends the pairing: tells the relay the room is gone and forgets the secret. A no-op for the demo.
@@ -150,6 +157,62 @@ enum AskEvent: Sendable, Equatable {
     case tool(call: String, name: String, title: String, state: ToolState)
     case done(conversation: String, stopped: Bool, shown: String)
     case failed(String)
+}
+
+/// What became of a paper `add` named (the row of the desktop's `import_url`): added, held already, or why not, and
+/// what became of its PDF.
+struct Added: Sendable, Equatable {
+    enum Outcome: String, Sendable {
+        /// New in the library.
+        case added
+        /// The library had it already: `paper` and `title` are that one's.
+        case held
+        /// In the computer's trash, not added.
+        case inTrash = "in_trash"
+        /// The databases do not know the DOI or PMID.
+        case notFound = "not_found"
+        case failed
+        /// Nothing in the address was a paper.
+        case notRecognised = "not_recognised"
+    }
+    enum PDF: String, Sendable {
+        /// The paper had its PDF already.
+        case had
+        /// An open PDF was found and attached.
+        case saved
+        /// None was found (`none` on the wire): `pdfReason` says why.
+        case absent = "none"
+    }
+    var outcome: Outcome
+    var paper: String
+    var title: String
+    /// Only with `added` and `held`.
+    var pdf: PDF?
+    var reason: String
+    var pdfReason: String
+
+    /// The answer's `ok`; an outcome this app does not know is read as `failed`, with the reason the computer gave.
+    init(_ ok: JSON) {
+        outcome = Outcome(rawValue: ok["outcome"].text) ?? .failed
+        paper = ok["paperId"].text
+        title = ok["title"].text
+        pdf = PDF(rawValue: ok["pdf"].text)
+        reason = ok["reason"].text
+        pdfReason = ok["pdfReason"].text
+    }
+
+    /// Whether the paper is in the library now, to be opened there.
+    var inLibrary: Bool { (outcome == .added || outcome == .held) && !paper.isEmpty }
+}
+
+/// An event of a `podcast`: the making taken (`again` when it was under way already, asked for before), a turn spoken
+/// (how many so far, and how long the sound is), the sound and the script kept as the paper's attachments, or why not.
+enum PodcastEvent: Sendable, Equatable {
+    case started(again: Bool)
+    case progress(turns: Int, seconds: Double)
+    case done(sound: String, script: String, seconds: Double)
+    /// The making failed, or the request was refused: the computer's sentence, and whether asking again may help.
+    case failed(PeerError)
 }
 
 /// Whether the computer can answer now.

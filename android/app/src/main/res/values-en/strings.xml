@@ -262,4 +262,34 @@
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
     </plurals>
+    <!-- Adding a paper -->
+    <string name="add_paper">Add a paper</string>
+    <string name="add_to">To “%1$s”</string>
+    <string name="add_to_library">Add to library</string>
+    <string name="add_no_library">The computer has no library yet.</string>
+    <string name="add_hint">DOI, PMID, arXiv number, or the paper\'s web address</string>
+    <string name="add_note">The computer looks the record up online, then looks for a PDF that is free and legal to get.</string>
+    <string name="add">Add</string>
+    <string name="add_waiting">The computer is looking up the record and the full text…</string>
+    <string name="add_added">Added: %1$s</string>
+    <string name="add_held">Already in the library: %1$s</string>
+    <string name="add_pdf_saved">Its PDF was found too and attached.</string>
+    <string name="add_pdf_had">It already has its PDF.</string>
+    <string name="add_pdf_none">No open full text found: %1$s</string>
+    <string name="add_pdf_none_plain">No open full text found.</string>
+    <string name="add_not_found">The databases do not know this paper.</string>
+    <string name="add_failed">It could not be added. Please try again.</string>
+    <string name="add_demo">The demo cannot add papers to a library.</string>
+    <string name="podcast_make_demo">The demo cannot make a podcast: its paper already comes with one.</string>
+    <string name="add_another">Add another</string>
+    <string name="done">Done</string>
+    <string name="add_needs_pairing_title">Pair with your computer first</string>
+    <string name="add_needs_pairing">Papers are added to a library on your computer. Pair this phone in Settings › Phone on the computer, then share again.</string>
+    <!-- Making a podcast -->
+    <string name="podcast_make">Make a podcast</string>
+    <string name="podcast_make_title">Make a podcast of this paper?</string>
+    <string name="podcast_make_body">The computer\'s model writes the paper up as a talk between two hosts, and DeepSeek\'s speech service reads it out. It is billed by use and takes a few minutes. It is kept as an attachment of this paper on the computer, and you can listen to it here.</string>
+    <string name="podcast_make_yes">Make</string>
+    <string name="podcast_making">Making the podcast on the computer…</string>
+    <string name="podcast_making_progress">%1$d parts written and spoken · %2$s</string>
 </resources>

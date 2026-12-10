@@ -123,6 +123,52 @@ final class RelayPeer: Peer, @unchecked Sendable {
         _ = try? await link.send(["do": "stop", "ask": .string(ask)], id: randomHex())
     }
 
+    /// One answer, waited for as a stream's frame is (the lookups and the PDF may take two minutes), and kept to be
+    /// sent again on another relay until it came, as an `ask` is.
+    func add(library: String, text: String) async throws -> Added {
+        let frames = try await link.stream(["do": "add", "library": .string(library), "text": .string(text)], untilEnd: true)
+        let frame = try await Link.whole(Link.answer(of: frames))
+        if let error = Link.error(of: frame) { throw error }
+        return Added(frame.head["ok"])
+    }
+
+    func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> {
+        let link = self.link
+        let (events, continuation) = AsyncStream<PodcastEvent>.makeStream()
+        let task = Task {
+            do {
+                let frames = try await link.stream(["do": "podcast", "library": .string(library), "paper": .string(paper)], untilEnd: true)
+                for try await frame in frames {
+                    if let error = Link.error(of: frame) { continuation.yield(.failed(error)); break }
+                    guard let event = Self.podcastEvent(frame.head["event"]) else { continue }
+                    continuation.yield(event)
+                    if case .done = event { break }
+                    if case .failed = event { break }
+                }
+            } catch let error as PeerError {
+                continuation.yield(.failed(error))
+            } catch is CancellationError {
+            } catch {
+                continuation.yield(.failed(PeerError.away()))
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return events
+    }
+
+    /// An event of a `podcast`; nil for a kind this app does not know (passed over). A making that failed on the
+    /// computer (the model, the speech service) may go through when asked again.
+    static func podcastEvent(_ event: JSON) -> PodcastEvent? {
+        switch event["kind"].text {
+        case "started": return .started(again: event["again"].bool ?? false)
+        case "progress": return .progress(turns: event["turns"].int ?? 0, seconds: event["seconds"].double ?? 0)
+        case "done": return .done(sound: event["sound"].text, script: event["script"].text, seconds: event["seconds"].double ?? 0)
+        case "failed": return .failed(PeerError(code: .failed, message: event["message"].text.isEmpty ? String(localized: "电脑上没能生成播客。") : event["message"].text))
+        default: return nil
+        }
+    }
+
     func presence() -> AsyncStream<Presence> {
         let link = self.link
         return AsyncStream { continuation in

@@ -20,6 +20,9 @@ final class Notices {
     var toOpen: Notice?
     /// The conversation on screen, which a notice about is not shown.
     var showing: String?
+    /// The paper on screen (`paperKey`): a run's notice about it is not shown either, since its screen says what
+    /// ended there itself (生成播客's row).
+    var showingPaper: String?
     /// The last notice about the conversation on screen: it reads itself again, to show what was added.
     private(set) var freshened: Notice?
     /// Whether the system lets the app post notifications.
@@ -45,6 +48,10 @@ final class Notices {
         if heard.count > 200 { heard.removeFirst(heard.count - 200) }
         defaults.set(heard, forKey: "noticesHeard")
         if active, !notice.conversation.isEmpty, notice.conversation == showing {
+            freshened = notice
+            return false
+        }
+        if active, notice.what == .run, !notice.paper.isEmpty, Self.paperKey(library: notice.library, paper: notice.paper) == showingPaper {
             freshened = notice
             return false
         }
@@ -103,12 +110,21 @@ final class Notices {
         notice.library + "/" + (notice.conversation.isEmpty ? notice.id : notice.conversation)
     }
 
-    /// The routes a notice opens, from the shelf: the library, and in it the conversation when it has one.
+    /// The routes a notice opens, from the shelf: the library, and in it the conversation when it has one, or for a run
+    /// about a paper (a podcast made), the paper.
     static func routes(_ notice: Notice) -> [Route] {
         let library = Route.library(id: notice.library, name: notice.libraryName)
-        guard !notice.conversation.isEmpty else { return [library] }
-        return [library, .conversation(library: notice.library, id: notice.conversation, paper: notice.paper.isEmpty ? nil : notice.paper)]
+        if !notice.conversation.isEmpty {
+            return [library, .conversation(library: notice.library, id: notice.conversation, paper: notice.paper.isEmpty ? nil : notice.paper)]
+        }
+        if notice.what == .run, !notice.paper.isEmpty {
+            return [library, .paper(library: notice.library, paper: notice.paper, title: "")]
+        }
+        return [library]
     }
+
+    /// How `showingPaper` names a paper: its library and its id.
+    nonisolated static func paperKey(library: String, paper: String) -> String { library + "/" + paper }
 
     private func save() {
         if let data = try? JSONEncoder().encode(recent) { defaults.set(data, forKey: "notices") }

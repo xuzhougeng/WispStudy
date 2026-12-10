@@ -149,6 +149,8 @@ pub(crate) struct Phones {
     /// 本机网络's relay while it runs, and why it did not start when it did not.
     near: Option<Near>,
     near_failed: Option<String>,
+    /// The podcasts being made for phones (生成播客, `phone_podcast.rs`).
+    pub(crate) podcasts: Vec<Arc<std::sync::Mutex<crate::phone_podcast::Making>>>,
 }
 
 /// A relay and key 使用 was pressed with, and why they were not taken.
@@ -234,6 +236,11 @@ pub(crate) fn phone_tools(chat: &mut Chat, calls: &mut [PreparedCall], first: us
 }
 
 impl Phones {
+    /// The link while it runs.
+    pub(crate) fn desk(&self) -> Option<&Desk> {
+        self.desk.as_ref()
+    }
+
     /// The data folder is another one now.
     pub(crate) fn follow(&self, root: &std::path::Path) {
         if let Some(desk) = &self.desk { desk.set_root(root) }
@@ -648,6 +655,11 @@ impl Workspace {
                     self.say(tf!("「{}」在手机上取消了配对。", "“{}” was unpaired on the phone.", named(&phone.name)), cx);
                 }
                 self.phones_tend(cx);
+            }
+            Heard::Podcast { library, paper, reply, .. } => self.phone_podcast(library, paper, reply, cx),
+            // A phone added a paper: the library is read again where the window holds it, as one written from outside.
+            Heard::Changed { library } => {
+                self.in_library(&library, cx, |this, cx| { this.change(cx, |_| Ok(())); });
             }
             Heard::Expired { secret } => {
                 if self.phones.waiting.as_ref().is_some_and(|waiting| waiting.phone.secret == secret) { self.pairing_lapsed(cx) }
@@ -1244,7 +1256,7 @@ impl Workspace {
                         .child(code)
                         // What decides whether to go on comes before the link, which is for a phone without a camera:
                         // at a large interface font the link takes six lines.
-                        .child(line("配对后，这台手机可以查看这台电脑上的文献库、读 PDF 和以前的对话，也可以向这里的助手提问；要你同意的步骤，只能回到电脑上做。"))
+                        .child(line("配对后，这台手机可以查看这台电脑上的文献库、读 PDF 和以前的对话，向这里的助手提问，按 DOI 或链接添加文献，为一篇文献生成播客；要你同意的步骤，只能回到电脑上做。"))
                         .child(line("手机和电脑之间的内容都经过加密；经过中转服务器时，它只负责转交，读不到。"))
                         .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("二维码 10 分钟内有效，只能配对一台手机；关掉这个窗口，它就作废。没有相机（比如模拟器）时，复制下面的链接粘贴过去。")))
                         .child(link),

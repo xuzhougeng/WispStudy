@@ -50,6 +50,15 @@ fun Root(state: AppState) {
             Welcome(state)
         }
     }
+    // Shared from another app while no computer is paired (or in the demo): it needs one first.
+    if (state.shared != null && (state.mode != AppState.Mode.PAIRED || state.peer == null)) {
+        AlertDialog(
+            onDismissRequest = { state.shared = null },
+            title = { Text(stringResource(R.string.add_needs_pairing_title)) },
+            text = { Text(stringResource(R.string.add_needs_pairing)) },
+            confirmButton = { TextButton(onClick = { state.shared = null }) { Text(stringResource(R.string.ok)) } },
+        )
+    }
     state.offeredLink?.let { link ->
         val name = link.name.ifEmpty { runCatching { URI(link.relay).host }.getOrNull() ?: "" }
         AlertDialog(
@@ -76,6 +85,16 @@ fun Shell(state: AppState, peer: Peer) {
         state.notices.toOpen?.let { nav.reset(noticeRoutes(it)); state.notices.toOpen = null }
     }
     LaunchedEffect(nav) { snapshotFlow { nav.conversation }.collect { state.notices.showing = it } }
+    // A paper on screen whose podcast is being made from the phone says itself when it is done.
+    LaunchedEffect(nav) {
+        snapshotFlow {
+            nav.visible.firstNotNullOfOrNull { entry -> (entry.route as? Route.Paper)?.takeIf { state.makings[it.library, it.paper] != null } }
+        }.collect { paper -> state.notices.showingPaper = paper?.let { if (state.makings.watched(it.library, it.paper)) "${it.library}/${it.paper}" else null } }
+    }
+    // Text shared from another app: 添加文献 to a library of this computer.
+    state.shared?.let { text ->
+        if (!peer.isDemo) AddPaperSheet(state, peer, library = null, text = text, open = { route -> nav.push(route, from = nav.list) }) { state.shared = null }
+    }
     // The podcast's notification tapped: its player, unless it is on show.
     LaunchedEffect(state.listening.toOpen) {
         if (!state.listening.toOpen) return@LaunchedEffect
@@ -161,10 +180,17 @@ private fun Unopened(modifier: Modifier) {
     }
 }
 
-/** The routes a notice opens from the shelf: the library, and in it the conversation when it has one. */
+/**
+ * The routes a notice opens from the shelf: the library, and in it the conversation when it has one, or the paper a
+ * run names (a podcast made of it).
+ */
 fun noticeRoutes(notice: com.wisp.study.remote.Notice): List<Route> {
     val library = Route.Library(notice.library, notice.libraryName)
-    return if (notice.conversation.isEmpty()) listOf(library) else listOf(library, Route.Conversation(notice.library, notice.conversation, notice.paper.ifEmpty { null }))
+    return when {
+        notice.conversation.isNotEmpty() -> listOf(library, Route.Conversation(notice.library, notice.conversation, notice.paper.ifEmpty { null }))
+        notice.what == com.wisp.study.remote.Notice.What.RUN && notice.paper.isNotEmpty() -> listOf(library, Route.Paper(notice.library, notice.paper, ""))
+        else -> listOf(library)
+    }
 }
 
 /** What every screen of the shell is given. */
