@@ -1,0 +1,312 @@
+{
+  "columns": 2,
+  "pages": [
+    {
+      "size": [
+        612.0,
+        792.0
+      ],
+      "columns": 2,
+      "pieces": [
+        {
+          "kind": "across",
+          "box": [
+            56.0,
+            35.2,
+            498.9,
+            60.0
+          ]
+        },
+        {
+          "kind": "column",
+          "box": [
+            56.0,
+            80.8,
+            295.6,
+            527.3
+          ]
+        },
+        {
+          "kind": "column",
+          "box": [
+            287.6,
+            80.8,
+            527.1,
+            527.3
+          ]
+        }
+      ]
+    },
+    {
+      "size": [
+        612.0,
+        792.0
+      ],
+      "columns": 2,
+      "pieces": [
+        {
+          "kind": "column",
+          "box": [
+            56.0,
+            40.8,
+            295.0,
+            179.3
+          ]
+        },
+        {
+          "kind": "column",
+          "box": [
+            287.0,
+            40.8,
+            527.1,
+            179.3
+          ]
+        },
+        {
+          "kind": "figure",
+          "box": [
+            56.0,
+            188.0,
+            554.0,
+            393.3
+          ]
+        },
+        {
+          "kind": "column",
+          "box": [
+            56.0,
+            400.8,
+            295.0,
+            682.3
+          ]
+        },
+        {
+          "kind": "column",
+          "box": [
+            287.0,
+            400.8,
+            527.1,
+            682.3
+          ]
+        }
+      ]
+    },
+    {
+      "size": [
+        612.0,
+        792.0
+      ],
+      "columns": 1,
+      "pieces": [
+        {
+          "kind": "column",
+          "box": [
+            56.0,
+            39.2,
+            357.7,
+            162.3
+          ]
+        }
+      ]
+    }
+  ],
+  "figures": [
+    {
+      "key": "figure 1",
+      "label": "Fig. 1",
+      "legend": "Roots grow in two columns of soil, as the text says of them.",
+      "page": 2,
+      "pieces": [
+        {
+          "page": 2,
+          "box": [
+            54.0,
+            186.0,
+            556.0,
+            395.3
+          ]
+        }
+      ],
+      "picture": {
+        "page": 2,
+        "box": [
+          60.0,
+          192.0,
+          550.0,
+          372.0
+        ]
+      }
+    }
+  ],
+  "mentions": [
+    {
+      "page": 1,
+      "boxes": [
+        [
+          72.0,
+          304.8,
+          94.5,
+          314.3
+        ]
+      ],
+      "figures": [
+        0
+      ]
+    },
+    {
+      "page": 2,
+      "boxes": [
+        [
+          60.0,
+          448.8,
+          82.5,
+          458.3
+        ]
+      ],
+      "figures": [
+        0
+      ]
+    }
+  ],
+  "cites": [
+    {
+      "page": 1,
+      "numbers": [
+        1
+      ],
+      "written": [
+        {
+          "number": 1,
+          "box": [
+            131.0,
+            117.8,
+            136.0,
+            127.3
+          ]
+        }
+      ]
+    },
+    {
+      "page": 1,
+      "numbers": [
+        2,
+        3
+      ],
+      "written": [
+        {
+          "number": 2,
+          "box": [
+            100.0,
+            194.8,
+            105.0,
+            204.3
+          ]
+        },
+        {
+          "number": 3,
+          "box": [
+            110.0,
+            194.8,
+            115.0,
+            204.3
+          ]
+        }
+      ]
+    },
+    {
+      "page": 1,
+      "numbers": [
+        4
+      ],
+      "written": [
+        {
+          "number": 4,
+          "box": [
+            369.0,
+            139.8,
+            374.0,
+            149.3
+          ]
+        }
+      ]
+    },
+    {
+      "page": 1,
+      "numbers": [
+        5
+      ],
+      "written": [
+        {
+          "number": 5,
+          "box": [
+            371.5,
+            359.8,
+            376.5,
+            369.3
+          ]
+        }
+      ]
+    },
+    {
+      "page": 1,
+      "numbers": [
+        6
+      ],
+      "written": [
+        {
+          "number": 6,
+          "box": [
+            386.5,
+            359.8,
+            391.5,
+            369.3
+          ]
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "numbers": [
+        1
+      ],
+      "written": [
+        {
+          "number": 1,
+          "box": [
+            83.0,
+            66.8,
+            88.0,
+            76.3
+          ]
+        }
+      ]
+    }
+  ],
+  "references": [
+    {
+      "text": "Nameb, A. B. Roots and the water they find. Plant J. 11, 10-21 (2011).",
+      "number": 1
+    },
+    {
+      "text": "Namec, A. B. The hairs of roots in dry sand. Plant J. 21, 10-22 (2011).",
+      "number": 2,
+      "paperId": "p2"
+    },
+    {
+      "text": "Named, A. B. Salt at the tip of the root. Plant J. 31, 10-23 (2011).",
+      "number": 3
+    },
+    {
+      "text": "Namee, A. B. How a root cap turns. Plant J. 41, 10-24 (2011).",
+      "number": 4
+    },
+    {
+      "text": "Namef, A. B. Cells that stretch behind the tip. Plant J. 51, 10-25 (2011).",
+      "number": 5
+    },
+    {
+      "text": "Nameg, A. B. The quiet centre of a root. Plant J. 61, 10-26 (2011).",
+      "number": 6
+    }
+  ]
+}

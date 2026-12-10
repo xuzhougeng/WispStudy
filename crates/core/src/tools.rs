@@ -230,6 +230,16 @@ pub fn catalog() -> Vec<ToolDef> {
             &[],
         ),
         scoped(
+            "read_layout",
+            "PDF 的版面",
+            "一篇文献 PDF 的版面，给手机读 PDF 用：每页按阅读顺序分成的块（pieces：column 是一栏，单栏的页是整页正文；across 是横跨各栏的文字，如题目、作者、摘要；figure 是横跨各栏的图或表），columns 是这页分几栏；figures 是认出的图表（key 如 figure 3、table S1，label、legend，page 是图所在页，pieces 是要看的部分：图和图注在一页时一块，不在一页时先图后图注）；mentions 是正文里提到图表的地方（page、每行一个 boxes、figures 是它指向 figures 的下标，从 0 开始）；cites 是正文里按编号引用参考文献的地方（page、numbers、written 是每个编号写在哪）；references 是参考文献表（number、text、doi，文献库里有的带 paperId）。页码从 1 开始，坐标是从页面左上角起的 PDF 点 [left, top, right, bottom]。没有认出分栏、图或编号引用时，相应的列表为空。只读。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "resourceId": {"type": "string", "description": "哪个 PDF 附件；省略时是正文。"},
+            }),
+            &["paperId"],
+        ),
+        scoped(
             "list_podcasts",
             "播客",
             "一个文献库里已经做好的播客，最近做的在前：每篇文献最新的一档（电脑上 PDF 工具栏的「播客」生成，存为这篇文献的附件）。每条有文献 paperId、题目 title、作者 authors、期刊 journal 和年份 year；sound 是声音附件（file 是附件 ID，可按附件取文件；bytes 字节数；seconds 时长；at 做好的时间），script 是对话稿附件的 ID（没有时为 null）。声音是 WAV：16 位单声道 PCM，24000 Hz，文件头 44 字节。total 是这个库一共有几档。",
@@ -1103,9 +1113,12 @@ pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 
 /// The tools that hand a front end a list a person reads as a page of its own: 笔记 (`list_notes`) and 播客
-/// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows. An assistant reads the same through `get_paper` and `list_pdf_annotations`, so neither assistant of the
+/// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows, a PDF's
+/// translation as the reader lays it over the page (`read_pdf_translation`), and the columns, figures and citations of a
+/// PDF its reader follows (`read_layout`). An assistant reads the same through `get_paper`,
+/// `list_pdf_annotations` and `view_figure`, so neither assistant of the
 /// window is given them and its requests stay as they were.
-pub const PAGES: [&str; 4] = ["list_notes", "list_podcasts", "read_podcast", "read_pdf_translation"];
+pub const PAGES: [&str; 5] = ["list_notes", "list_podcasts", "read_podcast", "read_pdf_translation", "read_layout"];
 
 /// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
 /// outside draws. MCP does not list them (`mcp::handle`).
@@ -1699,6 +1712,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "add_files" => outside::add_files(store, args),
         "view_figure" => look::view_figure(store, info, args),
         "view_page" => look::view_page(store, info, args, None),
+        "read_layout" => look::read_layout(store, args),
         "find_citations" => find_citations(store, args),
         "find_passages" => find_passages(store, args),
         "find_sentences" => find_sentences(store, args),

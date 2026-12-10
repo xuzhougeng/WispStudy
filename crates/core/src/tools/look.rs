@@ -78,3 +78,18 @@ pub(super) fn view_page(store: &mut Store, info: &LibraryInfo, args: &Value, dra
     });
     Ok(with_picture(out, &picture, "image/jpeg"))
 }
+
+/// `read_layout`: a PDF's pages as a phone reads them, its figures, and where its text cites and names them
+/// (`pagemap`). The entries of its reference list say which paper of the library each is.
+pub(super) fn read_layout(store: &mut Store, args: &Value) -> Result<Value> {
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let file = pdf_of(store, &paper.id, text(args, "resourceId")?.trim())?;
+    let path = store.file_path(&file);
+    let bytes = std::fs::read(&path).with_context(|| format!("这个 PDF 读不出来：{}", path.display()))?;
+    let map = crate::pagemap::read(bytes, crate::pagemap::PAGES).ok_or_else(|| anyhow!("无法解析这个 PDF。"))?;
+    let held = crate::reflist::holding(&map.cited.entries, &store.list_papers()?);
+    let mut out = map.json(&held);
+    out["paperId"] = json!(paper.id);
+    out["resourceId"] = json!(file.id);
+    Ok(out)
+}

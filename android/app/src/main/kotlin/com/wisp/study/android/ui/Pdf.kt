@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.RectF
@@ -45,6 +46,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -54,8 +56,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,6 +91,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -98,9 +108,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.R
+import com.wisp.study.remote.Box as PageBox
 import com.wisp.study.remote.Finds
+import com.wisp.study.remote.LayoutFigure
+import com.wisp.study.remote.LayoutPiece
+import com.wisp.study.remote.LayoutTap
+import com.wisp.study.remote.PageTint
+import com.wisp.study.remote.PdfLayout
+import com.wisp.study.remote.Reference
 import com.wisp.study.remote.OutlineEntry
 import com.wisp.study.remote.PdfOutline
 import com.wisp.study.remote.PdfPlaces
@@ -149,6 +168,9 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
     val reader = s.keep("reader") { PdfReader() }
     val asking = s.keep("asking") { PdfAsk() }
     val noPdf = stringResource(R.string.no_pdf)
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("reading", Context.MODE_PRIVATE) }
+    LaunchedEffect(Unit) { if (!reader.tintRead) { reader.tint = PageTint.of(prefs.getString("tint", null)); reader.tintRead = true } }
     LaunchedEffect(retry.value) {
         if (fetch.value is Fetch.Ready) return@LaunchedEffect
         fetch.value = Fetch.Starting
@@ -177,10 +199,16 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
                     Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, contentDescription = stringResource(R.string.pdf_outline))
                 }
                 // Before Android 15 the renderer cannot look for words: no button that could only fail.
-                if (readsText) IconButton(onClick = { if (reader.searching) reader.end() else reader.searching = true }, modifier = Modifier.testTag("pdf-find")) {
+                if (readsText) IconButton(onClick = { if (reader.searching) reader.end() else { reader.leave(); reader.searching = true } }, modifier = Modifier.testTag("pdf-find")) {
                     Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.pdf_find))
                 }
                 AskButtons(s, asking)
+                Box {
+                    IconButton(onClick = { reader.menuShown = true }, modifier = Modifier.testTag("pdf-menu")) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.pdf_menu))
+                    }
+                    ReaderMenu(reader) { tint -> reader.tint = tint; prefs.edit().putString("tint", tint.key).apply() }
+                }
             }
         }
         when (val state = fetch.value) {
@@ -217,6 +245,30 @@ class PdfReader {
     /** Each step to a match is a new one, so the view goes to it even when it is the match it went to before. */
     var shown by mutableIntStateOf(0)
     var selection by mutableStateOf<Picked?>(null)
+    var tint by mutableStateOf(PageTint.OFF)
+    var tintRead = false
+    var menuShown by mutableStateOf(false)
+    /** What the computer read of the PDF's pages; null from a computer that sends none, and then nothing of it is offered. */
+    var layout by mutableStateOf<PdfLayout?>(null)
+    var layoutAsked = false
+    /** Column-follow, from a piece and a distance into it in pixels; null while the pages are shown. */
+    var following by mutableStateOf<Follow?>(null)
+    /** Column-follow asked to go back to the pages at a page (from 0) and a point of it. */
+    var back by mutableStateOf<Pair<Int, Offset>?>(null)
+    /** A citation's number or a figure's name tapped: its card. */
+    var tapped by mutableStateOf<LayoutTap?>(null)
+    /** The page (from 0) being read, where 按栏阅读 from the menu begins. */
+    var top = 0
+    /** The piece column-follow is at, kept for going back to the pages from the menu. */
+    var piece = 0
+
+    /** Column-follow left for the pages, at the piece it was at. */
+    fun leave() {
+        if (following == null) return
+        val piece = layout?.reading?.getOrNull(piece)
+        following = null
+        if (piece != null) back = piece.page to Offset(piece.box.left, piece.box.top)
+    }
 
     fun step(by: Int) {
         if (found != query.trim()) return
@@ -232,6 +284,82 @@ class PdfReader {
         matches = emptyList()
         finds = Finds()
     }
+}
+
+/** Column-follow from a piece of [PdfLayout.reading], [offset] pixels into it at the top of the view. */
+data class Follow(val index: Int, val offset: Int)
+
+/** The reader's menu: the pages' tint, and column-follow when the paper has columns. */
+@Composable
+private fun ReaderMenu(reader: PdfReader, choose: (PageTint) -> Unit) {
+    DropdownMenu(expanded = reader.menuShown, onDismissRequest = { reader.menuShown = false }) {
+        Text(stringResource(R.string.pdf_tint), style = MaterialTheme.typography.labelMedium, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        for (tint in PageTint.entries) DropdownMenuItem(
+            text = { Text(stringResource(tint.label)) },
+            leadingIcon = { RadioButton(selected = reader.tint == tint, onClick = null) },
+            onClick = { choose(tint); reader.menuShown = false },
+            modifier = Modifier.testTag("tint-${tint.key}"),
+        )
+        if (reader.layout?.follows == true) {
+            HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
+            DropdownMenuItem(
+                text = { Text(stringResource(if (reader.following == null) R.string.pdf_columns else R.string.pdf_pages)) },
+                onClick = {
+                    reader.menuShown = false
+                    if (reader.following == null) reader.layout?.reading?.indexOfFirst { it.page >= reader.top }?.takeIf { it >= 0 }?.let { reader.following = Follow(it, 0) }
+                    else reader.leave()
+                },
+                modifier = Modifier.testTag("pdf-columns-toggle"),
+            )
+        }
+    }
+}
+
+private val PageTint.label get() = when (this) { PageTint.OFF -> R.string.tint_off; PageTint.SEPIA -> R.string.tint_sepia; PageTint.DARK -> R.string.tint_dark }
+
+/** What a page's picture is drawn through: sepia multiplied in, or inverted and softened to a dark ground. */
+private val PageTint.filter: ColorFilter?
+    get() = when (this) {
+        PageTint.OFF -> null
+        PageTint.SEPIA -> ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(0.957f, 0.925f, 0.847f, 1f) })
+        // White to a dark grey, black to a light one, as the iPhone's reader draws it.
+        PageTint.DARK -> ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(-0.76f, 0f, 0f, 0f, 224f, 0f, -0.76f, 0f, 0f, 224f, 0f, 0f, -0.76f, 0f, 224f, 0f, 0f, 0f, 1f, 0f)))
+    }
+
+/** The ground the pages stand on. */
+@Composable
+private fun PageTint.ground(): Color = when (this) { PageTint.OFF -> wisp.bubble; PageTint.SEPIA -> Color(0xFFDBD1BD); PageTint.DARK -> Color(0xFF0F0F0F) }
+
+/**
+ * A picture of [region] of a page (in its points), tinted; dark, the page's pictures ([naturals]) are drawn again in
+ * their own colours over it.
+ */
+@Composable
+private fun TintedPicture(bitmap: Bitmap, region: PageBox, naturals: List<PageBox>, tint: PageTint, modifier: Modifier = Modifier) {
+    val image = remember(bitmap) { bitmap.asImageBitmap() }
+    Box(modifier) {
+        Image(image, contentDescription = null, colorFilter = tint.filter, modifier = Modifier.fillMaxSize())
+        val shown = if (tint == PageTint.DARK) naturals.filter { it.overlaps(region) } else emptyList()
+        if (shown.isNotEmpty()) Canvas(Modifier.fillMaxSize()) { for (natural in shown) natural(image, region, natural) }
+    }
+}
+
+/** A part of the picture drawn untinted where [natural] is. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.natural(image: ImageBitmap, region: PageBox, natural: PageBox) {
+    val source = image.width / region.width
+    val shown = size.width / region.width
+    val left = maxOf(natural.left, region.left) - region.left
+    val top = maxOf(natural.top, region.top) - region.top
+    val right = minOf(natural.right, region.right) - region.left
+    val bottom = minOf(natural.bottom, region.bottom) - region.top
+    if (right - left < 1 || bottom - top < 1) return
+    drawImage(
+        image,
+        srcOffset = IntOffset((left * source).toInt(), (top * source).toInt()),
+        srcSize = IntSize(((right - left) * source).toInt().coerceAtMost(image.width), ((bottom - top) * source).toInt().coerceAtMost(image.height)),
+        dstOffset = IntOffset((left * shown).toInt(), (top * shown).toInt()),
+        dstSize = IntSize(((right - left) * shown).toInt(), ((bottom - top) * shown).toInt()),
+    )
 }
 
 /** A PDF opened with the system's renderer: one page at a time is drawn, searched or read, on a thread of its own. */
@@ -252,6 +380,21 @@ private class Document(file: File) : AutoCloseable {
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(android.graphics.Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap
+            }
+        }
+    }
+
+    /** A part of a page (in its points) drawn [width] pixels wide: a column, a figure. */
+    suspend fun drawPiece(index: Int, box: PageBox, width: Int): Bitmap? = lock.withLock {
+        if (closed) return null
+        withContext(Dispatchers.IO) {
+            renderer.openPage(index).use { page ->
+                val scale = width / box.width
+                val bitmap = Bitmap.createBitmap(width, (box.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.WHITE)
+                val matrix = Matrix().apply { setScale(scale, scale); postTranslate(-box.left * scale, -box.top * scale) }
+                page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bitmap
             }
         }
@@ -399,8 +542,24 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
         count.value = document.count
         val page = visible
         if (page == null) { if (current.value == 0) current.value = list.firstVisibleItemIndex + 1; return@LaunchedEffect }
+        // While the columns are followed, the page read is theirs (`ColumnPages`).
+        if (reader.following != null) return@LaunchedEffect
         current.value = page
+        reader.top = page - 1
         places.keep(page, target.library, target.paper, fileId, s.peer.isDemo)
+    }
+    // The layout the computer read of the file. A computer that does not know the tool, or a PDF it cannot read, leaves
+    // the reader as it was.
+    LaunchedEffect(document) {
+        if (reader.layoutAsked) return@LaunchedEffect
+        reader.layout = try {
+            s.peer.call("read_layout", jsonOf("library" to target.library, "paperId" to target.paper, "resourceId" to fileId)).json.let { PdfLayout.read(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        reader.layoutAsked = true
     }
     LaunchedEffect(document) {
         if (reader.outlineRead) return@LaunchedEffect
@@ -421,6 +580,8 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
     }
 
     ReadTranslation(s, target, fileId, asking)
+    // A box drawn or the translation laid over the pages acts on the pages: column-follow is left for them.
+    LaunchedEffect(asking.boxing, asking.facing) { if (asking.boxing || asking.facing) reader.leave() }
     val notYet = stringResource(R.string.computer_not_yet)
     val tooSmall = stringResource(R.string.box_too_small)
     val refusal: (Int) -> String = { id -> context.getString(id, s.state.takes?.let { if (id == R.string.quote_too_long) it.quoteChars else if (id == R.string.quote_too_many) it.quotes else it.pictures } ?: 0) }
@@ -468,8 +629,11 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
     var zoom by remember { mutableFloatStateOf(1f) }
     var shift by remember { mutableStateOf(Offset.Zero) }
     val inset = with(LocalDensity.current) { 8.dp.toPx() }
+    val density = LocalDensity.current.density
+    /** How far a finger reaches beside a citation's number, in dp. */
+    val fingerDp = 14f
     Column(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(wisp.bubble).testTag("pdf")) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(reader.tint.ground()).testTag("pdf")) {
             val width = constraints.maxWidth
             /** Pixels of the screen to a point of page [index]. */
             fun scale(index: Int) = (width - 2 * inset) / document.sizes[index].width
@@ -488,12 +652,6 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                             shift = if (zoom == 1f) Offset.Zero else Offset((shift.x + pan.x).coerceIn(-reach, reach), 0f)
                         }
                     }
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = { if (reader.selection != null) { menu.hide(); reader.selection = null } },
-                            onDoubleTap = { zoom = if (zoom > 1f) 1f else 2f; if (zoom == 1f) shift = Offset.Zero },
-                        )
-                    }
                     .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = shift.x },
                 state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -507,7 +665,23 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                         reader.selection?.takeIf { it.page == index }?.marks?.forEach { add(Mark(it, wisp.accent.copy(alpha = 0.3f))) }
                     }
                     PageImage(
-                        document, index, size, width, marks,
+                        document, index, size, width, marks, reader.tint, reader.layout?.naturals(index).orEmpty(),
+                        tap = { at ->
+                            if (reader.selection != null) { menu.hide(); reader.selection = null }
+                            else reader.layout?.tap(index, at.x, at.y, fingerDp * density / (scale(index) * zoom))?.let { reader.tapped = it }
+                        },
+                        double = { at ->
+                            val layout = reader.layout
+                            val piece = if (layout?.follows == true) layout.pieceAt(index, at.x, at.y) else null
+                            if (piece != null) {
+                                val box = layout!!.reading[piece].box
+                                zoom = 1f; shift = Offset.Zero
+                                reader.end()
+                                reader.following = Follow(piece, ((at.y - box.top) * (width - 2 * inset) / box.width - constraints.maxHeight / 3).toInt().coerceAtLeast(0))
+                            } else {
+                                zoom = if (zoom > 1f) 1f else 2f; if (zoom == 1f) shift = Offset.Zero
+                            }
+                        },
                         select = if (readsText) Selecting(
                             start = { at -> menu.hide(); reader.selection = null; choose(index, at, at) },
                             move = { at -> reader.selection?.takeIf { it.page == index }?.let { choose(index, it.start, at) } },
@@ -518,8 +692,31 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                     )
                 }
             }
+            // Back from column-follow: the page and the point it was at, a third of the way down.
+            LaunchedEffect(reader.back) {
+                val (page, at) = reader.back ?: return@LaunchedEffect
+                list.scrollToItem(page, (at.y * scale(page) - constraints.maxHeight / 3).toInt().coerceAtLeast(0))
+                reader.back = null
+            }
+            val layout = reader.layout
+            val following = reader.following
+            if (layout != null && following != null) ColumnPages(document, layout, reader, following, width - 2 * inset.toInt()) { page ->
+                current.value = page + 1
+                places.keep(page + 1, target.library, target.paper, fileId, s.peer.isDemo)
+            }
+            when (val tapped = reader.tapped) {
+                is LayoutTap.Cited -> CiteCard(tapped.number, tapped.reference, close = { reader.tapped = null }) { paper -> reader.tapped = null; s.open(Route.Paper(target.library, paper, "")) }
+                is LayoutTap.Figure -> FigureCard(document, tapped.figure, reader.tint, width, close = { reader.tapped = null }) {
+                    reader.tapped = null
+                    val (page, box) = tapped.figure.pieces.firstOrNull() ?: return@FigureCard
+                    if (reader.following != null) layout?.pieceOf(tapped.figure)?.let { reader.following = Follow(it, 0) }
+                    else scope.launch { list.scrollToItem(page, (box.top * scale(page) - inset * 2).toInt().coerceAtLeast(0)) }
+                }
+                null -> {}
+            }
             if (reader.outlineShown) OutlineSheet(reader.outline, PdfOutline.current(reader.outline, (visible ?: 1) - 1), close = { reader.outlineShown = false }) { entry ->
                 reader.outlineShown = false
+                reader.following = null
                 scope.launch {
                     val page = entry.page.coerceIn(0, document.count - 1)
                     // A heading's top is counted up from the page's foot; a line of margin is left above it.
@@ -554,16 +751,24 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
 private class Selecting(val start: (Offset) -> Unit, val move: (Offset) -> Unit, val end: () -> Unit)
 
 @Composable
-private fun PageImage(document: Document, index: Int, size: Size, width: Int, marks: List<Mark>, select: Selecting?, laidOut: HashMap<Int, LayoutCoordinates>, facing: List<PdfTranslation.Paragraph> = emptyList()) {
+private fun PageImage(
+    document: Document, index: Int, size: Size, width: Int, marks: List<Mark>, tint: PageTint, naturals: List<PageBox>,
+    tap: (Offset) -> Unit, double: (Offset) -> Unit, select: Selecting?, laidOut: HashMap<Int, LayoutCoordinates>,
+    facing: List<PdfTranslation.Paragraph> = emptyList(),
+) {
     val label = stringResource(R.string.page_n, index + 1)
     val bitmap by produceState<Bitmap?>(null, document, index, width) {
         // Drawn at twice the screen's width at most, so a page read zoomed stays sharp enough.
         value = document.draw(index, (width * 1.5f).toInt().coerceIn(600, 2400))
     }
     DisposableEffect(index) { onDispose { laidOut.remove(index) } }
-    var box = Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(size.width / size.height).background(Color.White)
+    var box = Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(size.width / size.height).background(if (tint == PageTint.DARK) Color(0xFF1E1E1E) else Color.White)
         .semantics { contentDescription = label }
         .onGloballyPositioned { laidOut[index] = it }
+        .pointerInput(index) {
+            fun points(at: Offset) = Offset(at.x * size.width / this.size.width, at.y * size.height / this.size.height)
+            detectTapGestures(onTap = { tap(points(it)) }, onDoubleTap = { double(points(it)) })
+        }
     if (select != null) box = box.pointerInput(index) {
         // The finger's place in the page's points.
         fun points(at: Offset) = Offset(at.x * size.width / this.size.width, at.y * size.height / this.size.height)
@@ -575,7 +780,7 @@ private fun PageImage(document: Document, index: Int, size: Size, width: Int, ma
         )
     }
     Box(box) {
-        bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize()) }
+        bitmap?.let { TintedPicture(it, PageBox(0f, 0f, size.width, size.height), naturals, tint, Modifier.fillMaxSize()) }
         if (marks.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
             val scale = this.size.width / size.width
             for (mark in marks) drawRect(
@@ -584,6 +789,97 @@ private fun PageImage(document: Document, index: Int, size: Size, width: Int, ma
             )
         }
         if (facing.isNotEmpty()) FacingText(facing, size.width, bitmap)
+    }
+}
+
+/**
+ * Column-follow: the paper's pieces one under the other, each fitted to the width, so that the end of a column is
+ * followed by the next (the right column, then the next page's left) and a figure across the columns is passed whole.
+ * A double tap goes back to the pages, at the place tapped; a tap on a citation or a figure's name shows its card.
+ */
+@Composable
+private fun ColumnPages(document: Document, layout: PdfLayout, reader: PdfReader, following: Follow, width: Int, shown: (Int) -> Unit) {
+    val columns = remember { LazyListState(following.index, following.offset) }
+    LaunchedEffect(following) { columns.scrollToItem(following.index, following.offset) }
+    // The page of the piece at the top is the page read: the bar says it and it is kept for next time.
+    LaunchedEffect(columns.firstVisibleItemIndex) {
+        val page = layout.reading.getOrNull(columns.firstVisibleItemIndex)?.page ?: return@LaunchedEffect
+        reader.piece = columns.firstVisibleItemIndex
+        reader.top = page
+        shown(page)
+    }
+    val density = LocalDensity.current.density
+    LazyColumn(
+        Modifier.fillMaxSize().background(reader.tint.ground()).testTag("pdf-columns"),
+        state = columns, contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(layout.reading.size) { at ->
+            val piece = layout.reading[at]
+            PieceImage(
+                document, piece, width, reader.tint, layout.naturals(piece.page),
+                tap = { point, scale -> layout.tap(piece.page, point.x, point.y, 14f * density / scale)?.let { reader.tapped = it } },
+                double = { point -> reader.following = null; reader.back = piece.page to point },
+            )
+        }
+    }
+}
+
+/** A piece of a page drawn [width] pixels wide and tinted; a tap on it is a tap on its page (in its points). */
+@Composable
+private fun PieceImage(
+    document: Document, piece: LayoutPiece, width: Int, tint: PageTint, naturals: List<PageBox>,
+    tap: ((Offset, Float) -> Unit)? = null, double: ((Offset) -> Unit)? = null,
+) {
+    val box = piece.box
+    val label = stringResource(R.string.page_n, piece.page + 1)
+    val bitmap by produceState<Bitmap?>(null, document, piece, width) { value = document.drawPiece(piece.page, box, width.coerceIn(200, 2400)) }
+    var shape = Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(box.width / box.height)
+        .background(if (tint == PageTint.DARK) Color(0xFF1E1E1E) else Color.White)
+        .semantics { contentDescription = label }
+    if (tap != null || double != null) shape = shape.pointerInput(piece) {
+        fun points(at: Offset) = Offset(box.left + at.x * box.width / size.width, box.top + at.y * box.height / size.height)
+        detectTapGestures(onTap = { tap?.invoke(points(it), size.width / box.width) }, onDoubleTap = { double?.invoke(points(it)) })
+    }
+    Box(shape) { bitmap?.let { TintedPicture(it, box, naturals, tint, Modifier.fillMaxSize()) } }
+}
+
+/** A citation's card: the entry of the reference list its number stands under, and the paper when the library has it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CiteCard(number: Int, reference: Reference?, close: () -> Unit, open: (String) -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(), containerColor = wisp.ground) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 20.dp).testTag("cite-card"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.reference_n, number), style = MaterialTheme.typography.titleMedium)
+            if (reference == null) {
+                Text(stringResource(R.string.reference_unread), style = MaterialTheme.typography.bodyMedium, color = wisp.muted)
+            } else {
+                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                    androidx.compose.foundation.text.selection.SelectionContainer { Text(reference.text, style = MaterialTheme.typography.bodyMedium) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    reference.paperId?.let { paper -> Button(onClick = { open(paper) }, modifier = Modifier.testTag("cite-open")) { Text(stringResource(R.string.open)) } }
+                    if (reference.doi.isNotEmpty()) Text("doi:${reference.doi}", style = MaterialTheme.typography.bodySmall, color = wisp.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/** A figure's card: the figure as the page shows it, its label and legend, and the way to its page. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FigureCard(document: Document, figure: LayoutFigure, tint: PageTint, width: Int, close: () -> Unit, go: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(), containerColor = wisp.ground) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 20.dp).testTag("figure-card"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(figure.label.ifEmpty { figure.key }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = go, modifier = Modifier.testTag("figure-go")) { Text(stringResource(R.string.page_n, figure.page + 1)) }
+            }
+            for ((page, box) in figure.pieces) PieceImage(document, LayoutPiece(page, com.wisp.study.remote.PieceKind.FIGURE, box), width, if (tint == PageTint.DARK) PageTint.DARK else PageTint.OFF, listOf(box))
+            if (figure.legend.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(figure.legend, style = MaterialTheme.typography.bodyMedium, color = wisp.muted, modifier = Modifier.padding(horizontal = 8.dp))
+            }
+        }
     }
 }
 

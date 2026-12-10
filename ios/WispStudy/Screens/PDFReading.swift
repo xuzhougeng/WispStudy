@@ -138,6 +138,17 @@ final class PDFReader {
         }
     }
 
+    /// A page (from 0) at a point of it in points from its top left, the point a little under the bars.
+    func go(page index: Int, at point: CGPoint) {
+        guard let view, let document = view.document, let page = document.page(at: index) else { return }
+        let crop = page.bounds(for: .cropBox)
+        let spot = CGRect(x: crop.minX + point.x, y: crop.maxY - point.y - 1, width: 1, height: 1)
+        let scale = max(view.scaleFactor, 0.01)
+        let box = page.bounds(for: view.displayBox)
+        let top = min(spot.maxY + (view.safeAreaInsets.top + 12) / scale, box.maxY + view.safeAreaInsets.top / scale)
+        view.go(to: PDFDestination(page: page, at: CGPoint(x: box.minX, y: top)))
+    }
+
     /// Looks for the query through the whole PDF, case and diacritics aside.
     func search() {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)

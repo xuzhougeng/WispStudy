@@ -106,7 +106,7 @@ pub const FAILED: &str = "failed";
 
 /// The tools a phone may call: they read and show, none writes and none waits for a yes (`ToolDef::writes`,
 /// `ToolDef::confirm`; held against both by a test).
-pub const ALLOWED: [&str; 18] = ["list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes", "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations", "read_pdf_translation"];
+pub const ALLOWED: [&str; 19] = ["list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes", "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations", "read_pdf_translation", "read_layout"];
 
 /// What may go with a question (`ask`) besides its words: passages quoted from a PDF and pieces of its pages cut out as
 /// pictures. `hello` says the bounds (`takes`), so a phone knows before it sends; a computer of an earlier build says
@@ -1299,6 +1299,45 @@ mod tests {
         assert_eq!(adding("Array programming with NumPy"), None);
         assert_eq!(adding("price 2023.1234"), None);
         assert_eq!(adding("  "), None);
+    }
+
+    /// The PDF reader's layout: a two-column paper's pieces in reading order, its figure, citations and references, as a
+    /// phone's `call` is answered; a paper without a PDF is `not_found`, and a phone of an older computer is refused.
+    #[test]
+    fn a_phone_reads_a_papers_layout() {
+        let base = std::env::temp_dir().join(format!("wisp-remote-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("WispStudy");
+        std::fs::create_dir_all(&root).unwrap();
+        let info = crate::libraries::create(&root, "根尖", "", "teal").unwrap();
+        let mut store = crate::store::Store::open(&info.dir).unwrap();
+        // The second entry of the paper's list is a paper of the library; the third paper has no PDF.
+        let titles = ["Roots in two columns of soil", "The hairs of roots in dry sand", "No file"];
+        let added = store.import_papers(titles.iter().map(|title| crate::model::Paper { title: title.to_string(), ..Default::default() }).collect()).unwrap().added;
+        let (paper, cited, bare) = (&added[0], &added[1], &added[2]);
+        let source = base.join("paper.pdf");
+        std::fs::write(&source, crate::pagemap::tests::two_column_paper()).unwrap();
+        let file = store.import_file(&paper.id, &source, "fulltext").unwrap();
+        drop(store);
+        let no_fetch = |_: &str| -> Result<String, String> { Err("offline".into()) };
+        let no_download = |_: &str| -> Result<Vec<u8>, String> { Err("offline".into()) };
+        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
+        let ask = |paper: &str| {
+            let mut frames = vec![];
+            answer(&Request::Call { id: "r1".into(), tool: "read_layout".into(), args: json!({"library": info.id, "paperId": paper}) }, &desk, &mut |frame| { frames.push(frame); true });
+            frames.remove(0).head
+        };
+        let head = ask(&paper.id);
+        let layout = &head["ok"];
+        assert_eq!((layout["columns"].clone(), layout["resourceId"].clone()), (json!(2), json!(file.id)), "{head}");
+        let kinds = |page: usize| layout["pages"][page]["pieces"].as_array().unwrap().iter().map(|piece| piece["kind"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(kinds(0), ["across", "column", "column"]);
+        assert_eq!(kinds(1), ["column", "column", "figure", "column", "column"]);
+        assert_eq!(layout["figures"][0]["label"], "Fig. 1");
+        assert_eq!(layout["cites"][1]["numbers"], json!([2, 3]));
+        assert_eq!(layout["references"][1]["paperId"], json!(cited.id));
+        assert_eq!(ask(&bare.id)["code"], NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
