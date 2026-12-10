@@ -269,8 +269,14 @@ impl Workspace {
         // Opened by a button or a row, it stands by that (as tall as its rows, a line between groups, the shell's edge); by a right click, under the pointer.
         let height = (text_px(30.) * menu.items.len() as f32 + px(9. * menu.breaks.len() as f32 + 10.)).min(px(520.));
         let (corner, at) = menu.from.map_or((Corner::TopLeft, menu.at), |(from, side)| crate::app::menu_place(from, side, height, window.viewport_size().height));
-        let close = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+        let close = |this: &mut Self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
+            // A tag of a paper opens its menu with a click, so the second press of a double click on it lands here: the tag is edited (#709).
+            let again = this.menu.as_ref().and_then(|menu| match (&menu.kind, menu.from) {
+                (MenuKind::PaperTag(id, tag), Some((from, _))) if ev.button == MouseButton::Left && ev.click_count >= 2 && from.contains(&ev.position) => Some(Cmd::EditPaperTag(id.clone(), tag.clone())),
+                _ => None,
+            });
             this.menu = None;
+            if let Some(cmd) = again { this.run(cmd, window, cx) }
             cx.notify();
         };
         Some(

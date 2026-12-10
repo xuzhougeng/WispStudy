@@ -429,6 +429,20 @@ impl Workspace {
                     .child(footer(if into.is_some() { t("合并") } else { t("改名") }, false, self, cx))
             }
 
+            // One tag of one paper: the others holding it are said, and where all of them are renamed at once.
+            Modal::PaperTag { tag, name, .. } => {
+                let others = self.lib.as_ref().and_then(|lib| lib.tags.iter().find(|(kept, _)| kept == tag)).map_or(0, |(_, n)| n.saturating_sub(1));
+                ui::dialog(420.)
+                    .child(ui::dialog_title(t("编辑标签")))
+                    .child(
+                        body()
+                            .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(if others > 0 { tn!("只改这篇文献上的「{tag}」，另外 {n} 篇的不变。要一起改，在侧栏的这个标签上右键「重命名」。", "Only this paper’s “{tag}” changes; the other {n} keep theirs. To rename it on all of them, right-click the tag in the sidebar and choose Rename.", others, "paper") } else { tf!("只改这篇文献上的「{tag}」。", "Only this paper’s “{tag}” changes.") }))
+                            .child(ui::field(name, window, cx))
+                            .child(error),
+                    )
+                    .child(footer(t("保存"), false, self, cx))
+            }
+
             // One short number, and how far the file goes.
             Modal::PdfPage { page, count } => ui::dialog(320.)
                 .child(ui::dialog_title(t("跳到第几页")))

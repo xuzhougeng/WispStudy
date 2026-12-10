@@ -120,6 +120,14 @@ impl Workspace {
             }
             // A tag of the paper in the detail panel, taken off it there: said, with the way back, as the dialog's is.
             Cmd::DropTag(id, tag) => self.tag_papers(vec![id], vec![], vec![tag], window, cx),
+            // A double click on a tag of a paper, in the list or in the detail panel: its words in a box to mend.
+            Cmd::EditPaperTag(id, tag) => {
+                self.modal_subscriptions.clear();
+                self.modal_error.clear();
+                let name = self.modal_input("标签的新名字", &tag, false, window, cx);
+                name.read(cx).focus(window);
+                self.modal = Some(Modal::PaperTag { id, tag, name });
+            }
             Cmd::UndoTagging(tagged) => {
                 self.toast = None;
                 let mut back = 0;
@@ -162,6 +170,43 @@ impl Workspace {
         if self.modal.is_some() { self.run(Cmd::CloseModal, window, cx) }
         let said = said(&tagged);
         if tagged.papers.is_empty() { self.say(said, cx) } else { self.say_undoable(said, Cmd::UndoTagging(tagged), cx) }
+    }
+
+    /// A tag of a paper in its row of the list, by itself or in the 标签 column: a double click mends it (#709) where
+    /// it would open the PDF, stopped before the row's; the first click, and one with ⌘ / Shift held, are the row's.
+    pub(crate) fn on_tag_twice(&self, id: &str, tag: &str, cx: &mut Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let (id, tag) = (id.to_string(), tag.to_string());
+        cx.listener(move |this, ev: &ClickEvent, window, cx| {
+            let held = ev.modifiers();
+            if ev.click_count() < 2 || held.secondary() || held.shift { return }
+            cx.stop_propagation();
+            this.run(Cmd::EditPaperTag(id.clone(), tag.clone()), window, cx);
+        })
+    }
+
+    /// 编辑标签's 保存: the tag under its new name on this paper alone, said, with the way back beside it. A name the
+    /// library spells another way on other papers is theirs (`Store::retag_paper`): that is said, not done silently.
+    pub(crate) fn retag_paper(&mut self, id: String, tag: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let tagged = match lib.store.retag_paper(&id, &tag, &name) {
+            Ok(tagged) => tagged,
+            // A refusal is the dialog's to say, where the name is still being typed.
+            Err(err) => {
+                self.modal_error = format!("{err:#}");
+                return cx.notify();
+            }
+        };
+        if !tagged.papers.is_empty() && !self.change(cx, |_| Ok(())) { return }
+        self.run(Cmd::CloseModal, window, cx);
+        let (old, new) = (tag, tagged.added.first().cloned().unwrap_or_default());
+        if tagged.papers.is_empty() {
+            // Only the case or width was changed, and other papers spell the tag that way.
+            if new != clean_tag(&name) { self.say(tf!("别的文献也用「{new}」，同一个标签全库一种写法。要改它的写法，在侧栏的这个标签上右键「重命名」。", "Other papers use “{new}”, and a tag is spelt one way in a library. To change how it is spelt, right-click it in the sidebar and choose Rename."), cx) }
+            return;
+        }
+        let merged = tagged.papers[0].2.len() < tagged.papers[0].1.len();
+        let said = if merged { tf!("这篇已经有「{new}」，「{old}」已并入它。", "This paper already had “{new}”; “{old}” is merged into it.") } else { tf!("已把这篇的「{old}」改成「{new}」。", "Changed this paper’s “{old}” to “{new}”.") };
+        self.say_undoable(said, Cmd::UndoTagging(tagged), cx);
     }
 
     /// The tag Tab would take in 管理标签: the first one on offer while letters are being typed to find it.

@@ -12,11 +12,13 @@
 //! ones marked in the list, tagged as a whole or not at all, and kept with
 //! what each held before so that it can be taken back (`Store::untag`).
 //! A tag is written the way the library already spells it (`settle_tags`).
+//! One tag of one paper under another name (`Store::retag_paper`, #709) is
+//! kept and taken back the same way.
 //!
 //! So does an import begun while tags are chosen in the window's sidebar
 //! (`Store::tag_imported`, #411): what it took in is put under those tags.
 
-use crate::model::{Paper, READINGS, clean_strings, label, one_of, settle_tags, tag_key};
+use crate::model::{Paper, READINGS, clean_strings, clean_tag, label, one_of, settle_tags, tag_key};
 use crate::store::{ImportResult, Store};
 use crate::time;
 use anyhow::{Result, anyhow, bail};
@@ -167,6 +169,28 @@ impl Store {
         let changes: Vec<Change> = ids.iter().zip(&before).map(|(id, held)| Change { id: id.clone(), add_tags: add.clone(), remove_tags: remove.iter().filter(|tag| held.contains(tag)).cloned().collect(), ..Default::default() }).collect();
         let papers: Vec<(String, Vec<String>, Vec<String>)> = self.organise(&changes)?.into_iter().zip(before).filter(|(done, _)| !done.changed.is_empty()).map(|(done, before)| (done.paper.id, before, done.paper.tags)).collect();
         Ok(Tagged { unchanged: ids.len() - papers.len(), added: add, removed: remove, papers })
+    }
+
+    /// One tag of one paper under another name, where it stands among the paper's tags (#709: a slip of the pen
+    /// mended where the tag is seen); the library's other papers keep theirs. The name is spelt as the library spells
+    /// it, the paper's own holding of the tag aside: the only paper with `crispr` may write it `CRISPR`, one of
+    /// several gets `crispr` back and is left as it is (all of them at once is 重命名, `retag`). A name the paper holds
+    /// already is the two made one. What was done is taken back as a tagging is (`untag`).
+    pub fn retag_paper(&mut self, id: &str, tag: &str, name: &str) -> Result<Tagged> {
+        let name = clean_tag(name);
+        if name.is_empty() { bail!("标签不能没有名字。") }
+        let paper = self.get_paper(id).map_err(|_| anyhow!("没有找到这篇文献：{id}"))?;
+        let trashed: Option<i64> = self.db.query_row("SELECT 1 FROM trashed_papers WHERE paper_id = ?1", [id], |row| row.get(0)).optional()?;
+        if trashed.is_some() { bail!("「{}」在回收站里，不能整理。", paper.title) }
+        let Some(at) = paper.tags.iter().position(|kept| kept == tag) else { bail!("这篇文献没有标签「{tag}」。") };
+        // The library's tags without this paper's: what it holds of the one being renamed is not another paper's spelling.
+        let known: Vec<(String, usize)> = self.known_tags()?.into_iter().filter_map(|(kept, n)| if kept == tag { (n > 1).then(|| (kept, n - 1)) } else { Some((kept, n)) }).collect();
+        let name = settle_tags(&[name], &known).remove(0);
+        let mut tags = paper.tags.clone();
+        if tags.iter().enumerate().any(|(i, kept)| i != at && tag_key(kept) == tag_key(&name)) { tags.remove(at); } else { tags[at] = name.clone() }
+        if tags == paper.tags { return Ok(Tagged { added: vec![name], removed: vec![tag.to_string()], papers: vec![], unchanged: 1 }) }
+        self.db.execute("UPDATE papers SET tags_json = ?2, updated_at = ?3 WHERE id = ?1", params![id, serde_json::to_string(&tags)?, time::now_iso()])?;
+        Ok(Tagged { added: vec![name], removed: vec![tag.to_string()], papers: vec![(id.to_string(), paper.tags, tags)], unchanged: 0 })
     }
 
     /// The papers an import brought, and the ones it found here already, put under `tags` (#411: the tags chosen in
@@ -451,6 +475,44 @@ mod tests {
         // One paper that is not there, and none is tagged.
         assert!(store.tag_papers(&[b.clone(), "nowhere".into()], &["耗竭".into()], &[]).unwrap_err().to_string().contains("没有找到"));
         assert!(store.get_paper(&b).unwrap().tags.is_empty());
+    }
+
+    #[test]
+    fn one_tag_of_one_paper_is_renamed_where_it_stands() {
+        let mut store = Store::in_memory(std::path::Path::new("/tmp/wisp-organise-test")).unwrap();
+        let mut add = |title: &str, tags: &[&str]| store.add_paper(Paper { title: title.into(), tags: tags.iter().map(|tag| tag.to_string()).collect(), ..Default::default() }).unwrap().id;
+        let (a, b, c) = (add("Root atlas", &["综述", "单细包", "根"]), add("Leaf atlas", &["单细包", "crispr"]), add("Stem atlas", &["crispr", "茎"]));
+        let tags = |store: &Store, id: &str| store.get_paper(id).unwrap().tags;
+
+        // In its place, on this paper only; taken back as a tagging is.
+        let done = store.retag_paper(&a, "单细包", " 单细胞 ").unwrap();
+        assert_eq!((done.added.clone(), done.removed.clone(), done.papers.len()), (vec!["单细胞".to_string()], vec!["单细包".to_string()], 1));
+        assert_eq!((tags(&store, &a), tags(&store, &b)), (vec!["综述".to_string(), "单细胞".into(), "根".into()], vec!["单细包".to_string(), "crispr".into()]));
+        assert_eq!(store.untag(&done).unwrap(), 1);
+        assert_eq!(tags(&store, &a), ["综述", "单细包", "根"]);
+
+        // Onto a tag another paper has, it is spelt that one's way; onto one this paper has, the two are one.
+        store.retag_paper(&a, "单细包", "CRISPR").unwrap();
+        assert_eq!(tags(&store, &a), ["综述", "crispr", "根"]);
+        store.retag_paper(&a, "crispr", "综述").unwrap();
+        assert_eq!(tags(&store, &a), ["综述", "根"]);
+
+        // Another case of a tag other papers hold changes nothing; the only paper holding it may spell it anew.
+        let same = store.retag_paper(&b, "crispr", "CRISPR").unwrap();
+        assert_eq!((same.papers.len(), same.unchanged, tags(&store, &b)), (0, 1, vec!["单细包".to_string(), "crispr".into()]));
+        store.retag_paper(&b, "单细包", "单细胞").unwrap();
+        store.retag_paper(&b, "单细胞", "单细胞").unwrap();
+        assert_eq!(tags(&store, &b), ["单细胞", "crispr"]);
+        store.retag_paper(&c, "茎", "Stem").unwrap();
+        store.retag_paper(&c, "Stem", "STEM").unwrap();
+        assert_eq!(tags(&store, &c), ["crispr", "STEM"]);
+
+        // No name, a tag the paper does not hold, a paper in the trash: refused, and nothing written.
+        assert!(store.retag_paper(&c, "STEM", " # ").unwrap_err().to_string().contains("名字"));
+        assert!(store.retag_paper(&c, "stem", "茎").unwrap_err().to_string().contains("没有标签"));
+        store.trash_paper(&c).unwrap();
+        assert!(store.retag_paper(&c, "STEM", "茎").unwrap_err().to_string().contains("回收站"));
+        assert_eq!(tags(&store, &c), ["crispr", "STEM"]);
     }
 
     #[test]

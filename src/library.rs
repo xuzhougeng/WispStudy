@@ -1396,7 +1396,7 @@ impl Workspace {
                                                 .child(div().min_w_0().truncate().child(line))
                                                 .children(crate::retractions::mark(&p.notice))
                                                 .when(preprint, |d| d.child(div().flex_none().text_color(theme::status_colors("preprint").0).child(t("预印本"))))
-                                                .children(tags.iter().take(2).map(|t| div().flex_none().text_color(crate::tag_list::ink(&lib.info.tag_look, t).0).child(format!("#{t}"))))
+                                                .children(tags.iter().take(2).enumerate().map(|(i, tag)| div().id(("tag", i)).flex_none().text_color(crate::tag_list::ink(&lib.info.tag_look, tag).0).on_click(self.on_tag_twice(&p.id, tag, cx)).child(format!("#{tag}"))))
                                                 .children(more.map(|more| div().flex_none().child(more))),
                                         ),
                                 )
@@ -1427,11 +1427,11 @@ impl Workspace {
                                 let left = p.tags.len() - written;
                                 // All of them under the pointer when some are left out, or the only one written is cut.
                                 let tip = (left > 0 || widths[0] > room).then(|| p.tags.join(" · "));
-                                tipped(cell.gap(px(TAG_GAP)).children(p.tags.iter().take(written).map(|tag| {
+                                tipped(cell.gap(px(TAG_GAP)).children(p.tags.iter().take(written).enumerate().map(|(i, tag)| {
                                     let (text, fill) = crate::tag_list::ink(&lib.info.tag_look, tag);
                                     let chip = div().h(text_px(20.)).px(px(TAG_PAD)).rounded(px(10.)).bg(fill).text_color(text).text_size(small).line_height(text_px(20.));
                                     // One that fits is as wide as its words; one alone and too long gives way and is cut.
-                                    chip.map(|d| if written == 1 { d.min_w_0().truncate() } else { d.flex_none().whitespace_nowrap() }).child(ui::one_line(tag))
+                                    chip.map(|d| if written == 1 { d.min_w_0().truncate() } else { d.flex_none().whitespace_nowrap() }).id(("tag", i)).on_click(self.on_tag_twice(&p.id, tag, cx)).child(ui::one_line(tag))
                                 })).when(left > 0, |d| d.child(div().flex_none().text_size(small).text_color(Theme::text_tertiary()).child(format!("+{left}")))), tip)
                             }
                             ColumnKind::Field(id) => {
