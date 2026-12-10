@@ -469,12 +469,12 @@
         }
       }
     },
-    "图表的源码（手机上暂不画图）": {
+    "这张图画不出来，下面是它的源码": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Source of the diagram (not drawn on the phone yet)"
+            "value": "This diagram could not be drawn; here is its source"
           }
         }
       }

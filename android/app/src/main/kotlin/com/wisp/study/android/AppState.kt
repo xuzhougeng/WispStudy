@@ -62,6 +62,8 @@ class AppState(private val context: Context) {
     private var noticesJob: Job? = null
     /** What the computer told of by itself, and what of it to open. */
     val notices = Notices(context)
+    /** The papers opened lately, as the launcher's shortcuts. */
+    val shortcuts = PaperShortcuts(context)
     /** The app is in front (its activity resumed). */
     @Volatile var active = false
     /** 生成播客 asked from the phone, followed while the screens come and go. */
@@ -149,6 +151,7 @@ class AppState(private val context: Context) {
     fun unpair() {
         val peer = peer
         notices.forget()
+        shortcuts.forget()
         NoticeJob.cancel(context)
         store.pairing = null
         pairing = null
@@ -199,6 +202,7 @@ class AppState(private val context: Context) {
     /** The computer ended the pairing: the secret is forgotten and the welcome screen says so. */
     private fun ended() {
         notices.forget()
+        shortcuts.forget()
         NoticeJob.cancel(context)
         store.pairing = null
         pairing = null
@@ -227,6 +231,11 @@ class AppState(private val context: Context) {
     fun addedTo(library: String) {
         added[library] = (added[library] ?: 0) + 1
         scope.launch { sayHello() }
+    }
+
+    /** A paper `get_paper` answered and the paper's screen shows: the newest of the launcher's shortcuts, while paired. */
+    fun opened(record: kotlinx.serialization.json.JsonElement, library: String, from: Peer) {
+        if (mode == Mode.PAIRED && peer === from) shortcuts.opened(record, library)
     }
 
     /** The job that looks while the app is closed: one look at the relay, and a moment for what it found to be taken. */

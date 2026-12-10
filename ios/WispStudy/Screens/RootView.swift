@@ -48,6 +48,8 @@ struct ShellView: View {
         // that a notice about it is not shown.
         .onAppear { openNotice() }
         .onChange(of: model.notices.toOpen) { openNotice() }
+        .onAppear { openSearched() }
+        .onChange(of: model.searched) { openSearched() }
         .onChange(of: router.path) { _, path in
             model.notices.showing = Self.conversation(on: path)
             model.notices.showingPaper = Self.paper(on: path)
@@ -70,6 +72,14 @@ struct ShellView: View {
     static func paper(on path: [Route]) -> String? {
         guard case .paper(let library, let paper, _) = path.last else { return nil }
         return Notices.paperKey(library: library, paper: paper)
+    }
+
+    /// A paper found in the system's search: opened over whatever was open, as a notice is. The demo has none.
+    private func openSearched() {
+        guard let link = model.searched else { return }
+        model.searched = nil
+        guard !peer.isDemo else { return }
+        router.path = [.paper(library: link.library, paper: link.paper, title: "")]
     }
 
     /// The conversation the top of `path` shows, read or asked in.

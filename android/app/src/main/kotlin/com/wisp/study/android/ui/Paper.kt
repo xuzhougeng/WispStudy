@@ -100,7 +100,7 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 val podcast = async { runCatching { Podcasts.list(s.peer, listOf(route.library to ""), route.paper, limit = 1).firstOrNull() }.getOrNull() }
                 Sheet(record.await(), marks.await(), talks.await(), podcast.await())
             }
-        }?.let { load.value = it }
+        }?.let { load.value = it; it.loaded?.let { sheet -> s.state.opened(sheet.record, route.library, s.peer) } }
     }
 
     // 生成播客: asked after a yes; once made, the paper's podcast is read again and takes the row's place. A failure
