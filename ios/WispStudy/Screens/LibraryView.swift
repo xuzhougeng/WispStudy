@@ -83,9 +83,9 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $adding) {
-            AddPaperSheet(peer: peer, library: library, changed: { Task { await reload() } }) { added in
+            AddPaperSheet(peer: peer, library: ShareState.Library(id: library, name: name), changed: { _ in Task { await reload() } }) { route in
                 adding = false
-                router.push(.paper(library: library, paper: added.paper, title: added.title), fromList: inList)
+                router.push(route, fromList: inList)
             }
         }
     }

@@ -114,4 +114,36 @@ final class DemoWalkTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["演示里不能生成播客：演示的文献已经带着一期播客。"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["make-podcast-again"].exists, "a refusal is not offered again")
     }
+
+    /// 待发箱 in the demo: the shelf's row, the list of two items done and one waiting, a done one opened; and the same
+    /// list in 设置.
+    @MainActor
+    func testTheDemosOutbox() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-demo", "-fast"]
+        app.launch()
+
+        let row = app.buttons["outbox-shelf"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["待发 1 项"].exists)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["等电脑"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["根毛发育综述.pdf"].exists)
+        XCTAssertTrue(app.staticTexts["认出 1 篇"].exists, "the article that named a paper")
+        XCTAssertTrue(app.staticTexts["已在库里"].exists)
+        let open = app.buttons.matching(identifier: "outbox-open")
+        XCTAssertEqual(open.count, 2, "the two done items open what they became")
+        // The newest first: the article, whose paper opens.
+        open.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["Wisp Study Demo Team"].waitForExistence(timeout: 10))
+
+        // Back on the shelf, 设置 › 待发箱 is the same list.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["settings"].tap()
+        let settings = app.buttons["settings-outbox"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["等电脑"].waitForExistence(timeout: 5))
+    }
 }

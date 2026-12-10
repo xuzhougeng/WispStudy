@@ -61,11 +61,12 @@ fun Root(state: AppState) {
     }
     // Shared from another app while no computer is paired (or in the demo): it needs one first.
     if (state.shared != null && (state.mode != AppState.Mode.PAIRED || state.peer == null)) {
+        val dismiss = { state.shared?.let { com.wisp.study.android.Incoming.letGo(it.files) }; state.shared = null }
         AlertDialog(
-            onDismissRequest = { state.shared = null },
+            onDismissRequest = dismiss,
             title = { Text(stringResource(R.string.add_needs_pairing_title)) },
             text = { Text(stringResource(R.string.add_needs_pairing)) },
-            confirmButton = { TextButton(onClick = { state.shared = null }) { Text(stringResource(R.string.ok)) } },
+            confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.ok)) } },
         )
     }
     state.offeredLink?.let { link ->
@@ -100,9 +101,16 @@ fun Shell(state: AppState, peer: Peer) {
             nav.visible.firstNotNullOfOrNull { entry -> (entry.route as? Route.Paper)?.takeIf { state.makings[it.library, it.paper] != null } }
         }.collect { paper -> state.notices.showingPaper = paper?.let { if (state.makings.watched(it.library, it.paper)) "${it.library}/${it.paper}" else null } }
     }
-    // Text shared from another app: 添加文献 to a library of this computer.
-    state.shared?.let { text ->
-        if (!peer.isDemo) AddPaperSheet(state, peer, library = null, text = text, open = { route -> nav.push(route, from = nav.list) }) { state.shared = null }
+    // Shared from another app (a text, PDFs, a file of references), or a link on the clipboard: 添加文献 to a library
+    // of this computer, by the 待发箱. Shared again while the sheet is open, the sheet is made anew with all of it.
+    state.shared?.let { shared ->
+        if (!peer.isDemo) key(shared) { AddPaperSheet(state, peer, library = null, shared = shared, open = { route -> nav.push(route, from = nav.list) }) { state.shared = null } }
+    }
+    // The 待发箱's notification tapped.
+    LaunchedEffect(state.toOutbox) {
+        if (!state.toOutbox) return@LaunchedEffect
+        state.toOutbox = false
+        if (nav.top.route != Route.Outbox) nav.push(Route.Outbox, from = nav.list)
     }
     // The podcast's notification tapped: its player, unless it is on show.
     LaunchedEffect(state.listening.toOpen) {
@@ -230,6 +238,7 @@ private fun Pane(state: AppState, peer: Peer, nav: Nav, entry: Entry, modifier: 
                     is Route.Podcasts -> PodcastsScreen(ctx, route)
                     is Route.Podcast -> PodcastScreen(ctx, route)
                     Route.Settings -> SettingsScreen(ctx)
+                    Route.Outbox -> OutboxScreen(ctx)
                 }
             }
         }

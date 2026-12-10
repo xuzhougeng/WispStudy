@@ -319,6 +319,19 @@ fn reads_a_library(relay: Far) -> Far {
     assert!(refused.contains("DOI"), "{refused}");
     assert!(!told.lock().unwrap().iter().any(|line| line.starts_with("changed")));
 
+    // 待发箱: a file of references sent in parts (600 records with their abstracts, over 256 KB), taken in once; sent again under the same
+    // upload, as an outbox does after a lost answer, the answer it had and nothing twice; the window told of the change.
+    let ris: String = (0..600).map(|n| format!("TY  - JOUR\nTI  - Root hair study number {n} in wet soil\nAU  - Zhang, Wei\nPY  - 2021\nAB  - {}\nER  - \n\n", "Root hairs grow toward water. ".repeat(14))).collect();
+    assert!(ris.len() > wisp_core::remote::PART_MOST, "{}", ris.len());
+    let upload = wisp_core::remote::new_id();
+    let sent = phone.put(&library, &upload, "导出.ris", ris.as_bytes()).unwrap();
+    assert_eq!((sent["kind"].as_str(), sent["outcome"].as_str(), sent["count"].as_u64()), (Some("references"), Some("added"), Some(600)), "{sent}");
+    assert!(waited_for(&told, &format!("changed {library}")));
+    let again = phone.put(&library, &upload, "导出.ris", ris.as_bytes()).unwrap();
+    assert_eq!((again["outcome"].as_str(), again["count"].as_u64()), (Some("added"), Some(600)), "{again}");
+    let (listed, _) = phone.call("list_papers", json!({"library": library, "query": "Root hair study number", "limit": 1})).unwrap();
+    assert_eq!(listed["total"], 600, "{listed}");
+
     // The phone ends the pairing; the desk lets it go.
     phone.unpair().unwrap();
     assert!(waited_for(&told, "unpaired"));

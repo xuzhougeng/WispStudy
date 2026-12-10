@@ -131,6 +131,12 @@ class RelayPeer(
     /** The relay taken last that has not yet been told what it must carry ([announce]). */
     @Volatile private var owed: Way? = null
     private val waiting = HashMap<String, Channel<Frame>>()
+    /**
+     * Answers of one frame that came for an id nobody waited for any more (the phone gave up on an away computer, or
+     * the app started again and read what the relay still held), the last few: given to the request sent again with
+     * that id, as the 待发箱 sends its items. The computer passes over an id it already read by the same relay.
+     */
+    private val late = LinkedHashMap<String, Frame>()
     /** The computer's notices, waiting for their collector ([notices]). */
     private val noticed = Channel<Notice>(Channel.UNLIMITED)
     private var poll: Job? = null
@@ -210,8 +216,24 @@ class RelayPeer(
      * Waited for as a stream is (the computer looks the paper up and then its PDF, up to two minutes), and kept with
      * the requests not answered, so that a change of relay sends it again; the computer does not add it twice.
      */
-    override suspend fun add(library: String, text: String): Added =
-        Added.of(request(mapOf("do" to "add", "library" to library, "text" to text), silenceMs = timing.streamWaitMs).json)
+    override suspend fun add(library: String, text: String, id: String, article: ArticleRead?): Added {
+        val head = mapOf("do" to "add", "library" to library, "text" to text) + (article?.let { mapOf("article" to it.json()) } ?: emptyMap())
+        return Added.of(request(head, silenceMs = timing.streamWaitMs, id = id).json)
+    }
+
+    /**
+     * One part, waited for as a call is; the last as an `add` is, since the computer then takes the file in (a PDF's
+     * record looked up). Each part is a request of its own; the upload's id is what the computer keeps it by.
+     */
+    override suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray): Put {
+        require(bytes.size.toLong() == part.size && bytes.size <= PART_MOST)
+        val head = mapOf(
+            "do" to "put", "upload" to upload, "library" to library, "name" to name,
+            "part" to mapOf("from" to part.from, "size" to part.size, "total" to part.total, "sha256" to part.sha256, "last" to part.last),
+        )
+        val answer = request(head, silenceMs = if (part.last) timing.streamWaitMs else timing.answerWaitMs, body = bytes)
+        return Put.of(answer.json) ?: throw PeerError(PeerError.Code.BROKEN)
+    }
 
     /** As an `ask`: sent again on a change of relay without being made twice, ending with `done` or `failed`. */
     override fun podcast(library: String, paper: String): Flow<PodcastEvent> =
@@ -369,8 +391,8 @@ class RelayPeer(
     // Requests
 
     /** Sends a request and waits for the one answer: a frame, or the parts of an answer too large for one. */
-    private suspend fun request(head: Map<String, Any?>, silenceMs: Long = timing.answerWaitMs): CallAnswer {
-        val frames = stream(head, silenceMs = silenceMs).transformWhile { frame ->
+    private suspend fun request(head: Map<String, Any?>, silenceMs: Long = timing.answerWaitMs, id: String = randomHex(), body: ByteArray = ByteArray(0)): CallAnswer {
+        val frames = stream(head, id, silenceMs = silenceMs, body = body).transformWhile { frame ->
             emit(frame)
             val part = frame.head.at("part")
             !part.isNull && part.at("last").bool != true
@@ -382,12 +404,15 @@ class RelayPeer(
     }
 
     /** Sends a request when collected and gives the frames that answer it as they come; ends with `away` when the computer is silent for `silenceMs`. */
-    private fun stream(head: Map<String, Any?>, id: String = randomHex(), silenceMs: Long = timing.streamWaitMs): Flow<Frame> = flow {
+    private fun stream(head: Map<String, Any?>, id: String = randomHex(), silenceMs: Long = timing.streamWaitMs, body: ByteArray = ByteArray(0)): Flow<Frame> = flow {
         val channel = Channel<Frame>(Channel.UNLIMITED)
-        synchronized(lock) { waiting[id] = channel }
+        synchronized(lock) {
+            waiting[id] = channel
+            late.remove(id)?.let { channel.trySend(it) }
+        }
         startPolling()
         try {
-            send(head, id)
+            send(head, id, bytes = body)
             while (true) {
                 val next = withTimeoutOrNull(silenceMs) { channel.receiveCatching() } ?: throw PeerError(PeerError.Code.AWAY)
                 if (next.isClosed) {
@@ -404,17 +429,17 @@ class RelayPeer(
         }
     }
 
-    private fun seal(body: Map<String, Any?>, id: String): ByteArray {
+    private fun seal(body: Map<String, Any?>, id: String, bytes: ByteArray = ByteArray(0)): ByteArray {
         val head = jsonOf("v" to Frame.VERSION, "id" to id, *body.map { it.key to it.value }.toTypedArray())
-        return Seal.seal(Frame(head).bytes(), keys.toDesk, keys.room, Side.DESK)
+        return Seal.seal(Frame(head, bytes).bytes(), keys.toDesk, keys.room, Side.DESK)
     }
 
     /**
      * Seals a request for the desk and posts it; a room the relay forgot is opened again first. A request that waits
      * for its answer ([answered]) is kept until it comes, to be sent again by another relay.
      */
-    private suspend fun send(body: Map<String, Any?>, id: String, answered: Boolean = true) {
-        val sealed = seal(body, id)
+    private suspend fun send(body: Map<String, Any?>, id: String, answered: Boolean = true, bytes: ByteArray = ByteArray(0)) {
+        val sealed = seal(body, id, bytes)
         // The pairing was ended (by the computer, or the relay refused the token): nothing more is sent.
         if (state.value == Presence.UNPAIRED) throw PeerError(PeerError.Code.UNPAIRED)
         if (!chosen) choose()
@@ -575,7 +600,15 @@ class RelayPeer(
             return
         }
         if (re == null) return
-        synchronized(lock) { waiting[re] }?.trySend(opened)
+        synchronized(lock) {
+            val waiter = waiting[re]
+            if (waiter != null) {
+                waiter.trySend(opened)
+            } else if (opened.head.at("part").isNull && opened.head.at("event").isNull) {
+                late[re] = opened
+                while (late.size > LATE_MOST) late.remove(late.keys.first())
+            }
+        }
     }
 
     /**
@@ -604,27 +637,42 @@ class RelayPeer(
     private suspend fun lookLoop() {
         try {
             while (!closed && synchronized(lock) { watchers > 0 }) {
-                val way = way
-                try {
-                    if (!way.opened) way.open()
-                    val (desk, _) = way.client.seen()
-                    if (state.value != Presence.UNPAIRED) set(if ((desk ?: Double.MAX_VALUE) < timing.hereWithinSeconds) Presence.HERE else Presence.AWAY)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: RelayFailure.Gone) {
-                    way.opened = false
-                } catch (e: RelayFailure.Unauthorized) {
-                    set(Presence.UNPAIRED)
-                } catch (e: RelayFailure.NotOpened) {
-                    set(Presence.AWAY)
-                } catch (e: Exception) {
-                    set(Presence.OFFLINE)
-                }
+                look(way)
                 delay(timing.lookEveryMs)
             }
         } finally {
             synchronized(lock) { look = null }
         }
+    }
+
+    /** Asks [way] once when the computer was last seen, and sets the presence by it. */
+    private suspend fun look(way: Way) {
+        try {
+            if (!way.opened) way.open()
+            val (desk, _) = way.client.seen()
+            if (state.value != Presence.UNPAIRED) set(if ((desk ?: Double.MAX_VALUE) < timing.hereWithinSeconds) Presence.HERE else Presence.AWAY)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RelayFailure.Gone) {
+            way.opened = false
+        } catch (e: RelayFailure.Unauthorized) {
+            set(Presence.UNPAIRED)
+        } catch (e: RelayFailure.NotOpened) {
+            set(Presence.AWAY)
+        } catch (e: Exception) {
+            set(Presence.OFFLINE)
+        }
+    }
+
+    /**
+     * Whether the computer is there now, asked of the relay once (the job that sends the 待发箱 while the app is closed,
+     * where no screen watches the presence).
+     */
+    suspend fun seenNow(): Presence {
+        if (closed) return state.value
+        try { if (!chosen) choose() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        look(way)
+        return state.value
     }
 
     private fun set(presence: Presence) {
@@ -635,6 +683,12 @@ class RelayPeer(
     companion object {
         /** How many failures in a row make the phone choose its relay again. */
         const val FAILURES_MOST = 2
+
+        /** How many answers that came late are kept for their requests sent again. */
+        const val LATE_MOST = 16
+
+        /** The most bytes of a file one frame carries, either way (`remote::PART_MOST`). */
+        const val PART_MOST = 256 * 1024
 
         /** The answer an answer's frames hold: the one frame, or the frame the parts' bytes make together, in order and checked against the hash every part carries. */
         fun whole(frames: List<Frame>): Frame {

@@ -27,12 +27,19 @@ struct WispStudyApp: App {
         .onChange(of: phase) { _, phase in
             model.active = phase == .active
             if phase == .background, model.mode == .paired { Notices.scheduleRefresh() }
-            if phase == .active { Task { await model.notices.lookAllowed() } }
+            if phase == .active {
+                Task { await model.notices.lookAllowed() }
+                // What the share extension wrote meanwhile, sent if the computer is there.
+                model.outbox.reload()
+                model.deliverOutbox()
+            }
         }
-        // While the app is not open, the system wakes it now and then: one look at the relay for notices.
+        // While the app is not open, the system wakes it now and then: one look at the relay for notices, and what
+        // waits in the outbox sent if the computer is there (best effort: what is left goes when the app is opened).
         .backgroundTask(.appRefresh(Notices.refreshTask)) {
             Notices.scheduleRefresh()
             await model.lookForNotices()
+            await model.deliverInBackground()
         }
     }
 }
@@ -75,7 +82,14 @@ final class AppModel {
     /// The podcasts asked of the computer from here (生成播客), followed whatever screen is open.
     let makings = PodcastMakings()
     /// The app is in front (the scene active).
-    var active = true
+    var active = true { didSet { outbox.active = active } }
+    /// 待发箱: what waits for the computer, this pairing's (or the demo's).
+    let outbox = Outbox()
+    /// Something to add that came from outside the add sheet (a file opened in the app, the clipboard's link), for the
+    /// shell to open the sheet with.
+    var incoming: Incoming?
+    /// The 待发箱 to be opened (its notification tapped).
+    var showOutbox = false
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
@@ -89,6 +103,7 @@ final class AppModel {
 
     func startDemo(pace: Double = 1) {
         start(DemoPeer(pace: pace), mode: .demo)
+        outbox.useDemo()
     }
 
     func leaveDemo() {
@@ -130,6 +145,7 @@ final class AppModel {
     }
 
     func unpair() async {
+        forgetOutbox()
         await peer?.unpair()
         notices.forget()
         Spotlight.shared.forget()
@@ -144,11 +160,18 @@ final class AppModel {
         self.mode = mode
         greeting = .loading
         presence = .connecting
+        if let relay = peer as? RelayPeer {
+            outbox.use(OutboxStore(room: relay.shelf.room))
+            outbox.due = { [weak self] in self?.deliverOutbox() }
+            outbox.told = { done in Self.tell(done) }
+            outbox.tookIn = { [weak self] in Task { await self?.sayHello() } }
+        }
         presenceTask = Task { [weak self] in
             for await presence in peer.presence() {
                 guard let self, self.peer === peer else { return }
                 self.presence = presence
                 if presence == .unpaired { self.ended() }
+                if presence == .here { self.deliverOutbox() }
             }
         }
         reach = nil
@@ -183,6 +206,7 @@ final class AppModel {
         switch fresh {
         case .loaded(let hello):
             greeting = .loaded(hello)
+            keepShareState(hello)
             if mode == .paired, var pairing, !hello.name.isEmpty, pairing.name != hello.name {
                 pairing.name = hello.name
                 self.pairing = pairing
@@ -198,6 +222,7 @@ final class AppModel {
 
     /// The computer ended the pairing: the secret is forgotten and the welcome screen says so.
     private func ended() {
+        forgetOutbox()
         if let relay = peer as? RelayPeer { Task { await relay.forgetKept() } }
         notices.forget()
         Spotlight.shared.forget()
@@ -209,6 +234,7 @@ final class AppModel {
     }
 
     private func stop() {
+        outbox.use(nil)
         player.stop()
         makings.stopAll()
         presenceTask?.cancel()
@@ -232,13 +258,88 @@ final class AppModel {
     }
 
     /// A `wisp-study://` address opened from outside: a pairing link is offered, an open link is ignored
-    /// outside the app's own answers.
+    /// outside the app's own answers. A file (「用其他应用打开」 a PDF or a file of references) opens the add sheet with it.
     func open(_ url: URL) {
+        if url.isFileURL {
+            incoming = Incoming(file: url)
+            return
+        }
         switch PairingLink.parse(url.absoluteString) {
         case .success(let link): offeredLink = link
         case .failure(.notALink): break
         case .failure(.badRelay): notice = String(localized: "链接里的中转服务器用不了：要用 https，只有同一个网络里的电脑可以用 http。")
         case .failure: notice = String(localized: "这个配对链接不完整，请在电脑上重新生成。")
         }
+    }
+}
+
+/// Something to add that came from outside the add sheet: a text, or a file (in the app's Inbox, where the system put a
+/// copy of what was opened in it).
+struct Incoming: Identifiable, Equatable {
+    let id = UUID()
+    var text: String?
+    var file: URL?
+}
+
+extension AppModel {
+    /// Sends what waits in the outbox, when the computer is there. Any of: the app came to the front, the presence came
+    /// back, an item was added or tried again, a failed one's wait is over.
+    func deliverOutbox() {
+        guard mode == .paired, presence == .here, let peer, outbox.hasDue else { return }
+        outbox.deliver(peer: peer)
+    }
+
+    /// The background refresh's part: one look at whether the computer is there, and what waits sent if it is.
+    func deliverInBackground() async {
+        outbox.reload()
+        guard mode == .paired, let peer, outbox.hasDue else { return }
+        guard await peer.seenNow() == .here else { return }
+        await outbox.deliverNow(peer: peer)
+    }
+
+    /// The libraries, the pairing and the library last added to, for the share extension.
+    fileprivate func keepShareState(_ hello: Hello) {
+        guard mode == .paired, let relay = peer as? RelayPeer else { return }
+        let libraries = hello.libraries.array.map { ShareState.Library(id: $0["id"].text, name: $0["name"].text) }.filter { !$0.id.isEmpty }
+        let before = OutboxStore.readShare()
+        let last = before?.room == relay.shelf.room ? before?.last : nil
+        OutboxStore.writeShare(ShareState(room: relay.shelf.room, computer: hello.name, libraries: libraries, last: last ?? UserDefaults.standard.string(forKey: "lastLibrary")))
+    }
+
+    var isDemoMode: Bool { mode == .demo }
+
+    /// The libraries an item may be added to, as the computer last said them.
+    var shareLibraries: [ShareState.Library] {
+        (hello?.libraries.array ?? []).map { ShareState.Library(id: $0["id"].text, name: $0["name"].text) }.filter { !$0.id.isEmpty }
+    }
+
+    /// The library added to last, chosen first next time (by the sheet and by the extension).
+    var lastAdded: String? {
+        get { OutboxStore.readShare()?.last ?? UserDefaults.standard.string(forKey: "lastLibrary") }
+        set {
+            guard var state = OutboxStore.readShare() else { return }
+            state.last = newValue
+            OutboxStore.writeShare(state)
+        }
+    }
+
+    /// The pairing ended: its outbox can reach no computer any more, and the extension is told there is none.
+    fileprivate func forgetOutbox() {
+        if let relay = peer as? RelayPeer { OutboxStore(room: relay.shelf.room).forget() }
+        OutboxStore.writeShare(nil)
+    }
+
+    /// Items done while the app was not in front: one notification for them.
+    fileprivate static func tell(_ done: [OutboxItem]) {
+        let content = UNMutableNotificationContent()
+        if done.count == 1, let item = done.first {
+            content.body = item.added?.outcome == .held ? String(localized: "库里已经有这篇：\(item.shownName)") : String(localized: "已加入：\(item.shownName)")
+        } else {
+            content.body = String(localized: "\(done.count) 项已加到电脑上的文献库")
+        }
+        content.sound = .default
+        content.threadIdentifier = "outbox"
+        content.userInfo = ["outbox": true]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "outbox-" + (done.first?.id ?? ""), content: content, trigger: nil))
     }
 }

@@ -254,6 +254,140 @@ pub fn file_stem(url: &str) -> String {
     if stem.is_empty() || stem.contains(':') { host(url).to_string() } else { stem.to_string() }
 }
 
+/// What a page that is not a paper's says, read as an article: a 公众号 article of 微信 by what 微信 writes in it,
+/// any other page by its `og:` tags and its `<article>` (else `<main>`, else `<body>`). For a page a phone shares
+/// that names no paper by its tags (`remote::add`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Article {
+    pub title: String,
+    /// The 公众号's name, or the site's.
+    pub site: String,
+    pub year: Option<i32>,
+    /// The date it was published, `YYYY-MM-DD`, when the page says.
+    pub date: String,
+    /// The words of the article, a paragraph a line.
+    pub text: String,
+    /// The addresses its links go to, made absolute.
+    pub links: Vec<String>,
+    /// The page is a check or a sign-in, not the article (微信's 「环境异常」): worth trying again later.
+    pub blocked: bool,
+}
+
+/// `html` read as an article (`Article`), `url` being where it came from.
+pub fn article(html: &str, url: &str) -> Article {
+    let lower = html.to_ascii_lowercase();
+    let wechat = host(url).ends_with("mp.weixin.qq.com");
+    let metas = meta_contents(html);
+    let tagged = |keys: &[&str]| keys.iter().find_map(|key| metas.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone())).unwrap_or_default();
+    let mut found = Article { title: crate::model::strip_markup(&tagged(&["og:title", "twitter:title"])), ..Default::default() };
+    if found.title.is_empty() { found.title = between(html, &lower, "<title", "</title>").map(|t| crate::model::strip_markup(t.split_once('>').map_or(t, |(_, t)| t))).unwrap_or_default() }
+    let body = if wechat {
+        found.site = script_string(html, "var nickname").or_else(|| element_text(html, &lower, "id=\"js_name\"")).unwrap_or_default();
+        if let Some(seconds) = script_string(html, "var ct").and_then(|ct| ct.parse::<i64>().ok()) && let Some(at) = chrono::DateTime::from_timestamp(seconds, 0) {
+            found.date = at.format("%Y-%m-%d").to_string();
+        }
+        lower.find("id=\"js_content\"").map(|at| {
+            let start = html[at..].find('>').map_or(at, |end| at + end + 1);
+            let end = ["<script", "id=\"js_tags\"", "class=\"rich_media_tool", "id=\"js_pc_qr_code\"", "class=\"rich_media_area_extra"].iter().filter_map(|mark| lower[start..].find(mark)).min().map_or(html.len(), |end| start + end);
+            &html[start..end]
+        })
+    } else {
+        found.site = tagged(&["og:site_name", "application-name"]);
+        found.date = tagged(&["article:published_time", "og:published_time", "date", "pubdate"]).chars().take(10).collect();
+        ["<article", "<main", "<body"].iter().find_map(|open| lower.find(open).map(|at| {
+            let start = html[at..].find('>').map_or(at, |end| at + end + 1);
+            let close = format!("</{}", &open[1..]);
+            &html[start..lower[start..].find(&close).map_or(html.len(), |end| start + end)]
+        }))
+    };
+    if found.site.is_empty() { found.site = host(url).trim_start_matches("www.").to_string() }
+    found.year = found.date.get(..4).and_then(|year| year.parse().ok());
+    if let Some(body) = body {
+        found.text = text_of(body);
+        found.links = hrefs(body).into_iter().map(|href| resolve(url, &href)).filter(|link| is_address(link)).collect();
+    }
+    found.blocked = ["环境异常", "完成验证后即可继续访问", "该内容已被发布者删除", "此内容因违规无法查看"].iter().any(|said| html.contains(said)) || (wechat && found.text.trim().is_empty());
+    found
+}
+
+/// Every `<meta>` of a page as (its `name` or `property` in lowercase, its `content`).
+fn meta_contents(html: &str) -> Vec<(String, String)> {
+    let lower = html.to_ascii_lowercase();
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("<meta") {
+        let start = from + at + "<meta".len();
+        let (attributes, end) = attributes(html, start);
+        from = end.max(start);
+        let key = attributes.iter().find(|(name, _)| name == "name" || name == "property").map(|(_, value)| value.trim().to_ascii_lowercase()).unwrap_or_default();
+        if let Some((_, content)) = attributes.iter().find(|(name, _)| name == "content") && !key.is_empty() { out.push((key, content.trim().to_string())) }
+    }
+    out
+}
+
+/// What lies between `open` and `close` (their first meeting, case aside).
+fn between<'a>(html: &'a str, lower: &str, open: &str, close: &str) -> Option<&'a str> {
+    let start = lower.find(open)? + open.len();
+    let end = start + lower[start..].find(close)?;
+    Some(&html[start..end])
+}
+
+/// The words of the element whose opening tag holds `mark` (`id="js_name"`), up to its first closing tag.
+fn element_text(html: &str, lower: &str, mark: &str) -> Option<String> {
+    let at = lower.find(mark)?;
+    let start = at + html[at..].find('>')? + 1;
+    let end = start + lower[start..].find("</")?;
+    let text = entities(html[start..end].trim());
+    (!text.is_empty()).then_some(text)
+}
+
+/// The string a page's script gives a name: `var nickname = htmlDecode("…")`, `var ct = "1700000000"`, `var ct = '…'`.
+fn script_string(html: &str, name: &str) -> Option<String> {
+    let at = html.find(name)? + name.len();
+    let rest = html[at..].trim_start().strip_prefix('=')?;
+    let line = rest.split(['\n', ';']).next()?;
+    let quote = line.find(['"', '\''])?;
+    let mark = line.as_bytes()[quote] as char;
+    let inner = &line[quote + 1..];
+    let value = &inner[..inner.find(mark)?];
+    let value = entities(value.trim());
+    (!value.is_empty()).then_some(value)
+}
+
+/// The text of a piece of HTML, a paragraph a line: tags dropped, the blocks they close made line ends, entities read.
+fn text_of(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let Some(end) = rest[at..].find('>') else { rest = ""; break };
+        let tag = rest[at + 1..at + end].trim_start_matches('/').split([' ', '\n', '\t', '/']).next().unwrap_or_default().to_ascii_lowercase();
+        if ["p", "br", "div", "section", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "blockquote"].contains(&tag.as_str()) { out.push('\n') }
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    let read = entities(&out);
+    let mut lines: Vec<String> = vec![];
+    for line in read.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")) {
+        if !line.is_empty() { lines.push(line) }
+    }
+    lines.join("\n")
+}
+
+/// The `href`s of a piece of HTML, as written.
+fn hrefs(html: &str) -> Vec<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("<a") {
+        let start = from + at + 2;
+        let (attributes, end) = attributes(html, start);
+        from = end.max(start);
+        if let Some((_, href)) = attributes.iter().find(|(name, _)| name == "href") && !href.trim().is_empty() && !out.contains(&href.trim().to_string()) { out.push(href.trim().to_string()) }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,5 +467,38 @@ mod tests {
         assert_eq!(file_stem("https://www.nature.com/articles/s41586-020-2649-2.pdf?download=1"), "s41586-020-2649-2");
         assert_eq!(file_stem("https://arxiv.org/pdf/1706.03762"), "1706.03762");
         assert_eq!(file_stem("https://example.org/"), "example.org");
+    }
+
+    #[test]
+    fn a_wechat_article_is_read_by_what_wechat_writes() {
+        let page = r#"<html><head><meta property="og:title" content="Nature：根毛怎样感知水 &amp; 土壤" /><meta property="og:site_name" content="微信公众平台" />
+            <script>var nickname = htmlDecode("植物科学前沿"); var ct = "1733788800";</script></head><body>
+            <a id="js_name"> 植物科学前沿 </a>
+            <div class="rich_media_content" id="js_content" style="visibility: hidden;"><section><p>今天介绍一篇论文。</p><p>原文链接：https://doi.org/10.1038/s41586-020-2649-2</p>
+            <p>另见 <a href="https://pubmed.ncbi.nlm.nih.gov/32939066/">PubMed</a></p></section></div>
+            <script>var x = 1;</script><div class="rich_media_tool">阅读 1000</div></body></html>"#;
+        let read = article(page, "https://mp.weixin.qq.com/s/AbCdEf");
+        assert_eq!(read.title, "Nature：根毛怎样感知水 & 土壤");
+        assert_eq!(read.site, "植物科学前沿");
+        assert_eq!((read.date.as_str(), read.year), ("2024-12-10", Some(2024)));
+        assert_eq!(read.text, "今天介绍一篇论文。\n原文链接：https://doi.org/10.1038/s41586-020-2649-2\n另见 PubMed");
+        assert_eq!(read.links, vec!["https://pubmed.ncbi.nlm.nih.gov/32939066/".to_string()]);
+        assert!(!read.blocked);
+        // A check in place of the article: worth trying later, not an article.
+        let check = article("<html><body><p>环境异常</p><p>完成验证后即可继续访问</p></body></html>", "https://mp.weixin.qq.com/s/AbCdEf");
+        assert!(check.blocked);
+    }
+
+    #[test]
+    fn another_page_is_read_by_its_tags_and_its_article() {
+        let page = r#"<html><head><title>Ignored</title><meta property="og:title" content="A blog post"><meta property="og:site_name" content="Lab Notes"><meta property="article:published_time" content="2023-05-06T10:00:00Z"></head>
+            <body><nav>menu</nav><article><h1>A blog post</h1><p>See <a href="/papers/x.pdf">the paper</a>.</p></article></body></html>"#;
+        let read = article(page, "https://lab.example.org/post/1");
+        assert_eq!((read.title.as_str(), read.site.as_str(), read.date.as_str()), ("A blog post", "Lab Notes", "2023-05-06"));
+        assert_eq!(read.text, "A blog post\nSee the paper.");
+        assert_eq!(read.links, vec!["https://lab.example.org/papers/x.pdf".to_string()]);
+        // No tags: the title, the host and the body.
+        let bare = article("<html><head><title>Plain</title></head><body><p>Words.</p></body></html>", "https://www.example.com/a");
+        assert_eq!((bare.title.as_str(), bare.site.as_str(), bare.text.as_str()), ("Plain", "example.com", "Words."));
     }
 }

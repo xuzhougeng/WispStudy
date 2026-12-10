@@ -137,11 +137,47 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     /// One answer, waited for as a stream's frame is (the lookups and the PDF may take two minutes), and kept to be
     /// sent again on another relay until it came, as an `ask` is.
-    func add(library: String, text: String) async throws -> Added {
-        let frames = try await link.stream(["do": "add", "library": .string(library), "text": .string(text)], untilEnd: true)
+    func add(library: String, text: String, id: String, article: ReadArticle?) async throws -> Added {
+        var head: JSON = ["do": "add", "library": .string(library), "text": .string(text)]
+        if let article, case .object(var fields) = head {
+            fields["article"] = Self.json(article)
+            head = .object(fields)
+        }
+        let frames = try await link.stream(head, id: id, untilEnd: true)
         let frame = try await Link.whole(Link.answer(of: frames))
         if let error = Link.error(of: frame) { throw error }
         return Added(frame.head["ok"])
+    }
+
+    /// An article as `add` carries it: `title`, `site`, `date`, `text`, `links`.
+    static func json(_ article: ReadArticle) -> JSON {
+        ["title": .string(article.title), "site": .string(article.site), "date": .string(article.date), "text": .string(article.text), "links": .array(article.links.map { .string($0) })]
+    }
+
+    /// A part but the last is answered as a `call` is; the last waits as an `add` does (the computer reads the file, looks
+    /// its record up, maybe a PDF), kept to be sent again on another relay until it came.
+    func put(_ part: PutPart) async throws -> PutAnswer {
+        let head: JSON = ["do": "put", "upload": .string(part.upload), "library": .string(part.library), "name": .string(part.name),
+                          "part": ["from": .number(Double(part.from)), "size": .number(Double(part.bytes.count)), "total": .number(Double(part.total)), "sha256": .string(part.sha256), "last": .bool(part.last)]]
+        let frame: Frame
+        if part.last {
+            frame = try await Link.whole(Link.answer(of: link.stream(head, untilEnd: true, data: part.bytes)))
+        } else {
+            frame = try await Link.whole(Link.answer(of: link.stream(head, silence: RelayPeer.answerWait, data: part.bytes)))
+        }
+        if let error = Link.error(of: frame) { throw error }
+        return try Self.putAnswer(frame.head["ok"])
+    }
+
+    /// A `put`'s `ok`: a row with an `outcome` is what became of the file; else the bytes held.
+    static func putAnswer(_ ok: JSON) throws -> PutAnswer {
+        if !ok["outcome"].isNull { return .taken(Added(ok)) }
+        guard let have = ok["have"].int, have >= 0 else { throw PeerError.broken() }
+        return .have(have)
+    }
+
+    func seenNow() async -> Presence {
+        await link.seenNow()
     }
 
     func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> {
@@ -265,6 +301,9 @@ extension RelayPeer {
         private var noticeWatchers: [UUID: AsyncStream<Notice>.Continuation] = [:]
         /// Notices read before anyone listened, given to the first who does.
         private var unheard: [Notice] = []
+        /// Answers that came for an id nobody waited for any more, the last few ids' (`register`).
+        private var late: [String: [Frame]] = [:]
+        private var lateOrder: [String] = []
         private var watchTask: Task<Void, Never>?
         private(set) var state: Presence = .connecting
         private let backoff = Backoff()
@@ -460,11 +499,11 @@ extension RelayPeer {
 
         /// Sends a request and gives the frames that answer it, as they come; ends with an error when the
         /// computer is silent for `streamWait`.
-        func stream(_ body: JSON, id: String = randomHex(), silence: Duration = RelayPeer.streamWait, untilEnd: Bool = false) async throws -> AsyncThrowingStream<Frame, Error> {
+        func stream(_ body: JSON, id: String = randomHex(), silence: Duration = RelayPeer.streamWait, untilEnd: Bool = false, data: Data = Data()) async throws -> AsyncThrowingStream<Frame, Error> {
             let frames = register(id)
             startPolling()
             do {
-                try await send(body, id: id, keep: true, untilEnd: untilEnd)
+                try await send(body, id: id, keep: true, untilEnd: untilEnd, data: data)
             } catch {
                 forget(id)
                 throw error
@@ -475,6 +514,9 @@ extension RelayPeer {
         private func register(_ id: String) -> AsyncThrowingStream<Frame, Error> {
             let (frames, continuation) = AsyncThrowingStream<Frame, Error>.makeStream()
             waiting[id] = continuation
+            // An answer that came after its asker stopped waiting: given to the request sent again with that id (an
+            // outbox item, which the computer passes over when the same relay brings its id again).
+            if let late = late.removeValue(forKey: id) { for frame in late { continuation.yield(frame) } }
             continuation.onTermination = { [weak self] _ in
                 Task { await self?.forget(id) }
             }
@@ -486,17 +528,17 @@ extension RelayPeer {
             pending.removeAll { $0.id == id }
         }
 
-        private func seal(_ body: JSON, id: String) throws -> Data {
+        private func seal(_ body: JSON, id: String, data: Data = Data()) throws -> Data {
             var head = body.object
             head["v"] = .number(Double(Frame.version))
             head["id"] = .string(id)
-            return try Seal.seal(Frame(head: .object(head)).bytes(), key: keys.toDesk, room: keys.room, to: .desk)
+            return try Seal.seal(Frame(head: .object(head), body: data).bytes(), key: keys.toDesk, room: keys.room, to: .desk)
         }
 
         /// Seals a request for the desk and posts it on the relay in use; a room the relay forgot is opened again
         /// first. `keep`: kept until answered, to be sent again on another relay.
-        func send(_ body: JSON, id: String, keep: Bool = false, untilEnd: Bool = false) async throws {
-            let sealed = try seal(body, id: id)
+        func send(_ body: JSON, id: String, keep: Bool = false, untilEnd: Bool = false, data: Data = Data()) async throws {
+            let sealed = try seal(body, id: id, data: data)
             if keep { pending.append((id, sealed, untilEnd)) }
             sending.insert(id)
             defer { sending.remove(id) }
@@ -653,7 +695,15 @@ extension RelayPeer {
                 Task { for client in clients { try? await client.delete() } }
                 return
             }
-            guard let re = frame.head["re"].string, let waiter = waiting[re] else { return }
+            guard let re = frame.head["re"].string else { return }
+            guard let waiter = waiting[re] else {
+                // Only an answer of one frame (`ok` or `error`): never the rest of a file or of an `ask` left.
+                guard frame.head["part"].isNull, frame.head["event"].isNull, late[re] == nil else { return }
+                lateOrder.append(re)
+                late[re] = [frame]
+                if lateOrder.count > 16 { late[lateOrder.removeFirst()] = nil }
+                return
+            }
             waiter.yield(frame)
         }
 
@@ -699,6 +749,26 @@ extension RelayPeer {
                 let frames = try await route(way).client.receive(for: .phone, after: route(way).after, wait: 0)
                 for (seq, sealed) in frames { take(seq: seq, sealed: sealed, from: way) }
             } catch {}
+        }
+
+        /// One look at when the computer was last seen on the relay in use, the presence set by it.
+        func seenNow() async -> Presence {
+            guard !closed else { return state }
+            await chooseFirst()
+            let way = self.way
+            do {
+                try await openRoom(way)
+                let seen = try await route(way).client.seen()
+                if state != .unpaired { set((seen.desk ?? .infinity) < 60 ? .here : .away) }
+            } catch RelayClient.Failure.keyed {
+                set(.away)
+                refusedKey = true
+            } catch RelayClient.Failure.unauthorized {
+                set(.unpaired)
+            } catch {
+                set(.offline)
+            }
+            return state
         }
 
         /// How the computer is reached, from the first choice on; the relay is chosen when nothing asked yet.

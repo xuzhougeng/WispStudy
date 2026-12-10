@@ -11,6 +11,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wisp.study.remote.Hello
+import com.wisp.study.remote.Outbox
+import com.wisp.study.remote.OutboxItem
+import com.wisp.study.remote.demo.DemoOutbox
 import com.wisp.study.remote.Pairing
 import com.wisp.study.remote.PairingLink
 import com.wisp.study.remote.PdfCache
@@ -72,8 +75,23 @@ class AppState(private val context: Context) {
     @Volatile var active = false
     /** 生成播客 asked from the phone, followed while the screens come and go. */
     val makings = Makings(scope)
-    /** Text shared to the app from another (a page's title and address), for 添加文献. */
-    var shared by mutableStateOf<String?>(null)
+    /** What was shared to the app from another (a page's title and address, PDFs, a file of references), for 添加文献. */
+    var shared by mutableStateOf<Shared?>(null)
+    /** The 待发箱 of the computer paired (or the demo's): what was added on the phone, on its way to the computer. */
+    var outbox by mutableStateOf<Outbox?>(null); private set
+    /** Its items as the screens draw them. */
+    var outboxItems by mutableStateOf<List<OutboxItem>>(emptyList()); private set
+    private var outboxJob: Job? = null
+    /** Where the pairings' outboxes are kept, beside the offline shelf. */
+    val outboxRoot = File(context.filesDir, "outbox")
+    /** Items the computer took while the app was not in front, told by one notification until the app is opened. */
+    private val doneAway = mutableListOf<OutboxItem>()
+    /** The notification of the 待发箱 tapped: the shell opens it. */
+    var toOutbox by mutableStateOf(false)
+    /** The 待发箱 item whose 公众号 article the add sheet is reading now: the 待发箱 does not read it too. */
+    var readingArticle by mutableStateOf<String?>(null)
+    /** An address or DOI found on the clipboard when the app came to the front, offered on the shelf once. */
+    var clipOffer by mutableStateOf<String?>(null)
     /** How many papers were added to each library from the phone: a library on the stack reads its list again. */
     val added = mutableStateMapOf<String, Int>()
 
@@ -109,6 +127,8 @@ class AppState(private val context: Context) {
             })
         }
         store.pairing?.let { saved -> relayPeer(saved)?.let { pairing = saved; start(it, Mode.PAIRED) } }
+        // Copies of shared files a sheet left behind when the app was stopped under it.
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { Incoming.sweep(context) }
     }
 
     private fun isLocal(capabilities: NetworkCapabilities) =
@@ -124,8 +144,13 @@ class AppState(private val context: Context) {
         this.pairing = pairing.copy(near = near).also { store.pairing = it }
     }
 
-    /** The app came to the front: the relay is chosen again. */
-    fun cameToFront() = peer?.cameToFront()
+    /** The app came to the front: the relay is chosen again, and what waits in the 待发箱 goes if the computer is there. */
+    fun cameToFront() {
+        peer?.cameToFront()
+        synchronized(doneAway) { doneAway.clear() }
+        outbox?.prune()
+        if (presence == Presence.HERE) sendOutbox()
+    }
 
     /** The name the person gave the phone in its settings, or its model. */
     private fun deviceName(): String =
@@ -154,6 +179,7 @@ class AppState(private val context: Context) {
 
     fun unpair() {
         val peer = peer
+        forgetOutbox(peer)
         forgetKept(peer)
         notices.forget()
         shortcuts.forget()
@@ -174,11 +200,22 @@ class AppState(private val context: Context) {
         routeJob = scope.launch { peer.route().collect { if (this@AppState.peer === peer) route = it } }
         noticesJob = scope.launch { peer.notices().collect { if (this@AppState.peer === peer) notices.take(it, active) } }
         if (mode == Mode.PAIRED) NoticeJob.schedule(context)
+        val box = when {
+            peer is RelayPeer -> Outbox.of(outboxRoot, peer.keys.room)
+            peer.isDemo -> DemoOutbox.of(demoFixtures, context.getString(R.string.demo_outbox_article), context.getString(R.string.demo_outbox_site))
+            else -> null
+        }
+        outbox = box
+        outboxJob = box?.let { scope.launch { it.items.collect { items -> if (this@AppState.peer === peer) outboxItems = items } } }
+        if (box != null && peer is RelayPeer && box.dueCount > 0) OutboxWorker.schedule(context, peer.keys.room)
         presenceJob = scope.launch {
             peer.presence().collect { state ->
                 if (this@AppState.peer !== peer) return@collect
+                val was = presence
                 presence = state
                 if (state == Presence.UNPAIRED) ended()
+                // The computer is back: what waits goes.
+                if (state == Presence.HERE && was != Presence.HERE) sendOutbox()
             }
         }
         // `hello` is said by the shelf, the first screen of every peer.
@@ -206,6 +243,7 @@ class AppState(private val context: Context) {
 
     /** The computer ended the pairing: the secret is forgotten and the welcome screen says so. */
     private fun ended() {
+        forgetOutbox(peer)
         forgetKept(peer)
         notices.forget()
         shortcuts.forget()
@@ -227,6 +265,11 @@ class AppState(private val context: Context) {
         routeJob = null
         noticesJob?.cancel()
         noticesJob = null
+        outboxJob?.cancel()
+        outboxJob = null
+        outbox = null
+        outboxItems = emptyList()
+        clipOffer = null
         route = null
         if (close) peer?.close()
         peer = null
@@ -241,6 +284,70 @@ class AppState(private val context: Context) {
             shelf.forget()
             cache.clear(shelf.scope)
             listening.cache.clear(scope = shelf.scope)
+        }
+    }
+
+    /** The 待发箱 of a computer this phone is no longer paired with: nothing of it can go now. */
+    private fun forgetOutbox(peer: Peer?) {
+        val room = (peer as? RelayPeer)?.keys?.room ?: return
+        OutboxWorker.cancel(context, room)
+        outbox?.forget()
+    }
+
+    /**
+     * Adds to the 待发箱 what the add sheet was given for [library]: the text, if any, and each file. The items made,
+     * and the sentences of files it could not take.
+     */
+    fun addToOutbox(library: String, libraryName: String, text: String, files: List<SharedFile>): Pair<List<OutboxItem>, List<String>> {
+        val box = outbox ?: return emptyList<OutboxItem>() to emptyList()
+        val made = mutableListOf<OutboxItem>()
+        val notes = mutableListOf<String>()
+        if (text.isNotBlank()) made += box.addText(library, libraryName, text)
+        for (file in files) {
+            try {
+                made += box.addFile(library, libraryName, file.name, file.file)
+            } catch (e: Outbox.FileRefused) {
+                notes += context.getString(if (e.tooLarge) R.string.add_file_too_large else R.string.add_file_refused, file.name)
+            }
+        }
+        return made to notes
+    }
+
+    /**
+     * Sends what waits in the 待发箱, in order, one at a time. The run ends by itself when the computer turns out to be
+     * away; what is left waits for the presence to come back, or for the job that sends while the app is closed.
+     */
+    fun sendOutbox() {
+        val peer = peer ?: return
+        val box = outbox ?: return
+        if (mode != Mode.PAIRED || box.dueCount == 0) return
+        scope.launch {
+            val done = box.deliver(peer)
+            if (this@AppState.peer !== peer) return@launch
+            told(done)
+            if (box.dueCount > 0) (peer as? RelayPeer)?.let { OutboxWorker.schedule(context, it.keys.room) }
+        }
+    }
+
+    /** The job that sends while the app is closed: whether nothing is left to send (else it is tried again later). */
+    suspend fun sendOutboxInBackground(room: String): Boolean {
+        val peer = peer as? RelayPeer ?: return true
+        val box = outbox ?: return true
+        if (mode != Mode.PAIRED || peer.keys.room != room) return true
+        if (box.dueCount == 0) return true
+        if (peer.seenNow() != Presence.HERE) return false
+        val done = box.deliver(peer)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { told(done) }
+        return box.dueCount == 0
+    }
+
+    /** Items the computer took: their libraries read again; told by a notification when the app is not in front. */
+    private fun told(done: List<OutboxItem>) {
+        if (done.isEmpty()) return
+        done.filter { it.answer?.reachedLibrary == true }.map { it.library }.distinct().forEach(::addedTo)
+        if (!active) {
+            val all = synchronized(doneAway) { doneAway += done; doneAway.toList() }
+            OutboxNotes.post(context, notices, all)
         }
     }
 
@@ -260,6 +367,37 @@ class AppState(private val context: Context) {
         val peer = peer?.takeIf { mode == Mode.PAIRED } ?: return
         peer.lookOnce()
         kotlinx.coroutines.delay(500)
+    }
+
+    /**
+     * What another app shared or opened with this one: a text goes to the add sheet as it is; files are copied into the
+     * app's storage at once, then the sheet opens with them. Unpaired, nothing is copied: the sheet says to pair first.
+     */
+    fun receive(text: String, uris: List<android.net.Uri>) {
+        if (mode != Mode.PAIRED || uris.isEmpty()) {
+            if (text.isNotBlank() || uris.isNotEmpty()) shared = Shared(text)
+            return
+        }
+        scope.launch {
+            val copied = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.map { Incoming.copy(context, it) } }
+            val files = copied.mapNotNull { it.first }
+            val notes = copied.mapNotNull { it.second }
+            // Shared again while the sheet is open: what came is added to what it has.
+            val before = shared
+            shared = Shared(listOfNotNull(before?.text?.takeIf { it.isNotBlank() }, text.takeIf { it.isNotBlank() }).joinToString("\n"), before?.files.orEmpty() + files, before?.notes.orEmpty() + notes)
+        }
+    }
+
+    /**
+     * The clipboard's text as the app came to the front, while paired: an address or a DOI in it is offered on the
+     * shelf, once ([seen] is the clip's own mark, so the same clip is not offered again).
+     */
+    fun clipboard(text: String?, seen: String) {
+        if (mode != Mode.PAIRED) return
+        val prefs = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
+        if (prefs.getString("clipOffered", null) == seen) return
+        prefs.edit().putString("clipOffered", seen).apply()
+        Sharing.link(text)?.let { clipOffer = it }
     }
 
     /** A `wisp-study://` address opened from outside: a pairing link is offered; a citation opens the paper when paired. */

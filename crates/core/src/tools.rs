@@ -1465,6 +1465,40 @@ pub fn add_identified(root: &Path, library: &str, id: &crate::lookup::Identifier
     web::add_identified(&mut store, id, fetch, download).map_err(|e| format!("{e:#}"))
 }
 
+/// A PDF or a file of references a phone sent (`remote`'s `put`), taken into `library`: a PDF as a dropped one is
+/// (`web::take_sent_pdf`), references by `import_references`, every record in it. `None` for a file that is neither.
+pub fn take_sent_file(root: &Path, library: &str, name: &str, path: &Path, fetch: Fetch) -> Result<Option<Value>, String> {
+    let info = find_library(root, library)?;
+    let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("读不到发来的文件：{e}"))?;
+    if crate::openaccess::is_pdf(&bytes) { return web::take_sent_pdf(&mut store, name, &bytes, fetch).map(Some).map_err(|e| format!("{e:#}")) }
+    let Ok(papers) = crate::import::parse_reference_file(&bytes, &format!("手机发来 · {name}")) else { return Ok(None) };
+    if papers.is_empty() { return Ok(None) }
+    let total = papers.len();
+    let result = store.import_records(papers).map_err(|e| format!("{e:#}"))?;
+    let added: Vec<Value> = result.added.iter().map(|p| json!({"paperId": p.id, "title": p.title})).collect();
+    let first = result.added.first().map(|p| (p.id.clone(), p.title.clone())).or_else(|| result.skipped.first().map(|s| (s.existing_id.clone(), s.title.clone())));
+    let mut row = json!({"name": name, "kind": "references", "total": total, "count": added.len(), "held": result.skipped.len(), "papers": added,
+        "outcome": if !added.is_empty() { "added" } else if !result.skipped.is_empty() { "held" } else { "not_recognised" }});
+    if let Some((id, title)) = first { (row["paperId"], row["title"]) = (json!(id), json!(title)) }
+    if !result.invalid.is_empty() { row["invalid"] = json!(result.invalid.len()) }
+    Ok(Some(row))
+}
+
+/// A page that names no paper kept in `library` as an article (`web::keep_article`).
+pub fn keep_article(root: &Path, library: &str, url: &str, article: &crate::webpage::Article) -> Result<Value, String> {
+    let info = find_library(root, library)?;
+    let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+    web::keep_article(&mut store, url, article).map_err(|e| format!("{e:#}"))
+}
+
+/// The line `said` added once to the notes of `paper` in `library`: where a paper was met.
+pub fn note_met(root: &Path, library: &str, paper: &str, said: &str) -> Result<(), String> {
+    let info = find_library(root, library)?;
+    let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+    web::note_met(&mut store, paper, said).map_err(|e| format!("{e:#}"))
+}
+
 /// Run a library tool on a library that is already open.
 pub fn call_in(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fetch: Fetch, download: Download) -> Result<Value, String> {
     call_in_with(store, info, name, args, fetch, download, Reach::default())

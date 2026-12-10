@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(Router.self) private var router
     @State private var cache: Int?
     @State private var podcastCache: Int?
     @State private var offlineCache: Int?
@@ -36,6 +37,24 @@ struct SettingsView: View {
                         Text("已配对的电脑")
                     } footer: {
                         Text("取消配对后，这部手机忘掉配对用的密钥，电脑也不再回答它。要再连上，需要在电脑上重新配对。")
+                    }
+                }
+                if model.mode != .welcome {
+                    Section {
+                        NavigationLink {
+                            OutboxView { route in
+                                dismiss()
+                                router.path = [route]
+                            }
+                        } label: {
+                            LabeledContent("待发箱") {
+                                let open = model.outbox.open.count
+                                if open > 0 { Text("待发 \(open) 项") }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-outbox")
+                    } footer: {
+                        Text("电脑连不上时添加的，和从别的应用分享来的，先存在这里，电脑在时自动发过去。")
                     }
                 }
                 Section {

@@ -34,6 +34,8 @@ enum Route: Hashable {
     case podcasts(library: String?, title: String)
     /// A podcast's player.
     case podcast(Podcast)
+    /// 待发箱.
+    case outbox
 }
 
 extension Route {
@@ -42,7 +44,7 @@ extension Route {
     var opened: Bool {
         switch self {
         case .paper, .pdf, .assistant, .conversation, .figure, .podcast: true
-        case .library, .history, .notes, .podcasts: false
+        case .library, .history, .notes, .podcasts, .outbox: false
         }
     }
 

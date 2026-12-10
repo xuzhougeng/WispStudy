@@ -32,10 +32,20 @@ interface Peer {
     suspend fun stop(ask: String)
 
     /**
-     * `add` (添加文献): the paper [text] names (a DOI, a PMID, an arXiv number, the address of its page or PDF) added to
-     * [library] on the computer, which then looks for an open PDF of it. One answer, which may take two minutes.
+     * `add` (添加文献): the paper [text] names (a DOI, a PMID, an arXiv number, the address of its page or PDF, an
+     * article that names papers) added to [library] on the computer, which then looks for an open PDF of it. One
+     * answer, which may take two minutes. [id] is the request's id: the 待发箱 sends an item again with its own, so the
+     * computer never takes it in twice. [article] is a 公众号 article as the phone read it, sent with its address.
      */
-    suspend fun add(library: String, text: String): Added = throw PeerError(PeerError.Code.REFUSED)
+    suspend fun add(library: String, text: String, id: String = randomHex(), article: ArticleRead? = null): Added = throw PeerError(PeerError.Code.REFUSED)
+
+    /**
+     * `put`: one part of a file (a PDF, a file of references) sent to [library] on the computer, as the 待发箱 sends it
+     * (docs/dev/mobile.md, "待发箱 and what is shared in"). [upload] is the item's id, the same for every part and every
+     * attempt; [name] the file's name as it came. A part of size 0 at 0 asks how far the upload came. Answered
+     * [Put.Have] for every part but the last, [Put.Taken] for the last.
+     */
+    suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray): Put = throw PeerError(PeerError.Code.REFUSED)
 
     /**
      * `podcast` (生成播客): the podcast of a paper made on the computer and kept as two attachments of the paper. The
@@ -157,7 +167,27 @@ sealed class AskEvent {
     }
 }
 
-/** What 添加文献 came to, as the computer answers `add`. */
+/** Where a part of a `put` goes in the whole file. */
+data class PutPart(val from: Long, val size: Long, val total: Long, val sha256: String, val last: Boolean)
+
+/** What the computer answered a part of a `put`. */
+sealed class Put {
+    /** The bytes it holds of this upload: the next part goes from there. */
+    data class Have(val have: Long) : Put()
+    /** The whole file came, was checked and taken in: what it came to, as an `add`'s row. */
+    data class Taken(val added: Added) : Put()
+
+    companion object {
+        /** A row (it has an `outcome`) is the end; else `have`. Null for an answer with neither. */
+        fun of(ok: JsonElement): Put? = when {
+            ok.at("outcome").str != null -> Taken(Added.of(ok))
+            ok.at("have").long != null -> Have(ok.at("have").long!!)
+            else -> null
+        }
+    }
+}
+
+/** What 添加文献 came to, as the computer answers `add` and the last part of a `put`. */
 data class Added(
     val outcome: Outcome,
     /** The paper added, or the one the library already had; empty when none. */
@@ -170,7 +200,21 @@ data class Added(
     /** Why no PDF came, in the computer's words. */
     val pdfReason: String,
     val library: String,
+    /** What was taken in: `pdf` or `references` (a `put`), `article` (an article kept as it is), or empty (a paper). */
+    val kind: String = "",
+    /** For a file of references: the papers added, and how many of its records the library had already. */
+    val count: Int = 0,
+    val heldCount: Int = 0,
+    /** An article that named papers: every paper's row, this one first. */
+    val papers: List<Added> = emptyList(),
+    /** The article the papers were read from, or the one kept. */
+    val article: Article? = null,
+    /** The row as the computer sent it (kept by the 待发箱, read back by [of]). */
+    val json: JsonElement = JsonNull,
 ) {
+    /** An article read from an address: its title, the 公众号 or site, and its address. */
+    data class Article(val title: String, val site: String, val url: String = "")
+
     enum class Outcome(val wire: String) {
         ADDED("added"), HELD("held"), IN_TRASH("in_trash"), NOT_FOUND("not_found"), FAILED("failed"), NOT_RECOGNISED("not_recognised");
 
@@ -185,6 +229,9 @@ data class Added(
     /** Whether the library has the paper now: added, or there already. */
     val inLibrary: Boolean get() = (outcome == Outcome.ADDED || outcome == Outcome.HELD) && paperId.isNotEmpty()
 
+    /** Whether the library changed or has what was sent: a paper added or there, or records of a file taken in. */
+    val reachedLibrary: Boolean get() = inLibrary || count > 0 || heldCount > 0 || (outcome == Outcome.ADDED && kind == "article")
+
     /**
      * Whether asking again may come to something else: a failure on the way (the databases could not be reached). A
      * `not_found` is the databases' own answer that they know no paper by the number.
@@ -195,7 +242,12 @@ data class Added(
         fun of(ok: JsonElement): Added {
             val outcome = Outcome.of(ok.at("outcome").text)
             val pdf = if (outcome == Outcome.ADDED || outcome == Outcome.HELD) Pdf.entries.firstOrNull { it.wire == ok.at("pdf").text } else null
-            return Added(outcome, ok.at("paperId").text, ok.at("title").text, pdf, ok.at("reason").text, ok.at("pdfReason").text, ok.at("library").text)
+            val article = ok.at("article").takeIf { it is JsonObject }?.let { Article(it.at("title").text, it.at("site").text, it.at("url").text) }
+            return Added(
+                outcome, ok.at("paperId").text, ok.at("title").text, pdf, ok.at("reason").text, ok.at("pdfReason").text, ok.at("library").text,
+                kind = ok.at("kind").text, count = ok.at("count").int ?: 0, heldCount = ok.at("held").int ?: 0,
+                papers = ok.at("papers").list.filter { it is JsonObject }.map(::of), article = article, json = ok,
+            )
         }
     }
 }
