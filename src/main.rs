@@ -24,6 +24,7 @@ mod modal;
 mod paper_files;
 mod places;
 mod frames;
+mod windows;
 mod play;
 mod plugin_runtime;
 mod plugins;
@@ -181,32 +182,7 @@ fn main() {
     });
     app.run(|cx: &mut App| {
         background::install(cx);
-        // Where it stood when it was last seen, on the screen it stood on (`frames.rs`).
-        let (bounds, display_id) = frames::main_opening(cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(bounds),
-                display_id,
-                app_id: Some(APP_ID.into()),
-                titlebar: Some(TitlebarOptions { title: Some("Wisp Study".into()), appears_transparent: ui::custom_titlebar(), traffic_light_position: Some(point(px(14.), px(11.))) }),
-                window_min_size: Some(size(px(frames::MAIN_LEAST.0 as f32), px(frames::MAIN_LEAST.1 as f32))),
-                focus: wisp_core::settings::env("DEV").is_none(),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| app::Workspace::new(window, cx)),
-        )
-        .expect("open window")
-        .update(cx, |workspace, window, cx| {
-            background::watch(cx.entity(), window, cx);
-            workspace.start_session(window, cx);
-            // After the session is back: a file handed over at the start is what is read.
-            workspace.listen_for_files(inbox, window, cx);
-            // What other programs (`wisp`, an extension) wrote is taken up when the window comes back; they are told where `wisp` is.
-            workspace.watch_outside(window, cx);
-            #[cfg(debug_assertions)]
-            workspace.dev_start(window, cx);
-        })
-        .ok();
+        windows::open_first(inbox, cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() { cx.quit() }
         })

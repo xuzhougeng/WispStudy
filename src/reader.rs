@@ -17,12 +17,14 @@ pub struct Reader {
     /// The paper read, its id.
     paper: String,
     title: SharedString,
+    /// The colour of the paper's library, which the window draws in whatever another window is at (`windows.rs`).
+    accent: String,
     view: Entity<PdfView>,
     focus: FocusHandle,
 }
 
 impl Reader {
-    pub fn new(workspace: WeakEntity<Workspace>, paper: String, title: SharedString, view: Entity<PdfView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(workspace: WeakEntity<Workspace>, paper: String, title: SharedString, accent: String, view: Entity<PdfView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Closed by the person: the library's window lets the viewer go and keeps where it was read.
         let (closing, which) = (workspace.clone(), paper.clone());
         window.on_window_should_close(cx, move |_, cx| {
@@ -37,7 +39,7 @@ impl Reader {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
-        Reader { workspace, paper, title, view, focus }
+        Reader { workspace, paper, title, accent, view, focus }
     }
 
     /// Another viewer of the paper: its file was put in another's place, or taken off and another PDF of it is read (`Workspace::reopen_viewers`).
@@ -54,6 +56,7 @@ impl Reader {
 
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        theme::set_accent(&self.accent);
         let width = f32::from(window.viewport_size().width);
         self.view.update(cx, |pdf, _| pdf.set_width(width));
         let (page, count, percent, zoom, overview, finding, turned) = { let view = self.view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.overview_open(), view.finding(), view.page_turned()) };
@@ -143,6 +146,7 @@ impl Workspace {
             return;
         };
         let title: SharedString = lib.paper(&paper).map_or(String::new(), |p| p.title.clone()).into();
+        let accent = lib.info.color.clone();
         let Some((view, events)) = self.pdf_view(&file, cx) else { return };
         let workspace = cx.entity().downgrade();
         let (bounds, display_id, frame) = self.paper_opening(kept.map(|kept| &kept.frame), window, cx);
@@ -157,7 +161,7 @@ impl Workspace {
             ..Default::default()
         };
         let (shown_view, which) = (view.clone(), paper.clone());
-        let opened = cx.open_window(options, move |window, cx| cx.new(|cx| Reader::new(workspace, which, title, shown_view, window, cx)));
+        let opened = cx.open_window(options, move |window, cx| cx.new(|cx| Reader::new(workspace, which, title, accent, shown_view, window, cx)));
         let handle = match opened {
             Ok(handle) => handle,
             Err(error) => return self.fail(tf!("无法打开新窗口：{error:#}", "Cannot open a new window: {error:#}"), cx),
