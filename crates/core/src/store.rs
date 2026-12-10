@@ -3134,10 +3134,10 @@ mod tests {
         let dir = temp_dir("conversations");
         let mut store = Store::in_memory(&dir).unwrap();
         let paper = store.add_paper(Paper { title: "Alpha".into(), ..Default::default() }).unwrap();
-        let transcript = Transcript { items: vec![Said::User { text: "WOX5 做什么？".into(), images: vec!["I-1".into()], files: vec![], prompt: String::new() }, Said::Answer { text: "见 [P1]。".into() }], sources: vec![Source { label: "P1".into(), paper_id: paper.id.clone(), title: "Alpha".into(), ..Default::default() }], compacted: None };
+        let transcript = Transcript { items: vec![Said::User { text: "WOX5 做什么？".into(), images: vec!["I-1".into()], files: vec![], prompt: String::new() }, Said::Answer { text: "见 [P1]。".into() }], sources: vec![Source { label: "P1".into(), paper_id: paper.id.clone(), title: "Alpha".into(), ..Default::default() }], compacted: None, unfinished: false };
         let mut with_library = Conversation { transcript: transcript.clone(), ..Default::default() };
         store.save_conversation(&mut with_library).unwrap();
-        let mut with_paper = Conversation { paper_id: paper.id.clone(), transcript: Transcript { items: vec![Said::User { text: "总结一下".into(), images: vec![], files: vec![], prompt: String::new() }], sources: vec![], compacted: None }, ..Default::default() };
+        let mut with_paper = Conversation { paper_id: paper.id.clone(), transcript: Transcript { items: vec![Said::User { text: "总结一下".into(), images: vec![], files: vec![], prompt: String::new() }], sources: vec![], compacted: None, unfinished: false }, ..Default::default() };
         store.save_conversation(&mut with_paper).unwrap();
         assert!(with_library.id.starts_with("C-") && with_library.id != with_paper.id);
         // Each side lists its own, with a title and the number of questions.
@@ -3165,7 +3165,7 @@ mod tests {
 
     fn asked(question: &str, answer: &str, tool: &str) -> crate::ai::Transcript {
         use crate::ai::{Said, Transcript};
-        Transcript { items: vec![Said::User { text: question.into(), images: vec![], files: vec![], prompt: String::new() }, Said::Tool { call: "search".into(), result: tool.into(), failed: false, images: vec![], input: String::new(), output: String::new() }, Said::Answer { text: answer.into() }], sources: vec![], compacted: None }
+        Transcript { items: vec![Said::User { text: question.into(), images: vec![], files: vec![], prompt: String::new() }, Said::Tool { call: "search".into(), result: tool.into(), failed: false, images: vec![], input: String::new(), output: String::new() }, Said::Answer { text: answer.into() }], sources: vec![], compacted: None, unfinished: false }
     }
 
     #[test]

@@ -2160,6 +2160,20 @@ impl Workspace {
                 items.push(ui::error_line(&chat.error).into_any_element());
             }
         }
+        // Opened again after its answer was cut off (the program closed under it, or an error stopped it): 继续 goes on.
+        if chat.cut_off && !chat.busy && chat.error.is_empty() {
+            let key = crate::shortcuts::shown("continue", cx);
+            let tip = if key.is_empty() { t("继续").to_string() } else { format!("{} {key}", t("继续")) };
+            items.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("这个回答上次没有做完：程序关闭了，或者出了错。")))
+                    .child(ui::secondary_button(SharedString::from(format!("chat-resume-{side}")), t("继续")).h(text_px(28.)).px(px(10.)).flex_none().tooltip(ui::tip(tip)).on_click(self.on(Cmd::ContinueChat(talk), cx)))
+                    .into_any_element(),
+            );
+        }
         // A review's next move comes last: it is about the answer just read. Not while an answer is arriving or a tool waits for a yes.
         if let Some(review) = review.filter(|_| !chat.busy && chat.pending.is_none()) { items.push(self.render_review_next(chat, review, cx)) }
         // A conversation not yet made a library that has taken papers in offers to become one once the answer is in: until then the home page has none of it.

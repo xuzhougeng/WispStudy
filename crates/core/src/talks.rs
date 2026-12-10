@@ -857,7 +857,7 @@ mod tests {
     }
 
     fn kept(store: &mut Store, about: &str, items: Vec<Said>, sources: Vec<Source>) -> String {
-        let mut conversation = Conversation { paper_id: about.into(), transcript: Transcript { items, sources, compacted: None }, ..Default::default() };
+        let mut conversation = Conversation { paper_id: about.into(), transcript: Transcript { items, sources, ..Default::default() }, ..Default::default() };
         store.save_conversation(&mut conversation).unwrap();
         conversation.id
     }

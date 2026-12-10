@@ -737,6 +737,7 @@ mod tests {
             items: vec![crate::ai::Said::User { text: "看日志".into(), images: vec![], files: vec![saved_paste.relative.clone()], prompt: String::new() }],
             sources: vec![],
             compacted: None,
+            unfinished: false,
         }).unwrap();
         store.db.execute("INSERT INTO conversations(id, paper_id, title, questions, body, created_at, updated_at) VALUES ('C-write', ?1, '写第一段', 1, ?2, 'now', 'now')", params![&made.id, pasted_body]).unwrap();
         store.db.execute("INSERT INTO conversation_images(conversation_id, id, media_type, data) VALUES ('C-write', 'I-1', 'image/png', x'00')", []).unwrap();

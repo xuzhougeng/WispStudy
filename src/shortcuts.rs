@@ -51,7 +51,7 @@ pub const SHORTCUTS: [Shortcut; 25] = [
     Shortcut { id: "import-pdf", label: "导入 PDF 文件", group: 1, default: "secondary-o" },
     Shortcut { id: "shelve", label: "把正在读的 PDF 收进文献库", group: 1, default: "secondary-s" },
     Shortcut { id: "ask", label: "打开助手", group: 1, default: "secondary-l" },
-    Shortcut { id: "continue", label: "回答出错中断后，从中断处继续", group: 1, default: "secondary-r" },
+    Shortcut { id: "continue", label: "回答中断后，从中断处继续", group: 1, default: "secondary-r" },
     Shortcut { id: "detail", label: "展开 / 收起文献详情", group: 1, default: "secondary-e" },
     Shortcut { id: "sidebar", label: "显示 / 收起侧边栏", group: 1, default: "secondary-b" },
     Shortcut { id: "reading", label: "进入 / 退出阅读模式（写作里是稿件预览）", group: 1, default: "secondary-shift-f" },
