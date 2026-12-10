@@ -6,6 +6,8 @@
 //!     call list_papers {"library": "大语言模型", "limit": 2}
 //!     file <library> <paper> <file id> [from] [where to write it]
 //!     ask <library> [paper=<id>] [conversation=<id>] [stop=<n>] <question>
+//!     add <library> <DOI, PMID, arXiv number or the address of a paper's page>
+//!     podcast <library> <paper>
 //!     seen
 //!     unpair
 //!     next [seconds]     (the next frame of any kind, a note of the computer's among them)
@@ -79,6 +81,14 @@ fn main() -> Result<(), String> {
                 }
                 ask(&mut phone, json!({"do": "ask", "library": library, "paper": paper, "conversation": conversation, "text": text}), stop).map(|done| format!("ended: {}", done["kind"]))
             }
+            "add" => match rest.split_once(' ') {
+                Some((library, text)) => phone.add(library, text).map(|row| pretty(&row)),
+                None => Err("add <library> <DOI, PMID, arXiv number or address>".into()),
+            },
+            "podcast" => match rest.split_whitespace().collect::<Vec<_>>()[..] {
+                [library, paper] => phone.podcast(library, paper, &mut |event| println!("{event}")).map(|ended| format!("ended: {}", ended["kind"])),
+                _ => Err("podcast <library> <paper>".into()),
+            },
             "seen" => phone.desk_seen().map(|seen| seen.map_or("the computer was never seen".into(), |secs| format!("the computer was seen {secs} s ago"))).map_err(|trouble| trouble.to_string()),
             "unpair" => phone.unpair().map(|()| "unpaired".into()),
             // Whatever comes next, answer or not: the note the computer posts when it ends the pairing.

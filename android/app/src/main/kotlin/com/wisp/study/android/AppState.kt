@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wisp.study.remote.Hello
@@ -65,8 +66,16 @@ class AppState(private val context: Context) {
     private var noticesJob: Job? = null
     /** What the computer told of by itself, and what of it to open. */
     val notices = Notices(context)
+    /** The papers opened lately, as the launcher's shortcuts. */
+    val shortcuts = PaperShortcuts(context)
     /** The app is in front (its activity resumed). */
     @Volatile var active = false
+    /** 生成播客 asked from the phone, followed while the screens come and go. */
+    val makings = Makings(scope)
+    /** Text shared to the app from another (a page's title and address), for 添加文献. */
+    var shared by mutableStateOf<String?>(null)
+    /** How many papers were added to each library from the phone: a library on the stack reads its list again. */
+    val added = mutableStateMapOf<String, Int>()
 
     /** The demo's fixtures, taken from `ios/Demo/fixtures` at build time into the app's assets. */
     val demoFixtures by lazy { DemoFixtures { path -> try { context.assets.open("demo/$path").use { it.readBytes() } } catch (_: Exception) { null } } }
@@ -147,6 +156,7 @@ class AppState(private val context: Context) {
         val peer = peer
         forgetKept(peer)
         notices.forget()
+        shortcuts.forget()
         NoticeJob.cancel(context)
         store.pairing = null
         pairing = null
@@ -198,6 +208,7 @@ class AppState(private val context: Context) {
     private fun ended() {
         forgetKept(peer)
         notices.forget()
+        shortcuts.forget()
         NoticeJob.cancel(context)
         store.pairing = null
         pairing = null
@@ -207,8 +218,9 @@ class AppState(private val context: Context) {
     }
 
     private fun stop(close: Boolean = true) {
-        // The sound came from this computer (or the demo): it stops with it.
+        // The sound came from this computer (or the demo): it stops with it, and so does following its podcasts.
         listening.stop()
+        makings.stopAll()
         presenceJob?.cancel()
         presenceJob = null
         routeJob?.cancel()
@@ -230,6 +242,17 @@ class AppState(private val context: Context) {
             cache.clear(shelf.scope)
             listening.cache.clear(scope = shelf.scope)
         }
+    }
+
+    /** A paper was added to [library] from the phone: its list is read again, and the shelf's counts. */
+    fun addedTo(library: String) {
+        added[library] = (added[library] ?: 0) + 1
+        scope.launch { sayHello() }
+    }
+
+    /** A paper `get_paper` answered and the paper's screen shows: the newest of the launcher's shortcuts, while paired. */
+    fun opened(record: kotlinx.serialization.json.JsonElement, library: String, from: Peer) {
+        if (mode == Mode.PAIRED && peer === from) shortcuts.opened(record, library)
     }
 
     /** The job that looks while the app is closed: one look at the relay, and a moment for what it found to be taken. */

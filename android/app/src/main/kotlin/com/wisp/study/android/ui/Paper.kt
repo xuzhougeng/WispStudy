@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.CropFree
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FormatUnderlined
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.History
@@ -32,11 +33,14 @@ import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -52,7 +56,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wisp.study.android.Makings
 import com.wisp.study.android.R
+import com.wisp.study.remote.PeerError
 import com.wisp.study.remote.Podcast
 import com.wisp.study.remote.Podcasts
 import com.wisp.study.remote.at
@@ -72,7 +78,10 @@ import kotlinx.serialization.json.JsonElement
 /** A paper as the phone shows it: what `get_paper` gives, its marks and its conversations. */
 class Sheet(val record: JsonElement, val marks: List<JsonElement>, val conversations: List<JsonElement>, val podcast: Podcast? = null)
 
-/** A paper: the record, the journal's metrics, abstract, notes, tags, files, its conversations and its marks. */
+/**
+ * A paper: the record, the journal's metrics, abstract, notes, tags, files, its conversations and its marks; its
+ * podcast, or 生成播客 when it has none.
+ */
 @Composable
 fun PaperScreen(s: Screen, route: Route.Paper) {
     val load = s.keep("load") { Held<Load<Sheet>>(Load.Loading) }
@@ -91,7 +100,20 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 val podcast = async { runCatching { Podcasts.list(s.peer, listOf(route.library to ""), route.paper, limit = 1).firstOrNull() }.getOrNull() }
                 Sheet(record.await(), marks.await(), talks.await(), podcast.await())
             }
-        }?.let { load.value = it }
+        }?.let { load.value = it; it.loaded?.let { sheet -> s.state.opened(sheet.record, route.library, s.peer) } }
+    }
+
+    // 生成播客: asked after a yes; once made, the paper's podcast is read again and takes the row's place. A failure
+    // that will not pass by asking again is let go of when the paper is opened anew.
+    val confirming = s.keep("confirming") { Held(false) }
+    val making = s.state.makings[route.library, route.paper]
+    LaunchedEffect(Unit) { if (making?.running == false && !making.mayPass) s.state.makings.forget(route.library, route.paper) }
+    val made = making?.state as? Makings.Making.State.Done
+    LaunchedEffect(made) {
+        val sheet = load.value.loaded ?: return@LaunchedEffect
+        if (made == null || sheet.podcast != null) return@LaunchedEffect
+        val podcast = runCatching { Podcasts.list(s.peer, listOf(route.library to ""), route.paper, limit = 1).firstOrNull() }.getOrNull() ?: return@LaunchedEffect
+        load.value = Load.Loaded(Sheet(sheet.record, sheet.marks, sheet.conversations, podcast))
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -124,11 +146,15 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                         s.open(Route.Pdf(PdfTarget(route.library, route.paper, pdf.at("id").text, title)))
                     }
                 }
-                sheet.podcast?.let { podcast ->
-                    item {
-                        Action(Icons.Outlined.Headphones, stringResource(R.string.podcast_row, length(podcast.seconds)), "podcast") {
+                val podcast = sheet.podcast
+                item {
+                    when {
+                        podcast != null -> Action(Icons.Outlined.Headphones, stringResource(R.string.podcast_row, length(podcast.seconds)), "podcast") {
                             s.open(Route.Podcast(route.library, route.paper, title))
                         }
+                        // 生成播客 asked from the phone: how far the computer is, or why it ended without one.
+                        making != null && making.state !is Makings.Making.State.Done -> MakingRow(making) { s.state.makings.start(s.peer, route.library, route.paper) }
+                        else -> Action(Icons.Outlined.Headphones, stringResource(R.string.podcast_make), "make-podcast") { confirming.value = true }
                     }
                 }
                 val metrics = record.at("journalMetrics")
@@ -174,6 +200,41 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
     }
     AskButton(s, AskTarget(route.library, route.paper, route.title), Modifier.align(Alignment.BottomEnd))
     }
+    if (confirming.value) AlertDialog(
+        onDismissRequest = { confirming.value = false },
+        title = { Text(stringResource(R.string.podcast_make_title)) },
+        text = { Text(stringResource(R.string.podcast_make_body)) },
+        confirmButton = { TextButton(onClick = { confirming.value = false; s.state.makings.start(s.peer, route.library, route.paper) }, modifier = Modifier.testTag("make-podcast-yes")) { Text(stringResource(R.string.podcast_make_yes)) } },
+        dismissButton = { TextButton(onClick = { confirming.value = false }) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/**
+ * A podcast being made on the computer from the phone: a spinner and how far it is (「已写好并读出 N 段 · m:ss」), or
+ * the sentence it ended with and 再试一次 when that may pass.
+ */
+@Composable
+private fun MakingRow(making: Makings.Making, again: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp).testTag("podcast-making"), verticalAlignment = Alignment.CenterVertically) {
+        when (val state = making.state) {
+            is Makings.Making.State.Failed -> {
+                Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = wisp.warn, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.size(14.dp))
+                Text(if (state.error.code == PeerError.Code.NOT_IN_DEMO) stringResource(R.string.podcast_make_demo) else words(state.error), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                if (making.mayPass) TextButton(onClick = again) { Text(stringResource(R.string.try_again)) }
+            }
+            else -> {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.size(16.dp))
+                val said = when (state) {
+                    is Makings.Making.State.Speaking -> stringResource(R.string.podcast_making_progress, state.turns, clock(state.seconds))
+                    else -> stringResource(R.string.podcast_making)
+                }
+                Text(said, style = MaterialTheme.typography.bodyLarge, color = wisp.muted, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+    HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
 }
 
 private fun LazyListScope.section(title: Int, content: @Composable ColumnScope.() -> Unit) {

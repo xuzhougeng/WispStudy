@@ -222,7 +222,7 @@ pub fn find(id: &Identifier, fetch: crate::sources::Fetch) -> Result<Paper, Stri
             None => extra,
         });
     }
-    paper.ok_or_else(|| if notes.is_empty() { "没有找到这个编号对应的文献，请检查后重试，或改用手动录入。".to_string() } else { crate::sources::reasons(&notes) })
+    paper.ok_or_else(|| if notes.is_empty() { NOT_FOUND.to_string() } else { crate::sources::reasons(&notes) })
 }
 
 /// The stretch of a text a DOI can run over: up to a space, a quote or a
@@ -242,6 +242,9 @@ fn doi_run(text: &str) -> &str {
     }
     &text[..open.first().map_or(end, |at| end.min(*at))]
 }
+
+/// What `find` says when the databases answered and know no paper by the number; any other error is one of asking them.
+pub const NOT_FOUND: &str = "没有找到这个编号对应的文献，请检查后重试，或改用手动录入。";
 
 /// The first DOI printed in a text (the first page of a PDF, usually).
 pub fn find_doi(text: &str) -> Option<String> {

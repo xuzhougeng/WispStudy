@@ -1,15 +1,33 @@
 package com.wisp.study.android.ui
 
+import android.app.ActivityOptions
+import android.app.RemoteAction
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
+import android.view.textclassifier.TextClassification
+import android.view.textclassifier.TextClassificationManager
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -17,52 +35,86 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.R
+import com.wisp.study.remote.Finds
+import com.wisp.study.remote.OutlineEntry
+import com.wisp.study.remote.PdfOutline
+import com.wisp.study.remote.PdfPlaces
 import com.wisp.study.remote.PeerError
 import com.wisp.study.remote.at
 import com.wisp.study.remote.jsonOf
 import com.wisp.study.remote.list
 import com.wisp.study.remote.text
+import com.wisp.study.remote.wordSpan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,26 +129,35 @@ sealed class Fetch {
     data class Failed(val error: PeerError) : Fetch()
 }
 
-/** A paper's PDF: fetched in parts with progress, kept in the cache, opened at a page with a citation's quotation found on it. */
+/** Whether this phone's PDF renderer can search a page's text and select it (Android 15 and later). */
+private val readsText = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+
+/**
+ * A paper's PDF: fetched in parts with progress, kept in the cache, opened at a page with a citation's quotation found
+ * on it, else at the page it was left at. Its bar shows the outline and searches the PDF; a long press selects text
+ * to copy, share or hand to the system's own text actions (its translation among them).
+ */
 @Composable
 fun PdfScreen(s: Screen, target: PdfTarget) {
     val fetch = s.keep("fetch") { Held<Fetch>(Fetch.Starting) }
     val retry = s.keep("retry") { Held(0) }
     val current = s.keep("page") { Held(0) }
     val count = s.keep("count") { Held(0) }
+    /** The file shown: a citation without one is given the paper's first PDF. */
+    val file = s.keep("file") { Held(target.file) }
+    val reader = s.keep("reader") { PdfReader() }
     val noPdf = stringResource(R.string.no_pdf)
     LaunchedEffect(retry.value) {
         if (fetch.value is Fetch.Ready) return@LaunchedEffect
         fetch.value = Fetch.Starting
         fetch.value = try {
-            var file = target.file
-            if (file.isEmpty()) {
+            if (file.value.isEmpty()) {
                 // A citation without a file: the paper's first PDF.
                 val record = s.peer.call("get_paper", jsonOf("library" to target.library, "id" to target.paper)).json
-                file = record.at("files").list.firstOrNull { it.at("format").text == "pdf" }?.at("id")?.text ?: throw PeerError(PeerError.Code.NOT_FOUND, noPdf)
+                file.value = record.at("files").list.firstOrNull { it.at("format").text == "pdf" }?.at("id")?.text ?: throw PeerError(PeerError.Code.NOT_FOUND, noPdf)
             }
             fetch.value = Fetch.Taking(0, 0)
-            Fetch.Ready(s.state.cache.fetch(file, target.library, target.paper, s.peer) { held, total -> fetch.value = Fetch.Taking(held, total) })
+            Fetch.Ready(s.state.cache.fetch(file.value, target.library, target.paper, s.peer) { held, total -> fetch.value = Fetch.Taking(held, total) })
         } catch (e: PeerError) {
             Fetch.Failed(e)
         } catch (e: CancellationException) {
@@ -108,7 +169,17 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
 
     Column(Modifier.fillMaxSize()) {
         val title = if (count.value > 0) stringResource(R.string.page_of, current.value, count.value) else "PDF"
-        Bar(title, subtitle = target.title.ifEmpty { null }, onBack = s.back)
+        Bar(title, subtitle = target.title.ifEmpty { null }, onBack = s.back) {
+            if (fetch.value is Fetch.Ready) {
+                if (reader.outline.isNotEmpty()) IconButton(onClick = { reader.outlineShown = true }, modifier = Modifier.testTag("pdf-outline")) {
+                    Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, contentDescription = stringResource(R.string.pdf_outline))
+                }
+                // Before Android 15 the renderer cannot look for words: no button that could only fail.
+                if (readsText) IconButton(onClick = { if (reader.searching) reader.end() else reader.searching = true }, modifier = Modifier.testTag("pdf-find")) {
+                    Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.pdf_find))
+                }
+            }
+        }
         when (val state = fetch.value) {
             Fetch.Starting -> Loaded(Load.Loading, {}) {}
             is Fetch.Taking -> Column(Modifier.fillMaxSize().padding(32.dp).semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
@@ -117,13 +188,50 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
                 if (state.total > 0) Text("${shownBytes(state.held)} / ${shownBytes(state.total)}", style = MaterialTheme.typography.bodySmall, color = wisp.muted)
                 Text(stringResource(R.string.taking_pdf), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
             }
-            is Fetch.Ready -> PdfPages(s, state.file, target, current, count)
+            is Fetch.Ready -> PdfPages(s, state.file, file.value, target, reader, current, count)
             is Fetch.Failed -> Failed(state.error) { retry.value++ }
         }
     }
 }
 
-/** A PDF opened with the system's renderer: one page at a time is drawn, on a thread of its own. */
+/** A match of a search: its page (from 0) and where on it, in the page's points. */
+class Match(val page: Int, val marks: List<RectF>)
+
+/** Text selected on a page: from and to where the finger went (in the page's points), the text and where it stands. */
+class Picked(val page: Int, val start: Offset, val stop: Offset, val text: String, val marks: List<RectF>, val done: Boolean = false)
+
+/** What the bar, the search and a long press do to the PDF on show; kept while the screen is on the stack. */
+class PdfReader {
+    var outline by mutableStateOf<List<OutlineEntry>>(emptyList())
+    var outlineRead = false
+    var outlineShown by mutableStateOf(false)
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    /** The query [matches] are of. */
+    var found by mutableStateOf<String?>(null)
+    var matches by mutableStateOf<List<Match>>(emptyList())
+    var finds by mutableStateOf(Finds())
+    /** Each step to a match is a new one, so the view goes to it even when it is the match it went to before. */
+    var shown by mutableIntStateOf(0)
+    var selection by mutableStateOf<Picked?>(null)
+
+    fun step(by: Int) {
+        if (found != query.trim()) return
+        finds = finds.step(by)
+        shown++
+    }
+
+    /** The search closed: its marks go. */
+    fun end() {
+        searching = false
+        query = ""
+        found = null
+        matches = emptyList()
+        finds = Finds()
+    }
+}
+
+/** A PDF opened with the system's renderer: one page at a time is drawn, searched or read, on a thread of its own. */
 private class Document(file: File) : AutoCloseable {
     private val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(descriptor)
@@ -165,6 +273,36 @@ private class Document(file: File) : AutoCloseable {
         }
     }
 
+    /** Every match of [query] on a page, each where it stands in the page's points. */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    suspend fun search(index: Int, query: String): List<List<RectF>> = lock.withLock {
+        if (closed) return emptyList()
+        withContext(Dispatchers.IO) { renderer.openPage(index).use { page -> page.searchText(query).map { it.bounds } } }
+    }
+
+    /**
+     * The text between two points of a page in whole words (one point: the word there), and where it stands. The
+     * renderer selects between points by the character, so each point is made a place in the page's text (the length of
+     * what lies before it), widened to words ([wordSpan]) and selected by those places.
+     */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    suspend fun select(index: Int, start: Offset, stop: Offset): Pair<String, List<RectF>>? = lock.withLock {
+        if (closed) return null
+        withContext(Dispatchers.IO) {
+            renderer.openPage(index).use { page ->
+                val text = page.textContents.joinToString("") { it.text }
+                fun place(at: Offset) = page.selectContent(SelectionBoundary(0), SelectionBoundary(Point(at.x.toInt(), at.y.toInt())))
+                    ?.selectedTextContents?.sumOf { it.text.length }?.coerceIn(0, text.length) ?: 0
+                val from = place(start)
+                val span = wordSpan(text, from, if (stop == start) from else place(stop)) ?: return@use null
+                val picked = page.selectContent(SelectionBoundary(span.first), SelectionBoundary(span.last + 1)) ?: return@use null
+                val contents = picked.selectedTextContents
+                val chosen = contents.joinToString("") { it.text }.trim()
+                if (chosen.isEmpty()) null else chosen to contents.flatMap { it.bounds }
+            }
+        }
+    }
+
     /** Closed once the page being drawn, if any, is done; off the main thread, which it may not wait on. */
     override fun close() {
         if (closed) return
@@ -188,15 +326,35 @@ private sealed class Quote {
     data object CannotLook : Quote()
 }
 
+/** A mark drawn over a page: where, in the page's points, and in what colour. */
+private class Mark(val rect: RectF, val color: Color)
+
+private val QuoteColor = Color(0x73FFD60A)
+private val MatchColor = Color(0x59FFD60A)
+private val CurrentColor = Color(0xB3FF7A00)
+
+/** The pages PDFs were left at, in the app's preferences. */
+private fun pdfPlaces(context: Context): PdfPlaces {
+    val prefs = context.getSharedPreferences("reading", Context.MODE_PRIVATE)
+    return PdfPlaces({ prefs.getString("places", null) }, { prefs.edit().putString("places", it).apply() })
+}
+
 @Composable
-private fun PdfPages(s: Screen, file: File, target: PdfTarget, current: Held<Int>, count: Held<Int>) {
+private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, reader: PdfReader, current: Held<Int>, count: Held<Int>) {
+    val context = LocalContext.current
     val document = remember(file) { runCatching { Document(file) }.getOrNull() }
     DisposableEffect(document) { onDispose { document?.close() } }
     if (document == null) {
         Failed(PeerError(PeerError.Code.BROKEN), null)
         return
     }
-    val list = s.keep("list") { LazyListState(firstVisibleItemIndex = (target.page - 1).coerceIn(0, maxOf(document.count - 1, 0))) }
+    val places = remember { pdfPlaces(context) }
+    val list = s.keep("list") {
+        // A citation opens at its page; anything else where the PDF was left.
+        val page = if (target.page > 0) target.page else places.page(target.library, target.paper, fileId, s.peer.isDemo) ?: 1
+        LazyListState(firstVisibleItemIndex = (page - 1).coerceIn(0, maxOf(document.count - 1, 0)))
+    }
+    val scope = rememberCoroutineScope()
     val quote by produceState<Quote?>(null, document) {
         if (target.quote.isBlank() || target.page <= 0) return@produceState
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) { value = Quote.CannotLook; return@produceState }
@@ -218,58 +376,329 @@ private fun PdfPages(s: Screen, file: File, target: PdfTarget, current: Held<Int
         derivedStateOf {
             val info = list.layoutInfo
             val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
-            (info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle } ?: info.visibleItemsInfo.firstOrNull())?.index?.plus(1) ?: 1
+            (info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle } ?: info.visibleItemsInfo.firstOrNull())?.index?.plus(1)
         }
     }
-    LaunchedEffect(visible, document) { current.value = visible; count.value = document.count }
+    LaunchedEffect(visible, document) {
+        count.value = document.count
+        val page = visible
+        if (page == null) { if (current.value == 0) current.value = list.firstVisibleItemIndex + 1; return@LaunchedEffect }
+        current.value = page
+        places.keep(page, target.library, target.paper, fileId, s.peer.isDemo)
+    }
+    LaunchedEffect(document) {
+        if (reader.outlineRead) return@LaunchedEffect
+        reader.outline = withContext(Dispatchers.IO) { PdfOutline.read(file) }
+        reader.outlineRead = true
+    }
+    // Searched as it is typed, once the typing pauses, through every page.
+    LaunchedEffect(reader.query, reader.searching, document) {
+        if (!reader.searching || Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return@LaunchedEffect
+        val query = reader.query.trim()
+        if (query == reader.found) return@LaunchedEffect
+        delay(350)
+        val matches = if (query.isEmpty()) emptyList() else (0 until document.count).flatMap { page -> document.search(page, query).map { Match(page, it) } }
+        reader.matches = matches
+        reader.finds = Finds.from(matches.map { it.page }, current.value - 1)
+        reader.found = query
+        reader.shown++
+    }
+
+    val view = LocalView.current
+    val menu = remember(view) { SelectionMenu(view) }
+    DisposableEffect(menu) { onDispose { menu.hide() } }
+    /** Where each page on screen is laid out, for the selection's menu to stand by it. */
+    val laidOut = remember { HashMap<Int, LayoutCoordinates>() }
+    // A selection goes when the pages move under it.
+    LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress && reader.selection != null) { menu.hide(); reader.selection = null } }
+    val picked = reader.selection
+    LaunchedEffect(picked?.done, picked?.text) {
+        val selection = reader.selection?.takeIf { it.done } ?: run { menu.hide(); return@LaunchedEffect }
+        val actions = withContext(Dispatchers.Default) { smartActions(context, selection.text) }
+        if (reader.selection !== selection) return@LaunchedEffect
+        menu.show(selection.text, actions, rect = {
+            val coordinates = laidOut[selection.page]?.takeIf { it.isAttached } ?: return@show null
+            val size = document.sizes[selection.page]
+            val scale = coordinates.size.width / size.width
+            val left = selection.marks.minOf { it.left } * scale
+            val top = selection.marks.minOf { it.top } * scale
+            val right = selection.marks.maxOf { it.right } * scale
+            val bottom = selection.marks.maxOf { it.bottom } * scale
+            val a = coordinates.localToRoot(Offset(left, top))
+            val b = coordinates.localToRoot(Offset(right, bottom))
+            Rect(a.x.toInt(), a.y.toInt(), b.x.toInt(), b.y.toInt())
+        }) { reader.selection = null }
+    }
+    /** The selection being worked out: a newer place of the finger cancels it. */
+    val choosing = remember { arrayOfNulls<Job>(1) }
+    fun choose(page: Int, start: Offset, stop: Offset) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        choosing[0]?.cancel()
+        choosing[0] = scope.launch {
+            val (text, marks) = document.select(page, start, stop) ?: return@launch
+            reader.selection = Picked(page, start, stop, text, marks)
+        }
+    }
 
     var zoom by remember { mutableFloatStateOf(1f) }
     var shift by remember { mutableStateOf(Offset.Zero) }
-    BoxWithConstraints(Modifier.fillMaxSize().background(wisp.bubble).testTag("pdf")) {
-        val width = constraints.maxWidth
-        LazyColumn(
-            Modifier.fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, gesture, _ ->
-                        zoom = (zoom * gesture).coerceIn(1f, 4f)
-                        val reach = width * (zoom - 1) / 2
-                        shift = if (zoom == 1f) Offset.Zero else Offset((shift.x + pan.x).coerceIn(-reach, reach), 0f)
+    val inset = with(LocalDensity.current) { 8.dp.toPx() }
+    Column(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(wisp.bubble).testTag("pdf")) {
+            val width = constraints.maxWidth
+            /** Pixels of the screen to a point of page [index]. */
+            fun scale(index: Int) = (width - 2 * inset) / document.sizes[index].width
+            // The match shown stands a quarter of the way down the view.
+            LaunchedEffect(reader.shown) {
+                val match = reader.finds.index?.let { reader.matches.getOrNull(it) } ?: return@LaunchedEffect
+                val top = match.marks.minOfOrNull { it.top } ?: 0f
+                list.scrollToItem(match.page, (top * scale(match.page) - constraints.maxHeight / 4).toInt().coerceAtLeast(0))
+            }
+            LazyColumn(
+                Modifier.fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, gesture, _ ->
+                            zoom = (zoom * gesture).coerceIn(1f, 4f)
+                            val reach = width * (zoom - 1) / 2
+                            shift = if (zoom == 1f) Offset.Zero else Offset((shift.x + pan.x).coerceIn(-reach, reach), 0f)
+                        }
                     }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { if (reader.selection != null) { menu.hide(); reader.selection = null } },
+                            onDoubleTap = { zoom = if (zoom > 1f) 1f else 2f; if (zoom == 1f) shift = Offset.Zero },
+                        )
+                    }
+                    .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = shift.x },
+                state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(document.count) { index ->
+                    val size = document.sizes[index]
+                    val marks = buildList {
+                        (quote as? Quote.Found)?.takeIf { it.page == index }?.marks?.forEach { add(Mark(it, QuoteColor)) }
+                        reader.matches.forEachIndexed { i, match ->
+                            if (match.page == index) match.marks.forEach { add(Mark(it, if (i == reader.finds.index) CurrentColor else MatchColor)) }
+                        }
+                        reader.selection?.takeIf { it.page == index }?.marks?.forEach { add(Mark(it, wisp.accent.copy(alpha = 0.3f))) }
+                    }
+                    PageImage(
+                        document, index, size, width, marks,
+                        select = if (readsText) Selecting(
+                            start = { at -> menu.hide(); reader.selection = null; choose(index, at, at) },
+                            move = { at -> reader.selection?.takeIf { it.page == index }?.let { choose(index, it.start, at) } },
+                            end = { scope.launch { choosing[0]?.join(); reader.selection?.let { reader.selection = Picked(it.page, it.start, it.stop, it.text, it.marks, done = true) } } },
+                        ) else null,
+                        laidOut = laidOut,
+                    )
                 }
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2f; if (zoom == 1f) shift = Offset.Zero }) }
-                .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = shift.x },
-            state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(document.count) { index ->
-                val size = document.sizes[index]
-                val marks = (quote as? Quote.Found)?.takeIf { it.page == index }?.marks.orEmpty()
-                PageImage(document, index, size, width, marks)
+            }
+            if (reader.outlineShown) OutlineSheet(reader.outline, PdfOutline.current(reader.outline, (visible ?: 1) - 1), close = { reader.outlineShown = false }) { entry ->
+                reader.outlineShown = false
+                scope.launch {
+                    val page = entry.page.coerceIn(0, document.count - 1)
+                    // A heading's top is counted up from the page's foot; a line of margin is left above it.
+                    val offset = entry.top?.let { ((document.sizes[page].height - it) * scale(page) - inset * 2).toInt().coerceAtLeast(0) } ?: 0
+                    list.scrollToItem(page, offset)
+                }
+            }
+            when (quote) {
+                Quote.NotFound -> Toast(stringResource(R.string.quote_not_found), Modifier.align(Alignment.BottomCenter))
+                Quote.CannotLook -> QuoteNote(target, Modifier.align(Alignment.BottomCenter))
+                else -> {}
             }
         }
-        when (quote) {
-            Quote.NotFound -> Toast(stringResource(R.string.quote_not_found), Modifier.align(Alignment.BottomCenter))
-            Quote.CannotLook -> QuoteNote(target, Modifier.align(Alignment.BottomCenter))
-            else -> {}
-        }
+        if (reader.searching) PdfSearchBar(reader)
     }
+
 }
 
+/** What a long press on a page does: the word under the finger, then the text up to where it goes, then done. */
+private class Selecting(val start: (Offset) -> Unit, val move: (Offset) -> Unit, val end: () -> Unit)
+
 @Composable
-private fun PageImage(document: Document, index: Int, size: Size, width: Int, marks: List<RectF>) {
+private fun PageImage(document: Document, index: Int, size: Size, width: Int, marks: List<Mark>, select: Selecting?, laidOut: HashMap<Int, LayoutCoordinates>) {
     val label = stringResource(R.string.page_n, index + 1)
     val bitmap by produceState<Bitmap?>(null, document, index, width) {
         // Drawn at twice the screen's width at most, so a page read zoomed stays sharp enough.
         value = document.draw(index, (width * 1.5f).toInt().coerceIn(600, 2400))
     }
-    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(size.width / size.height).background(Color.White).semantics { contentDescription = label }) {
+    DisposableEffect(index) { onDispose { laidOut.remove(index) } }
+    var box = Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(size.width / size.height).background(Color.White)
+        .semantics { contentDescription = label }
+        .onGloballyPositioned { laidOut[index] = it }
+    if (select != null) box = box.pointerInput(index) {
+        // The finger's place in the page's points.
+        fun points(at: Offset) = Offset(at.x * size.width / this.size.width, at.y * size.height / this.size.height)
+        detectDragGesturesAfterLongPress(
+            onDragStart = { select.start(points(it)) },
+            onDrag = { change, _ -> change.consume(); select.move(points(change.position)) },
+            onDragEnd = select.end,
+            onDragCancel = select.end,
+        )
+    }
+    Box(box) {
         bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize()) }
         if (marks.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
             val scale = this.size.width / size.width
             for (mark in marks) drawRect(
-                Color(0x73FFD60A), topLeft = Offset(mark.left * scale, mark.top * scale),
-                size = Size((mark.right - mark.left) * scale, (mark.bottom - mark.top) * scale),
+                mark.color, topLeft = Offset(mark.rect.left * scale, mark.rect.top * scale),
+                size = Size((mark.rect.right - mark.rect.left) * scale, (mark.rect.bottom - mark.rect.top) * scale),
             )
         }
+    }
+}
+
+/** The search over a PDF, under it as the iPhone's is: the words, which match of how many, the previous and next, done. */
+@Composable
+private fun PdfSearchBar(reader: PdfReader) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Column(Modifier.background(wisp.ground)) {
+        HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            SearchField(reader.query, { reader.query = it }, stringResource(R.string.pdf_find), Modifier.weight(1f).focusRequester(focus), onSubmit = { reader.step(1) })
+            val query = reader.query.trim()
+            if (query.isNotEmpty() && reader.found == query) {
+                val index = reader.finds.index
+                Text(
+                    if (index != null) "${index + 1} / ${reader.finds.pages.size}" else stringResource(R.string.pdf_find_none),
+                    style = MaterialTheme.typography.bodySmall, color = wisp.muted, maxLines = 1,
+                    modifier = Modifier.padding(start = 8.dp).testTag("pdf-search-count"),
+                )
+            }
+            val more = reader.finds.pages.size > 1
+            IconButton(onClick = { reader.step(-1) }, enabled = more) { Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = stringResource(R.string.pdf_find_previous)) }
+            IconButton(onClick = { reader.step(1) }, enabled = more) { Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = stringResource(R.string.pdf_find_next)) }
+            TextButton(onClick = reader::end, modifier = Modifier.testTag("pdf-search-done")) { Text(stringResource(R.string.pdf_find_done)) }
+        }
+    }
+}
+
+/** The PDF's outline: its headings, indented by level, each with its page; the one being read stands out. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OutlineSheet(outline: List<OutlineEntry>, current: Int?, close: () -> Unit, go: (OutlineEntry) -> Unit) {
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = ((current ?: 0) - 3).coerceAtLeast(0))
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(), containerColor = wisp.ground) {
+        Text(
+            stringResource(R.string.pdf_outline), style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+        )
+        LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding().testTag("pdf-outline-list"), state = list) {
+            itemsIndexed(outline) { i, entry ->
+                val here = i == current
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { go(entry) }
+                        .padding(start = 20.dp + 16.dp * minOf(entry.depth, 4), end = 20.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        entry.title, style = if (entry.depth == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal, color = if (here) wisp.accent else wisp.ink,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    Text("${entry.page + 1}", style = MaterialTheme.typography.bodySmall, color = wisp.muted, modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        }
+    }
+}
+
+/** What the system offers for a text (a translation when it is in another language), as a text field's menu has it; off the main thread. */
+private fun smartActions(context: Context, text: String): List<RemoteAction> {
+    if (text.length > 2000) return emptyList()
+    return try {
+        val classifier = context.getSystemService(TextClassificationManager::class.java)?.textClassifier ?: return emptyList()
+        classifier.classifyText(TextClassification.Request.Builder(text, 0, text.length).build()).actions
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+/**
+ * The floating menu over a selection, as a text field's: copy, share, what the system offers for the text (its
+ * translation among them), and the apps that take a selected text (`ACTION_PROCESS_TEXT`, a translator's for one).
+ */
+private class SelectionMenu(private val view: View) {
+    private var mode: ActionMode? = null
+    private var hiding = false
+
+    fun show(text: String, actions: List<RemoteAction>, rect: () -> Rect?, gone: () -> Unit) {
+        hide()
+        val context = view.context
+        val manager = context.packageManager
+        val titles = actions.map { it.title.toString() }.toSet()
+        val takers: List<ResolveInfo> = runCatching { manager.queryIntentActivities(Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain"), 0) }
+            .getOrDefault(emptyList()).filter { it.loadLabel(manager).toString() !in titles }
+        val callback = object : ActionMode.Callback2() {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                menu.add(Menu.NONE, COPY, 0, context.getString(R.string.copy))
+                menu.add(Menu.NONE, SHARE, 1, context.getString(R.string.share))
+                actions.forEachIndexed { i, action -> menu.add(Menu.NONE, ACTION + i, 2 + i, action.title) }
+                takers.forEachIndexed { i, taker -> menu.add(Menu.NONE, TAKER + i, 100 + i, taker.loadLabel(manager)) }
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                val id = item.itemId
+                runCatching {
+                    when {
+                        id == COPY -> context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(null, text))
+                        id == SHARE -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+                        id - ACTION in actions.indices -> send(context, actions[id - ACTION])
+                        id - TAKER in takers.indices -> {
+                            val activity = takers[id - TAKER].activityInfo
+                            context.startActivity(
+                                Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain").setClassName(activity.packageName, activity.name)
+                                    .putExtra(Intent.EXTRA_PROCESS_TEXT, text).putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true),
+                            )
+                        }
+                    }
+                }
+                mode.finish()
+                return true
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode) {
+                if (this@SelectionMenu.mode !== mode) return
+                this@SelectionMenu.mode = null
+                if (!hiding) gone()
+            }
+
+            override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+                rect()?.let { outRect.set(it) }
+            }
+        }
+        mode = view.startActionMode(callback, ActionMode.TYPE_FLOATING)
+    }
+
+    /** A system action's intent sent from the app in front, which lets it open its own window. */
+    private fun send(context: Context, action: RemoteAction) {
+        val options = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA ->
+                ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE).toBundle()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                @Suppress("DEPRECATION") ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
+            else -> null
+        }
+        action.actionIntent.send(context, 0, null, null, null, null, options)
+    }
+
+    fun hide() {
+        val shown = mode ?: return
+        hiding = true
+        shown.finish()
+        mode = null
+        hiding = false
+    }
+
+    private companion object {
+        const val COPY = 1
+        const val SHARE = 2
+        const val ACTION = 100
+        const val TAKER = 200
     }
 }
 

@@ -14,6 +14,8 @@ final class RelayPeer: Peer, @unchecked Sendable {
     let shelf: OfflineShelf
     private let link: Link
     private var foreground: NSObjectProtocol?
+    /// Hears each answer to a `call` (the papers it showed go into the system's search, `Spotlight`).
+    private let onAnswer: (@Sendable (String, [String: JSON], JSON) -> Void)?
 
     /// How long a `call` or a `hello` waits for its answer before the computer counts as away.
     static let answerWait: Duration = .seconds(40)
@@ -22,12 +24,14 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     /// `watchNetwork` false (the tests) leaves the system's network and the app's coming to the front unwatched;
     /// `localNetwork` then says whether the phone is on Wi-Fi or Ethernet. `onNear` hears the near relay a `hello`
-    /// told of (nil: forgotten), to be kept with the pairing. `offline` is where the shelves of kept answers are
-    /// (`OfflineShelf.root` for the app); nil, a folder of its own in the temporary directory (the tests).
-    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, offline: URL? = nil, onNear: (@Sendable (URL?) -> Void)? = nil) {
+    /// told of (nil: forgotten), to be kept with the pairing. `onAnswer` hears each tool, its arguments and what it answered.
+    /// `offline` is where the shelves of kept answers are (`OfflineShelf.root` for the app); nil, a folder of its own in
+    /// the temporary directory (the tests).
+    init?(pairing: Pairing, session: URLSession? = nil, deviceId: String = Keychain.deviceId, deviceName: String? = nil, watchNetwork: Bool = true, localNetwork: Bool = true, offline: URL? = nil, onNear: (@Sendable (URL?) -> Void)? = nil, onAnswer: (@Sendable (String, [String: JSON], JSON) -> Void)? = nil) {
         guard let secret = pairing.secretBytes, secret.count == 32 else { return nil }
         guard RelayAddress.usable(pairing.relay) else { return nil }
         self.pairing = pairing
+        self.onAnswer = onAnswer
         self.keys = RemoteKeys(secret: secret)
         self.shelf = OfflineShelf(room: keys.room, root: offline ?? FileManager.default.temporaryDirectory.appendingPathComponent("offline-" + UUID().uuidString, isDirectory: true))
         let session = session ?? {
@@ -61,7 +65,9 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer {
         let link = self.link
-        return try await shelf.answer(tool, args, presence: { await link.state }) { try await link.request(["do": "call", "tool": .string(tool), "args": .object(args)]) }
+        let answer = try await shelf.answer(tool, args, presence: { await link.state }) { try await link.request(["do": "call", "tool": .string(tool), "args": .object(args)]) }
+        onAnswer?(tool, args, answer.json)
+        return answer
     }
 
     func file(library: String, paper: String, file: String, from: Int) -> AsyncThrowingStream<FilePart, Error> {
@@ -127,6 +133,52 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     func stop(ask: String) async {
         _ = try? await link.send(["do": "stop", "ask": .string(ask)], id: randomHex())
+    }
+
+    /// One answer, waited for as a stream's frame is (the lookups and the PDF may take two minutes), and kept to be
+    /// sent again on another relay until it came, as an `ask` is.
+    func add(library: String, text: String) async throws -> Added {
+        let frames = try await link.stream(["do": "add", "library": .string(library), "text": .string(text)], untilEnd: true)
+        let frame = try await Link.whole(Link.answer(of: frames))
+        if let error = Link.error(of: frame) { throw error }
+        return Added(frame.head["ok"])
+    }
+
+    func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> {
+        let link = self.link
+        let (events, continuation) = AsyncStream<PodcastEvent>.makeStream()
+        let task = Task {
+            do {
+                let frames = try await link.stream(["do": "podcast", "library": .string(library), "paper": .string(paper)], untilEnd: true)
+                for try await frame in frames {
+                    if let error = Link.error(of: frame) { continuation.yield(.failed(error)); break }
+                    guard let event = Self.podcastEvent(frame.head["event"]) else { continue }
+                    continuation.yield(event)
+                    if case .done = event { break }
+                    if case .failed = event { break }
+                }
+            } catch let error as PeerError {
+                continuation.yield(.failed(error))
+            } catch is CancellationError {
+            } catch {
+                continuation.yield(.failed(PeerError.away()))
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return events
+    }
+
+    /// An event of a `podcast`; nil for a kind this app does not know (passed over). A making that failed on the
+    /// computer (the model, the speech service) may go through when asked again.
+    static func podcastEvent(_ event: JSON) -> PodcastEvent? {
+        switch event["kind"].text {
+        case "started": return .started(again: event["again"].bool ?? false)
+        case "progress": return .progress(turns: event["turns"].int ?? 0, seconds: event["seconds"].double ?? 0)
+        case "done": return .done(sound: event["sound"].text, script: event["script"].text, seconds: event["seconds"].double ?? 0)
+        case "failed": return .failed(PeerError(code: .failed, message: event["message"].text.isEmpty ? String(localized: "电脑上没能生成播客。") : event["message"].text))
+        default: return nil
+        }
     }
 
     func presence() -> AsyncStream<Presence> {

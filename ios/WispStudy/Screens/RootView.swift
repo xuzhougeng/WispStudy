@@ -49,7 +49,12 @@ struct ShellView: View {
         // that a notice about it is not shown.
         .onAppear { openNotice() }
         .onChange(of: model.notices.toOpen) { openNotice() }
-        .onChange(of: router.path) { _, path in model.notices.showing = Self.conversation(on: path) }
+        .onAppear { openSearched() }
+        .onChange(of: model.searched) { openSearched() }
+        .onChange(of: router.path) { _, path in
+            model.notices.showing = Self.conversation(on: path)
+            model.notices.showingPaper = Self.paper(on: path)
+        }
         .alert("这篇文献没有 PDF", isPresented: Binding { router.withoutPDF != nil } set: { if !$0 { router.withoutPDF = nil } }, presenting: router.withoutPDF) { link in
             Button("看这篇文献") { router.path.append(.paper(library: link.library, paper: link.paper, title: "")) }
             Button("好", role: .cancel) {}
@@ -62,6 +67,20 @@ struct ShellView: View {
         guard let notice = model.notices.toOpen else { return }
         model.notices.toOpen = nil
         router.path = Notices.routes(notice)
+    }
+
+    /// The paper the top of `path` shows, as `Notices.paperKey` names it.
+    static func paper(on path: [Route]) -> String? {
+        guard case .paper(let library, let paper, _) = path.last else { return nil }
+        return Notices.paperKey(library: library, paper: paper)
+    }
+
+    /// A paper found in the system's search: opened over whatever was open, as a notice is. The demo has none.
+    private func openSearched() {
+        guard let link = model.searched else { return }
+        model.searched = nil
+        guard !peer.isDemo else { return }
+        router.path = [.paper(library: link.library, paper: link.paper, title: "")]
     }
 
     /// The conversation the top of `path` shows, read or asked in.
@@ -101,14 +120,16 @@ struct ShellView: View {
     private func panesView(_ panes: Panes, width: CGFloat) -> some View {
         let beside = router.beside(in: panes)
         let split = router.split
+        let listShown = !beside && !(router.listHidden && split < router.path.count)
         HStack(spacing: 0) {
-            if !beside {
+            if listShown {
                 NavigationStack(path: Binding { router.list } set: { router.list = $0 }) {
                     ShelfView()
                         .navigationDestination(for: Route.self) { Self.screen($0) }
                 }
                 .environment(\.inList, true)
                 .frame(width: min(max(width * 0.36, 320), 400))
+                .transition(.move(edge: .leading))
                 Divider()
             }
             Group {
@@ -116,7 +137,8 @@ struct ShellView: View {
                     let root = router.path[split]
                     NavigationStack(path: Binding { router.rest(in: panes) } set: { router.setRest($0) }) {
                         Self.screen(root)
-                            .navigationDestination(for: Route.self) { Self.screen($0) }
+                            .modifier(ListToggle(shown: !beside))
+                            .navigationDestination(for: Route.self) { Self.screen($0).modifier(ListToggle(shown: !beside)) }
                     }
                     .id(root)
                 } else {

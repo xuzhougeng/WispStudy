@@ -2,7 +2,8 @@ import PDFKit
 import SwiftUI
 
 /// A paper's PDF: fetched in parts with progress, kept in Caches, opened at a page and with the
-/// quotation of a citation found and shown.
+/// quotation of a citation found and shown, else at the page it was left at. Its bar searches it and
+/// shows its outline; a selection is copied or translated by the system's own menu.
 struct PDFScreen: View {
     let target: PDFTarget
     @Environment(\.peer) private var peer
@@ -10,13 +11,18 @@ struct PDFScreen: View {
     @State private var foundQuote: Bool?
     @State private var page = 0
     @State private var pages = 0
+    @State private var reader = PDFReader()
+    @State private var outlineShown = false
 
     enum Fetch {
         case starting
         case fetching(held: Int, total: Int)
-        case ready(URL)
+        /// The file, and its id (a citation without one is given the paper's first PDF).
+        case ready(URL, file: String)
         case failed(PeerError)
     }
+
+    private var places: PDFPlaces { PDFPlaces() }
 
     var body: some View {
         Group {
@@ -36,10 +42,20 @@ struct PDFScreen: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityElement(children: .combine)
-            case .ready(let url):
-                PDFKitView(url: url, page: target.page, quote: target.quote, found: $foundQuote, current: $page, count: $pages)
-                    .ignoresSafeArea(edges: .bottom)
-                    .accessibilityIdentifier("pdf")
+            case .ready(let url, let file):
+                // A citation opens at its page; anything else where the PDF was left.
+                // Page 1 is where it opens anyway, at the top with its margin.
+                let left = target.page > 0 ? 0 : places.page(library: target.library, paper: target.paper, file: file, demo: peer.isDemo) ?? 0
+                VStack(spacing: 0) {
+                    PDFKitView(url: url, page: target.page > 0 ? target.page : (left > 1 ? left : 0), quote: target.page > 0 ? target.quote : "", reader: reader, found: $foundQuote, current: $page, count: $pages)
+                        // Under the home indicator, not under the keyboard or the search: a match is placed in the part seen.
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .accessibilityIdentifier("pdf")
+                        .onChange(of: page) { _, page in
+                            places.keep(page, library: target.library, paper: target.paper, file: file, demo: peer.isDemo)
+                        }
+                    if reader.searching { PDFSearchBar(reader: reader) }
+                }
             case .failed(let error):
                 FailedView(error: error) { await fetch() }
             }
@@ -60,6 +76,21 @@ struct PDFScreen: View {
         }
         .navigationTitle(pages > 0 ? Text("第 \(page) / \(pages) 页") : Text("PDF"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if case .ready = state {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !reader.outline.isEmpty {
+                        Button { outlineShown = true } label: { Image(systemName: "list.bullet.indent") }
+                            .accessibilityLabel(Text("目录"))
+                            .accessibilityIdentifier("pdf-outline")
+                    }
+                    Button { if reader.searching { reader.end() } else { reader.searching = true } } label: { Image(systemName: "magnifyingglass") }
+                        .accessibilityLabel(Text("在 PDF 里找"))
+                        .accessibilityIdentifier("pdf-find")
+                }
+            }
+        }
+        .sheet(isPresented: $outlineShown) { OutlineSheet(reader: reader) }
         .task { await fetch() }
     }
 
@@ -79,7 +110,7 @@ struct PDFScreen: View {
             let url = try await PDFCache.shared.fetch(file, library: target.library, paper: target.paper, peer: peer) { held, total in
                 Task { @MainActor in state = .fetching(held: held, total: total) }
             }
-            state = .ready(url)
+            state = .ready(url, file: file)
         } catch let error as PeerError {
             state = .failed(error)
         } catch is CancellationError {
@@ -93,6 +124,7 @@ struct PDFKitView: UIViewRepresentable {
     let url: URL
     let page: Int
     let quote: String
+    let reader: PDFReader
     @Binding var found: Bool?
     @Binding var current: Int
     @Binding var count: Int
@@ -111,16 +143,19 @@ struct PDFKitView: UIViewRepresentable {
         DispatchQueue.main.async {
             count = document.pageCount
             current = 1
+            reader.attach(view)
         }
         guard page > 0, let target = document.page(at: min(page, document.pageCount) - 1) else { return view }
         let selection = quote.isEmpty ? nil : Self.find(quote, on: target, in: document)
+        // Where it is, read before the view is given it (once shown, a selection may no longer say).
+        let bounds = selection?.bounds(for: target)
         if let selection {
             selection.color = UIColor.systemYellow.withAlphaComponent(0.45)
             view.highlightedSelections = [selection]
         }
         // A view not yet laid out goes nowhere (and lays out at page 1 after): it goes once it has a size.
         view.once = { [page, quote] view in
-            if let selection { view.go(to: Self.destination(of: selection, on: target, in: view)) } else { view.go(to: target) }
+            if let bounds, bounds.minY.isFinite { view.go(to: Self.destination(of: bounds, on: target, in: view)) } else { view.go(to: target) }
             current = page
             if !quote.isEmpty { found = selection != nil }
         }
@@ -133,7 +168,11 @@ struct PDFKitView: UIViewRepresentable {
     /// view not under the bars. `go(to: PDFSelection)` puts the selection at the scroll view's top edge, under the
     /// navigation bar (and the demo's banner), so a sentence above a figure ended out of sight.
     static func destination(of selection: PDFSelection, on page: PDFPage, in view: PDFView) -> PDFDestination {
-        let bounds = selection.bounds(for: page)
+        destination(of: selection.bounds(for: page), on: page, in: view)
+    }
+
+    /// The same for a place on a page, in the page's space.
+    static func destination(of bounds: CGRect, on page: PDFPage, in view: PDFView) -> PDFDestination {
         let scale = max(view.scaleFactor, 0.01)
         let insets = view.safeAreaInsets
         let visible = max(view.bounds.height - insets.top - insets.bottom, 1)

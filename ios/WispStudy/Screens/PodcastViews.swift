@@ -17,7 +17,7 @@ struct PodcastsView: View {
             } else {
                 List {
                     ForEach(podcasts) { podcast in
-                        NavigationLink(value: Route.podcast(podcast)) {
+                        RouteLink(Route.podcast(podcast)) {
                             PodcastRow(podcast: podcast, showsLibrary: library == nil)
                         }
                     }

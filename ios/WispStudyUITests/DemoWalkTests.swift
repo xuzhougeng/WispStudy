@@ -37,8 +37,25 @@ final class DemoWalkTests: XCTestCase {
         let read = app.buttons["read-pdf"]
         XCTAssertTrue(read.waitForExistence(timeout: 5))
         read.tap()
-        XCTAssertTrue(app.otherElements["pdf"].waitForExistence(timeout: 20) || app.navigationBars.staticTexts["第 1 / 4 页"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.navigationBars.staticTexts["第 1 / 4 页"].waitForExistence(timeout: 10))
+        // At page 1, or where it was left the last time.
+        let anyPage = app.navigationBars.staticTexts.matching(NSPredicate(format: "label MATCHES '第 [1-4] / 4 页'")).firstMatch
+        XCTAssertTrue(app.otherElements["pdf"].waitForExistence(timeout: 20) || anyPage.waitForExistence(timeout: 20))
+        XCTAssertTrue(anyPage.waitForExistence(timeout: 10))
+
+        // Its outline goes to a heading's page; a search there counts the matches through the whole PDF.
+        app.buttons["pdf-outline"].tap()
+        let results = app.buttons["3 Results"]
+        XCTAssertTrue(results.waitForExistence(timeout: 5))
+        results.tap()
+        XCTAssertTrue(app.navigationBars.staticTexts["第 3 / 4 页"].waitForExistence(timeout: 10))
+        app.buttons["pdf-find"].tap()
+        let field = app.textFields["pdf-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("quiescent")
+        let count = app.staticTexts["pdf-search-count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertEqual(count.label, "3 / 5", "the first match on the page being read, of every match")
+        app.buttons["pdf-search-done"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // A question about the paper, and its answer
@@ -61,5 +78,40 @@ final class DemoWalkTests: XCTestCase {
         // Back to the shelf, and out of the demo
         app.buttons["leave-demo"].tap()
         XCTAssertTrue(app.buttons["demo"].waitForExistence(timeout: 5))
+    }
+
+    /// 添加文献 and 生成播客 in the demo: offered as with a computer, and each says the demo does not do it.
+    @MainActor
+    func testTheDemoNeitherAddsNorMakesAPodcast() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-demo", "-fast"]
+        app.launch()
+
+        let library = app.staticTexts["植物根尖单细胞"]
+        XCTAssertTrue(library.waitForExistence(timeout: 10))
+        library.tap()
+
+        // 添加文献: the sheet, a DOI, and the demo's refusal
+        let add = app.buttons["add-paper"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let field = app.textViews["add-text"].exists ? app.textViews["add-text"] : app.textFields["add-text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("10.1038/s41586-020-2649-2")
+        app.buttons["add"].tap()
+        XCTAssertTrue(app.staticTexts["演示里不能往文献库里添加文献。"].waitForExistence(timeout: 10))
+        app.buttons["取消"].tap()
+
+        // 生成播客 on the paper that has no podcast: asked first, then the demo's refusal in the row
+        let paper = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'A single-cell RNA sequencing'")).firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 10))
+        paper.tap()
+        let make = app.buttons["make-podcast"]
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        make.tap()
+        XCTAssertTrue(app.alerts["生成这篇的播客？"].waitForExistence(timeout: 5))
+        app.alerts.buttons["生成"].tap()
+        XCTAssertTrue(app.staticTexts["演示里不能生成播客：演示的文献已经带着一期播客。"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["make-podcast-again"].exists, "a refusal is not offered again")
     }
 }

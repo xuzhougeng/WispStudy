@@ -62,6 +62,26 @@ final class RelayPeerTests: XCTestCase {
                     Frame(head: ["v": 1, "re": id, "event": ["kind": "text", "add": "细胞"]]),
                     Frame(head: ["v": 1, "re": id, "event": ["kind": "done", "conversation": "C-9", "stopped": false, "shown": "九类细胞"]]),
                 ]
+            case "add":
+                switch head["text"].text {
+                case "10.1038/s41586-020-2649-2":
+                    return [Frame(head: ["v": 1, "re": id, "ok": ["outcome": "added", "paperId": "P-7", "title": "Array programming with NumPy", "pdf": "saved", "doi": "10.1038/s41586-020-2649-2", "library": "L-1"]])]
+                case "nothing":
+                    return [Frame(head: ["v": 1, "re": id, "error": "没有认出要添加的文献：请输入 DOI、PMID、arXiv 编号，或者文献网页（或 PDF）的链接。", "code": "refused"])]
+                default:
+                    return [Frame(head: ["v": 1, "re": id, "ok": ["outcome": "not_found", "reason": "Crossref 不认识这个 DOI。"]])]
+                }
+            case "podcast":
+                if head["paper"].text == "P-busy" {
+                    return [Frame(head: ["v": 1, "re": id, "error": "电脑上已经在做两期播客了，等一期做好再来。", "code": "busy"])]
+                }
+                return [
+                    Frame(head: ["v": 1, "re": id, "event": ["kind": "started"]]),
+                    Frame(head: ["v": 1, "re": id, "event": ["kind": "progress", "turns": 1, "seconds": 1]]),
+                    Frame(head: ["v": 1, "re": id, "event": ["kind": "unknown-later"]]),
+                    Frame(head: ["v": 1, "re": id, "event": ["kind": "progress", "turns": 2, "seconds": .number(2.5)]]),
+                    Frame(head: ["v": 1, "re": id, "event": ["kind": "done", "sound": "R-8", "script": "R-9", "seconds": .number(2.5)]]),
+                ]
             default:
                 return []
             }
@@ -267,6 +287,90 @@ final class RelayPeerTests: XCTestCase {
         XCTAssertEqual(head["paper"], .null)
         XCTAssertEqual(head["conversation"], .null)
         XCTAssertEqual(head["text"].text, "几类？")
+    }
+
+    func testAPaperAddedIsReadFromItsOneAnswerAndARefusalIsTheComputersSentence() async throws {
+        let peer = try peer()
+        let added = try await peer.add(library: "L-1", text: "10.1038/s41586-020-2649-2")
+        XCTAssertEqual(added, Added(["outcome": "added", "paperId": "P-7", "title": "Array programming with NumPy", "pdf": "saved"]))
+        XCTAssertEqual(added.pdf, .saved)
+        XCTAssertTrue(added.inLibrary)
+        let head = try XCTUnwrap(relay.heads.last { $0["do"].text == "add" })
+        XCTAssertEqual(head["library"].text, "L-1")
+        XCTAssertEqual(head["text"].text, "10.1038/s41586-020-2649-2")
+        let unknown = try await peer.add(library: "L-1", text: "10.9999/nope")
+        XCTAssertEqual(unknown.outcome, .notFound)
+        XCTAssertEqual(unknown.reason, "Crossref 不认识这个 DOI。")
+        XCTAssertFalse(unknown.inLibrary)
+        do {
+            _ = try await peer.add(library: "L-1", text: "nothing")
+            XCTFail("named nothing")
+        } catch let error as PeerError {
+            XCTAssertEqual(error.code, .refused)
+            XCTAssertTrue(error.message.hasPrefix("没有认出要添加的文献"))
+            XCTAssertFalse(error.mayPass)
+        }
+    }
+
+    func testAPodcastsEventsComeInOrderAndAnErrorEndsThem() async throws {
+        let peer = try peer()
+        var events: [PodcastEvent] = []
+        for await event in peer.makePodcast(library: "L-1", paper: "P-1") { events.append(event) }
+        XCTAssertEqual(events, [.started(again: false), .progress(turns: 1, seconds: 1), .progress(turns: 2, seconds: 2.5), .done(sound: "R-8", script: "R-9", seconds: 2.5)])
+        let head = try XCTUnwrap(relay.heads.last { $0["do"].text == "podcast" })
+        XCTAssertEqual(head["library"].text, "L-1")
+        XCTAssertEqual(head["paper"].text, "P-1")
+        var busy: [PodcastEvent] = []
+        for await event in peer.makePodcast(library: "L-1", paper: "P-busy") { busy.append(event) }
+        XCTAssertEqual(busy, [.failed(PeerError(code: .busy, message: "电脑上已经在做两期播客了，等一期做好再来。"))])
+    }
+
+    @MainActor
+    func testAMakingIsFollowedByTheAppToItsEnd() async throws {
+        let makings = PodcastMakings()
+        // Kept by the test as the app keeps it: a peer let go of closes its link.
+        let peer = try peer()
+        makings.start(peer: peer, library: "L-1", paper: "P-1")
+        XCTAssertEqual(makings.state(library: "L-1", paper: "P-1"), .starting)
+        for _ in 0..<100 where makings.state(library: "L-1", paper: "P-1")?.running == true { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(makings.state(library: "L-1", paper: "P-1"), .done(seconds: 2.5))
+        // The demo makes none, and says why; a refusal is not offered again.
+        makings.start(peer: DemoPeer(pace: 0), library: "L-1", paper: "P-2")
+        for _ in 0..<100 where makings.state(library: "L-1", paper: "P-2")?.running == true { try await Task.sleep(for: .milliseconds(20)) }
+        guard case .failed(let error) = makings.state(library: "L-1", paper: "P-2") else { return XCTFail("the demo made a podcast") }
+        XCTAssertEqual(error.code, .refused)
+        XCTAssertFalse(error.mayPass)
+        makings.forgetFailure(library: "L-1", paper: "P-2")
+        XCTAssertNil(makings.state(library: "L-1", paper: "P-2"))
+        makings.forgetFailure(library: "L-1", paper: "P-1")
+        XCTAssertEqual(makings.state(library: "L-1", paper: "P-1"), .done(seconds: 2.5), "only a failure is let go of")
+        withExtendedLifetime(peer) {}
+    }
+
+    func testAPodcastsEventsAreReadAsThePageListsThem() {
+        XCTAssertEqual(RelayPeer.podcastEvent(["kind": "started"]), .started(again: false))
+        XCTAssertEqual(RelayPeer.podcastEvent(["kind": "started", "again": true]), .started(again: true))
+        XCTAssertEqual(RelayPeer.podcastEvent(["kind": "progress", "turns": 3, "seconds": .number(41.5)]), .progress(turns: 3, seconds: 41.5))
+        XCTAssertEqual(RelayPeer.podcastEvent(["kind": "done", "sound": "R-1", "script": "R-2", "seconds": 180]), .done(sound: "R-1", script: "R-2", seconds: 180))
+        guard case .failed(let error) = RelayPeer.podcastEvent(["kind": "failed", "message": "语音服务没有回应。"]) else { return XCTFail("failed") }
+        XCTAssertEqual(error.message, "语音服务没有回应。")
+        XCTAssertTrue(error.mayPass, "a making that failed may go through when asked again")
+        XCTAssertNil(RelayPeer.podcastEvent(["kind": "later", "x": 1]))
+    }
+
+    func testWhatBecameOfAPaperAddedIsReadAndAnUnknownOutcomeIsAFailure() {
+        let held = Added(["outcome": "held", "paperId": "P-1", "title": "Roots", "pdf": "none", "pdfReason": "没有找到开放获取的全文。", "library": "L-1"])
+        XCTAssertEqual(held.outcome, .held)
+        XCTAssertEqual(held.pdf, .absent)
+        XCTAssertEqual(held.pdfReason, "没有找到开放获取的全文。")
+        XCTAssertTrue(held.inLibrary)
+        let trashed = Added(["outcome": "in_trash", "paperId": "P-2", "title": "Leaves", "reason": "这篇文献在回收站里，没有导入。"])
+        XCTAssertEqual(trashed.outcome, .inTrash)
+        XCTAssertNil(trashed.pdf)
+        XCTAssertFalse(trashed.inLibrary)
+        XCTAssertEqual(Added(["outcome": "not_recognised", "reason": "没有在这个网址里认出文献"]).outcome, .notRecognised)
+        XCTAssertEqual(Added(["outcome": "later", "reason": "?"]).outcome, .failed)
+        XCTAssertEqual(Added(["outcome": "added", "paperId": "P-3", "pdf": "had"]).pdf, .had)
     }
 
     func testStopNamesTheAsk() async throws {

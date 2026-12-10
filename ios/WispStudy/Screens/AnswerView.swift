@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 /// An answer of the assistant, drawn from Markdown with tables and formulas in a web view that loads
-/// only the app's own files (markdown-it and KaTeX in `Web/`). Links are handed to the app and opened
+/// only the app's own files (markdown-it, KaTeX and Mermaid in `Web/`). Links are handed to the app and opened
 /// nowhere else; the view is as tall as the answer.
 struct AnswerView: View {
     let markdown: String
@@ -85,7 +85,7 @@ private struct AnswerWeb: UIViewRepresentable {
             guard markdown != shown || coming != shownComing else { return }
             shown = markdown
             shownComing = coming
-            let note = String(localized: "图表的源码（手机上暂不画图）")
+            let note = String(localized: "这张图画不出来，下面是它的源码")
             let call = "wispRender(\(Self.literal(markdown)), \(Self.literal(note)), \(coming))"
             view?.evaluateJavaScript(call)
         }

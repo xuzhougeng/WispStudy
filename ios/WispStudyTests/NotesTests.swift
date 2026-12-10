@@ -15,6 +15,8 @@ final class NotesTests: XCTestCase {
         func file(library: String, paper: String, file: String, from: Int) -> AsyncThrowingStream<FilePart, Error> { demo.file(library: library, paper: paper, file: file, from: from) }
         func ask(_ question: Question) -> Asking { demo.ask(question) }
         func stop(ask: String) async {}
+        func add(library: String, text: String) async throws -> Added { try await demo.add(library: library, text: text) }
+        func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> { demo.makePodcast(library: library, paper: paper) }
         func presence() -> AsyncStream<Presence> { demo.presence() }
         func unpair() async {}
     }

@@ -1,11 +1,16 @@
 import SwiftUI
 
-/// A library's papers, with search; 播客 (when it has one), 笔记 and 历史 in the toolbar, the library's assistant in the floating button; a long press on a paper
-/// offers quick questions and the ways to its PDF, notes and conversations (`paperActions`).
+/// A library's papers, with search; 播客 (when it has one), 笔记, 历史 and 添加文献 in the toolbar, the library's assistant in
+/// the floating button; a long press on a paper offers quick questions and the ways to its PDF, notes and conversations
+/// (`paperActions`).
 struct LibraryView: View {
     let library: String
     let name: String
     @Environment(\.peer) private var peer
+    @Environment(Router.self) private var router
+    @Environment(\.inList) private var inList
+    /// 添加文献's sheet is open.
+    @State private var adding = false
     @State private var load: Load<JSON> = .loading
     @State private var query = ""
     /// The library last opened: the one the shelf's floating button asks.
@@ -26,7 +31,7 @@ struct LibraryView: View {
                 List {
                     Section {
                         ForEach(papers, id: \.self) { paper in
-                            NavigationLink(value: Route.paper(library: library, paper: paper["id"].text, title: paper["title"].text)) {
+                            RouteLink(Route.paper(library: library, paper: paper["id"].text, title: paper["title"].text)) {
                                 PaperRow(paper: paper)
                             }
                             .paperActions(library: library, paper: paper)
@@ -72,6 +77,15 @@ struct LibraryView: View {
                 }
                 .accessibilityLabel(Text("历史"))
                 .accessibilityIdentifier("history")
+                Button { adding = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel(Text("添加文献"))
+                    .accessibilityIdentifier("add-paper")
+            }
+        }
+        .sheet(isPresented: $adding) {
+            AddPaperSheet(peer: peer, library: library, changed: { Task { await reload() } }) { added in
+                adding = false
+                router.push(.paper(library: library, paper: added.paper, title: added.title), fromList: inList)
             }
         }
     }

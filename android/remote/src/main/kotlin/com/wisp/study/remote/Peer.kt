@@ -31,6 +31,18 @@ interface Peer {
     /** `stop`: the `ask` of this id ends with `done` and `stopped: true`. Sent, not waited on. */
     suspend fun stop(ask: String)
 
+    /**
+     * `add` (添加文献): the paper [text] names (a DOI, a PMID, an arXiv number, the address of its page or PDF) added to
+     * [library] on the computer, which then looks for an open PDF of it. One answer, which may take two minutes.
+     */
+    suspend fun add(library: String, text: String): Added = throw PeerError(PeerError.Code.REFUSED)
+
+    /**
+     * `podcast` (生成播客): the podcast of a paper made on the computer and kept as two attachments of the paper. The
+     * events, sent when collected, end with `done` or `failed`; leaving them stops nothing on the computer.
+     */
+    fun podcast(library: String, paper: String): Flow<PodcastEvent> = flowOf(PodcastEvent.Failed(PeerError(PeerError.Code.REFUSED)))
+
     /** Whether the computer is there, as it changes; the first value is the present state. Watched while collected. */
     fun presence(): Flow<Presence>
 
@@ -140,6 +152,72 @@ sealed class AskEvent {
             "tool" -> Tool(event.at("call").text, event.at("name").text, event.at("title").text, ToolState.of(event.at("state").text))
             "done" -> Done(event.at("conversation").text, event.at("stopped").bool ?: false, event.at("shown").text)
             "failed" -> Failed(PeerError(PeerError.Code.FAILED, event.at("message").text))
+            else -> null
+        }
+    }
+}
+
+/** What 添加文献 came to, as the computer answers `add`. */
+data class Added(
+    val outcome: Outcome,
+    /** The paper added, or the one the library already had; empty when none. */
+    val paperId: String,
+    val title: String,
+    /** What became of its PDF: only with [Outcome.ADDED] and [Outcome.HELD]. */
+    val pdf: Pdf?,
+    /** Why nothing was added, in the computer's words. */
+    val reason: String,
+    /** Why no PDF came, in the computer's words. */
+    val pdfReason: String,
+    val library: String,
+) {
+    enum class Outcome(val wire: String) {
+        ADDED("added"), HELD("held"), IN_TRASH("in_trash"), NOT_FOUND("not_found"), FAILED("failed"), NOT_RECOGNISED("not_recognised");
+
+        companion object {
+            /** An outcome this app does not know is taken as a failure, its reason shown. */
+            fun of(wire: String) = entries.firstOrNull { it.wire == wire } ?: FAILED
+        }
+    }
+
+    enum class Pdf(val wire: String) { HAD("had"), SAVED("saved"), NONE("none") }
+
+    /** Whether the library has the paper now: added, or there already. */
+    val inLibrary: Boolean get() = (outcome == Outcome.ADDED || outcome == Outcome.HELD) && paperId.isNotEmpty()
+
+    /**
+     * Whether asking again may come to something else: a failure on the way (the databases could not be reached). A
+     * `not_found` is the databases' own answer that they know no paper by the number.
+     */
+    val mayPass: Boolean get() = outcome == Outcome.FAILED
+
+    companion object {
+        fun of(ok: JsonElement): Added {
+            val outcome = Outcome.of(ok.at("outcome").text)
+            val pdf = if (outcome == Outcome.ADDED || outcome == Outcome.HELD) Pdf.entries.firstOrNull { it.wire == ok.at("pdf").text } else null
+            return Added(outcome, ok.at("paperId").text, ok.at("title").text, pdf, ok.at("reason").text, ok.at("pdfReason").text, ok.at("library").text)
+        }
+    }
+}
+
+/** An event of a `podcast` being made on the computer. */
+sealed class PodcastEvent {
+    /** Taken; [again] when this paper's podcast was already being made and the request joined it. */
+    data class Started(val again: Boolean) : PodcastEvent()
+    /** A turn more written and spoken: [turns] so far, [seconds] of sound so far. */
+    data class Progress(val turns: Int, val seconds: Double) : PodcastEvent()
+    /** Made and kept as the paper's attachments: the sound's and the script's ids. */
+    data class Done(val sound: String, val script: String, val seconds: Double) : PodcastEvent()
+    /** It ended without a podcast: the computer's sentence, or the app's words for its code. */
+    data class Failed(val error: PeerError) : PodcastEvent()
+
+    companion object {
+        /** An event as the computer sends it; null for a kind this app does not know (passed over). */
+        fun of(event: JsonElement): PodcastEvent? = when (event.at("kind").text) {
+            "started" -> Started(event.at("again").bool ?: false)
+            "progress" -> Progress(event.at("turns").int ?: 0, event.at("seconds").double ?: 0.0)
+            "done" -> Done(event.at("sound").text, event.at("script").text, event.at("seconds").double ?: 0.0)
+            "failed" -> Failed(PeerError(PeerError.Code.FAILED, event.at("message").text.ifEmpty { null }))
             else -> null
         }
     }

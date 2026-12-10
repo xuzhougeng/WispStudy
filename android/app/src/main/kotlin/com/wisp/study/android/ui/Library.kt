@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Notes
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Headphones
@@ -64,7 +65,7 @@ import com.wisp.study.remote.text
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 
-/** A library's papers, with search; 笔记 and 历史 in the bar, the library's assistant at the bottom right ([AskButton]); a long press on a paper offers
+/** A library's papers, with search; 添加文献 ([AddPaperSheet]), 笔记 and 历史 in the bar, the library's assistant at the bottom right ([AskButton]); a long press on a paper offers
  * quick questions and the ways to its PDF, notes and conversations ([PaperActions]). */
 @Composable
 fun LibraryScreen(s: Screen, route: Route.Library) {
@@ -89,10 +90,18 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
     // 播客 is offered only when the library has one.
     val podcasts = s.keep("podcasts") { Held(0) }
     LaunchedEffect(route.id) { podcasts.value = Podcasts.count(s.peer, listOf(route.id)) }
+    // 添加文献: the sheet, and the list read again once a paper was added here from the phone.
+    val adding = s.keep("adding") { Held(false) }
+    val added = s.keep("added") { Held(s.state.added[route.id] ?: 0) }
+    val addedNow = s.state.added[route.id] ?: 0
+    LaunchedEffect(addedNow) { if (addedNow != added.value) { added.value = addedNow; reload() } }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Bar(route.name, onBack = s.back) {
+            IconButton(onClick = { adding.value = true }, modifier = Modifier.testTag("add-paper-open")) {
+                Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.add_paper))
+            }
             if (podcasts.value > 0) IconButton(onClick = { s.open(Route.Podcasts(route.id, route.name)) }, modifier = Modifier.testTag("podcasts")) {
                 Icon(Icons.Outlined.Headphones, contentDescription = stringResource(R.string.podcasts))
             }
@@ -126,6 +135,7 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
     AskButton(s, AskTarget(route.id, null, route.name), Modifier.align(Alignment.BottomEnd))
     }
     held.value?.let { paper -> PaperActions(s, route.id, paper) { held.value = null } }
+    if (adding.value) AddPaperSheet(s.state, s.peer, library = route.id, libraryName = route.name, open = s::open) { adding.value = false }
 }
 
 /** A field to search in: a grey pill with the magnifier, cleared by its ×. */

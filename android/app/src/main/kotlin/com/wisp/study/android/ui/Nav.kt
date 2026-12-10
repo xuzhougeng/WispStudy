@@ -1,6 +1,9 @@
 package com.wisp.study.android.ui
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.wisp.study.remote.OpenLink
 
 /** Where the shelf's stack can go. */
@@ -65,6 +68,15 @@ class Nav {
     /** Set by the shell from the window's size, before the screens are drawn. */
     var panes = Panes.ONE
 
+    /**
+     * The list on the left put away by the person, so what it opened (a PDF most of all) has the width. It comes back
+     * by the same button, and by itself once nothing is open on the right.
+     */
+    var listHidden by mutableStateOf(false)
+
+    /** The PDF or figure beside drawn left of what opened it, the two dragged past each other by their bars. */
+    var swapped by mutableStateOf(false)
+
     val top: Entry get() = stack.last()
 
     /** Where the right pane's entries begin: the first entry a list opened, or the end when nothing is open. */
@@ -75,6 +87,12 @@ class Nav {
 
     /** What stands on the right of the list, if anything. */
     val opened: Entry? get() = if (split < stack.size) top else null
+
+    /** The entries drawn now: the top on one pane; the list, what it opened, and what stands beside that on more. */
+    val visible: List<Entry> get() = when {
+        panes == Panes.ONE -> listOf(top)
+        else -> listOfNotNull(list, if (beside) stack[stack.size - 2] else null, opened)
+    }
 
     /** A PDF or a figure opened over a paper or a conversation, drawn beside it in the third pane ([Panes.THREE]). */
     val beside: Boolean get() = panes == Panes.THREE && stack.size - 2 >= split && (top.route is Route.Pdf || top.route is Route.Figure)
@@ -100,6 +118,14 @@ class Nav {
     }
 
     /**
+     * Nothing open on the right once a step is done: the list put away comes back, for the next paper opened as well.
+     * Not in [drop], which empties the right pane for a moment when a list opens another paper there.
+     */
+    private fun settle() {
+        if (split >= stack.size) listHidden = false
+    }
+
+    /**
      * Back from the screen of [entry]: it leaves the stack with whatever was opened over it in its pane. The list's
      * back on a large screen leaves what is open on the right as it is.
      */
@@ -111,12 +137,14 @@ class Nav {
         } else {
             drop(at)
         }
+        settle()
     }
 
     /** Over whatever was open, the shelf and then [routes] (a notice opened: 接力). */
     fun reset(routes: List<Route>) {
         drop(1)
         routes.forEach { push(it) }
+        settle()
     }
 
     /** The conversation the top screen shows, read or asked in. */
@@ -129,6 +157,7 @@ class Nav {
     fun back(): Boolean {
         if (stack.size <= 1) return false
         stack.removeAt(stack.size - 1).closers.forEach { it() }
+        settle()
         return true
     }
 
