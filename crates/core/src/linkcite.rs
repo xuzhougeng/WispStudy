@@ -112,8 +112,15 @@ pub struct Linking {
     pub missing: Vec<usize>,
     /// Those that have a paper of the library that does not answer to them surely: the place, and the paper's title.
     pub doubtful: Vec<(usize, String)>,
-    /// The entries of the list that are surely no paper of the library, cited or not: what taking the list in would add to.
+    /// The entries of the list that are surely no paper of the library, cited or not, and that taking the list in
+    /// adds (`restyle::coming`): an entry whose title a paper of the library has is that paper to an import, and
+    /// adds nothing.
     pub unheld: usize,
+    /// Of those, the ones that come in only if Crossref finds them by their words (`restyle::Coming::Searched`).
+    pub unfound: usize,
+    /// The entries no paper of the library that plainly are no work to look up (unpublished data, a personal
+    /// communication): taking the list in leaves them out, and a typed citation of one stays as typed.
+    pub no_works: usize,
     pub tally: Tally,
 }
 
@@ -236,7 +243,10 @@ pub fn link(manuscript: &Manuscript, inspected: &Inspected, papers: &[Paper], ke
         }
         cited_papers.extend(cites(&body));
     }
-    out.unheld = is.iter().filter(|paper| paper.is_err()).count();
+    let coming: Vec<restyle::Coming> = entries.iter().zip(&is).filter(|(_, paper)| matches!(paper, Err(Unsure::Missing))).map(|(entry, _)| restyle::coming(entry)).collect();
+    out.unheld = coming.iter().filter(|coming| **coming != restyle::Coming::Never).count();
+    out.unfound = coming.iter().filter(|coming| **coming == restyle::Coming::Searched).count();
+    out.no_works = coming.len() - out.unheld;
     out.missing = missing.into_iter().collect();
     out.doubtful = doubtful.into_iter().map(|place| (place, match &is[place] { Err(Unsure::Doubtful(title)) => title.clone(), _ => String::new() })).collect();
     // The entries as the manuscript cites them now.
@@ -353,6 +363,20 @@ mod tests {
         assert_eq!(done.linking.left.iter().map(|left| (left.text.as_str(), left.why.as_str())).collect::<Vec<_>>(), [("[4–6]", "第 5 条还不是文献库里的文献"), ("[2]", "第 2 条和文献库里的《Soil structure shapes the growth of roots》作者或年份对不上")]);
         assert_eq!((done.linking.missing.clone(), done.linking.doubtful.len()), (vec![4], 1));
         assert_eq!(done.linking.tally, Tally { entries: 6, linked: vec![0], typed: vec![1, 3, 4, 5], uncited: vec![2] });
+        // Taking the list in adds the fifth; the second is the library's paper to an import, and adds nothing.
+        assert_eq!((done.linking.unheld, done.linking.unfound, done.linking.no_works), (1, 0, 0));
+    }
+
+    #[test]
+    fn unpublished_data_is_not_counted_as_coming_in() {
+        // As a real manuscript had it: the note said three entries would come in, and two did.
+        let list = [&LIST[..], &["7. Wang L, Li H. Unpublished data.", "8. Somebody wrote about root tips once.", "9. Zhou M. Root tips in preparation of the soil. Plant Cell. 2020;32:1-9."]].concat();
+        let (store, id) = library(&["Roots take up water [1]. Soil matters [5], and so do the data [7], a tip [8] and a cap [9]."], &list, papers(&[0, 1, 2, 3, 5]));
+        let plan = crate::compose::planned(&store, &id).unwrap();
+        // The fifth and the ninth are read from their words, the eighth only Crossref may find; the seventh is no work.
+        assert_eq!((plan.linking.unheld, plan.linking.unfound, plan.linking.no_works), (3, 1, 1));
+        assert_eq!(plan.linking.missing, vec![4, 6, 7, 8]);
+        assert_eq!(plan.inspected.entries.iter().map(restyle::coming).collect::<Vec<_>>()[4..], [restyle::Coming::Read, restyle::Coming::Read, restyle::Coming::Never, restyle::Coming::Searched, restyle::Coming::Read]);
     }
 
     #[test]
