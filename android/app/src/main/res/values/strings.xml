@@ -155,6 +155,12 @@
     <string name="taking_pdf">正在从电脑取这个 PDF</string>
     <string name="quote_not_found">这一页上没找到引用的原句</string>
     <string name="quote_cannot_look">这部手机的 PDF 阅读器在 Android 15 以前不能在页面里找文字，引用的原句在第 %d 页：</string>
+    <string name="pdf_find">在 PDF 里找</string>
+    <string name="pdf_find_none">没有找到</string>
+    <string name="pdf_find_previous">上一个</string>
+    <string name="pdf_find_next">下一个</string>
+    <string name="pdf_find_done">完成</string>
+    <string name="pdf_outline">目录</string>
     <string name="figure">图</string>
     <string name="settings_demo">现在是演示：文献库是示例，助手的回答是事先写好的。</string>
     <string name="paired_computer">已配对的电脑</string>

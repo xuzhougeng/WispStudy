@@ -6,7 +6,8 @@
 //
 // Which sentence is on which page is fixed here, page by page, because the demo's
 // scripted answers cite quotations by page (DemoScript.swift) and a test holds them
-// against this file's PDF.
+// against this file's PDF. Its headings are the PDF's outline, which the phones'
+// readers show as a way through it.
 import CoreGraphics
 import CoreText
 import Foundation
@@ -169,6 +170,20 @@ var box = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
 let info: [CFString: Any] = [kCGPDFContextTitle: "Cell Identity Along a Model Root Tip: A Sample Single-Cell Atlas", kCGPDFContextAuthor: "Wisp Study Demo Team", kCGPDFContextCreator: "ios/Demo/article/typeset.swift"]
 guard let ctx = CGContext(url, mediaBox: &box, info as CFDictionary) else { print("cannot write the PDF"); exit(1) }
 
+/// An entry of the outline: a heading, its page, and the subheadings under it. Only the page: a
+/// rectangle given with it is written as `/FitR`, which a reader zooms to.
+final class Entry {
+    let title: String, page: Int
+    var children: [Entry] = []
+    init(_ title: String, page: Int) { self.title = title; self.page = page }
+    var dictionary: [CFString: Any] {
+        var d: [CFString: Any] = [kCGPDFOutlineTitle: title, kCGPDFOutlineDestination: page]
+        if !children.isEmpty { d[kCGPDFOutlineChildren] = children.map(\.dictionary) }
+        return d
+    }
+}
+var outline: [Entry] = []
+
 for (number, blocks) in pages.enumerated() {
     ctx.beginPDFPage(nil)
     var y = margin
@@ -176,8 +191,8 @@ for (number, blocks) in pages.enumerated() {
         switch block {
         case .title(let text): y += draw(attributed(text, font(sansBold, 19), lead: 1.15), in: ctx, x: margin, y: y, width: column) + 8
         case .note(let text): y += draw(attributed(text, font(serifItalic, 10), color: muted), in: ctx, x: margin, y: y, width: column) + 6
-        case .heading(let text): y += 10; y += draw(attributed(text, font(sansBold, 12.5)), in: ctx, x: margin, y: y, width: column) + 5
-        case .subheading(let text): y += 6; y += draw(attributed(text, font(sansBold, 10.5)), in: ctx, x: margin, y: y, width: column) + 4
+        case .heading(let text): y += 10; outline.append(Entry(text, page: number + 1)); y += draw(attributed(text, font(sansBold, 12.5)), in: ctx, x: margin, y: y, width: column) + 5
+        case .subheading(let text): y += 6; outline.last?.children.append(Entry(text, page: number + 1)); y += draw(attributed(text, font(sansBold, 10.5)), in: ctx, x: margin, y: y, width: column) + 4
         case .paragraph(let text): y += draw(attributed(text, font(serif, 10.5), align: .justified, lead: 1.3), in: ctx, x: margin, y: y, width: column) + 7
         case .formula(let text): y += 4; y += draw(attributed(text, font(serifItalic, 12), align: .center), in: ctx, x: margin, y: y, width: column) + 10
         case .figure(let caption):
@@ -193,5 +208,6 @@ for (number, blocks) in pages.enumerated() {
     draw(attributed("\(number + 1)", font(sans, 8), color: muted, align: .center), in: ctx, x: margin, y: pageHeight - 48, width: column)
     ctx.endPDFPage()
 }
+CGPDFContextSetOutline(ctx, [kCGPDFOutlineChildren: outline.map(\.dictionary)] as CFDictionary)
 ctx.closePDF()
 print("wrote \(CommandLine.arguments[1])")
