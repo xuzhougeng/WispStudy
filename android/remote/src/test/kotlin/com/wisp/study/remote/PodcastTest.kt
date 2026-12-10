@@ -105,7 +105,7 @@ class PodcastTest {
             val cache = PodcastCache(folder())
             val gate = Channel<Unit>(Channel.UNLIMITED)
             val peer = Parts({ sound }, gate = gate)
-            val growing = cache.open("R-1", demo = false, total = sound.size.toLong())
+            val growing = cache.open("R-1", scope = "", total = sound.size.toLong())
             val fetching = async(Dispatchers.IO) { cache.fetch(growing, "L", "P", "R-1", peer) }
             // A reader on its own thread, as the player's loader reads.
             val read = ByteArrayOutputStream()
@@ -144,7 +144,7 @@ class PodcastTest {
             // A reader from a place further on reads from there; at the end it says so.
             growing.reader(599_990).use { r -> val b = ByteArray(64); assertEquals(10, r.read(b, 0, 64)); assertEquals(-1, r.read(b, 0, 64)) }
             // Played again: kept whole, nothing asked.
-            val again = cache.open("R-1", demo = false, total = sound.size.toLong())
+            val again = cache.open("R-1", scope = "", total = sound.size.toLong())
             assertTrue(again.whole)
             cache.fetch(again, "L", "P", "R-1", peer)
             assertEquals(listOf(0L), peer.asked)
@@ -156,7 +156,7 @@ class PodcastTest {
         withTimeout(20_000) {
             val cache = PodcastCache(folder())
             val gate = Channel<Unit>(Channel.UNLIMITED)
-            val growing = cache.open("R-2", demo = false, total = sound.size.toLong())
+            val growing = cache.open("R-2", scope = "", total = sound.size.toLong())
             val fetching = async(Dispatchers.IO) { cache.fetch(growing, "L", "P", "R-2", Parts({ sound }, gate = gate)) }
             val got = CountDownLatch(1)
             val reader = thread { growing.reader(400_000).use { r -> val b = ByteArray(16); if (r.read(b, 0, 16) == 16 && b.contentEquals(sound.copyOfRange(400_000, 400_016))) got.countDown() } }
@@ -176,7 +176,7 @@ class PodcastTest {
         File(folder, "R-3.part").writeBytes(sound.copyOf(part))
         val peer = Parts({ sound })
         val cache = PodcastCache(folder)
-        val growing = cache.open("R-3", demo = false, total = sound.size.toLong())
+        val growing = cache.open("R-3", scope = "", total = sound.size.toLong())
         assertEquals(part.toLong(), growing.held)
         cache.fetch(growing, "L", "P", "R-3", peer)
         assertEquals(listOf(part.toLong()), peer.asked)
@@ -195,7 +195,7 @@ class PodcastTest {
                 parts.collect { emit(it); if (broken) { broken = false; throw PeerError(PeerError.Code.AWAY) } }
             }
         }
-        val growing = cache.open("R-4", demo = false, total = sound.size.toLong())
+        val growing = cache.open("R-4", scope = "", total = sound.size.toLong())
         try { cache.fetch(growing, "L", "P", "R-4", peer); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.AWAY, e.code) }
         assertEquals(part.toLong(), growing.held)
         cache.fetch(growing, "L", "P", "R-4", peer)
@@ -211,13 +211,13 @@ class PodcastTest {
         var sent = 0
         val wrong = sound.copyOf().also { it[300_000] = (it[300_000] + 1).toByte() }
         val peer = Parts({ if (sent++ == 0) wrong else sound })
-        val growing = cache.open("R-5", demo = false, total = sound.size.toLong())
+        val growing = cache.open("R-5", scope = "", total = sound.size.toLong())
         cache.fetch(growing, "L", "P", "R-5", peer)
         assertEquals(listOf(0L, 0L), peer.asked)
         assertArrayEquals(sound, File(folder, "R-5.wav").readBytes())
         // Always wrong: given up, nothing kept whole.
         val never = Parts({ wrong })
-        val other = cache.open("R-6", demo = false, total = sound.size.toLong())
+        val other = cache.open("R-6", scope = "", total = sound.size.toLong())
         try { cache.fetch(other, "L", "P", "R-6", never); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.BROKEN, e.code) }
         assertFalse(File(folder, "R-6.wav").exists())
         assertEquals(0L, other.held)
@@ -225,7 +225,7 @@ class PodcastTest {
 
     @Test
     fun aReaderIsToldWhenTheTransferGaveUp() {
-        val growing = PodcastCache(folder()).open("R-7", demo = false, total = 1000)
+        val growing = PodcastCache(folder()).open("R-7", scope = "", total = 1000)
         var thrown: Throwable? = null
         val reader = thread { try { growing.reader(0).read(ByteArray(10), 0, 10) } catch (e: IOException) { thrown = e } }
         Thread.sleep(300)

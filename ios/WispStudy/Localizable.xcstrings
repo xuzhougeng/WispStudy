@@ -1471,16 +1471,6 @@
         }
       }
     },
-    "电脑不在时，这里是上次读到的；打开电脑上的 Wisp Study 后下拉刷新。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "While the computer is away, this is what was read last. Open Wisp Study on the computer, then pull down to refresh."
-          }
-        }
-      }
-    },
     "电脑正忙": {
       "localizations": {
         "en": {
@@ -2455,12 +2445,112 @@
         }
       }
     },
-    "读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早用过的先删掉。系统空间不够时也可能删掉它们，需要时会从电脑重新取。": {
+    "Wi‑Fi 断了，没存完的下次再存。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "PDFs you read and podcasts you heard stay on this phone, so they open again without fetching; up to 300 MB of PDFs and 500 MB of podcasts, the ones used longest ago removed first. The system may also remove them when space runs low; they are fetched from the computer again when needed."
+            "value": "The Wi‑Fi went; the rest is saved next time."
+          }
+        }
+      }
+    },
+    "上次看到的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seen last"
+          }
+        }
+      }
+    },
+    "不再留着离线看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Keeping for Offline"
+          }
+        }
+      }
+    },
+    "存好了 %lld 篇，电脑不在时也能看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved %lld to read while the computer is away"
+          }
+        }
+      }
+    },
+    "正在存下来离线看 · %lld / %lld 篇": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving for offline · %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "正在存下来离线看…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving for offline…"
+          }
+        }
+      }
+    },
+    "没有存完：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not finished: %@"
+          }
+        }
+      }
+    },
+    "电脑不在，这是上次看到的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer isn’t there: this is what you saw last"
+          }
+        }
+      }
+    },
+    "留着离线看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep for Offline"
+          }
+        }
+      }
+    },
+    "读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早用过的先删掉，长按文献或文献库选「留着离线看」存下的不删。电脑不在时，看到的是上次读到的文献库、文献、笔记和对话（「上次看到的」，最多 50 MB）。清除缓存把这些都删掉；系统空间不够时也可能删掉 PDF 和播客，需要时会从电脑重新取。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDFs you have read and podcasts you have heard stay on this phone so they open without fetching again; up to 300 MB of PDFs and 500 MB of podcasts, the ones used longest ago go first, but not what you kept with Keep for Offline (a long press on a paper or a library). While the computer is away you see the libraries, papers, notes and conversations as you last read them (Seen last, up to 50 MB). Clear Cache removes all of these; the system may also remove PDFs and podcasts when space runs low, and they are fetched from the computer again when needed."
+          }
+        }
+      }
+    },
+    "连着 Wi‑Fi 时才存，现在没有 Wi‑Fi": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saves only on Wi‑Fi, and there is none now"
           }
         }
       }

@@ -84,7 +84,7 @@ final class PodcastPlayer {
     /// The files the playing sound is read from, which clearing the cache leaves.
     var inUse: Set<URL> {
         guard let podcast, let peer else { return [] }
-        return [cache.whole(podcast.sound, demo: peer.isDemo).standardizedFileURL, cache.part(podcast.sound, demo: peer.isDemo).standardizedFileURL]
+        return [cache.whole(podcast.sound, scope: peer.cacheScope).standardizedFileURL, cache.part(podcast.sound, scope: peer.cacheScope).standardizedFileURL]
     }
 
     func isPlaying(_ podcast: Podcast) -> Bool { self.podcast?.id == podcast.id && playing }
@@ -100,8 +100,8 @@ final class PodcastPlayer {
         total = podcast.bytes
         let player = self.player ?? makePlayer()
         let item: AVPlayerItem
-        let name = cache.name(podcast.sound, demo: peer.isDemo)
-        if let url = cache.cached(podcast.sound, demo: peer.isDemo) {
+        let name = cache.name(podcast.sound, scope: peer.cacheScope)
+        if let url = cache.cached(podcast.sound, scope: peer.cacheScope) {
             held = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? podcast.bytes
             total = held
             fetching = nil

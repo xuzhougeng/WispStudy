@@ -69,6 +69,7 @@ private struct PaperActions: View {
         }
         Button { router.push(.notes(NotesScope(library: library, paper: id, title: title)), fromList: inList) } label: { Label("笔记", systemImage: "note.text") }
         Button { router.push(.history(library: library, paper: id, title: title), fromList: inList) } label: { Label("历史对话", systemImage: "clock.arrow.circlepath") }
+        KeepOfflineButton(library: library, paper: id)
         Divider()
         Button { UIPasteboard.general.string = title } label: { Label("复制题目", systemImage: "doc.on.doc") }
         if !paper["doi"].text.isEmpty {
@@ -102,5 +103,6 @@ private struct LibraryActions: View {
         }
         Button { router.push(.notes(NotesScope(library: id, paper: nil, title: name)), fromList: inList) } label: { Label("笔记", systemImage: "note.text") }
         Button { router.push(.history(library: id, paper: nil, title: name), fromList: inList) } label: { Label("历史对话", systemImage: "clock.arrow.circlepath") }
+        KeepOfflineButton(library: id)
     }
 }
