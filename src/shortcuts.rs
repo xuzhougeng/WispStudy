@@ -140,6 +140,8 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
     // Pasting over the list of papers what the clipboard holds of identifiers, addresses or a reference file's text
     // (`Workspace::paste_to_add`): a text field with the keyboard has the same key for itself.
     bindings.push(KeyBinding::new("secondary-v", PasteHere, context));
+    // On the pages of a PDF, a picture on the clipboard goes onto the page (#710); anything else goes on to `PasteHere`.
+    bindings.push(KeyBinding::new("secondary-v", crate::pdf::PastePicture, Some("PdfView")));
     // A mark chosen on a PDF page is removed with Delete or Backspace; with none chosen the key goes on (`TrashSelected`).
     bindings.extend(["delete", "backspace"].map(|key| KeyBinding::new(key, crate::pdf::RemoveChosen, Some("PdfView"))));
     // A change of the marks on a PDF is taken back and done again with the text field's keys; a field writing a note

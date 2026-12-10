@@ -252,8 +252,10 @@ impl Workspace {
         let zoom = zoom.unwrap_or(lib.zoom);
         let place = place.or_else(|| lib.file_places.get(&file.id).copied());
         let turns = lib.store.page_turns(&file.id).unwrap_or_default();
+        let root = lib.store.root().to_path_buf();
         let pdf = cx.new(|cx| {
             let mut pdf = PdfView::new(&path, zoom, file, annotations, cx);
+            pdf.set_pictures_root(root);
             // A file read before, of this paper, opens where it was left, its pages turned as they were.
             pdf.set_turns(turns, cx);
             if let Some(place) = place { pdf.resume(place, cx) }
@@ -781,6 +783,8 @@ impl Workspace {
             PdfEvent::RemoveFile => { let id = view.read(cx).resource_id().to_string(); self.remove_file(id, cx) }
             PdfEvent::AddShape { paper, resource, page, kind, rect, note } => self.change_pdf_annotation(resource, |store| store.add_pdf_shape(paper, resource, *page, *kind, *rect, note).map(|_| ()), cx),
             PdfEvent::MoveShape { resource, id, rect } => self.change_pdf_annotation(resource, |store| store.move_pdf_shape(resource, id, *rect), cx),
+            PdfEvent::AddPicture { paper, resource, page, rect, bytes } => self.change_pdf_annotation(resource, |store| store.add_pdf_picture(paper, resource, *page, *rect, bytes).map(|_| ()), cx),
+            PdfEvent::Failed(said) => self.fail(said.clone(), cx),
             PdfEvent::AddText { paper, resource, page, rect, text, style } => self.change_pdf_annotation(resource, |store| store.add_pdf_text(paper, resource, *page, *rect, text, style).map(|_| ()), cx),
             // The words first: written empty, the box goes and there is nothing to size.
             PdfEvent::WriteText { resource, id, text, rect } => self.change_pdf_annotation(resource, |store| {

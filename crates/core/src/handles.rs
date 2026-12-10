@@ -1,6 +1,6 @@
 //! A rectangle placed on a PDF page once it is chosen (a box, a piece marked to be cut out, the frame of a
 //! figure being kept, a text box): eight handles size it, its edge moves it, as a shape chosen in a slide
-//! editor. Everything is in the page's points from the top left, as the marks are kept, so the zoom does not
+//! editor. A picture keeps its shape: it has its four corners only, and they size it as it is (`Sizing::Kept`). Everything is in the page's points from the top left, as the marks are kept, so the zoom does not
 //! change it; reaches are handed in as points (the window's pixels over the page's scale).
 
 /// Where a rectangle is held.
@@ -15,6 +15,15 @@ pub enum Grab {
 
 /// The eight handles, clockwise from the top left corner.
 pub const HANDLES: [(i8, i8); 8] = [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)];
+
+/// How a rectangle's handles size it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sizing {
+    /// Eight handles; each moves the edges it names, so the width and the height change apart.
+    Free,
+    /// Four corners; each sizes the whole of it about the corner across, keeping its shape (a picture).
+    Kept,
+}
 
 /// The smallest side a rectangle is sized down to, in points: a handle dragged past the edge across stops
 /// this far from it, so a box never turns inside out or shrinks to nothing.
@@ -36,8 +45,13 @@ pub fn handle_point(rect: [f32; 4], (hx, hy): (i8, i8)) -> (f32, f32) {
 /// enough for that handle to stand apart from the corners (`grip` is a handle's reach), so a small box
 /// keeps handles that can be told apart.
 pub fn handles(rect: [f32; 4], grip: f32) -> impl Iterator<Item = (i8, i8)> {
+    sized_handles(rect, grip, Sizing::Free)
+}
+
+/// The handles a rectangle sized so shows: those of `handles`, or its four corners alone where it keeps its shape.
+pub fn sized_handles(rect: [f32; 4], grip: f32, sizing: Sizing) -> impl Iterator<Item = (i8, i8)> {
     let [x0, y0, x1, y1] = normal(rect);
-    let (wide, tall) = (x1 - x0 > grip * 4., y1 - y0 > grip * 4.);
+    let (wide, tall) = (x1 - x0 > grip * 4. && sizing == Sizing::Free, y1 - y0 > grip * 4. && sizing == Sizing::Free);
     HANDLES.into_iter().filter(move |&(hx, hy)| (hx != 0 || wide) && (hy != 0 || tall))
 }
 
@@ -51,8 +65,13 @@ pub fn on_edge(rect: [f32; 4], (x, y): (f32, f32), reach: f32) -> bool {
 
 /// What of a chosen rectangle is under a point: a handle within `grip` of it (the nearest, where two are
 /// near), else its edge within `reach`; nothing inside it, beyond the edge, so its text can still be selected.
-pub fn grab_at(rect: [f32; 4], (x, y): (f32, f32), grip: f32, reach: f32) -> Option<Grab> {
-    let near = handles(rect, grip)
+pub fn grab_at(rect: [f32; 4], at: (f32, f32), grip: f32, reach: f32) -> Option<Grab> {
+    sized_grab_at(rect, at, grip, reach, Sizing::Free)
+}
+
+/// `grab_at` of a rectangle sized so: one that keeps its shape is held by its corners only.
+pub fn sized_grab_at(rect: [f32; 4], (x, y): (f32, f32), grip: f32, reach: f32, sizing: Sizing) -> Option<Grab> {
+    let near = sized_handles(rect, grip, sizing)
         .map(|handle| {
             let (hx, hy) = handle_point(rect, handle);
             (handle, (x - hx).abs().max((y - hy).abs()))
@@ -91,6 +110,25 @@ pub fn drag(rect: [f32; 4], grab: Grab, from: (f32, f32), to: (f32, f32), (w, h)
     }
 }
 
+/// `drag` of a rectangle sized so. One that keeps its shape, held by a corner, grows or shrinks about the corner across
+/// from it as far as the pointer reaches the farther way, no side under `min`, and stops where the page ends; moved, or
+/// held by a side's middle (which it does not show), it is `drag`'s.
+pub fn sized_drag(rect: [f32; 4], grab: Grab, from: (f32, f32), to: (f32, f32), (w, h): (f32, f32), min: f32, sizing: Sizing) -> [f32; 4] {
+    let [x0, y0, x1, y1] = normal(rect);
+    let (rw, rh) = (x1 - x0, y1 - y0);
+    let Grab::Handle(hx, hy) = grab else { return drag(rect, grab, from, to, (w, h), min) };
+    if sizing == Sizing::Free || hx == 0 || hy == 0 || rw <= 0. || rh <= 0. { return drag(rect, grab, from, to, (w, h), min) }
+    // The corner across stays; the one held goes where the pointer took it, and the scale is the larger of the two ways.
+    let (ax, ay) = (if hx < 0 { x1 } else { x0 }, if hy < 0 { y1 } else { y0 });
+    let (cx, cy) = (if hx < 0 { x0 } else { x1 } + to.0 - from.0, if hy < 0 { y0 } else { y1 } + to.1 - from.1);
+    let (sx, sy) = (hx as f32, hy as f32);
+    let scale = ((cx - ax) * sx / rw).max((cy - ay) * sy / rh);
+    let room = (if hx < 0 { ax } else { w - ax } / rw).min(if hy < 0 { ay } else { h - ay } / rh);
+    let scale = scale.min(room).max(min / rw.min(rh));
+    let (nw, nh) = (rw * scale, rh * scale);
+    normal([ax, ay, ax + sx * nw, ay + sy * nh])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +162,28 @@ mod tests {
         let r = drag(BOX, Grab::Handle(-1, -1), (100., 200.), (500., 700.), PAGE, MIN_SIDE);
         assert_eq!(r, [292., 312., 300., 320.]);
         assert!(r[2] - r[0] >= MIN_SIDE && r[3] - r[1] >= MIN_SIDE);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_shape_and_has_only_its_corners() {
+        // 200 by 120: the bottom right corner out by 100 across and 10 down grows it by half, both ways, the top left staying.
+        assert_eq!(sized_drag(BOX, Grab::Handle(1, 1), (300., 320.), (400., 330.), PAGE, MIN_SIDE, Sizing::Kept), [100., 200., 400., 380.]);
+        // The top left corner in: smaller about the bottom right.
+        assert_eq!(sized_drag(BOX, Grab::Handle(-1, -1), (100., 200.), (200., 290.), PAGE, MIN_SIDE, Sizing::Kept), [200., 260., 300., 320.]);
+        // The top right, out and up: about the bottom left.
+        assert_eq!(sized_drag(BOX, Grab::Handle(1, -1), (300., 200.), (500., 200.), PAGE, MIN_SIDE, Sizing::Kept), [100., 80., 500., 320.]);
+        // Past the page's edge it stops there, still of its shape: the right edge reaches 600, so 2.5 times as large.
+        assert_eq!(sized_drag(BOX, Grab::Handle(1, 1), (300., 320.), (900., 900.), PAGE, MIN_SIDE, Sizing::Kept), [100., 200., 600., 500.]);
+        // Past the corner across it stops with its short side at the least.
+        let r = sized_drag(BOX, Grab::Handle(1, 1), (300., 320.), (0., 0.), PAGE, MIN_SIDE, Sizing::Kept);
+        assert!((r[3] - r[1] - MIN_SIDE).abs() < 1e-3 && ((r[2] - r[0]) / (r[3] - r[1]) - 200. / 120.).abs() < 1e-3 && r[0] == 100. && r[1] == 200.);
+        // Moved, it is moved as any rectangle.
+        assert_eq!(sized_drag(BOX, Grab::Body, (100., 200.), (130., 210.), PAGE, MIN_SIDE, Sizing::Kept), [130., 210., 330., 330.]);
+        // Only its corners are handles, however large it is; a free one has the middles of its sides too.
+        assert_eq!(sized_handles(BOX, 6., Sizing::Kept).collect::<Vec<_>>(), vec![(-1, -1), (1, -1), (1, 1), (-1, 1)]);
+        assert_eq!(sized_handles(BOX, 6., Sizing::Free).count(), 8);
+        assert_eq!(sized_grab_at(BOX, (200., 200.), 6., 4., Sizing::Kept), Some(Grab::Body));
+        assert_eq!(sized_grab_at(BOX, (301., 321.), 6., 4., Sizing::Kept), Some(Grab::Handle(1, 1)));
     }
 
     #[test]

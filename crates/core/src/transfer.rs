@@ -253,6 +253,15 @@ impl Store {
         }
         // The pictures of the figures cut from it, copied the same way; one whose picture is gone stays behind, and
         // one this library has already (the paper copied here before) is not copied again.
+        // The pictures pasted onto its pages: named by their bytes, so the same name here is the same picture.
+        let (names, pasted) = rows(&from.db, "pdf_pictures", "paper_id", id)?;
+        for row in &pasted {
+            let file = text(&names, row, "file");
+            let (source, target) = (from.root().join(file.replace('/', std::path::MAIN_SEPARATOR_STR)), self.root().join(file.replace('/', std::path::MAIN_SEPARATOR_STR)));
+            if file.is_empty() || target.exists() || !source.is_file() { continue }
+            if let Some(folder) = target.parent() { std::fs::create_dir_all(folder)? }
+            let _ = copy_shared(&source, &target);
+        }
         let (figure_names, figures) = rows(&from.db, "figures", "paper_id", id)?;
         let mut pictures: Vec<Vec<Value>> = vec![];
         for figure in figures {
@@ -307,7 +316,7 @@ impl Store {
                 _ => {}
             })?;
         }
-        for table in ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts"] {
+        for table in ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts", "pdf_pictures"] {
             let (names, found) = rows(&from.db, table, "paper_id", id)?;
             taken.marks += put(&tx, table, &names, found, over, to_paper)?;
         }
@@ -627,6 +636,7 @@ mod tests {
         store.db.execute("INSERT INTO pdf_annotations(id, paper_id, resource_id, page, kind, quote, boxes_json, created_at, updated_at) VALUES ('A-1', ?1, ?2, 1, 'highlight', 'Root hairs grow', '[]', 'now', 'now')", params![paper.id, file.id]).unwrap();
         store.db.execute("INSERT INTO pdf_shapes(id, paper_id, resource_id, page, kind, rect_json, created_at, updated_at) VALUES ('S-1', ?1, ?2, 1, 'box', '[0,0,1,1]', 'now', 'now')", params![paper.id, file.id]).unwrap();
         store.db.execute("INSERT INTO pdf_texts(id, paper_id, resource_id, page, rect_json, note, fill, border, ink, created_at, updated_at) VALUES ('T-1', ?1, ?2, 1, '[0,0,40,20]', '根毛', 'yellow', 'none', 'black', 'now', 'now')", params![paper.id, file.id]).unwrap();
+        store.add_pdf_picture(&paper.id, &file.id, 2, [10., 10., 50., 40.], b"\x89PNG\r\n\x1a\nroot hair sketch").unwrap();
         store.db.execute("INSERT INTO conversations(id, paper_id, title, questions, created_at, updated_at) VALUES ('C-1', ?1, '方法是什么', 1, 'now', 'now')", [&paper.id]).unwrap();
         (store, paper.id)
     }
@@ -640,7 +650,7 @@ mod tests {
         to.save_field(&mut field).unwrap();
         let taken = to.take_paper(&mut from, &id).unwrap();
         assert!(!taken.joined);
-        assert_eq!((taken.files, taken.marks, taken.fields_left.clone()), (1, 3, vec!["物种".to_string()]));
+        assert_eq!((taken.files, taken.marks, taken.fields_left.clone()), (1, 4, vec!["物种".to_string()]));
         let paper = to.get_paper(&taken.paper).unwrap();
         // The decision was the other library's; the rest is the paper's own.
         assert_eq!((paper.screening.as_str(), paper.reading.as_str(), paper.notes.as_str(), paper.doi.as_str()), ("pending", "read", "读过第二节", "10.1234/root"));
@@ -655,6 +665,9 @@ mod tests {
         // A text box goes with its file, its words and colours as they were.
         let written: (String, String) = to.db.query_row("SELECT note, fill FROM pdf_texts WHERE resource_id = ?1 AND paper_id = ?2", params![files[0].id, taken.paper], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(written, ("根毛".to_string(), "yellow".to_string()));
+        // A picture pasted onto a page goes with its file, and its picture is copied under the same name.
+        let pasted = to.pdf_annotations(&taken.paper, &files[0].id).unwrap().into_iter().find(|a| a.kind == crate::annotation::Kind::Picture).unwrap();
+        assert_eq!((pasted.page, std::fs::read(to.pdf_picture_path(&pasted)).unwrap()), (2, b"\x89PNG\r\n\x1a\nroot hair sketch".to_vec()));
         let pages: String = to.db.query_row("SELECT pages FROM fulltext_text WHERE resource_id = ?1", [&files[0].id], |r| r.get(0)).unwrap();
         assert!(pages.contains("Root hairs grow."));
         assert_eq!(to.list_conversations(&taken.paper).unwrap().len(), 1);
@@ -924,7 +937,7 @@ mod tests {
         let mut to = Store::open(&dir.join("to")).unwrap();
         let taken = to.copy_papers(&from, std::slice::from_ref(&id), Held::Append).unwrap();
         assert_eq!(taken.len(), 1);
-        assert_eq!((taken[0].joined, taken[0].files, taken[0].marks), (false, 1, 3));
+        assert_eq!((taken[0].joined, taken[0].files, taken[0].marks), (false, 1, 4));
         // Here as a move brings it: its file, its conversation, its figure, and its own decision still to make.
         let here = to.get_paper(&taken[0].paper).unwrap();
         assert_eq!((here.screening.as_str(), here.notes.as_str()), ("pending", "读过第二节"));

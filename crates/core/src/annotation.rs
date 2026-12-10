@@ -5,7 +5,8 @@
 use crate::model::new_id;
 use crate::store::Store;
 use crate::time::now_iso;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use sha2::Digest;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -72,7 +73,27 @@ CREATE TABLE IF NOT EXISTS pdf_texts (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pdf_texts_source ON pdf_texts(resource_id, page);
+-- Pictures pasted onto a page (#710): `file` is the picture's file, relative to the library folder, under `PICTURES`
+-- and named by its bytes, so one pasted twice is one file. A row removed leaves its file, for undo to bring it back;
+-- a paper leaving the trash takes the files only it names (`Store::purge`). A table of their own for the same reason as `pdf_cuts`.
+CREATE TABLE IF NOT EXISTS pdf_pictures (
+    id TEXT PRIMARY KEY NOT NULL,
+    paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+    page INTEGER NOT NULL CHECK (page > 0),
+    rect_json TEXT NOT NULL,
+    file TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pdf_pictures_source ON pdf_pictures(resource_id, page);
 "#;
+
+/// The folder of a library that holds the pictures pasted onto pages.
+pub const PICTURES: &str = "pictures";
+
+/// The most bytes a picture pasted onto a page may have.
+pub const PICTURE_BYTES: usize = 40_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -87,16 +108,18 @@ pub enum Kind {
     Cut,
     /// A text box written on the page (`pdf_texts`), as on a slide: its text is `note`, its colours `style`.
     Text,
+    /// A picture pasted onto the page (`pdf_pictures`), as on a slide: its file is `picture`.
+    Picture,
 }
 
 impl Kind {
     pub fn key(self) -> &'static str {
-        match self { Self::Underline => "underline", Self::Highlight => "highlight", Self::Box => "box", Self::Note => "note", Self::Cut => "cut", Self::Text => "text" }
+        match self { Self::Underline => "underline", Self::Highlight => "highlight", Self::Box => "box", Self::Note => "note", Self::Cut => "cut", Self::Text => "text", Self::Picture => "picture" }
     }
 
-    /// Placed on the page (`pdf_shapes`, `pdf_cuts`, `pdf_texts`), not on its text.
+    /// Placed on the page (`pdf_shapes`, `pdf_cuts`, `pdf_texts`, `pdf_pictures`), not on its text.
     pub fn shape(self) -> bool {
-        matches!(self, Self::Box | Self::Note | Self::Cut | Self::Text)
+        matches!(self, Self::Box | Self::Note | Self::Cut | Self::Text | Self::Picture)
     }
 }
 
@@ -255,6 +278,9 @@ pub struct Annotation {
     /// A text box's colours; `None` for every other mark.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<TextStyle>,
+    /// A picture's file, relative to the library folder (`/` separated); empty for every other mark.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub picture: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -264,14 +290,16 @@ impl Store {
     /// library; trashed papers retain their marks but are not exposed here.
     pub fn pdf_annotations(&self, paper: &str, resource: &str) -> Result<Vec<Annotation>> {
         let mut stmt = self.db.prepare(
-            "SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, fill, border, ink, size FROM (
-               SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, '' AS fill, '' AS border, '' AS ink, 0.0 AS size FROM pdf_annotations
+            "SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, fill, border, ink, size, file FROM (
+               SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, '' AS fill, '' AS border, '' AS ink, 0.0 AS size, '' AS file FROM pdf_annotations
                UNION ALL
-               SELECT id, paper_id, resource_id, page, kind, '', '[' || rect_json || ']', note, created_at, updated_at, color, '', '', '', 0.0 FROM pdf_shapes
+               SELECT id, paper_id, resource_id, page, kind, '', '[' || rect_json || ']', note, created_at, updated_at, color, '', '', '', 0.0, '' FROM pdf_shapes
                UNION ALL
-               SELECT id, paper_id, resource_id, page, 'cut', '', '[' || rect_json || ']', note, created_at, updated_at, '', '', '', '', 0.0 FROM pdf_cuts
+               SELECT id, paper_id, resource_id, page, 'cut', '', '[' || rect_json || ']', note, created_at, updated_at, '', '', '', '', 0.0, '' FROM pdf_cuts
                UNION ALL
-               SELECT id, paper_id, resource_id, page, 'text', '', '[' || rect_json || ']', note, created_at, updated_at, '', fill, border, ink, size FROM pdf_texts)
+               SELECT id, paper_id, resource_id, page, 'text', '', '[' || rect_json || ']', note, created_at, updated_at, '', fill, border, ink, size, '' FROM pdf_texts
+               UNION ALL
+               SELECT id, paper_id, resource_id, page, 'picture', '', '[' || rect_json || ']', '', created_at, updated_at, '', '', '', '', 0.0, file FROM pdf_pictures)
              WHERE (?1 = '' OR paper_id = ?1) AND (?2 = '' OR resource_id = ?2)
              AND paper_id NOT IN (SELECT paper_id FROM trashed_papers)
              ORDER BY paper_id, resource_id, page, created_at, id",
@@ -283,7 +311,7 @@ impl Store {
             let invalid = |i, e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e));
             let kind: Kind = serde_json::from_value(serde_json::Value::String(kind)).map_err(|e| invalid(4, e))?;
             let color = match kind {
-                Kind::Underline | Kind::Note | Kind::Cut | Kind::Text => String::new(),
+                Kind::Underline | Kind::Note | Kind::Cut | Kind::Text | Kind::Picture => String::new(),
                 Kind::Highlight | Kind::Box if COLORS.contains(&color.as_str()) => color,
                 Kind::Highlight => COLORS[0].into(),
                 Kind::Box => BOX_COLOR.into(),
@@ -292,7 +320,7 @@ impl Store {
             Ok(Annotation {
                 id: r.get(0)?, paper_id: r.get(1)?, resource_id: r.get(2)?, page: r.get::<_, i64>(3)? as usize, kind,
                 quote: r.get(5)?, boxes: serde_json::from_str(&boxes).map_err(|e| invalid(6, e))?,
-                note: r.get(7)?, color, style, created_at: r.get(8)?, updated_at: r.get(9)?,
+                note: r.get(7)?, color, style, picture: r.get(15)?, created_at: r.get(8)?, updated_at: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -308,7 +336,7 @@ impl Store {
         if let Some(existing) = self.pdf_annotations(paper, resource)?.into_iter().find(|a| a.page == page && a.kind == kind && a.quote == quote && a.boxes == boxes) { return Ok(existing) }
         let now = now_iso();
         let color = if kind == Kind::Highlight { COLORS[0] } else { "" };
-        let annotation = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: quote.into(), boxes: boxes.to_vec(), note: String::new(), color: color.into(), style: None, created_at: now.clone(), updated_at: now };
+        let annotation = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: quote.into(), boxes: boxes.to_vec(), note: String::new(), color: color.into(), style: None, picture: String::new(), created_at: now.clone(), updated_at: now };
         self.db.execute(
             "INSERT INTO pdf_annotations (id, paper_id, resource_id, page, kind, quote, boxes_json, note, color, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', ?8, ?9, ?9)",
@@ -332,6 +360,7 @@ impl Store {
     pub fn add_pdf_shape(&mut self, paper: &str, resource: &str, page: usize, kind: Kind, rect: [f32; 4], note: &str) -> Result<Annotation> {
         if !kind.shape() { bail!("下划线和高亮用 add_pdf_annotation 保存。") }
         if kind == Kind::Text { bail!("文本框用 add_pdf_text 保存。") }
+        if kind == Kind::Picture { bail!("图片用 add_pdf_picture 保存。") }
         if page == 0 || page > i32::MAX as usize { bail!("PDF 标注需要有效的页码。") }
         let rect = valid_rect(kind, rect)?;
         if note.len() > 100_000 { bail!("便签过长。") }
@@ -339,7 +368,7 @@ impl Store {
         let now = now_iso();
         let color = if kind == Kind::Box { BOX_COLOR } else { "" };
         if kind == Kind::Cut && let Some(existing) = self.pdf_annotations(paper, resource)?.into_iter().find(|a| a.kind == kind && a.page == page && a.boxes == [rect]) { return Ok(existing) }
-        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: String::new(), boxes: vec![rect], note: note.trim().into(), color: color.into(), style: None, created_at: now.clone(), updated_at: now };
+        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: String::new(), boxes: vec![rect], note: note.trim().into(), color: color.into(), style: None, picture: String::new(), created_at: now.clone(), updated_at: now };
         if kind == Kind::Cut {
             self.db.execute(
                 "INSERT INTO pdf_cuts (id, paper_id, resource_id, page, rect_json, note, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
@@ -365,12 +394,41 @@ impl Store {
         style.check()?;
         self.check_pdf(paper, resource)?;
         let now = now_iso();
-        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Text, quote: String::new(), boxes: vec![rect], note: text.into(), color: String::new(), style: Some(style.clone()), created_at: now.clone(), updated_at: now };
+        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Text, quote: String::new(), boxes: vec![rect], note: text.into(), color: String::new(), style: Some(style.clone()), picture: String::new(), created_at: now.clone(), updated_at: now };
         self.db.execute(
             "INSERT INTO pdf_texts (id, paper_id, resource_id, page, rect_json, note, fill, border, ink, size, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
             params![shape.id, paper, resource, page as i64, serde_json::to_string(&rect)?, text, style.fill, style.border, style.ink, style.size as f64, shape.created_at],
         )?;
         Ok(shape)
+    }
+
+    /// A picture pasted onto a page: `rect` its edges, `bytes` a PNG, JPEG or WebP. The file is kept under `PICTURES`,
+    /// named by its bytes: the same picture pasted again is the file there, and a mark of its own.
+    pub fn add_pdf_picture(&mut self, paper: &str, resource: &str, page: usize, rect: [f32; 4], bytes: &[u8]) -> Result<Annotation> {
+        if page == 0 || page > i32::MAX as usize { bail!("PDF 标注需要有效的页码。") }
+        let rect = valid_rect(Kind::Picture, rect)?;
+        let Some(ext) = crate::figure::picture_kind(bytes) else { bail!("这不是能贴到页面上的图片（支持 PNG、JPEG 和 WebP）。") };
+        if bytes.len() > PICTURE_BYTES { bail!("这张图片太大了（{} MB），贴不上去。", bytes.len() / 1_000_000) }
+        self.check_pdf(paper, resource)?;
+        let sha: String = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let file = format!("{PICTURES}/{sha}.{ext}");
+        let path = self.root().join(file.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if std::fs::read(&path).ok().as_deref() != Some(bytes) {
+            std::fs::create_dir_all(self.root().join(PICTURES)).with_context(|| format!("无法创建图片文件夹 {}", self.root().join(PICTURES).display()))?;
+            std::fs::write(&path, bytes).with_context(|| format!("无法保存图片 {}", path.display()))?;
+        }
+        let now = now_iso();
+        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Picture, quote: String::new(), boxes: vec![rect], note: String::new(), color: String::new(), style: None, picture: file.clone(), created_at: now.clone(), updated_at: now };
+        self.db.execute(
+            "INSERT INTO pdf_pictures (id, paper_id, resource_id, page, rect_json, file, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            params![shape.id, paper, resource, page as i64, serde_json::to_string(&rect)?, file, shape.created_at],
+        )?;
+        Ok(shape)
+    }
+
+    /// Where a picture pasted onto a page is kept on disk.
+    pub fn pdf_picture_path(&self, mark: &Annotation) -> std::path::PathBuf {
+        self.root().join(mark.picture.replace('/', std::path::MAIN_SEPARATOR_STR))
     }
 
     /// A text box takes other colours or another size of its words; its text and place stay as they were.
@@ -380,11 +438,11 @@ impl Store {
         Ok(())
     }
 
-    /// A box, a piece marked or a text box moved or sized, a note moved: on the same page, to `rect`.
+    /// A box, a piece marked, a text box or a picture moved or sized, a note moved: on the same page, to `rect`.
     pub fn move_pdf_shape(&mut self, resource: &str, id: &str, rect: [f32; 4]) -> Result<()> {
         let kind: Option<String> = self.db.query_row("SELECT kind FROM pdf_shapes WHERE id = ?1 AND resource_id = ?2", params![id, resource], |r| r.get(0)).optional()?;
         let Some(kind) = kind else {
-            for (table, kind) in [("pdf_texts", Kind::Text), ("pdf_cuts", Kind::Cut)] {
+            for (table, kind) in [("pdf_texts", Kind::Text), ("pdf_cuts", Kind::Cut), ("pdf_pictures", Kind::Picture)] {
                 let found: bool = self.db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1 AND resource_id = ?2)"), params![id, resource], |r| r.get(0))?;
                 if !found { continue }
                 let rect = serde_json::to_string(&valid_rect(kind, rect)?)?;
@@ -420,11 +478,13 @@ impl Store {
         Ok(())
     }
 
+    /// A mark goes. A picture's file stays where it is: undo brings the mark back with it.
     pub fn remove_pdf_annotation(&mut self, resource: &str, id: &str) -> Result<()> {
         if self.db.execute("DELETE FROM pdf_annotations WHERE id = ?1 AND resource_id = ?2", params![id, resource])? == 0
             && self.db.execute("DELETE FROM pdf_shapes WHERE id = ?1 AND resource_id = ?2", params![id, resource])? == 0
             && self.db.execute("DELETE FROM pdf_cuts WHERE id = ?1 AND resource_id = ?2", params![id, resource])? == 0
-            && self.db.execute("DELETE FROM pdf_texts WHERE id = ?1 AND resource_id = ?2", params![id, resource])? == 0 { bail!("PDF 标注不存在。") }
+            && self.db.execute("DELETE FROM pdf_texts WHERE id = ?1 AND resource_id = ?2", params![id, resource])? == 0
+            && self.db.execute("DELETE FROM pdf_pictures WHERE id = ?1 AND resource_id = ?2", params![id, resource])? == 0 { bail!("PDF 标注不存在。") }
         Ok(())
     }
 
@@ -450,6 +510,13 @@ impl Store {
                 "INSERT OR REPLACE INTO pdf_cuts (id, paper_id, resource_id, page, rect_json, note, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![id, paper, resource, page, rect, note, made, changed],
             )?,
+            Kind::Picture => {
+                if mark.picture.is_empty() { bail!("图片标注没有图片文件。") }
+                self.db.execute(
+                    "INSERT OR REPLACE INTO pdf_pictures (id, paper_id, resource_id, page, rect_json, file, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![id, paper, resource, page, rect, mark.picture, made, changed],
+                )?
+            }
             Kind::Text => {
                 let style = mark.style.clone().unwrap_or_default();
                 self.db.execute(
@@ -544,6 +611,18 @@ impl History {
     }
 }
 
+/// Where a picture of `natural` pixels pasted onto a page of `page` points first stands: centred on `at`, a point of the
+/// page, as large as it shows at 96 dpi but at most half the page across and half down, and on the page. `turned`: the
+/// page is drawn a quarter turn round (旋转), so the picture's width runs down the page and it reads upright as drawn.
+pub fn picture_place(natural: (u32, u32), page: (f32, f32), at: (f32, f32), turned: bool) -> [f32; 4] {
+    let (nw, nh) = (natural.0.max(1) as f32, natural.1.max(1) as f32);
+    let (nw, nh) = if turned { (nh, nw) } else { (nw, nh) };
+    let scale = 0.75_f32.min(page.0 * 0.5 / nw).min(page.1 * 0.5 / nh);
+    let (w, h) = ((nw * scale).clamp(1., page.0.max(1.)), (nh * scale).clamp(1., page.1.max(1.)));
+    let (left, top) = ((at.0 - w / 2.).clamp(0., (page.0 - w).max(0.)), (at.1 - h / 2.).clamp(0., (page.1 - h).max(0.)));
+    [left, top, left + w, top + h]
+}
+
 /// A shape's place, its corners put in order: a box needs some size, a note is a spot.
 fn valid_rect(kind: Kind, [x0, y0, x1, y1]: [f32; 4]) -> Result<[f32; 4]> {
     if [x0, y0, x1, y1].iter().any(|n| !n.is_finite() || n.abs() > 100_000.) { bail!("PDF 标注的位置无效。") }
@@ -551,7 +630,7 @@ fn valid_rect(kind: Kind, [x0, y0, x1, y1]: [f32; 4]) -> Result<[f32; 4]> {
         Kind::Note => Ok([x0, y0, x0, y0]),
         _ => {
             let rect = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
-            if rect[2] - rect[0] < 1. || rect[3] - rect[1] < 1. { bail!(match kind { Kind::Cut => "截图标记太小。", Kind::Text => "文本框太小。", _ => "方框太小。" }) }
+            if rect[2] - rect[0] < 1. || rect[3] - rect[1] < 1. { bail!(match kind { Kind::Cut => "截图标记太小。", Kind::Text => "文本框太小。", Kind::Picture => "图片太小。", _ => "方框太小。" }) }
             Ok(rect)
         }
     }
@@ -777,6 +856,86 @@ mod tests {
         assert!(store.pdf_annotations("", "").unwrap().is_empty());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A PNG's signature and its header, saying `width` by `height`: what the store reads of one.
+    fn png(width: u32, height: u32, tail: u8) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        bytes.extend(width.to_be_bytes());
+        bytes.extend(height.to_be_bytes());
+        bytes.extend([8, 6, 0, 0, 0, tail]);
+        bytes
+    }
+
+    #[test]
+    fn a_picture_pasted_onto_a_page_is_kept_by_its_bytes_moved_and_taken_back() {
+        let root = std::env::temp_dir().join(new_id("wisp-annotation-pictures"));
+        let source = root.join("source.pdf");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&source, b"%PDF-1.4 test source").unwrap();
+        let mut store = Store::open(&root).unwrap();
+        let paper = store.add_paper(Paper { title: "Roots".into(), ..Default::default() }).unwrap();
+        let file = store.import_file(&paper.id, &source, "fulltext").unwrap();
+        let (shot, other) = (png(400, 300, 1), png(10, 10, 2));
+        // Dragged corners are put in order; the file is named by its bytes, under `PICTURES`.
+        let first = store.add_pdf_picture(&paper.id, &file.id, 2, [300., 250., 100., 100.], &shot).unwrap();
+        assert_eq!((first.kind, first.boxes[0], first.note.as_str(), first.color.as_str()), (Kind::Picture, [100., 100., 300., 250.], "", ""));
+        assert!(first.picture.starts_with("pictures/") && first.picture.ends_with(".png"));
+        assert_eq!(std::fs::read(store.pdf_picture_path(&first)).unwrap(), shot);
+        // The same picture again: a mark of its own, the one file.
+        let second = store.add_pdf_picture(&paper.id, &file.id, 3, [10., 10., 50., 40.], &shot).unwrap();
+        assert_ne!(second.id, first.id);
+        assert_eq!((second.picture.as_str(), std::fs::read_dir(root.join(PICTURES)).unwrap().count()), (first.picture.as_str(), 1));
+        // No picture, too small, a file of another paper, the shape's own way in: none is kept.
+        assert!(store.add_pdf_picture(&paper.id, &file.id, 1, [10., 10., 90., 90.], b"GIF89a").is_err());
+        assert!(store.add_pdf_picture(&paper.id, &file.id, 1, [10., 10., 10.5, 90.], &shot).is_err());
+        assert!(store.add_pdf_picture(&paper.id, "missing", 1, [10., 10., 90., 90.], &shot).is_err());
+        assert!(store.add_pdf_shape(&paper.id, &file.id, 1, Kind::Picture, [10., 10., 90., 90.], "").is_err());
+        // Moved and sized; no note, no colour.
+        store.move_pdf_shape(&file.id, &first.id, [120., 130., 420., 355.]).unwrap();
+        assert!(store.recolor_pdf_annotation(&file.id, &first.id, "green").is_err());
+        assert!(store.update_pdf_annotation_note(&file.id, &first.id, "x").is_err());
+        drop(store);
+        // Reopened, it is where it was left; an agent reads its kind and its file.
+        let mut store = Store::open(&root).unwrap();
+        let kept = store.pdf_annotations(&paper.id, &file.id).unwrap().into_iter().find(|a| a.id == first.id).unwrap();
+        assert_eq!((kept.page, kept.boxes[0], kept.picture.as_str()), (2, [120., 130., 420., 355.], first.picture.as_str()));
+        let json = serde_json::to_value(&kept).unwrap();
+        assert_eq!((json["kind"].as_str(), json["picture"].as_str()), (Some("picture"), Some(first.picture.as_str())));
+        // Removed, its file stays, and undo brings it back as it was.
+        let mut history = History::default();
+        let before = store.pdf_annotations("", &file.id).unwrap();
+        store.remove_pdf_annotation(&file.id, &first.id).unwrap();
+        history.record(Change::between(&before, &store.pdf_annotations("", &file.id).unwrap()));
+        assert!(store.pdf_picture_path(&kept).is_file());
+        store.step_pdf_marks(&file.id, &mut history, true).unwrap();
+        assert_eq!(store.pdf_annotations("", &file.id).unwrap().into_iter().find(|a| a.id == first.id), Some(kept.clone()));
+        // A paper leaving the trash takes the files only its pictures name; one another paper's picture names stays.
+        let leaf = store.add_paper(Paper { title: "Leaves".into(), ..Default::default() }).unwrap();
+        let leaf_file = store.import_file(&leaf.id, &source, "fulltext").unwrap();
+        let only = store.add_pdf_picture(&paper.id, &file.id, 1, [10., 10., 50., 50.], &other).unwrap();
+        store.add_pdf_picture(&leaf.id, &leaf_file.id, 1, [10., 10., 50., 50.], &shot).unwrap();
+        store.trash_paper(&paper.id).unwrap();
+        store.empty_trash().unwrap();
+        assert!(!store.pdf_picture_path(&only).exists());
+        assert!(store.pdf_picture_path(&kept).is_file());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_picture_first_stands_where_it_was_pasted_at_most_half_the_page() {
+        const PAGE: (f32, f32) = (600., 800.);
+        // Small: as it shows at 96 dpi, centred on the spot.
+        assert_eq!(picture_place((200, 100), PAGE, (300., 400.), false), [225., 362.5, 375., 437.5]);
+        // Large: half the page across at most, its shape kept.
+        assert_eq!(picture_place((2000, 1000), PAGE, (300., 400.), false), [150., 325., 450., 475.]);
+        // Tall: half the page down at most.
+        assert_eq!(picture_place((1000, 4000), PAGE, (300., 400.), false), [250., 200., 350., 600.]);
+        // At the page's corner: on the page still.
+        assert_eq!(picture_place((200, 100), PAGE, (0., 800.), false), [0., 725., 150., 800.]);
+        // On a page drawn a quarter turn round, it runs down the page so it reads upright.
+        assert_eq!(picture_place((200, 100), PAGE, (300., 400.), true), [262.5, 325., 337.5, 475.]);
     }
 
     #[test]
