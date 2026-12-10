@@ -12,10 +12,13 @@ final class NearRelayTests: XCTestCase {
     var desk: FakeDesk!
     /// What the desk's `hello` says of the near relay: nil leaves the field out.
     let said = Box<JSON?>(nil)
+    /// What the desk's `hello` says of the far relay it goes through now: nil leaves the field out.
+    let relaySaid = Box<JSON?>(nil)
 
     override func setUp() {
         desk = FakeDesk()
         let said = self.said
+        let relaySaid = self.relaySaid
         let answer: (Frame) -> [Frame] = { frame in
             let head = frame.head
             let id = head["id"]
@@ -23,6 +26,7 @@ final class NearRelayTests: XCTestCase {
             case "hello":
                 var ok: [String: JSON] = ["name": "书房的 Mac", "app": "0.34.0", "contract": 1, "libraries": []]
                 if let near = said.value { ok["near"] = near }
+                if let relay = relaySaid.value { ok["relay"] = relay }
                 return [Frame(head: ["v": 1, "re": id, "ok": .object(ok)])]
             case "call":
                 return [Frame(head: ["v": 1, "re": id, "ok": ["tool": head["tool"]]])]
@@ -237,7 +241,7 @@ final class NearRelayTests: XCTestCase {
         let reach = reaches(peer)
         _ = try await peer.call("own", [:])
         XCTAssertEqual(calls(near), ["own"])
-        try await eventually { reach.value.last == .direct }
+        try await eventually { reach.value.last == .localOnly }
         near.down = true
         do { _ = try await peer.call("gone", [:]); XCTFail() } catch let error as PeerError {
             XCTAssertEqual(error.code, .offline)
@@ -245,6 +249,40 @@ final class NearRelayTests: XCTestCase {
             XCTAssertEqual(error.message, PeerError.offlineNear().message)
             XCTAssertNotEqual(error.message, PeerError.offline().message)
         }
+    }
+
+    /// A pairing made while the computer ran its own relay alone, told by `hello` of the far relay the computer goes
+    /// through now: it takes it as its far relay, keeps it with the pairing, and when the computer's own is out of reach
+    /// goes on through it.
+    func testAPairingOnTheLocalNetworkAloneLearnsTheFarRelayFromHello() async throws {
+        let pairing = Pairing(relay: nearURL, secret: Base64URL.encode(secret), name: "Mac", pairedAt: Date())
+        let kept = Box<[URL]>([])
+        let peer = try XCTUnwrap(RelayPeer(pairing: pairing, session: FakeRelayProtocol.session(), deviceId: String(repeating: "b", count: 32), watchNetwork: false, onRelay: { url in kept.change { $0.append(url) } }))
+        let reach = reaches(peer)
+        // An older computer, or one with no relay elsewhere: nothing changes.
+        _ = try await peer.hello()
+        try await eventually { reach.value.last == .localOnly }
+        XCTAssertTrue(kept.value.isEmpty)
+
+        relaySaid.value = .string(farURL.absoluteString)
+        said.value = .string(nearURL.absoluteString)
+        let hello = try await peer.hello()
+        XCTAssertEqual(hello.relay, farURL)
+        XCTAssertEqual(kept.value, [farURL])
+        // On the local network the computer's own relay is still the one used, now as the near one.
+        try await eventually { reach.value.last == .direct }
+        _ = try await peer.call("home", [:])
+        XCTAssertEqual(calls(near), ["home"])
+
+        // Away from it: the far relay.
+        near.down = true
+        let answer = try await peer.call("away", [:])
+        XCTAssertEqual(answer.json["tool"].text, "away")
+        XCTAssertEqual(calls(far), ["away"])
+        try await eventually { reach.value.last == .relayed }
+        // Told again, nothing more is kept.
+        _ = try await peer.hello()
+        XCTAssertEqual(kept.value, [farURL])
     }
 
     private func eventually(seconds: Double = 10, _ condition: @escaping () -> Bool) async throws {

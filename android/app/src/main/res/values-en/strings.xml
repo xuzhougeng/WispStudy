@@ -6,6 +6,7 @@
     <string name="notice_link_incomplete">This pairing link is incomplete. Please make a new one on the computer.</string>
     <string name="error_away">The computer did not answer: it may be asleep, or Wisp Study is not open.</string>
     <string name="error_offline">Can\'t reach the relay: the phone has no network, or the relay is not running.</string>
+    <string name="error_offline_near">Can\'t reach the computer: this pairing goes only through the computer\'s local network, so the phone must be on the same network as the computer. To use it from other networks too, set a relay in Settings › Phone on the computer; the phone remembers it once it connects on this network again.</string>
     <string name="error_unpaired">The pairing with the computer has been removed.</string>
     <string name="error_app_too_old">Wisp Study on the computer is newer than this app. Please update the app.</string>
     <string name="error_broken">What came back could not be read.</string>
@@ -197,6 +198,8 @@
     <string name="reached_by">Reached by</string>
     <string name="route_near">Local network · %1$s</string>
     <string name="route_far">Relay · %1$s</string>
+    <string name="route_local_only">Local network only · %1$s</string>
+    <string name="relay_none">None</string>
     <string name="paired_on">Paired on</string>
     <string name="computer_version">Version on the computer</string>
     <string name="shortcut_unpaired">No longer paired with the computer</string>

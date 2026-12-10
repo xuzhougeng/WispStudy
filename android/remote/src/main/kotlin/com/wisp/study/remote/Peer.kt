@@ -308,7 +308,8 @@ enum class Presence {
  * An error a screen shows: the computer's sentence when it gave one ([said]), or the app's own words for [code],
  * which the app has in its strings (the protocol has no words of its own to show).
  */
-class PeerError(val code: Code, val said: String? = null) : Exception(said ?: code.name) {
+/** [localOnly]: an `OFFLINE` of a pairing that knows no relay but the computer's own on the local network. */
+class PeerError(val code: Code, val said: String? = null, val localOnly: Boolean = false) : Exception(said ?: code.name) {
     enum class Code(val wire: String?) {
         REFUSED("refused"), NOT_FOUND("not_found"), BUSY("busy"), TOO_NEW("too_new"), FAILED("failed"),
         /** The computer did not answer in time. */

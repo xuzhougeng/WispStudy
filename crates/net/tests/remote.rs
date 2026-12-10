@@ -73,6 +73,7 @@ fn window(hear: async_channel::Receiver<Heard>, root: PathBuf) -> Arc<Mutex<Vec<
                     std::thread::spawn(move || wisp_net::remote::play_mock_podcast(&root, &library, &paper, &reply, Duration::ZERO));
                 }
                 Heard::Changed { library } => kept.lock().unwrap().push(format!("changed {library}")),
+                Heard::Moved { relay, .. } => kept.lock().unwrap().push(format!("moved {relay}")),
                 Heard::Unpaired { .. } => kept.lock().unwrap().push("unpaired".into()),
                 Heard::Expired { .. } => kept.lock().unwrap().push("expired".into()),
             }
@@ -695,6 +696,67 @@ fn a_phone_takes_the_computers_own_relay_and_falls_back_to_the_far_one() {
     let hello = phone.hello(&device).unwrap();
     assert!(hello["near"].is_null());
     assert_eq!(phone.near(), None);
+
+    phone.unpair().unwrap();
+    assert!(waited_for(&told, "unpaired"));
+    assert_eq!(phone.dropped, 0);
+    drop(far);
+    std::fs::remove_dir_all(root).ok();
+}
+
+/// A phone paired while the computer ran its own relay alone (no far relay typed yet) knows no other way to it. Once
+/// the computer goes through a far relay as well, it answers the pairing there too and its `hello` says so (`relay`):
+/// the phone takes it as its far relay, and when it leaves the local network goes on through it. The window is told
+/// the phone moved, to keep the pairing there.
+#[test]
+fn a_phone_paired_on_the_local_network_alone_learns_the_far_relay_from_hello() {
+    let (root, library, _, _) = library(16 << 10);
+    let far = Far::start();
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name: "书房的电脑".into(), app: "0.32.0".into(), around: Arc::new(|work| work()) });
+    let near = wisp_net::relay::start_own("127.0.0.1:0", desk.opens(), quiet()).unwrap();
+    desk.set_near(Some(&near.url()));
+    // No far relay: the computer's own is the link's only one.
+    let link = Link::new(&near.url(), "书房的电脑").unwrap();
+    let pairing = Phone::waiting(&link);
+    desk.pair(&pairing).unwrap();
+    assert_eq!(desk.relays(&pairing.secret), vec![near.url()]);
+    let told = window(hear, root.clone());
+
+    let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
+    phone.open().unwrap();
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
+    let hello = phone.hello(&device).unwrap();
+    assert!(hello["relay"].is_null(), "{hello}");
+    assert_eq!(phone.far(), near.url());
+
+    // The computer takes a far relay: every pairing is answered there as well, and `hello` names it.
+    desk.set_far(Some((&far.url(), "")));
+    assert_eq!(desk.relays(&pairing.secret), vec![near.url(), far.url()]);
+    let hello = phone.hello(&device).unwrap();
+    assert_eq!(hello["relay"], far.url());
+    assert_eq!((phone.far(), phone.near()), (far.url().as_str(), Some(near.url().as_str())));
+    // On the local network the computer's own relay is still the one used.
+    phone.open().unwrap();
+    assert_eq!(phone.relay(), near.url());
+
+    // Away from it: the own relay is out of reach, and the phone goes by the far one.
+    drop(near);
+    let (listed, _) = phone.call("list_papers", json!({"library": library})).unwrap();
+    assert_eq!(listed["papers"][0]["title"], "Roots sense water");
+    assert_eq!(phone.relay(), far.url());
+    assert!(waited_for(&told, &format!("moved {}", far.url())));
+
+    // The window keeps the pairing on the far relay: taken up again with it, the phone is answered there, whatever the
+    // computer uses later.
+    desk.leave(&pairing.secret);
+    desk.set_near(None);
+    desk.set_far(None);
+    let moved = Phone { relay: far.url(), device: device.id.clone(), ..pairing.clone() };
+    desk.pair(&moved).unwrap();
+    assert_eq!(desk.relays(&pairing.secret), vec![far.url()]);
+    let hello = phone.hello(&device).unwrap();
+    assert!(hello["relay"].is_null() && hello["near"].is_null(), "{hello}");
+    assert_eq!(phone.far(), far.url());
 
     phone.unpair().unwrap();
     assert!(waited_for(&told, "unpaired"));

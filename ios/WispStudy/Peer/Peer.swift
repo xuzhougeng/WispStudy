@@ -90,6 +90,9 @@ struct Hello: Sendable, Equatable {
     var libraries: JSON
     /// The computer's own relay on the local network, as this answer said it.
     var near: NearSaid
+    /// The far relay the computer goes through now, when it said one this app may use: a pairing made another way (on
+    /// the local network alone, or through an earlier relay) moves to it. nil leaves the pairing's as it is.
+    var relay: URL?
     /// What the computer takes with a question beside its words; nil from a computer of an earlier build.
     var takes: Takes?
 
@@ -99,6 +102,7 @@ struct Hello: Sendable, Equatable {
         contract = ok["contract"].int ?? 0
         libraries = ok["libraries"]
         near = NearSaid(ok)
+        relay = ok["relay"].string.flatMap(URL.init(string:)).flatMap { RelayAddress.usable($0) ? $0 : nil }
         takes = Takes(ok["takes"])
     }
 }
@@ -118,10 +122,13 @@ enum NearSaid: Sendable, Equatable {
     }
 }
 
-/// How the computer is reached now: through its own relay on the local network, or through a relay elsewhere.
+/// How the computer is reached now: through its own relay on the local network, or through a relay elsewhere; or only
+/// ever through its own, the pairing knowing no relay elsewhere (made while the computer had none, and not told of one
+/// by a `hello` since).
 enum Reach: Sendable, Equatable {
     case direct
     case relayed
+    case localOnly
 }
 
 /// What a `call` answered: the tool's JSON, and a picture when the tool gave one (`view_page`, `view_figure`),
@@ -331,8 +338,9 @@ struct PeerError: Error, Sendable, Equatable, LocalizedError {
     static func away() -> PeerError { PeerError(code: .away, message: String(localized: "电脑没有回应：它可能睡着了，或者 Wisp Study 没开。")) }
     static func offline() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上中转服务器：手机没有网络，或者中转服务器没有开着。")) }
     /// Offline when the only relay is the computer's own on the local network: the phone may be elsewhere, or not
-    /// allowed to reach the local network (the system asks once; refused, only 设置 turns it on again).
-    static func offlineNear() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上电脑：手机要和电脑在同一个网络里，并且允许 Wisp Study 访问本地网络（iPhone 的 设置 › Wisp Study › 本地网络）。")) }
+    /// allowed to reach the local network (the system asks once; refused, only 设置 turns it on again). Said with how
+    /// to reach it from elsewhere: a relay set on the computer, learnt by the phone the next time it reaches it.
+    static func offlineNear() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上电脑：这次配对只走电脑所在的本机网络，手机要和电脑连着同一个网络，并且允许 Wisp Study 访问本地网络（iPhone 的 设置 › Wisp Study › 本地网络）。要在别的网络里也能用，在电脑的 设置 › 手机 里填上中转服务器，手机回到这个网络里连上一次就会记住它。")) }
     static func unpaired() -> PeerError { PeerError(code: .unpaired, message: String(localized: "和电脑的配对已经取消。")) }
     static func appTooOld() -> PeerError { PeerError(code: .appTooOld, message: String(localized: "电脑上的 Wisp Study 比这个应用新，请更新应用。")) }
     static func broken() -> PeerError { PeerError(code: .broken, message: String(localized: "收到的内容读不出来。")) }
