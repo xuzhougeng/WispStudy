@@ -866,6 +866,8 @@ impl Workspace {
         let default = default_root();
         let root = dir.unwrap_or_else(|| default.clone());
         if root == self.root { return }
+        // The other windows have libraries of the folder that would be left (`windows.rs`).
+        if self.has_other_windows(cx) { return self.fail(t("先关掉其他窗口，再更换数据目录。"), cx) }
         if let Err(err) = std::fs::create_dir_all(&root) {
             return self.fail(tf!("无法使用这个目录：{err}", "Cannot use this folder: {err}"), cx);
         }
@@ -875,6 +877,7 @@ impl Workspace {
         self.mcp.follow(&self.root);
         self.phones.follow(&self.root);
         // The open library belongs to the old folder, and those answering off screen.
+        self.close_reading(cx);
         if let Some(mut lib) = self.lib.take() { lib.let_pictures_go(cx) }
         self.parked.clear();
         self.bell.forget(None);

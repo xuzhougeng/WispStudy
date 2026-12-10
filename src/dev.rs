@@ -26,6 +26,11 @@ use wisp_core::zotero;
 impl Workspace {
     pub fn dev_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(steps) = wisp_core::settings::env("DEV") else { return };
+        self.dev_steps(&steps, window, cx);
+    }
+
+    /// The steps of a script, in this window: the app's own, or the ones `newwindow:` gives the window it opens.
+    fn dev_steps(&mut self, steps: &str, window: &mut Window, cx: &mut Context<Self>) {
         for step in steps.split(',') {
             // `8@shot:/tmp/a.png` takes the step eight seconds after the start: what it is
             // to show (an import, an answer) needs that long to come about.
@@ -865,14 +870,85 @@ impl Workspace {
                 "window" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::PaperWindow(l.papers[i].id.clone()))),
                 // `windowkey:cmd-f`: a key as the last paper window hears it.
                 "windowkey" => {
-                    let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)) else { eprintln!("windowkey: no paper window"); return };
+                    let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)).or(self.reading.map(AnyWindowHandle::from)) else { eprintln!("windowkey: no paper window"); return };
                     if let Ok(stroke) = Keystroke::parse(arg) { cx.defer(move |cx| { handle.update(cx, |_, window, cx| { window.dispatch_keystroke(stroke, cx); }).ok(); }) }
+                    return;
+                }
+                // `newwindow` opens another window of the app (新建窗口). `newwindow:open:1|page:write|2@shot:/tmp/b.png`
+                // runs steps in it as a script's are run in the first, `|` between them: its `shot:` draws that window.
+                "newwindow" => {
+                    let Some(other) = crate::windows::open_another(window, cx) else { return eprintln!("newwindow: not opened") };
+                    let steps = arg.replace('|', ",");
+                    cx.defer(move |cx| {
+                        let handle = other.read(cx).main_window;
+                        handle.update(cx, |_, window, cx| other.update(cx, |other, cx| other.dev_steps(&steps, window, cx))).ok();
+                    });
+                    return;
+                }
+                // `closewindow`: the close button of the window the step runs in (the first one, or with
+                // `newwindow:…|3@closewindow` the one opened beside it).
+                "closewindow" => {
+                    let (workspace, first, handle) = (cx.entity(), self.first, self.main_window);
+                    cx.defer(move |cx| {
+                        handle.update(cx, |_, window, cx| if crate::background::should_close(&workspace, first, window, cx) { window.remove_window() }).ok();
+                    });
                     return;
                 }
                 // `windowsize:<w>;<h>` sizes the last paper window, as a drag of its corner does: where it stands is kept (`frames.rs`).
                 "windowsize" => {
-                    let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)) else { eprintln!("windowsize: no paper window"); return };
+                    let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)).or(self.reading.map(AnyWindowHandle::from)) else { eprintln!("windowsize: no paper window"); return };
                     if let Some((width, height)) = arg.split_once(';').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))) { cx.defer(move |cx| { handle.update(cx, |_, window, _| window.resize(size(px(width), px(height)))).ok(); }) }
+                    return;
+                }
+                // The reading window (reading.rs), which `openfile:<path>` opens: `tabs:turn;<n>` reads its n-th tab,
+                // `tabs:close;<n>` closes it, `tabs:main` shows the paper read in this window, `tabs:shelve` opens
+                // 收进文献库's menu and `tabs:into;<name>` takes the library of that name in it (`tabs:new` 新建文献库…),
+                // `tabs:sat;<minutes>` has the tab read for that much longer; `tabs:say` prints its tabs. In the tab read,
+                // `tabs:pick;<from>;<to>` selects glyphs of its first page (after a `windowshot:` has drawn it), `tabs:mark`
+                // highlights the selection and `tabs:quote` hands it to the conversation; `tabs:toast` presses the button of what the window says.
+                // `windowshot`, `windowkey` and `windowsize` are of it while no paper of the library on show has a window.
+                "tabs" => {
+                    let Some(open) = self.reading else {
+                        let drafts: Vec<&str> = self.libraries.iter().filter(|info| info.draft).map(|info| info.name.as_str()).collect();
+                        let aside: Vec<&str> = self.parked.iter().map(|lib| lib.info.name.as_str()).collect();
+                        eprintln!("tabs: no reading window | conversations: {drafts:?} | off screen: {aside:?} | on show: {:?} | toast: {}", self.lib.as_ref().map(|lib| lib.info.name.as_str()), self.toast.as_ref().map_or("-".into(), |toast| toast.message.to_string()));
+                        return;
+                    };
+                    let (what, arg) = arg.split_once(';').unwrap_or((arg, ""));
+                    let (what, arg) = (what.to_string(), arg.to_string());
+                    // With the tabs, what the window keeps for them: the conversations there are, the libraries off screen, what it says itself.
+                    if what == "say" {
+                        let drafts: Vec<&str> = self.libraries.iter().filter(|info| info.draft).map(|info| info.name.as_str()).collect();
+                        let aside: Vec<&str> = self.parked.iter().map(|lib| lib.info.name.as_str()).collect();
+                        eprintln!("tabs: conversations: {drafts:?} | off screen: {aside:?} | on show: {:?} | toast: {}", self.lib.as_ref().map(|lib| lib.info.name.as_str()), self.toast.as_ref().map_or("-".into(), |toast| toast.message.to_string()));
+                    }
+                    cx.defer(move |cx| {
+                        open.update(cx, |reader, window, cx| match what.as_str() {
+                            "turn" => reader.turn(arg.parse().unwrap_or(0), window, cx),
+                            "close" => reader.close(arg.parse().unwrap_or(0), window, cx),
+                            "main" => reader.show_in_main(window, cx),
+                            "shelve" => reader.shelve(window, cx),
+                            "into" => match reader.shelf_named(&arg) {
+                                Some(to) => reader.shelve_into(Some(to), window, cx),
+                                None => eprintln!("tabs: no library “{arg}” in the menu"),
+                            },
+                            "new" => reader.shelve_into(None, window, cx),
+                            "sat" => reader.sat_add(arg.parse().unwrap_or(0)),
+                            "toast" => reader.press_toast(window, cx),
+                            "pick" | "mark" | "quote" => {
+                                let Some(pdf) = reader.viewer() else { return };
+                                let ends = arg.split_once(';').and_then(|(from, to)| Some((from.parse::<usize>().ok()?, to.parse::<usize>().ok()?))).unwrap_or((0, 20));
+                                pdf.update(cx, |pdf, cx| match what.as_str() {
+                                    "pick" => if !pdf.select_marks((0, ends.0), (0, ends.1), cx) { eprintln!("tabs: the glyphs of the first page are not at hand yet") },
+                                    "mark" => pdf.annotate(wisp_core::annotation::Kind::Highlight, cx),
+                                    _ => pdf.quote(false, cx),
+                                })
+                            }
+                            "say" => eprintln!("tabs: {}", reader.said()),
+                            other => eprintln!("tabs: unknown step “{other}”"),
+                        })
+                        .ok();
+                    });
                     return;
                 }
                 // `stand` anywhere among the steps: the windows open where `session.json` keeps them, as in a start
@@ -881,7 +957,7 @@ impl Workspace {
                 "windowshot" => {
                     let path = PathBuf::from(arg);
                     // Untyped: a typed handle would hold the window's root view, which drawing it needs.
-                    let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)) else { eprintln!("windowshot: no paper window"); return };
+                    let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)).or(self.reading.map(AnyWindowHandle::from)) else { eprintln!("windowshot: no paper window"); return };
                     cx.defer(move |cx| {
                         handle.update(cx, |_, window, cx| {
                             let Some((width, height, mut pixels)) = window.render_offscreen(cx) else { return eprintln!("windowshot: this platform cannot render off the screen") };
@@ -1245,7 +1321,7 @@ impl Workspace {
                 // `screen:unincluded` asks to move the decided papers not included to the trash.
                 // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;
                 // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones; `screen:translate` is its 翻译题目;
-                // `screen:close` the × of 确认's row in full under the list; `screen:undo` takes the visit's last step back, as Z does.
+                // `screen:close` the × of 确认's row in full under the list; `screen:pick;<n>` a click on the n-th row of 批量; `screen:undo` takes the visit's last step back, as Z does.
                 // 筛选记录 is `menu:record`.
                 "screen" => Some(match arg {
                     "decided" => Cmd::ScreenRecheck(false),
@@ -1280,6 +1356,12 @@ impl Workspace {
                     "close" => Cmd::ConfirmClose,
                     "undo" => Cmd::ScreenUndo,
                     go if go.starts_with("go;") => Cmd::ScreenGo(go[3..].parse().unwrap_or(0)),
+                    // `screen:pick;<n>` clicks the n-th row of 批量's queue.
+                    pick if pick.starts_with("pick;") => {
+                        let Some(lib) = self.lib.as_ref() else { return };
+                        let Some(paper) = lib.screen_view().0.get(pick[5..].parse().unwrap_or(0)).copied() else { return eprintln!("screen:pick: no such row") };
+                        Cmd::Select(paper.id.clone())
+                    }
                     _ => Cmd::ScreenStart,
                 }),
                 // 提取: `extract` is the dialog for the list on show (`extract:marked` for the marked papers), `submit` starts it;
@@ -2264,9 +2346,12 @@ impl Workspace {
                 "language" => Some(Cmd::SetLanguage(if arg == "en" { Language::En } else { Language::Zh })),
                 "record" => Some(Cmd::RecordShortcut(arg.to_string())),
                 "update" => Some(Cmd::CheckUpdate),
-                // The window's close button: put away while 设置 › 通用 › 后台 is on, else closed (and the app quits).
+                // The window's close button: put away while 设置 › 通用 › 后台 is on, else closed (and the app quits), after
+                // asking while an answer is under way (`background::ask_first`; the system's dialog, out of a `shot:`).
                 "close" => {
-                    if crate::background::close(self.settings.keep_running, window, cx) { window.remove_window() }
+                    let keep = crate::background::SUPPORTED && self.settings.keep_running;
+                    if !keep && crate::background::ask_first(self.answering_everywhere(cx), window, cx, |cx| cx.quit()) { return }
+                    if crate::background::close(self.settings.keep_running, false, window, cx) { window.remove_window() }
                     return;
                 }
                 // `addid:<DOI or PMID>` opens 通过 DOI / PMID 添加 with that typed; `submit` then looks it up.

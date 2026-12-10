@@ -5,7 +5,7 @@ use crate::i18n::t;
 use crate::app::{Cmd, Edge, MenuKind, Workspace};
 use crate::context::Nav;
 use crate::settings::{SettingsPage, UpdateState};
-use crate::shortcuts::{AskAssistant, DecideIncluded, DecideIrrelevant, DecidePending, DecideUncertain, StarScreened, TakeSuggestion, TickSuggestion, TranslateScreened, UndoDecision, UndoScreening, MarkAll, MarkDown, MarkUp, MoveDown, MoveFirst, MoveLast, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveUp, OpenSelected, TrashSelected, AddPaper, AskLibrary, FocusSearch, ImportPdf, NewLibrary, ShowHome, ShowPalette, ShowSettings, CopyPicked, FindCandidates, ToggleDetail, ToggleReading, ToggleSidebar, ZoomFit, ZoomIn, ZoomOut, PaperBack, PaperForward, OpenWriteFigures, ShelvePaper, SwitchWriteMode, ContinueAnswer};
+use crate::shortcuts::{NewWindow, AskAssistant, DecideIncluded, DecideIrrelevant, DecidePending, DecideUncertain, StarScreened, TakeSuggestion, TickSuggestion, TranslateScreened, UndoDecision, UndoScreening, MarkAll, MarkDown, MarkUp, MoveDown, MoveFirst, MoveLast, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveUp, OpenSelected, TrashSelected, AddPaper, AskLibrary, FocusSearch, ImportPdf, NewLibrary, ShowHome, ShowPalette, ShowSettings, CopyPicked, FindCandidates, ToggleDetail, ToggleReading, ToggleSidebar, ZoomFit, ZoomIn, ZoomOut, PaperBack, PaperForward, OpenWriteFigures, ShelvePaper, SwitchWriteMode, ContinueAnswer};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
@@ -13,6 +13,8 @@ use wisp_core::{libraries, time};
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The accent is one for the app while it draws: each window draws in its own library's (`windows.rs`).
+        theme::set_accent(self.lib.as_ref().map_or("blue", |lib| lib.info.color.as_str()));
         self.filters_drawn = false;
         self.shelve_at.set(None);
         self.unshelved_tend(cx);
@@ -73,6 +75,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| this.shortcut("settings", window, cx)))
             .on_action(cx.listener(|this, _: &ShowHome, window, cx| this.shortcut("home", window, cx)))
             .on_action(cx.listener(|this, _: &NewLibrary, window, cx| this.shortcut("new-library", window, cx)))
+            .on_action(cx.listener(|this, _: &NewWindow, window, cx| this.shortcut("new-window", window, cx)))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| this.shortcut("search", window, cx)))
             .on_action(cx.listener(|this, _: &AddPaper, window, cx| this.shortcut("add", window, cx)))
             .on_action(cx.listener(|this, _: &ImportPdf, window, cx| this.shortcut("import-pdf", window, cx)))

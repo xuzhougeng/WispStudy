@@ -6,7 +6,7 @@ use crate::i18n::t;
 use gpui::*;
 use std::collections::BTreeMap;
 
-actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkLeft, MarkRight, MarkAll, RowMore, RowFewer, ColumnMore, ColumnFewer, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, StrikeOut, RemoveShown, UntickShown, StepDown, StepUp, PaperBack, PaperForward, OpenWriteFigures, ShelvePaper, SwitchWriteMode, ContinueAnswer]);
+actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, NewWindow, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkLeft, MarkRight, MarkAll, RowMore, RowFewer, ColumnMore, ColumnFewer, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, StrikeOut, RemoveShown, UntickShown, StepDown, StepUp, PaperBack, PaperForward, OpenWriteFigures, ShelvePaper, SwitchWriteMode, ContinueAnswer]);
 
 /// Esc: puts away what is open, one thing a press (`Workspace::dismiss`; a PDF, a mind map and a text field hear it
 /// first). `leave` says the press, with nothing left to put away in a library, goes back to 所有文献库: Esc carries it
@@ -40,18 +40,19 @@ pub const GROUPS: [&str; 3] = ["应用", "文献库", "写作"];
 
 /// What each one does is in `Workspace::shortcut` (commands.rs), but for bold, italic and underline, which the
 /// manuscript's text field does itself (`TextInput::emphasize`, `TextInput::underline`).
-pub const SHORTCUTS: [Shortcut; 25] = [
+pub const SHORTCUTS: [Shortcut; 26] = [
     Shortcut { id: "palette", label: "命令面板", group: 0, default: "secondary-k" },
     Shortcut { id: "settings", label: "打开设置", group: 0, default: "secondary-," },
     Shortcut { id: "home", label: "回到所有文献库", group: 0, default: "secondary-shift-h" },
     Shortcut { id: "leave", label: "一层层退出，最后回到所有文献库", group: 0, default: ESCAPE },
     Shortcut { id: "new-library", label: "新建文献库", group: 0, default: "secondary-shift-n" },
+    Shortcut { id: "new-window", label: "新建窗口：再开一个 Wisp Study 窗口", group: 0, default: "secondary-alt-n" },
     Shortcut { id: "search", label: "搜索：文献库里搜文献，写作里搜稿件，PDF 里搜原文", group: 1, default: "secondary-f" },
     Shortcut { id: "add", label: "通过 DOI / PMID 添加文献", group: 1, default: "secondary-n" },
     Shortcut { id: "import-pdf", label: "导入 PDF 文件", group: 1, default: "secondary-o" },
     Shortcut { id: "shelve", label: "把正在读的 PDF 收进文献库", group: 1, default: "secondary-s" },
     Shortcut { id: "ask", label: "打开助手", group: 1, default: "secondary-l" },
-    Shortcut { id: "continue", label: "回答出错中断后，从中断处继续", group: 1, default: "secondary-r" },
+    Shortcut { id: "continue", label: "回答中断后，从中断处继续", group: 1, default: "secondary-r" },
     Shortcut { id: "detail", label: "展开 / 收起文献详情", group: 1, default: "secondary-e" },
     Shortcut { id: "sidebar", label: "显示 / 收起侧边栏", group: 1, default: "secondary-b" },
     Shortcut { id: "reading", label: "进入 / 退出阅读模式（写作里是稿件预览）", group: 1, default: "secondary-shift-f" },
@@ -196,6 +197,7 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
             "settings" => KeyBinding::new(&key, ShowSettings, context),
             "home" => KeyBinding::new(&key, ShowHome, context),
             "new-library" => KeyBinding::new(&key, NewLibrary, context),
+            "new-window" => KeyBinding::new(&key, NewWindow, context),
             "search" => KeyBinding::new(&key, FocusSearch, context),
             "add" => KeyBinding::new(&key, AddPaper, context),
             "import-pdf" => KeyBinding::new(&key, ImportPdf, context),
@@ -225,6 +227,11 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
         if key.is_empty() || Keystroke::parse(&key).is_err() { continue }
         bindings.push(match binding { 0 => KeyBinding::new(&key, ZoomIn, Some("Reader")), 1 => KeyBinding::new(&key, ZoomOut, Some("Reader")), _ => KeyBinding::new(&key, ZoomFit, Some("Reader")) });
     }
+    // The reading window's tabs (reader.rs): the one read is closed, the next and the one before it come up. A paper's
+    // own window has one paper, and closes on the same key.
+    bindings.push(KeyBinding::new(crate::reader::CLOSE_KEY, crate::reader::CloseLeaf, Some("Reader")));
+    bindings.push(KeyBinding::new("ctrl-tab", crate::reader::NextLeaf, Some("Reader")));
+    bindings.push(KeyBinding::new("ctrl-shift-tab", crate::reader::PrevLeaf, Some("Reader")));
     // The same key in a PDF with the keyboard looks in the file: the deeper context is heard first. A paper's own
     // window has nothing else to look in, so there the key is the file's wherever the keyboard is.
     let search = key_of("search", custom);

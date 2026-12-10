@@ -599,7 +599,7 @@ pub struct Workspace {
     pub(crate) sharing: crate::sharing::Sharing,
     pub focus: FocusHandle,
     pub settings: Settings,
-    settings_path: PathBuf,
+    pub(crate) settings_path: PathBuf,
     pub root: PathBuf,
     pub libraries: Vec<LibraryInfo>,
     pub lib: Option<Library>,
@@ -670,6 +670,13 @@ pub struct Workspace {
     pub(crate) stepping: bool,
     /// The library's window: a paper's own window shows its paper there (`show_in_library`).
     pub main_window: AnyWindowHandle,
+    /// The reading window, while it is open: the PDFs handed over from outside, a tab each (`reading.rs`).
+    pub(crate) reading: Option<WindowHandle<crate::reader::Reader>>,
+    /// The window of papers that what is said next is said in, while something done there is seen to (`speaking_in`).
+    pub(crate) speaking: Option<WindowHandle<crate::reader::Reader>>,
+    /// The window the app started with, not one 新建窗口 opened beside it (`windows.rs`): it alone keeps the session
+    /// and runs what there is one of (MCP 服务, 手机, the release check, the files handed over).
+    pub(crate) first: bool,
     /// A paper of the scope panel is held and on its way into the conversation (`chat::PaperDrag`).
     pub pinning: bool,
     /// The selectable text (its key) whose clickable mention the pointer is over: drawn with the hand (`select.rs`).
@@ -1050,7 +1057,7 @@ impl Library {
 }
 
 impl Workspace {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(first: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings_path = settings_file();
         let mut toast = None;
         let mut settings = Settings::load(&settings_path).unwrap_or_else(|err| {
@@ -1069,34 +1076,35 @@ impl Workspace {
         let root = settings.data_root(&default_root());
         let _ = std::fs::create_dir_all(&root);
         // A PDF was being read when the app ended, and nothing was done with it: its conversation goes as it does when it is left.
-        wisp_core::glance::sweep(&root);
+        // Not when a window opens beside another: there such a conversation may be the one that window reads.
+        if first { wisp_core::glance::sweep(&root); }
         let focus = cx.focus_handle();
         window.focus(&focus);
         theme::set_accent("blue");
         // A diagram in an answer is drawn by a function that knows no workspace: what its buttons ask comes here.
-        let workspace = cx.weak_entity();
+        // To the workspace of the window it is drawn in (`windows.rs`).
         crate::diagram::on_ask(move |ask, window, cx| {
             let crate::diagram::Ask::CopyPicture(source) = ask;
-            workspace.update(cx, |this, cx| this.run(Cmd::CopyDiagram(source), window, cx)).ok();
+            if let Some(workspace) = crate::windows::of(window, cx) { workspace.update(cx, |this, cx| this.run(Cmd::CopyDiagram(source), window, cx)) }
         });
         // And what a formula's button asks.
-        let workspace = cx.weak_entity();
         crate::formula::on_copy(move |tex, window, cx| {
-            workspace.update(cx, |this, cx| this.run(Cmd::CopyText(tex), window, cx)).ok();
+            if let Some(workspace) = crate::windows::of(window, cx) { workspace.update(cx, |this, cx| this.run(Cmd::CopyText(tex), window, cx)) }
         });
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), phones: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), phones: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
-        if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
-        this.star_ask = wisp_core::settings::star_due(&this.settings);
+        if first && this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
+        this.star_ask = first && wisp_core::settings::star_due(&this.settings);
         // A first start is walked through the app; what the person does from then on moves the steps (`tour.rs`).
-        this.tour_start();
+        if first { this.tour_start() }
         cx.observe_self(|this, cx| this.tour_follow(cx)).detach();
         // The library's window closed: the papers' own windows go with it (their viewers are this one's).
         cx.on_release(|this: &mut Workspace, cx| {
+            this.close_reading(cx);
             if let Some(lib) = this.lib.as_mut() { for open in lib.windows.drain(..) { open.window.update(cx, |_, window, _| window.remove_window()).ok(); } }
         })
         .detach();
@@ -1108,11 +1116,13 @@ impl Workspace {
         // clicked. The workspace takes the keyboard back.
         cx.on_focus_lost(window, |this, window, _| window.focus(&this.focus)).detach();
         this.watch_nap(cx);
-        this.watch_updates(cx);
-        this.watch_searches(cx);
         this.load_skills();
         this.load_plugins();
         this.connect_all(cx);
+        // What there is one of in the app is the first window's: a window opened beside it starts none of it.
+        if !first { return this }
+        this.watch_updates(cx);
+        this.watch_searches(cx);
         if this.settings.mcp_autostart { this.mcp_start(cx) }
         // 手机连接 left on with a phone paired: it is answered from the start, as long as the window is open.
         this.phones_tend(cx);
@@ -1125,15 +1135,24 @@ impl Workspace {
         self.watch_frames(window, cx);
         if self.settings.restore_session && wisp_core::settings::env("DEV").is_none() { self.restore_session(window, cx) }
         cx.observe_self(|this, cx| this.keep_session(cx)).detach();
-        // Quitting with a paper open: its file opens where it was left next time too (#194). A window moved a
-        // moment ago is written now, before the glance's library goes.
+        self.wind_up_on_quit(cx);
+    }
+
+    /// Quitting with a paper open: its file opens where it was left next time too (#194). A window moved a moment
+    /// ago is written now, before the glance's library goes.
+    pub(crate) fn wind_up_on_quit(&mut self, cx: &mut Context<Self>) {
         cx.on_app_quit(|this, cx| {
-            if let Some(lib) = this.lib.as_mut() { lib.keep_places(cx) }
-            this.keep_session(cx);
-            if this.lib.as_ref().is_some_and(|lib| lib.info.glance.is_some() || lib.info.blank) && let Some(lib) = this.lib.take() { this.let_glance_go(lib, cx) }
+            this.wind_up(cx);
             async {}
         })
         .detach();
+    }
+
+    /// The window is about to go, with the app or by its close button: what it would keep is kept.
+    pub(crate) fn wind_up(&mut self, cx: &mut Context<Self>) {
+        if let Some(lib) = self.lib.as_mut() { lib.keep_places(cx) }
+        self.keep_session(cx);
+        if self.lib.as_ref().is_some_and(|lib| lib.info.glance.is_some() || lib.info.blank) && let Some(lib) = self.lib.take() { self.let_glance_go(lib, cx) }
     }
 
     /// Write down where the window is whenever that changed, so the next start (after quitting,
@@ -1141,6 +1160,8 @@ impl Workspace {
     /// windows of their own. Where the windows stand on the screens is kept with 回到上次的界面 off too (`frames.rs`).
     // ponytail: the scroll positions are not kept; fields of `Session` when they are missed.
     fn keep_session(&mut self, cx: &App) {
+        // The session is the first window's: one opened beside it is not come back to.
+        if !self.first { return }
         let restore = self.settings.restore_session;
         let mut now = self.lib.as_ref().filter(|_| restore).map(|lib| Session { library: lib.info.id.clone(), page: lib.page.key().into(), paper: lib.selected.clone().unwrap_or_default(), tab: lib.tab.key().into(), wide: lib.wide, reading: lib.reading, conversation: lib.talk_on_show(self.settings.agent_writing).map(|talk| lib.chat(talk).id.clone()).unwrap_or_default(), ..Default::default() }).unwrap_or_default();
         self.frames_into(&mut now, restore, cx);
@@ -1167,35 +1188,38 @@ impl Workspace {
     }
 
     pub fn say(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.show_toast(message.into(), false, None, cx);
+        self.show_toast(message.into(), false, None, None, cx);
     }
 
     pub fn fail(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.show_toast(message.into(), true, None, cx);
+        self.show_toast(message.into(), true, None, None, cx);
     }
 
     /// What was done, with a button beside it (to go where it went, or to take it back): it stays up long enough to be read and reached.
     pub fn say_with(&mut self, message: impl Into<SharedString>, label: impl Into<SharedString>, cmd: Cmd, cx: &mut Context<Self>) {
-        self.show_toast(message.into(), false, Some((label.into(), cmd)), cx);
+        self.show_toast(message.into(), false, Some((label.into(), cmd)), None, cx);
     }
 
     /// What was done, with the two things to do next as buttons beside it.
     pub fn say_with_two(&mut self, message: impl Into<SharedString>, first: (SharedString, Cmd), second: (SharedString, Cmd), cx: &mut Context<Self>) {
-        self.show_toast(message.into(), false, Some(first), cx);
-        if let Some(toast) = self.toast.as_mut() { toast.also = Some(second) }
+        self.show_toast(message.into(), false, Some(first), Some(second), cx);
     }
 
     pub fn say_undoable(&mut self, message: impl Into<SharedString>, undo: Cmd, cx: &mut Context<Self>) {
         self.say_with(message, t("撤销"), undo, cx);
     }
 
-    fn show_toast(&mut self, message: SharedString, error: bool, action: Option<(SharedString, Cmd)>, cx: &mut Context<Self>) {
+    fn show_toast(&mut self, message: SharedString, error: bool, action: Option<(SharedString, Cmd)>, also: Option<(SharedString, Cmd)>, cx: &mut Context<Self>) {
         // What failed is often said by core, in Chinese: a sentence the catalog knows is shown in the interface's language.
         let message = if crate::i18n::is_english() { crate::i18n::phrase(&message).into() } else { message };
         let at = Instant::now();
         // Errors stay longer: they usually need reading twice. One with a way back stays until it can be reached.
         let seconds = if action.is_some() { 10 } else if error { 7 } else { 3 };
-        self.toast = Some(Toast { message, error, at, action, also: None, asks: false });
+        let mut toast = Some(Toast { message, error, at, action, also, asks: false });
+        // Of what was done in a window of papers, it is said there (`speaking_in`).
+        if let Some(reader) = self.speaking { reader.update(cx, |reader, _, cx| if let Some(toast) = toast.take() { reader.say(toast, cx) }).ok(); }
+        let Some(toast) = toast else { return };
+        self.toast = Some(toast);
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(seconds)).await;
@@ -1230,8 +1254,10 @@ impl Workspace {
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
         if let Err(err) = self.settings.save(&self.settings_path) {
-            self.fail(format!("{err:#}"), cx);
+            return self.fail(format!("{err:#}"), cx);
         }
+        // The other windows go by the same file (`windows.rs`).
+        self.tell_windows(cx);
     }
 
     // ---- libraries
@@ -1245,12 +1271,17 @@ impl Workspace {
         let Some(mut lib) = self.lib.take() else { return };
         lib.keep_places(cx);
         lib.let_pictures_go(cx);
-        // A paper's own window belongs to its library.
-        for open in lib.windows.drain(..) { open.window.update(cx, |_, window, _| window.remove_window()).ok(); }
+        // A paper's own window belongs to its library. A tab of the reading window stays, and keeps the library off
+        // screen for as long as it is read there (`reading.rs`).
+        let (tabs, own): (Vec<PaperWindow>, Vec<PaperWindow>) = lib.windows.drain(..).partition(|open| open.tab);
+        for open in own { open.window.update(cx, |_, window, _| window.remove_window()).ok(); }
+        lib.windows = tabs;
         if lib.at_work() {
             // Something is going on in it: it stays, whatever comes of that.
             self.left_unshelved(&lib);
             let _ = wisp_core::glance::keep(&mut lib.info);
+            self.parked.push(lib)
+        } else if Self::stays(&lib) {
             self.parked.push(lib)
         } else {
             self.let_glance_go(lib, cx)
@@ -1295,7 +1326,7 @@ impl Workspace {
             for work in back.works() {
                 if running.contains(&work.kind) && !work.running { self.say(work.ended(&name), cx) }
             }
-            if back.at_work() { self.parked.insert(at.min(self.parked.len()), back) } else { self.parked_done(back, cx) }
+            if Self::stays(&back) { self.parked.insert(at.min(self.parked.len()), back) } else { self.parked_done(back, cx) }
             // The marks on the home page and the entries in the sidebar follow what came back.
             cx.notify();
         }
@@ -1305,13 +1336,16 @@ impl Workspace {
     /// A library left at work has nothing more going on: what it did was kept with it as it went (the conversation,
     /// the suggestions, the translations), and it is let go. `in_library` has said what ended.
     fn parked_done(&mut self, lib: Library, cx: &mut Context<Self>) {
-        drop(lib);
+        // One that was there for a PDF read in the reading window is left as one on show is: only looked at, it goes.
+        self.let_glance_go(lib, cx);
         self.libraries = libraries::list(&self.root);
         cx.notify();
     }
 
     pub(crate) fn open_library(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut info) = self.libraries.iter().find(|l| l.id == id).cloned() else { return };
+        // In another window already: that window comes to the front with it (`windows.rs`).
+        if self.shown_elsewhere(id, cx) { return }
         // What the bell has of it is in front of the person now.
         self.bell.seen_library(id);
         // The library on show, at work: it stays as it is, not opened a second time.
@@ -1364,6 +1398,8 @@ impl Workspace {
     /// A library as `open_library` makes it, read from its folder and not yet put anywhere: on show, or among
     /// `parked` for a question asked from a phone (`remote.rs`). Nothing of the window changes.
     pub(crate) fn build_library(&mut self, info: LibraryInfo, window: &mut Window, cx: &mut Context<Self>) -> Result<Library, String> {
+        // One window at a time has a library (`windows.rs`); `open_library` has already sent the person to that window.
+        if crate::windows::holder(&info.id, cx.entity_id(), cx).is_some() { return Err(tf!("「{}」正在另一个窗口里，先在那个窗口回到首页。", "“{}” is open in another window. Go back to the home page there first.", info.name)) }
         let store = Store::open(&info.dir).map_err(|err| format!("{err:#}"))?;
         let file_places = store.reading_places().unwrap_or_default();
         let search = cx.new(|cx| TextInput::new("搜索题目、作者、DOI、标签、词条、笔记…", cx));

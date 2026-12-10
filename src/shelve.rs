@@ -52,9 +52,14 @@ pub struct Sat {
 }
 
 impl Sat {
-    fn note(&mut self, now: Instant, in_front: bool) {
+    pub(crate) fn note(&mut self, now: Instant, in_front: bool) {
         if let Some(seen) = self.seen { self.spent += now.saturating_duration_since(seen).min(LULL) }
         self.seen = in_front.then_some(now);
+    }
+
+    /// It was in front elsewhere as well, for so long (a tab of the reading window).
+    pub(crate) fn join(&mut self, other: Sat) {
+        self.spent += other.spent + other.seen.map_or(Duration::ZERO, |seen| seen.elapsed().min(LULL));
     }
 
     /// Whether it was read for long, up to now.
@@ -156,6 +161,26 @@ impl Workspace {
         (items, breaks)
     }
 
+    /// The same libraries in the same order, for the menu the reading window draws of them (`reader.rs`).
+    pub(crate) fn shelf_rows(&self) -> Vec<crate::reader::Shelf> {
+        let mut shelf = self.shelves();
+        shelf.sort_by_key(|info| info.id != self.settings.shelved_to);
+        shelf.into_iter().map(|info| (info.id, ui::one_line(&info.name).into(), tn!("{n} 篇", "{n}", info.paper_count, "paper").into())).collect()
+    }
+
+    /// 收进文献库 from a tab of the reading window: into the library chosen, or (None) made a library itself. What can be
+    /// done at once is, and the tab reads on; a question left (the library holds the paper already, a new library's
+    /// name) is asked in the library's window, where its dialogs are.
+    pub(crate) fn shelve_from_tab(&mut self, from: String, to: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        match to {
+            // The tab is read on in that library, which this window would have to hold: not one another window has (`windows.rs`).
+            Some(to) if self.elsewhere(&to, cx) => return,
+            Some(to) => self.shelve_into(from, to, window, cx),
+            None => self.shelve_new(from, window, cx),
+        }
+        if self.modal.is_some() { window.activate_window() }
+    }
+
     pub(crate) fn shelve_do(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
         match what {
             Do::Ask => {
@@ -194,13 +219,13 @@ impl Workspace {
     }
 
     /// A library chosen in the menu: straight in, unless it holds the paper already or has it in its trash, which the dialog says.
-    fn shelve_into(&mut self, from: String, to: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn shelve_into(&mut self, from: String, to: String, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(source), Some(target)) = (self.libraries.iter().find(|info| info.id == from && info.draft).cloned(), self.libraries.iter().find(|info| info.id == to && !info.draft).cloned()) else { return };
         let held = |theirs: &Store| -> anyhow::Result<bool> {
             let papers: Vec<String> = theirs.list_papers()?.into_iter().map(|paper| paper.id).collect();
             Ok(!Store::open(&target.dir)?.held_papers(theirs, &papers, false)?.is_empty())
         };
-        let free = match self.lib.as_ref().filter(|lib| lib.info.id == from) {
+        let free = match self.lib.iter().chain(self.parked.iter()).find(|lib| lib.info.id == from) {
             Some(lib) => held(&lib.store),
             None => Store::open(&source.dir).and_then(|theirs| held(&theirs)),
         };
@@ -220,27 +245,33 @@ impl Workspace {
     pub(crate) fn shelve(&mut self, from: &str, to: &str, held: Held, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let (Some(source), Some(target)) = (self.libraries.iter().find(|info| info.id == from && info.draft).cloned(), self.libraries.iter().find(|info| info.id == to && !info.draft).cloned()) else { return Ok(()) };
         let on_show = self.lib.as_ref().is_some_and(|lib| lib.info.id == from);
-        // What it writes next would be written into a folder put away.
-        if self.parked.iter().any(|lib| lib.info.id == from) || (on_show && self.lib.as_ref().is_some_and(|lib| lib.at_work())) { return Err(t("它还在回答或处理，结束后再收进文献库。").into()) }
+        // What it writes next would be written into a folder put away. So would what another window writes that has it.
+        if crate::windows::holder(from, cx.entity_id(), cx).is_some() { return Err(t("它正在另一个窗口里，先在那个窗口回到首页。").into()) }
+        // One kept off screen with nothing going on is there for its tab in the reading window, which goes along.
+        if self.lib.iter().chain(self.parked.iter()).any(|lib| lib.info.id == from && lib.at_work()) { return Err(t("它还在回答或处理，结束后再收进文献库。").into()) }
         let standing = on_show.then(|| self.standing(cx)).flatten();
         // Where it is read at is written first, so that it goes along.
-        if let Some(lib) = self.lib.as_mut().filter(|_| on_show) { lib.keep_places(cx) }
+        if let Some(lib) = self.library_at(from) { lib.keep_places(cx) }
         let take = |theirs: &mut Store| -> anyhow::Result<_> {
             let was = theirs.list_papers()?.first().map(|paper| paper.id.clone()).unwrap_or_default();
             Ok((was, Store::open(&target.dir)?.shelve(theirs, held)?))
         };
-        let taken = match self.lib.as_mut().filter(|_| on_show) {
+        let taken = match self.library_at(from) {
             Some(lib) => take(&mut lib.store),
             None => Store::open(&source.dir).and_then(|mut theirs| take(&mut theirs)),
         };
         let (was, taken) = taken.map_err(|err| crate::i18n::phrase(&format!("{err:#}")))?;
-        let naming = self.lib.as_ref().is_some_and(|lib| on_show && lib.naming);
+        let naming = self.library_at(from).is_some_and(|lib| lib.naming);
+        // Read in a tab of the reading window, it is read on there, of the library's paper (`reading.rs`).
+        let tabs = self.tabs_off(from, None, cx);
         self.modal = None;
         if on_show {
             // Taken in, it is not left without it.
             if let Some(lib) = self.lib.as_mut() { lib.handed = false }
             self.close_library(cx);
         }
+        // Off screen for its tab: its database is closed before its folder goes.
+        self.parked.retain(|lib| lib.info.id != from);
         // With no folder to put back there is no way back to offer.
         let folder = match libraries::remove(&self.root, &source) {
             Ok(put) => put.file_name().map(|name| name.to_string_lossy().to_string()),
@@ -260,9 +291,13 @@ impl Workspace {
             None if self.lib.as_ref().is_some_and(|lib| lib.info.id == to) => { self.change(cx, |_| Ok(())); }
             None => {}
         }
+        let read_apart = !tabs.is_empty();
+        self.tabs_on(tabs, from, to, &taken.paper, window, cx);
+        if read_apart && let Some(lib) = self.library_at(to) { lib.naming = naming }
         let said = if taken.joined { crate::transfer::joined_one(&target.name, held) } else { tf!("已收进「{}」。", "Added to “{}”.", target.name) };
         let back = undo.then(|| (SharedString::from(t("撤销")), Cmd::Shelve(Do::Undo)));
-        let next = if on_show { self.to_complete(&taken.paper, naming) } else { Some((t("打开").into(), Cmd::OpenMoved(to.into(), taken.paper, Tab::Pdf, true))) };
+        // Read on in its tab, there is nothing to open.
+        let next = if on_show { self.to_complete(&taken.paper, naming) } else if read_apart { None } else { Some((t("打开").into(), Cmd::OpenMoved(to.into(), taken.paper, Tab::Pdf, true))) };
         self.say_next(said, back, next, cx);
         Ok(())
     }
@@ -289,6 +324,9 @@ impl Workspace {
         self.settings.shelved_to = id;
         self.save_settings(cx);
         let next = self.to_complete(&paper, naming);
+        // Read in a tab of the reading window as well, it is a library's paper there now.
+        let library = self.settings.shelved_to.clone();
+        self.retitle_tab(&library, &paper, cx);
         self.say_next(tf!("已收进「{}」。", "Added to “{}”.", name), None, next, cx);
     }
 
@@ -304,10 +342,15 @@ impl Workspace {
         let Some(Shelved { was, folder, library, paper, .. }) = self.shelved.take() else { return };
         let Some(target) = self.libraries.iter().find(|info| info.id == library).cloned() else { return };
         let on_show = self.lib.as_ref().is_some_and(|lib| lib.info.id == library);
-        if self.parked.iter().any(|lib| lib.info.id == library) || (on_show && self.lib.as_ref().is_some_and(|lib| lib.at_work())) { return self.fail(t("文献库还在回答或处理，没有撤销。可以在文献库里把这篇移到回收站。"), cx) }
+        if self.elsewhere(&library, cx) { return }
+        if self.lib.iter().chain(self.parked.iter()).any(|lib| lib.info.id == library && lib.at_work()) { return self.fail(t("文献库还在回答或处理，没有撤销。可以在文献库里把这篇移到回收站。"), cx) }
         // Read there since, it is read on in its conversation; a window gone elsewhere stays where it is.
         let reading = on_show && self.lib.as_ref().is_some_and(|lib| lib.selected.as_deref() == Some(paper.as_str()));
         let standing = reading.then(|| self.standing(cx)).flatten();
+        // Read in a tab of the reading window, it is read on there, in its conversation again (`reading.rs`). Where
+        // it is read at is written first, so that it goes back along.
+        if let Some(lib) = self.library_at(&library) { lib.keep_places(cx) }
+        let tabs = self.tabs_off(&library, Some(&paper), cx);
         if on_show { self.close_library(cx) }
         let back = libraries::restore(&self.root, &folder).and_then(|info| {
             let done = Store::open(&info.dir).and_then(|mut theirs| Store::open(&target.dir)?.unshelve(&paper, &mut theirs, &was));
@@ -316,8 +359,13 @@ impl Workspace {
             Ok(info)
         });
         self.libraries = libraries::list(&self.root);
+        // Kept off screen (for other tabs of its papers), the library is read again: the paper is out of it, or still in it.
+        if let Some(parked) = self.parked.iter_mut().find(|lib| lib.info.id == library) { let _ = parked.reload(); }
+        // There for that tab alone, it is left.
+        self.settle_aside(&library, cx);
         match back {
             Ok(info) => {
+                self.tabs_on(tabs, &library, &info.id, &was, window, cx);
                 match standing {
                     Some(standing) => {
                         self.open_library(&info.id, window, cx);
@@ -330,6 +378,8 @@ impl Workspace {
             }
             Err(err) => {
                 if on_show { self.open_library(&library, window, cx) }
+                // Not put back: the tab is of the library's paper still.
+                self.tabs_on(tabs, &library, &library, &paper, window, cx);
                 self.fail(format!("{err:#}"), cx)
             }
         }

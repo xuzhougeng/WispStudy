@@ -2,67 +2,424 @@
 //! the list, another paper's abstract or the conversation. The window holds the viewer and a strip over it;
 //! everything the viewer does (marks, quotes, translations of a selection) goes to the library's window, which
 //! made the viewer and keeps it (`Library::windows`), as it does for the PDF in its own panel.
+//!
+//! The same window with several papers is the reading window (`reading.rs`): the PDFs handed over from outside, a
+//! tab each once there are two, each of whatever library holds it or of a conversation of its own. Its tabs are
+//! closed one by one, the window with the last.
 
-use crate::app::{Cmd, Workspace};
+use crate::app::{Cmd, Toast, Workspace};
 use crate::i18n::t;
 use crate::pdf::{PdfView, Zoom, ZoomTo};
+use crate::shelve::Sat;
 use crate::shortcuts::{ZoomFit, ZoomIn, ZoomOut};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 use wisp_core::screens::PaperFrame;
+
+// The keys of the reading window's tabs (`shortcuts::rebuild`): the one read is closed, the next and the one before.
+actions!(reader, [CloseLeaf, NextLeaf, PrevLeaf]);
+
+/// A paper read in the window: its viewer, and the library that keeps it.
+pub struct Leaf {
+    pub library: String,
+    pub paper: String,
+    pub title: SharedString,
+    /// The colour of the paper's library, which the window draws in whatever another window is at (`windows.rs`).
+    pub accent: String,
+    pub view: Entity<PdfView>,
+    /// It is in no library yet (a conversation that is this one PDF, `shelve::read_alone`): 收进文献库 stands on the strip.
+    pub loose: bool,
+    /// How long it was in front of the person: read for long, it was no look (`glance`).
+    sat: Sat,
+}
+
+impl Leaf {
+    pub fn new(library: String, paper: String, title: SharedString, accent: String, view: Entity<PdfView>, loose: bool) -> Self {
+        Leaf { library, paper, title, accent, view, loose, sat: Sat::default() }
+    }
+}
+
+/// A row of 收进文献库's menu: a library by id, its name and how many papers it holds.
+pub type Shelf = (String, SharedString, SharedString);
 
 pub struct Reader {
     workspace: WeakEntity<Workspace>,
-    /// The paper read, its id.
-    paper: String,
-    title: SharedString,
-    view: Entity<PdfView>,
+    /// The papers read here: one, in a paper's own window; in the reading window, a tab each.
+    leaves: Vec<Leaf>,
+    /// Which of them is read.
+    on: usize,
+    /// The reading window (`reading.rs`): the PDFs handed over from outside, of whatever library or of none. Else the
+    /// window of one paper of the library on show.
+    tabbed: bool,
     focus: FocusHandle,
+    /// 收进文献库's menu while it is open, under its button.
+    shelves: Option<Vec<Shelf>>,
+    shelve_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What the library's window has to say of what was done here is said here.
+    toast: Option<Toast>,
 }
 
 impl Reader {
-    pub fn new(workspace: WeakEntity<Workspace>, paper: String, title: SharedString, view: Entity<PdfView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // Closed by the person: the library's window lets the viewer go and keeps where it was read.
-        let (closing, which) = (workspace.clone(), paper.clone());
+    pub fn new(workspace: WeakEntity<Workspace>, leaf: Leaf, tabbed: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Closed by the person: the library's window lets the viewers go and keeps where each was read.
+        let (closing, me) = (workspace.clone(), cx.weak_entity());
         window.on_window_should_close(cx, move |_, cx| {
-            closing.update(cx, |workspace, cx| workspace.paper_window_closed(&which, cx)).ok();
+            let leaves = me.update(cx, |reader, _| std::mem::take(&mut reader.leaves)).unwrap_or_default();
+            closing.update(cx, |workspace, cx| {
+                for leaf in leaves { workspace.paper_window_closed(&leaf.library, &leaf.paper, leaf.sat, cx) }
+                if tabbed { workspace.reading_gone() }
+            }).ok();
             true
         });
         // Moved or sized: the library's window keeps where, for the next start and the next such window (`frames.rs`).
         cx.observe_window_bounds(window, |this, window, cx| {
             let frame = crate::frames::frame_of(window, cx);
-            this.workspace.update(cx, |workspace, cx| workspace.frame_moved(Some(&this.paper), frame, cx)).ok();
+            let paper = this.leaves.first().filter(|_| !this.tabbed).map(|leaf| leaf.paper.clone());
+            this.workspace.update(cx, |workspace, cx| match paper {
+                Some(paper) => workspace.frame_moved(Some(&paper), frame, cx),
+                None => workspace.reading_moved(frame, cx),
+            }).ok();
         })
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
-        Reader { workspace, paper, title, view, focus }
+        Reader { workspace, leaves: vec![leaf], on: 0, tabbed, focus, shelves: None, shelve_at: Default::default(), toast: None }
     }
 
-    /// Another viewer of the paper: its file was put in another's place, or taken off and another PDF of it is read (`Workspace::reopen_viewers`).
-    pub(crate) fn show(&mut self, view: Entity<PdfView>, cx: &mut Context<Self>) {
-        self.view = view;
+    fn at(&self, library: &str, paper: &str) -> Option<usize> {
+        self.leaves.iter().position(|leaf| leaf.library == library && leaf.paper == paper)
+    }
+
+    /// Another viewer of a paper read here: its file was put in another's place, or taken off and another PDF of it is read (`Workspace::reopen_viewers`).
+    pub(crate) fn show(&mut self, library: &str, paper: &str, view: Entity<PdfView>, cx: &mut Context<Self>) {
+        if let Some(at) = self.at(library, paper) { self.leaves[at].view = view }
         cx.notify();
+    }
+
+    /// One more PDF handed over: a tab after the others, and the one read.
+    pub(crate) fn add(&mut self, leaf: Leaf, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaves.push(leaf);
+        self.turn(self.leaves.len() - 1, window, cx);
+    }
+
+    /// The paper is read here already: its tab comes up.
+    pub(crate) fn turn_to(&mut self, library: &str, paper: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(at) = self.at(library, paper) { self.turn(at, window, cx) }
+    }
+
+    pub(crate) fn turn(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if to >= self.leaves.len() { return }
+        // The one left is no longer in front.
+        if let Some(left) = self.leaves.get_mut(self.on).filter(|_| to != self.on) { left.sat.note(Instant::now(), false) }
+        (self.on, self.shelves) = (to, None);
+        window.set_window_title(&self.leaves[to].title);
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.leaves.len() as isize;
+        if count > 1 { self.turn((self.on as isize + by).rem_euclid(count) as usize, window, cx) }
+    }
+
+    /// A paper is where another was, in its tab: taken into a library, or put back out of one (`shelve.rs`). It was
+    /// in front as long as the other was.
+    pub(crate) fn replace(&mut self, library: &str, paper: &str, mut leaf: Leaf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.at(library, paper) else { return };
+        leaf.sat = std::mem::take(&mut self.leaves[at].sat);
+        self.leaves[at] = leaf;
+        if at == self.on { window.set_window_title(&self.leaves[at].title) }
+        cx.notify();
+    }
+
+    /// A paper leaves the window without the person closing it (shown in the library's window instead, its library
+    /// removed): how long it was read here. The window goes with its last paper; the second says so.
+    pub(crate) fn take(&mut self, library: &str, paper: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<(Sat, bool)> {
+        let at = self.at(library, paper)?;
+        let leaf = self.pull(at, window, cx);
+        Some((leaf.sat, self.leaves.is_empty()))
+    }
+
+    fn pull(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Leaf {
+        let leaf = self.leaves.remove(at);
+        self.shelves = None;
+        if self.leaves.is_empty() {
+            window.remove_window();
+            return leaf;
+        }
+        // The tab after it takes its place; the last one closed, the one before it.
+        let on = if at < self.on { self.on - 1 } else { self.on.min(self.leaves.len() - 1) };
+        self.on = usize::MAX;
+        self.turn(on, window, cx);
+        leaf
+    }
+
+    /// A paper has another title (what was looked up for its file filled its record) or is in a library now.
+    pub(crate) fn retitle(&mut self, library: &str, paper: &str, title: SharedString, loose: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.at(library, paper) else { return };
+        (self.leaves[at].title, self.leaves[at].loose) = (title, loose);
+        if at == self.on { window.set_window_title(&self.leaves[at].title) }
+        cx.notify();
+    }
+
+    /// Said here instead of in the library's window, and as long.
+    pub(crate) fn say(&mut self, toast: Toast, cx: &mut Context<Self>) {
+        let at = toast.at;
+        let seconds = if toast.action.is_some() { 10 } else if toast.error { 7 } else { 3 };
+        self.toast = Some(toast);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(seconds)).await;
+            this.update(cx, |this, cx| {
+                if this.toast.as_ref().is_some_and(|toast| toast.at == at) {
+                    this.toast = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Something for the library's window to do, once this window's own turn is over: it may change this window in
+    /// turn. What it says of it is said here.
+    fn ask(&self, window: &Window, cx: &mut App, what: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static) {
+        let (workspace, here) = (self.workspace.clone(), window.window_handle().downcast::<Reader>());
+        cx.defer(move |cx| {
+            let Some(workspace) = workspace.upgrade() else { return };
+            let main = workspace.read(cx).main_window;
+            main.update(cx, |_, window, cx| workspace.update(cx, |this, cx| this.speaking_in(here, |this| what(this, window, cx)))).ok();
+        });
+    }
+
+    /// The tab's ×, the key, the middle button: the paper is no longer read here.
+    pub(crate) fn close(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if at >= self.leaves.len() { return }
+        let leaf = self.pull(at, window, cx);
+        let gone = self.leaves.is_empty() && self.tabbed;
+        self.ask(window, cx, move |workspace, _, cx| {
+            workspace.paper_window_closed(&leaf.library, &leaf.paper, leaf.sat, cx);
+            if gone { workspace.reading_gone() }
+        });
+    }
+
+    /// The paper read, shown in the library's window: of a paper's own window it stays open here as well, of the
+    /// reading window it goes there, where it is asked about.
+    pub(crate) fn show_in_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(leaf) = self.leaves.get(self.on) else { return };
+        let (library, paper, tabbed) = (leaf.library.clone(), leaf.paper.clone(), self.tabbed);
+        self.ask(window, cx, move |workspace, window, cx| if tabbed { workspace.tab_to_main(&library, &paper, false, window, cx) } else { workspace.show_in_library(&paper, window, cx) });
+    }
+
+    /// 收进文献库: its menu under the button, the libraries as the library's window orders them.
+    pub(crate) fn shelve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shelves.take().is_some() { return cx.notify() }
+        let shelves = self.workspace.upgrade().map(|workspace| workspace.read(cx).shelf_rows()).unwrap_or_default();
+        // With no library yet there is one thing to do: make it one.
+        if shelves.is_empty() { return self.shelve_into(None, window, cx) }
+        self.shelves = Some(shelves);
+        cx.notify();
+    }
+
+    /// A row of the menu: a library, or none for 新建文献库….
+    pub(crate) fn shelve_into(&mut self, to: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.shelves = None;
+        cx.notify();
+        let Some(from) = self.leaves.get(self.on).filter(|leaf| leaf.loose).map(|leaf| leaf.library.clone()) else { return };
+        self.ask(window, cx, move |workspace, window, cx| workspace.shelve_from_tab(from, to, window, cx));
+    }
+
+    /// The libraries of the menu, for a scripted run that chooses one by its name.
+    #[cfg(debug_assertions)]
+    pub(crate) fn shelf_named(&self, name: &str) -> Option<String> {
+        self.shelves.as_ref()?.iter().find(|(_, shelf, _)| shelf.as_ref() == name).map(|(id, ..)| id.clone())
+    }
+
+    /// The viewer of the tab read, for a scripted run that selects, marks or quotes in it.
+    #[cfg(debug_assertions)]
+    pub(crate) fn viewer(&self) -> Option<Entity<PdfView>> {
+        self.leaves.get(self.on).map(|leaf| leaf.view.clone())
+    }
+
+    /// The button of what is being said here, pressed by a scripted run.
+    #[cfg(debug_assertions)]
+    pub(crate) fn press_toast(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, cmd)) = self.toast.take().and_then(|toast| toast.action) else { return };
+        self.ask(window, cx, move |workspace, window, cx| workspace.run(cmd, window, cx));
+        cx.notify();
+    }
+
+    /// The tab read was in front for so many minutes more, for a scripted run.
+    #[cfg(debug_assertions)]
+    pub(crate) fn sat_add(&mut self, minutes: u64) {
+        if let Some(leaf) = self.leaves.get_mut(self.on) { leaf.sat.add(minutes) }
+    }
+
+    /// The tabs as a line, for a scripted run: each by its title, the one read starred, one in no library in brackets, and what is being said.
+    #[cfg(debug_assertions)]
+    pub(crate) fn said(&self) -> String {
+        let tabs: Vec<String> = self.leaves.iter().enumerate().map(|(at, leaf)| format!("{}{}{}{}", if at == self.on { "*" } else { "" }, if leaf.loose { "[" } else { "" }, leaf.title, if leaf.loose { "]" } else { "" })).collect();
+        format!("{} | toast: {} | menu: {}", tabs.join(" | "), self.toast.as_ref().map_or("-".into(), |toast| toast.message.to_string()), self.shelves.as_ref().map_or("-".into(), |shelves| shelves.iter().map(|(_, name, _)| name.to_string()).collect::<Vec<_>>().join(", ")))
     }
 
     fn zoom(&mut self, to: ZoomTo, cx: &mut Context<Self>) {
-        self.view.update(cx, |pdf, cx| pdf.zoom_to(to, cx));
+        if let Some(leaf) = self.leaves.get(self.on) { leaf.view.update(cx, |pdf, cx| pdf.zoom_to(to, cx)) }
         cx.notify();
+    }
+
+    /// The tabs, in the title's place once there are two: each a paper by its title, the one read marked, a × on it
+    /// and on the one under the pointer.
+    fn render_tabs(&self, cx: &mut Context<Self>) -> Div {
+        div().flex_1().min_w_0().h_full().flex().items_center().gap(px(2.)).overflow_hidden().children(self.leaves.iter().enumerate().map(|(at, leaf)| {
+            let on = at == self.on;
+            div()
+                .id(("reader-tab", at))
+                .group("reader-tab")
+                .occlude()
+                .flex_1()
+                .min_w(px(44.))
+                .max_w(px(220.))
+                .h(text_px(26.))
+                .pl(px(10.))
+                .pr(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(Theme::hover()).text_color(Theme::text()).font_weight(FontWeight::MEDIUM))
+                .when(!on, |d| d.text_color(Theme::text_secondary()).hover(|s| s.bg(Theme::hover())))
+                .tooltip(ui::tip(leaf.title.to_string()))
+                .on_click(cx.listener(move |this, _, window, cx| this.turn(at, window, cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.close(at, window, cx)))
+                .child(div().flex_1().min_w_0().truncate().child(ui::one_line(&leaf.title)))
+                .child(
+                    div()
+                        .id(("reader-tab-close", at))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(18.))
+                        .rounded(px(4.))
+                        .when(!on, |d| d.invisible().group_hover("reader-tab", |s| s.visible()))
+                        .hover(|s| s.bg(Theme::hover()))
+                        .child(ui::icon("x", 12., Theme::text_tertiary()))
+                        .tooltip(ui::tip(tf!("关闭这个标签 {}", "Close this tab {}", crate::shortcuts::pretty(CLOSE_KEY)).trim_end().to_string()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close(at, window, cx);
+                        })),
+                )
+        }))
+    }
+
+    /// 收进文献库's menu, under its button: the libraries, and 新建文献库… after a line.
+    fn render_shelves(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shelves = self.shelves.as_ref()?;
+        let mut rows: Vec<AnyElement> = shelves.iter().enumerate().map(|(at, (id, name, count))| {
+            let to = id.clone();
+            ui::menu_row(("reader-shelf", at), name.clone(), false, Some(count.clone())).on_click(cx.listener(move |this, _, window, cx| this.shelve_into(Some(to.clone()), window, cx))).into_any_element()
+        }).collect();
+        rows.push(div().flex_none().h(px(1.)).mx(px(6.)).my(px(4.)).bg(Theme::line()).into_any_element());
+        rows.push(ui::menu_row("reader-shelf-new", t("新建文献库…"), false, None).on_click(cx.listener(|this, _, window, cx| this.shelve_into(None, window, cx))).into_any_element());
+        let by = self.shelve_at.get().unwrap_or_else(|| Bounds::new(point(window.viewport_size().width - px(200.), px(8.)), size(px(1.), px(28.))));
+        let close = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.shelves = None;
+            cx.notify();
+        };
+        Some(
+            div()
+                .id("reader-menu-layer")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(close))
+                .on_mouse_down(MouseButton::Right, cx.listener(close))
+                .child(anchored().anchor(Corner::TopRight).position(point(by.right(), by.bottom() + px(4.))).snap_to_window_with_margin(px(8.)).child(ui::popover().id("reader-menu").max_h(px(520.)).overflow_y_scroll().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(rows)))
+                .into_any_element(),
+        )
+    }
+
+    /// As the library's window says it (`render_toast`); its buttons are done there.
+    fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let toast = self.toast.as_ref()?;
+        let (mark, color) = if toast.error { ("x", Theme::danger()) } else if toast.asks { ("library", Theme::accent()) } else { ("check", Theme::success()) };
+        let button = |id: &'static str, (label, cmd): (SharedString, Cmd), cx: &mut Context<Self>| {
+            div().id(id).flex_none().px(px(8.)).py(px(2.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).font_weight(FontWeight::MEDIUM).hover(|s| s.bg(Theme::hover())).child(label).on_click(cx.listener(move |this, _, window, cx| {
+                this.toast = None;
+                cx.notify();
+                let cmd = cmd.clone();
+                this.ask(window, cx, move |workspace, window, cx| workspace.run(cmd, window, cx));
+            }))
+        };
+        Some(
+            div()
+                .absolute()
+                .top(px(ui::strip_h() + 12.))
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .occlude()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .max_w(px(560.))
+                        .mx(px(16.))
+                        .px(px(14.))
+                        .py(px(9.))
+                        .rounded(px(10.))
+                        .bg(Theme::bg_body())
+                        .border_1()
+                        .border_color(Theme::line())
+                        .shadow(theme::shadow_panel())
+                        .child(ui::icon(mark, 14., color))
+                        .child(div().min_w_0().child(toast.message.clone()))
+                        .when_some(toast.action.clone(), |d, action| d.child(button("reader-toast-action", action, cx).ml(px(4.))))
+                        .when_some(toast.also.clone(), |d, also| d.child(button("reader-toast-also", also, cx))),
+                )
+                .into_any_element(),
+        )
     }
 }
 
+/// The key that closes the tab read, as `shortcuts::rebuild` binds it.
+pub const CLOSE_KEY: &str = "secondary-w";
+
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The colour of the library of the paper read: of the tab in front, in the reading window.
+        if let Some(leaf) = self.leaves.get(self.on) { theme::set_accent(&leaf.accent) }
         let width = f32::from(window.viewport_size().width);
-        self.view.update(cx, |pdf, _| pdf.set_width(width));
-        let (page, count, percent, zoom, overview, finding, turned) = { let view = self.view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.overview_open(), view.finding(), view.page_turned()) };
+        let in_front = window.is_window_active();
+        let Some(leaf) = self.leaves.get_mut(self.on) else { return div().id("reader").size_full().bg(Theme::bg_body()) };
+        leaf.sat.note(Instant::now(), in_front);
+        let (view, loose) = (leaf.view.clone(), leaf.loose);
+        view.update(cx, |pdf, _| pdf.set_width(width));
+        let (page, count, percent, zoom, overview, finding, turned) = { let view = view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.overview_open(), view.finding(), view.page_turned()) };
         let find_tip = if finding { t("收起查找").to_string() } else { tf!("在 PDF 里查找 {}", "Find in PDF {}", crate::shortcuts::shown("search", cx)).trim_end().to_string() };
+        let many = self.tabbed && self.leaves.len() > 1;
+        // The paper, or the tabs once there are two.
+        let head = if many { self.render_tabs(cx) } else { div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(ui::one_line(&self.leaves[self.on].title)) };
         let tool = |id: &'static str, icon: &'static str| ui::ghost_button(id, Some(icon), None).h(text_px(24.)).min_w(px(24.)).occlude();
         let on = |to: ZoomTo| cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| this.zoom(to, cx));
-        let paper = self.paper.clone();
-        let workspace = self.workspace.clone();
-        // Over the pages, a strip that is the window's title bar: the paper, where it is read, its size, and the way back to the library.
+        let pdf = |f: fn(&mut PdfView, &mut Window, &mut Context<PdfView>)| cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| if let Some(leaf) = this.leaves.get(this.on) { leaf.view.update(cx, |pdf, cx| f(pdf, window, cx)) });
+        let back = if self.tabbed {
+            ui::ghost_button("reader-main", Some("app-window"), Some(t("主窗口").into())).tooltip(ui::tip(t("在主窗口里打开这篇：向助手提问，用上全部工具")))
+        } else {
+            ui::ghost_button("reader-library", Some("library"), Some(t("文献库").into())).tooltip(ui::tip(t("在文献库的窗口里打开这篇")))
+        };
+        let shelve_at = self.shelve_at.clone();
+        // Over the pages, a strip that is the window's title bar: the paper (the tabs, once there are two), where it is read, its size, and the way to the library's window.
         let strip = ui::title_strip()
             .gap(px(8.))
             .pl(px(12. + ui::traffic_lights_width()))
@@ -71,21 +428,24 @@ impl Render for Reader {
             .border_color(Theme::line())
             .text_size(text_px(12.))
             .text_color(Theme::text_tertiary())
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(ui::one_line(&self.title)))
+            .child(head)
             .when(count > 0, |d| {
-                d.child(ui::ghost_button(if finding { "reader-find-close" } else { "reader-find" }, None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("search", 14., if finding { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(find_tip)).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| this.view.update(cx, |pdf, cx| pdf.show_finder(!finding, window, cx)))))
-                    .child(ui::ghost_button("reader-overview", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("layout-grid", 14., if overview { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("页面总览"))).on_click(cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| this.view.update(cx, |view, cx| view.toggle_overview(cx)))))
+                d.child(ui::ghost_button(if finding { "reader-find-close" } else { "reader-find" }, None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("search", 14., if finding { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(find_tip)).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| if let Some(leaf) = this.leaves.get(this.on) { leaf.view.update(cx, |pdf, cx| pdf.show_finder(!finding, window, cx)) })))
+                    .child(ui::ghost_button("reader-overview", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("layout-grid", 14., if overview { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("页面总览"))).on_click(pdf(|view, _, cx| view.toggle_overview(cx))))
                     .child(div().flex_none().child(tf!("{page} / {count} 页", "{page} / {count} pages")))
                     .child(tool("reader-zoom-out", "minus").on_click(on(ZoomTo::Out)))
                     .child(ui::ghost_button("reader-zoom", None, Some(format!("{}%", percent.round()).into())).h(text_px(24.)).px(px(6.)).text_size(text_px(12.)).occlude().tooltip(ui::tip(t("适应宽度"))).on_click(on(ZoomTo::Set(Zoom::FitWidth))))
                     .child(tool("reader-zoom-in", "plus").on_click(on(ZoomTo::In)))
                     .child(ui::ghost_button("reader-zoom-page", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("scan", 16., if zoom == Zoom::FitPage { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("适应整页"))).on_click(on(ZoomTo::Set(Zoom::FitPage))))
-                    .child(ui::ghost_button("reader-turn", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("rotate-cw-square", 16., if turned { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if turned { t("本页已旋转：再点继续顺时针旋转，转满一圈复原") } else { t("顺时针旋转本页") })).on_click(cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| this.view.update(cx, |view, cx| view.turn_page(None, cx)))))
+                    .child(ui::ghost_button("reader-turn", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("rotate-cw-square", 16., if turned { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if turned { t("本页已旋转：再点继续顺时针旋转，转满一圈复原") } else { t("顺时针旋转本页") })).on_click(pdf(|view, _, cx| view.turn_page(None, cx))))
             })
-            // Back to the library's window, with this paper open there.
-            .child(ui::ghost_button("reader-library", Some("library"), Some(t("文献库").into())).h(text_px(24.)).px(px(6.)).text_size(text_px(12.)).occlude().tooltip(ui::tip(t("在文献库的窗口里打开这篇"))).on_click(move |_, _, cx| {
-                workspace.update(cx, |workspace, cx| workspace.show_in_library(&paper, cx)).ok();
-            }));
+            // In no library yet: taken into one from here, and read on in this tab.
+            .when(self.tabbed && loose, |d| {
+                d.child(ui::ghost_button("reader-shelve", Some("book-plus"), None).h(text_px(24.)).min_w(px(24.)).relative().occlude().tooltip(ui::tip(t("收进文献库：标注和读到的位置都带着，在这里接着读"))).on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| this.shelve(window, cx)))
+                    .child(canvas(move |bounds, _, _| shelve_at.set(Some(bounds)), |_, _, _, _| {}).absolute().top_0().left_0().size_full()))
+            })
+            // To the library's window, with this paper open there.
+            .child(back.h(text_px(24.)).px(px(6.)).text_size(text_px(12.)).occlude().on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| this.show_in_main(window, cx))));
         div()
             .id("reader")
             .key_context("Reader")
@@ -94,7 +454,11 @@ impl Render for Reader {
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(ZoomTo::Out, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.zoom(ZoomTo::Set(Zoom::FitWidth), cx)))
             // The search key anywhere in the window: the viewer hears it itself once it has the keyboard.
-            .on_action(cx.listener(|this, _: &crate::pdf::FindInPdf, window, cx| this.view.update(cx, |pdf, cx| pdf.show_finder(true, window, cx))))
+            .on_action(cx.listener(|this, _: &crate::pdf::FindInPdf, window, cx| if let Some(leaf) = this.leaves.get(this.on) { leaf.view.update(cx, |pdf, cx| pdf.show_finder(true, window, cx)) }))
+            // The tabs' keys. A paper's own window has one paper: the key that closes a tab closes it.
+            .on_action(cx.listener(|this, _: &CloseLeaf, window, cx| this.close(this.on, window, cx)))
+            .on_action(cx.listener(|this, _: &NextLeaf, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevLeaf, window, cx| this.step(-1, window, cx)))
             .relative()
             .size_full()
             .flex()
@@ -105,7 +469,9 @@ impl Render for Reader {
             .line_height(text_px(20.))
             .text_color(Theme::text())
             .child(strip)
-            .child(div().flex_1().min_h_0().child(self.view.clone()))
+            .child(div().flex_1().min_w_0().min_h_0().child(view))
+            .children(self.render_shelves(window, cx))
+            .children(self.render_toast(cx))
             .children(ui::window_controls(window))
     }
 }
@@ -127,7 +493,9 @@ impl Workspace {
     fn paper_window(&mut self, paper: String, kept: Option<&PaperFrame>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         if let Some(open) = lib.windows.iter().find(|w| w.paper == paper) {
-            if kept.is_none() { open.window.update(cx, |_, window, _| window.activate_window()).ok(); }
+            let library = lib.info.id.clone();
+            // A tab of the reading window is that window at this tab.
+            if kept.is_none() { open.window.update(cx, |reader, window, cx| { reader.turn_to(&library, &paper, window, cx); window.activate_window() }).ok(); }
             return;
         }
         let on_show = kept.is_none() && lib.selected.as_deref() == Some(paper.as_str());
@@ -143,27 +511,20 @@ impl Workspace {
             return;
         };
         let title: SharedString = lib.paper(&paper).map_or(String::new(), |p| p.title.clone()).into();
+        let (library, accent) = (lib.info.id.clone(), lib.info.color.clone());
         let Some((view, events)) = self.pdf_view(&file, cx) else { return };
         let workspace = cx.entity().downgrade();
         let (bounds, display_id, frame) = self.paper_opening(kept.map(|kept| &kept.frame), window, cx);
-        let options = WindowOptions {
-            window_bounds: Some(bounds),
-            display_id,
-            app_id: Some(crate::APP_ID.into()),
-            titlebar: Some(TitlebarOptions { title: Some(title.clone()), appears_transparent: ui::custom_titlebar(), traffic_light_position: Some(point(px(14.), px(11.))) }),
-            window_min_size: Some(size(px(crate::frames::READER_LEAST.0 as f32), px(crate::frames::READER_LEAST.1 as f32))),
-            // As the library's window: a scripted debug start takes no keyboard. Nor does a window that comes back with the library.
-            focus: kept.is_none() && wisp_core::settings::env("DEV").is_none(),
-            ..Default::default()
-        };
-        let (shown_view, which) = (view.clone(), paper.clone());
-        let opened = cx.open_window(options, move |window, cx| cx.new(|cx| Reader::new(workspace, which, title, shown_view, window, cx)));
+        // As the library's window: a scripted debug start takes no keyboard. Nor does a window that comes back with the library.
+        let options = reader_options(title.clone(), bounds, display_id, kept.is_none());
+        let leaf = Leaf::new(library, paper.clone(), title, accent, view.clone(), false);
+        let opened = cx.open_window(options, move |window, cx| cx.new(|cx| Reader::new(workspace, leaf, false, window, cx)));
         let handle = match opened {
             Ok(handle) => handle,
             Err(error) => return self.fail(tf!("无法打开新窗口：{error:#}", "Cannot open a new window: {error:#}"), cx),
         };
         let Some(lib) = self.lib.as_mut() else { return };
-        lib.windows.push(crate::app::PaperWindow { paper: paper.clone(), view, _events: events, window: handle });
+        lib.windows.push(crate::app::PaperWindow { paper: paper.clone(), view, _events: events, window: handle, tab: false });
         self.frames.readers.insert(paper.clone(), frame);
         // The paper is read there now: the library's window goes back to its list.
         if on_show {
@@ -173,28 +534,23 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The person closed a paper's window: the viewer goes, and where it was read is kept.
-    pub(crate) fn paper_window_closed(&mut self, paper: &str, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_mut() else { return };
-        let Some(at) = lib.windows.iter().position(|w| w.paper == paper) else { return };
-        let closed = lib.windows.remove(at);
-        self.frames.readers.remove(paper);
-        let view = closed.view.read(cx);
-        let place = (view.resource_id().to_string(), view.place());
-        lib.file_places.insert(place.0.clone(), place.1);
-        let _ = lib.store.save_reading_places(&[place]);
-        cx.notify();
-    }
-
     /// The paper of a window shown in the library's window: selected, its PDF, the window brought to the front.
-    fn show_in_library(&mut self, paper: &str, cx: &mut Context<Self>) {
-        let (paper, main, workspace) = (paper.to_string(), self.main_window, cx.entity());
-        cx.defer(move |cx| {
-            main.update(cx, |_, window, cx| {
-                workspace.update(cx, |this, cx| this.run(Cmd::OpenPaper(paper, crate::app::Tab::Pdf), window, cx));
-                window.activate_window();
-            })
-            .ok();
-        });
+    pub(crate) fn show_in_library(&mut self, paper: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.run(Cmd::OpenPaper(paper.to_string(), crate::app::Tab::Pdf), window, cx);
+        window.activate_window();
+    }
+}
+
+/// What a window of papers is opened with: a paper's own, and the reading window (`reading.rs`).
+pub(crate) fn reader_options(title: SharedString, bounds: WindowBounds, display_id: Option<DisplayId>, focus: bool) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(bounds),
+        display_id,
+        app_id: Some(crate::APP_ID.into()),
+        titlebar: Some(TitlebarOptions { title: Some(title), appears_transparent: ui::custom_titlebar(), traffic_light_position: Some(point(px(14.), px(11.))) }),
+        window_min_size: Some(size(px(crate::frames::READER_LEAST.0 as f32), px(crate::frames::READER_LEAST.1 as f32))),
+        // A scripted debug start must not take the keyboard from whatever the user is doing.
+        focus: focus && wisp_core::settings::env("DEV").is_none(),
+        ..Default::default()
     }
 }

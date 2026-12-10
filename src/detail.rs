@@ -2,7 +2,7 @@
 //! fields, notes, files), PDF (preview) and 提问 (questions about this paper).
 
 use crate::i18n::{label, t};
-use crate::app::{Cmd, Edge, Fold, MenuKind, Tab, Talk, Translated, Workspace};
+use crate::app::{Cmd, Edge, Fold, MenuKind, Page, ScreenMode, Tab, Talk, Translated, Workspace};
 use crate::carry::Held;
 use crate::folds::{self, FOLDED_LINES};
 use crate::read_aloud::Kind;
@@ -611,6 +611,11 @@ impl Workspace {
             .child(ui::ghost_button("note-export", None, Some(t("保存 / 导出").into()))
                 .h(text_px(22.)).text_size(text_px(12.))
                 .on_click(self.on(Cmd::NoteOpen(None, true), cx)));
+        // On 筛选's queue the panel is about the decision: the suggestion with its decisions, and the
+        // abstract it was made from, come before what is kept of the paper (`render_screen_beside`).
+        let screening = lib.page == Page::Screen && lib.screen.mode == ScreenMode::Batch;
+        let abstract_part = div().flex().flex_col().gap(px(6.)).child(abstract_head).child(abstract_body);
+        let (abstract_first, abstract_later) = if screening { (Some(abstract_part), None) } else { (None, Some(abstract_part)) };
         div()
             .id("detail-info")
             .flex()
@@ -631,6 +636,8 @@ impl Workspace {
                     .children(identifiers)
                     .children(notices),
             )
+            .when(screening, |d| d.child(self.render_screen_beside(p, cx)))
+            .children(abstract_first)
             .child(
                 div()
                     .flex()
@@ -643,7 +650,7 @@ impl Workspace {
                     .child(ui::ghost_button("detail-star", Some("star"), Some(if p.starred { t("已收藏").into() } else { t("收藏").into() })).when(p.starred, |d| d.text_color(Theme::star())).on_click(self.on(Cmd::ToggleStar(id.clone()), cx))),
             )
             // A paper of the inbox is not on the list: said under its decision, which is what takes it there.
-            .when(lib.in_inbox(&id), |d| d.child(div().mt(px(-10.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("还在筛选里等你判断：判断之后才进入文献列表。"))))
+            .when(!screening && lib.in_inbox(&id), |d| d.child(div().mt(px(-10.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("还在筛选里等你判断：判断之后才进入文献列表。"))))
             .child(
                 div()
                     .flex()
@@ -675,7 +682,7 @@ impl Workspace {
             } else {
                 div().text_color(Theme::text_placeholder()).child(t("这个文献库还没有自定义词条。在左下角「自定义词条」里添加，例如物种、研究方法、所属课题。"))
             }))
-            .child(div().flex().flex_col().gap(px(6.)).child(abstract_head).child(abstract_body))
+            .children(abstract_later)
             .child(div().flex().flex_col().gap(px(6.)).child(notes_head).child(notes_body))
             // The paper itself and what comes with it, each with its own way to add one.
             .child(section(t("正文 PDF")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文 PDF")).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))))

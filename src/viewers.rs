@@ -3,7 +3,7 @@
 //! map as a column. `pdf_event` is where a viewer's events (a selection, a mark, a figure number followed)
 //! become the window's. The viewer itself is `pdf.rs`.
 
-use crate::app::{Library, Page, Tab, Talk, Workspace};
+use crate::app::{Cmd, Library, Page, Tab, Talk, Workspace};
 use crate::chat_state::{ChatQuote, MAX_QUOTES, Picture};
 use crate::listening::pages_of;
 use crate::i18n::t;
@@ -30,6 +30,9 @@ pub struct PaperWindow {
     pub view: Entity<PdfView>,
     pub(crate) _events: Subscription,
     pub window: WindowHandle<crate::reader::Reader>,
+    /// A tab of the reading window (`reading.rs`), which papers of other libraries are read in too: it is not closed
+    /// when its library is left, and keeps the library off screen instead.
+    pub tab: bool,
 }
 
 /// The most papers pinned beside the one on show: a layout has at most `MAX_COLUMNS` panes.
@@ -210,7 +213,12 @@ impl Workspace {
                 Some((view, events)) => {
                     let open = &mut lib.windows[at];
                     (open.view, open._events) = (view.clone(), events);
-                    open.window.update(cx, |reader, _, cx| reader.show(view, cx)).ok();
+                    let library = lib.info.id.clone();
+                    open.window.update(cx, |reader, _, cx| reader.show(&library, &paper, view, cx)).ok();
+                }
+                None if lib.windows[at].tab => {
+                    let library = lib.info.id.clone();
+                    self.close_tab(&library, &paper, cx);
                 }
                 None => { let closed = lib.windows.remove(at); closed.window.update(cx, |_, window, _| window.remove_window()).ok(); }
             }
@@ -251,7 +259,8 @@ impl Workspace {
             if let Some(place) = place { pdf.resume(place, cx) }
             pdf
         });
-        let events = cx.subscribe(&pdf, |this, view, event: &PdfEvent, cx| this.pdf_event(view, event, cx));
+        let library = lib.info.id.clone();
+        let events = cx.subscribe(&pdf, move |this, view, event: &PdfEvent, cx| this.pdf_event_of(&library, view, event, cx));
         let (figures, collecting) = self.figure_frames(&file.id);
         pdf.update(cx, |pdf, cx| pdf.set_figures(figures, collecting, cx));
         // The paper's other PDFs: a figure's number in this file may name a figure in one of them (#229).
@@ -615,7 +624,16 @@ impl Workspace {
         let map = cx.new(|cx| MindMapView::new(kept.unwrap_or_else(|| wisp_core::mindmap::MindMap::new(&title)), cx));
         // The viewer holds the map and this hearing of it: a strong hold on the viewer here would keep both for ever.
         let weak = viewer.downgrade();
-        let heard = cx.subscribe(&map, move |this, map, event: &MapEvent, cx| if let Some(viewer) = weak.upgrade() { this.map_event(&viewer, &map, event, cx) });
+        // What is done in it is kept in the viewer's library, which may be off screen by then (a tab of the reading window).
+        let library = lib.info.id.clone();
+        let heard = cx.subscribe(&map, move |this, map, event: &MapEvent, cx| {
+            let Some(viewer) = weak.upgrade() else { return };
+            let reader = this.window_of(&library, &viewer);
+            this.speaking_in(reader, |this| {
+                if this.lib.as_ref().is_some_and(|lib| lib.info.id == library) { return this.map_event(&viewer, &map, event, cx) }
+                this.in_library(&library, cx, |this, cx| this.map_event(&viewer, &map, event, cx));
+            })
+        });
         viewer.update(cx, |pdf, _| pdf.set_map(map.clone(), heard));
         Some(map)
     }
@@ -679,6 +697,22 @@ impl Workspace {
                 });
             }).ok();
         }).detach();
+    }
+
+    /// What a viewer says goes to its library: the one on show, or one kept off screen for a paper of the reading window
+    /// (`reading.rs`), put in the open library's place meanwhile. A viewer whose library is neither any more says nothing.
+    /// What comes of it is said in the window the viewer is read in.
+    fn pdf_event_of(&mut self, library: &str, view: Entity<PdfView>, event: &PdfEvent, cx: &mut Context<Self>) {
+        let reader = self.window_of(library, &view);
+        self.speaking_in(reader, |this| {
+            if this.lib.as_ref().is_some_and(|lib| lib.info.id == library) { return this.pdf_event(view, event, cx) }
+            this.in_library(library, cx, |this, cx| {
+                // Off screen there is no dialog, conversation or panel for it: those are of the library's window.
+                if !matches!(event, PdfEvent::OpenFigure(_) | PdfEvent::ExportMarked | PdfEvent::SwapFile | PdfEvent::RemoveFile | PdfEvent::CheckCites { .. } | PdfEvent::ReadAloud(..) | PdfEvent::Figure(_) | PdfEvent::FigureReport | PdfEvent::Facing(_) | PdfEvent::Excerpt(..) | PdfEvent::Cites | PdfEvent::TakeCited(_)) { return this.pdf_event(view, event, cx) }
+                let Some(paper) = this.lib.as_ref().and_then(|lib| lib.apart(&view)) else { return };
+                this.say_with(t("这一步要在主窗口里做。"), t("在主窗口打开"), Cmd::TabToMain(library.to_string(), paper, false), cx);
+            });
+        })
     }
 
     fn pdf_event(&mut self, view: Entity<PdfView>, event: &PdfEvent, cx: &mut Context<Self>) {
@@ -804,6 +838,12 @@ impl Workspace {
                 let resource = view.read(cx).resource_id().to_string();
                 self.reframe_piece(&resource, *page, *bbox, png, cx);
             }
+            // Of a library off screen (a tab of the reading window), it waits in its conversation, the way there said with it.
+            PdfEvent::Picture(png, _) if self.away => {
+                self.attach_images(Talk::Library, vec![Picture::Bytes(png.clone())], cx);
+                if let Some(lib) = self.lib.as_mut() { lib.focus_box = Some(Talk::Library) }
+                self.say_to_ask(&view, t("截图已加到这篇的提问里。"), cx);
+            }
             PdfEvent::Picture(png, to_library) => {
                 let talk = if *to_library { Talk::Library } else { Talk::Paper };
                 self.attach_images(talk, vec![Picture::Bytes(png.clone())], cx);
@@ -828,7 +868,9 @@ impl Workspace {
                 chat.history = None;
                 // The question is written next: the caret goes to the box, after the draft already there.
                 lib.focus_box = Some(talk);
-                if *to_library {
+                if self.away {
+                    self.say_to_ask(&view, t("已加到这篇的提问里。"), cx);
+                } else if *to_library {
                     self.say(t("已加到文献库对话的输入框上方。"), cx);
                 } else {
                     self.show_paper_chat(cx);
@@ -836,6 +878,13 @@ impl Workspace {
                 cx.notify();
             }
         }
+    }
+
+    /// Something of a paper read in the reading window went to its conversation, which is off screen: said with the way
+    /// to it, the library's window.
+    fn say_to_ask(&mut self, view: &Entity<PdfView>, said: &str, cx: &mut Context<Self>) {
+        let Some((library, paper)) = self.lib.as_ref().and_then(|lib| Some((lib.info.id.clone(), lib.apart(view)?))) else { return self.say(said.to_string(), cx) };
+        self.say_with(said.to_string(), t("去提问"), Cmd::TabToMain(library, paper, true), cx);
     }
 
     /// A page of a file was turned in one of its viewers (旋转): kept for the next time the file opens, and

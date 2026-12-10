@@ -416,7 +416,7 @@ impl Workspace {
                 })
                 .detach();
             }
-            Do::Read(path) => self.read_pdf(path, window, cx),
+            Do::Read(path) => self.read_pdf(path, false, window, cx),
             Do::Drop(file) => {
                 let Some(view) = self.pdf_mode.as_mut() else { return };
                 let pages = view.pages.iter().filter(|pick| pick.source != file).copied().collect();
