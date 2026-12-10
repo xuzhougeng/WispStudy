@@ -1,6 +1,8 @@
 //! A computer without a window, for a phone to pair with (`docs/dev/mobile.md`): it answers `hello`, `call` and `file`
 //! out of the data folder of `WISP_STUDY_HOME` as the app will, and with `--mock-ask` plays a question as a fixed answer
-//! with a tool and two citations (`wisp_net::remote::play_mock`). Without `--relay` it runs a relay of its own on
+//! with a tool and two citations (`wisp_net::remote::play_mock`), and a podcast asked for (生成播客) as four turns of
+//! a tone, a turn every 1.5 s, kept with the paper (`play_mock_podcast`). A paper added (添加文献) is the engine's, as
+//! the window's is: it looks the paper up on the network. Without `--relay` it runs a relay of its own on
 //! `127.0.0.1:4879`, which the iOS Simulator reaches as the Mac's.
 //!
 //!     WISP_STUDY_HOME=/tmp/wisp-demo cargo run -p wisp_core --example seed -- /tmp/wisp-demo
@@ -142,6 +144,16 @@ fn listen(hear: &async_channel::Receiver<Heard>, root: &std::path::Path, setting
                 let root = root.to_path_buf();
                 std::thread::spawn(move || wisp_net::remote::play_mock(&root, &ask, &reply, &stop));
             }
+            Heard::Podcast { library, paper, reply, .. } => {
+                eprintln!("podcast of {paper} in {library}");
+                if !mock {
+                    reply.error(wisp_core::remote::REFUSED, "remote_desk 不生成播客：用 --mock-ask 让它演示一个。");
+                    continue;
+                }
+                let root = root.to_path_buf();
+                std::thread::spawn(move || wisp_net::remote::play_mock_podcast(&root, &library, &paper, &reply, std::time::Duration::from_millis(1500)));
+            }
+            Heard::Changed { library } => eprintln!("a paper was added to {library}"),
             Heard::Stop { ask, .. } => {
                 eprintln!("stop {ask}");
                 if let Some(stop) = stops.lock().unwrap_or_else(|p| p.into_inner()).get(&ask) { stop.store(true, Ordering::SeqCst) }

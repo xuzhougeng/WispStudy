@@ -3814,7 +3814,7 @@
   "在手机上打开 Wisp Study，扫这个二维码。": "Open Wisp Study on the phone and scan this code.",
   "复制配对链接": "Copy pairing link",
   "已复制配对链接。它和二维码一样，只能配对一台手机。": "Pairing link copied. Like the QR code, it pairs one phone only.",
-  "配对后，这台手机可以查看这台电脑上的文献库、读 PDF 和以前的对话，也可以向这里的助手提问；要你同意的步骤，只能回到电脑上做。": "Once paired, the phone can look at the libraries on this computer, read PDFs and earlier conversations, and ask the assistant here; steps that need your yes are done only back at the computer.",
+  "配对后，这台手机可以查看这台电脑上的文献库、读 PDF 和以前的对话，向这里的助手提问，按 DOI 或链接添加文献，为一篇文献生成播客；要你同意的步骤，只能回到电脑上做。": "Once paired, the phone can look at the libraries on this computer, read PDFs and earlier conversations, ask the assistant here, add papers by DOI or link, and have a podcast made of a paper; steps that need your yes are done only back at the computer.",
   "手机和电脑之间的内容都经过加密；经过中转服务器时，它只负责转交，读不到。": "Everything between the phone and the computer is encrypted; a relay it passes through only hands it on and cannot read it.",
   "二维码 10 分钟内有效，只能配对一台手机；关掉这个窗口，它就作废。没有相机（比如模拟器）时，复制下面的链接粘贴过去。": "The code is valid for 10 minutes and pairs one phone only; closing this window voids it. Without a camera (in the Simulator, say), copy the link below and paste it there.",
   "配对二维码已过期。要配对，请再点一次「配对新手机」。": "The pairing code expired. To pair, choose “Pair a new phone” again.",

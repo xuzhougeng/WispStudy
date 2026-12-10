@@ -257,9 +257,69 @@ pub fn samples(bytes: u64) -> usize {
     bytes.saturating_sub(44) as usize / 2
 }
 
+/// How far a podcast being made away from the speakers has come (`make`): the turns spoken, and how long they sound.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Progress {
+    pub turns: usize,
+    pub seconds: f32,
+}
+
+/// A podcast made whole: its sound (16-bit PCM, `wav` makes the file of it) and the turns spoken.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Made {
+    pub pcm: Vec<u8>,
+    pub turns: Vec<Turn>,
+}
+
+/// A podcast made without being heard, as a phone asks for one (生成播客): the script read from the model's events as
+/// they come (`next`, `None` once the stream is gone), each turn spoken (`speak` hands the sound of one piece to the
+/// function it is given) as soon as it is whole, with the breath between turns the window's recording keeps (`PAUSE`).
+/// `progress` hears each turn spoken. A script cut off by its length is still a podcast up to there.
+pub fn make(mut next: impl FnMut() -> Option<ai::ChatEvent>, mut speak: impl FnMut(&str, &str, &mut dyn FnMut(&[u8])) -> Result<(), String>, mut progress: impl FnMut(Progress)) -> Result<Made, String> {
+    let mut reader = Reader::default();
+    let mut made = Made::default();
+    loop {
+        let (whole, ended) = match next() {
+            Some(ai::ChatEvent::Text(text)) => (reader.push(&text), false),
+            Some(ai::ChatEvent::Error(error)) => return Err(format!("播客稿没有写成：{error}")),
+            Some(ai::ChatEvent::Done(_)) | None => (reader.finish(), true),
+            Some(_) => continue,
+        };
+        for turn in whole {
+            if !made.turns.is_empty() { made.pcm.extend(std::iter::repeat_n(0u8, PAUSE * 2)) }
+            let (voice, pieces) = pieces(&turn);
+            for piece in pieces { speak(voice, &piece, &mut |bytes| made.pcm.extend_from_slice(bytes))? }
+            made.turns.push(turn);
+            progress(Progress { turns: made.turns.len(), seconds: speech::seconds(made.pcm.len() / 2) });
+        }
+        if ended { break }
+    }
+    if made.turns.is_empty() { return Err(NO_SCRIPT.into()) }
+    Ok(made)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_podcast_is_made_turn_by_turn_with_a_breath_between() {
+        let mut events = vec![ai::ChatEvent::Text("标题\n女：大家好".into()), ai::ChatEvent::Text("。\n男：今天讲".into()), ai::ChatEvent::Text("根。\n".into())].into_iter();
+        let mut asked = vec![];
+        let mut heard = vec![];
+        let made = make(|| events.next(), |voice, text, take| { asked.push((voice.to_string(), text.to_string())); take(&[1, 0, 2, 0]); Ok(()) }, |progress| heard.push(progress.turns)).unwrap();
+        assert_eq!(asked, vec![("stella".into(), "大家好。".into()), ("tide".into(), "今天讲根。".into())]);
+        assert_eq!(made.turns.len(), 2);
+        assert_eq!(made.pcm.len(), 4 + PAUSE * 2 + 4);
+        assert_eq!(heard, vec![1, 2]);
+        // An error of the model, a speech service that fails and a script with no host are said.
+        let mut events = vec![ai::ChatEvent::Error("限流".into())].into_iter();
+        assert!(make(|| events.next(), |_, _, _| Ok(()), |_| {}).unwrap_err().contains("限流"));
+        let mut events = vec![ai::ChatEvent::Text("女：你好\n".into())].into_iter();
+        assert_eq!(make(|| events.next(), |_, _, _| Err("没有余额".into()), |_| {}), Err("没有余额".into()));
+        let mut events = vec![ai::ChatEvent::Text("只是一段话".into())].into_iter();
+        assert_eq!(make(|| events.next(), |_, _, _| Ok(()), |_| {}), Err(NO_SCRIPT.into()));
+    }
 
     #[test]
     fn a_script_is_read_into_turns() {

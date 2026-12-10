@@ -82,6 +82,27 @@ fn import_address(store: &mut Store, args: &Value, fetch: Fetch, download: Downl
     take_record(store, paper, first, row, troubles, fetch, download)
 }
 
+/// A paper added by its DOI or PMID, as a phone adds one (`remote::Request::Add`): its record from the databases, then
+/// its PDF where an open copy is to be had. The row is `import_url`'s; within the same time.
+pub(super) fn add_identified(store: &mut Store, id: &Identifier, fetch: Fetch, download: Download) -> Result<Value> {
+    let out_of_time = || format!("{}。", sources::TIME_UP);
+    let fetch: Fetch = &|url: &str| if sources::time_up() { Err(out_of_time()) } else { fetch(url) };
+    let download: Download = &|url: &str| if sources::time_up() { Err(out_of_time()) } else { download(url) };
+    sources::within(TIME_FOR_ADDRESS, || {
+        let named = match id { Identifier::Doi(doi) => json!({"doi": doi}), Identifier::Pmid(pmid) => json!({"pmid": pmid}) };
+        match lookup::find(id, fetch) {
+            Ok(paper) => take_record(store, paper, None, named, vec![], fetch, download),
+            // The databases do not know the number, or could not be asked (`failed`: worth trying again).
+            Err(err) => {
+                let mut row = named;
+                row["outcome"] = json!(if err == lookup::NOT_FOUND { "not_found" } else { "failed" });
+                row["reason"] = json!(err);
+                Ok(row)
+            }
+        }
+    })
+}
+
 /// A record taken into the library and its PDF looked for: added, or held already (one in the trash is left there).
 /// A paper without its full text gets the file `first` names, else an open copy the indexes know of (`find_pdf`);
 /// `troubles` is what went wrong before, said with the reasons when no PDF comes.

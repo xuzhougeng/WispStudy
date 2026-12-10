@@ -68,6 +68,8 @@ final class AppModel {
     let notices = Notices()
     /// The podcast playing, which plays on whatever screen is open.
     let player = PodcastPlayer()
+    /// The podcasts asked of the computer from here (生成播客), followed whatever screen is open.
+    let makings = PodcastMakings()
     /// The app is in front (the scene active).
     var active = true
 
@@ -192,6 +194,7 @@ final class AppModel {
 
     private func stop() {
         player.stop()
+        makings.stopAll()
         presenceTask?.cancel()
         presenceTask = nil
         reachTask?.cancel()

@@ -76,6 +76,12 @@ class Nav {
     /** What stands on the right of the list, if anything. */
     val opened: Entry? get() = if (split < stack.size) top else null
 
+    /** The entries drawn now: the top on one pane; the list, what it opened, and what stands beside that on more. */
+    val visible: List<Entry> get() = when {
+        panes == Panes.ONE -> listOf(top)
+        else -> listOfNotNull(list, if (beside) stack[stack.size - 2] else null, opened)
+    }
+
     /** A PDF or a figure opened over a paper or a conversation, drawn beside it in the third pane ([Panes.THREE]). */
     val beside: Boolean get() = panes == Panes.THREE && stack.size - 2 >= split && (top.route is Route.Pdf || top.route is Route.Figure)
 

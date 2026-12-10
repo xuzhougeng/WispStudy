@@ -201,6 +201,32 @@ class RelayPeer(
         return Asking(id, events)
     }
 
+    /**
+     * Waited for as a stream is (the computer looks the paper up and then its PDF, up to two minutes), and kept with
+     * the requests not answered, so that a change of relay sends it again; the computer does not add it twice.
+     */
+    override suspend fun add(library: String, text: String): Added =
+        Added.of(request(mapOf("do" to "add", "library" to library, "text" to text), silenceMs = timing.streamWaitMs).json)
+
+    /** As an `ask`: sent again on a change of relay without being made twice, ending with `done` or `failed`. */
+    override fun podcast(library: String, paper: String): Flow<PodcastEvent> =
+        stream(mapOf("do" to "podcast", "library" to library, "paper" to paper)).transformWhile { frame ->
+            val error = error(frame)
+            if (error != null) {
+                emit(PodcastEvent.Failed(error))
+                return@transformWhile false
+            }
+            val event = PodcastEvent.of(frame.head.at("event")) ?: return@transformWhile true
+            emit(event)
+            event !is PodcastEvent.Done && event !is PodcastEvent.Failed
+        }.catch { e ->
+            when (e) {
+                is PeerError -> emit(PodcastEvent.Failed(e))
+                is CancellationException -> throw e
+                else -> emit(PodcastEvent.Failed(PeerError(PeerError.Code.AWAY)))
+            }
+        }
+
     override suspend fun stop(ask: String) {
         try { send(mapOf("do" to "stop", "ask" to ask), randomHex(), answered = false) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
     }
@@ -338,8 +364,8 @@ class RelayPeer(
     // Requests
 
     /** Sends a request and waits for the one answer: a frame, or the parts of an answer too large for one. */
-    private suspend fun request(head: Map<String, Any?>): CallAnswer {
-        val frames = stream(head, silenceMs = timing.answerWaitMs).transformWhile { frame ->
+    private suspend fun request(head: Map<String, Any?>, silenceMs: Long = timing.answerWaitMs): CallAnswer {
+        val frames = stream(head, silenceMs = silenceMs).transformWhile { frame ->
             emit(frame)
             val part = frame.head.at("part")
             !part.isNull && part.at("last").bool != true

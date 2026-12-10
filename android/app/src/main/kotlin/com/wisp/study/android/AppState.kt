@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wisp.study.remote.Hello
@@ -63,6 +64,12 @@ class AppState(private val context: Context) {
     val notices = Notices(context)
     /** The app is in front (its activity resumed). */
     @Volatile var active = false
+    /** 生成播客 asked from the phone, followed while the screens come and go. */
+    val makings = Makings(scope)
+    /** Text shared to the app from another (a page's title and address), for 添加文献. */
+    var shared by mutableStateOf<String?>(null)
+    /** How many papers were added to each library from the phone: a library on the stack reads its list again. */
+    val added = mutableStateMapOf<String, Int>()
 
     /** The demo's fixtures, taken from `ios/Demo/fixtures` at build time into the app's assets. */
     val demoFixtures by lazy { DemoFixtures { path -> try { context.assets.open("demo/$path").use { it.readBytes() } } catch (_: Exception) { null } } }
@@ -201,8 +208,9 @@ class AppState(private val context: Context) {
     }
 
     private fun stop(close: Boolean = true) {
-        // The sound came from this computer (or the demo): it stops with it.
+        // The sound came from this computer (or the demo): it stops with it, and so does following its podcasts.
         listening.stop()
+        makings.stopAll()
         presenceJob?.cancel()
         presenceJob = null
         routeJob?.cancel()
@@ -213,6 +221,12 @@ class AppState(private val context: Context) {
         if (close) peer?.close()
         peer = null
         hello = null
+    }
+
+    /** A paper was added to [library] from the phone: its list is read again, and the shelf's counts. */
+    fun addedTo(library: String) {
+        added[library] = (added[library] ?: 0) + 1
+        scope.launch { sayHello() }
     }
 
     /** The job that looks while the app is closed: one look at the relay, and a moment for what it found to be taken. */

@@ -259,4 +259,34 @@
     <plurals name="minutes">
         <item quantity="other">%d 分钟</item>
     </plurals>
+    <!-- 添加文献 -->
+    <string name="add_paper">添加文献</string>
+    <string name="add_to">加到「%1$s」</string>
+    <string name="add_to_library">加到文献库</string>
+    <string name="add_no_library">电脑上还没有文献库。</string>
+    <string name="add_hint">DOI、PMID、arXiv 编号，或文献网页的链接</string>
+    <string name="add_note">电脑会联网查题录，再找能免费合法获取的全文 PDF。</string>
+    <string name="add">添加</string>
+    <string name="add_waiting">电脑正在查题录和全文…</string>
+    <string name="add_added">已加入：%1$s</string>
+    <string name="add_held">库里已经有这篇：%1$s</string>
+    <string name="add_pdf_saved">全文 PDF 也找到了，已附上。</string>
+    <string name="add_pdf_had">它已经带着全文 PDF。</string>
+    <string name="add_pdf_none">没有找到开放的全文：%1$s</string>
+    <string name="add_pdf_none_plain">没有找到开放的全文。</string>
+    <string name="add_not_found">数据库里查不到这篇文献。</string>
+    <string name="add_failed">没能添加，请再试一次。</string>
+    <string name="add_demo">演示里不能往文献库里添加文献。</string>
+    <string name="podcast_make_demo">演示里不能生成播客：演示的文献已经带着一期播客。</string>
+    <string name="add_another">再添加一篇</string>
+    <string name="done">完成</string>
+    <string name="add_needs_pairing_title">先和电脑配对</string>
+    <string name="add_needs_pairing">文献要加到电脑上的文献库里：请先在电脑上的「设置 › 手机」里和这台手机配对，再分享过来。</string>
+    <!-- 生成播客 -->
+    <string name="podcast_make">生成播客</string>
+    <string name="podcast_make_title">生成这篇的播客？</string>
+    <string name="podcast_make_body">电脑会用它的模型把这篇写成两位主持人的对话，再用 DeepSeek 的语音服务读出来，按用量计费，要几分钟。做好后存为电脑上这篇文献的附件，手机上就能听。</string>
+    <string name="podcast_make_yes">生成</string>
+    <string name="podcast_making">正在电脑上生成播客…</string>
+    <string name="podcast_making_progress">已写好并读出 %1$d 段 · %2$s</string>
 </resources>

@@ -2454,6 +2454,226 @@
           }
         }
       }
+    },
+    "DOI、PMID、arXiv 编号，或文献网页的链接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DOI, PMID, arXiv number, or the link to the paper’s page"
+          }
+        }
+      }
+    },
+    "全文 PDF 也找到了，已附上。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its full-text PDF was found too, and attached."
+          }
+        }
+      }
+    },
+    "再添加一篇": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Another"
+          }
+        }
+      }
+    },
+    "已写好并读出 %lld 段 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turns written and spoken: %1$lld · %2$@"
+          }
+        }
+      }
+    },
+    "已加入：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added: %@"
+          }
+        }
+      }
+    },
+    "库里已经有这篇：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already in the library: %@"
+          }
+        }
+      }
+    },
+    "播客做好了 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podcast ready · %@"
+          }
+        }
+      }
+    },
+    "正在电脑上生成播客…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Making the podcast on the computer…"
+          }
+        }
+      }
+    },
+    "没有找到开放的全文。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No open full text was found."
+          }
+        }
+      }
+    },
+    "没有找到开放的全文：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No open full text was found: %@"
+          }
+        }
+      }
+    },
+    "没能添加这篇文献。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The paper could not be added."
+          }
+        }
+      }
+    },
+    "添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        }
+      }
+    },
+    "添加文献": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Paper"
+          }
+        }
+      }
+    },
+    "演示里不能往文献库里添加文献。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Papers cannot be added to the libraries in the demo."
+          }
+        }
+      }
+    },
+    "演示里不能生成播客：演示的文献已经带着一期播客。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podcasts cannot be made in the demo: the demo’s paper already comes with one."
+          }
+        }
+      }
+    },
+    "生成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make"
+          }
+        }
+      }
+    },
+    "生成播客": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a Podcast"
+          }
+        }
+      }
+    },
+    "生成这篇的播客？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a podcast of this paper?"
+          }
+        }
+      }
+    },
+    "电脑上没能生成播客。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer could not make the podcast."
+          }
+        }
+      }
+    },
+    "电脑会用它的模型把这篇写成两位主持人的对话，再用 DeepSeek 的语音服务读出来，按用量计费，要几分钟。做好后存为电脑上这篇文献的附件，手机上就能听。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer’s model writes the paper up as a talk between two hosts, and DeepSeek’s speech service reads it aloud. Both are billed by use, and it takes a few minutes. It is kept as attachments of the paper on the computer, and you can listen to it here."
+          }
+        }
+      }
+    },
+    "电脑会联网查题录，再找能免费合法获取的全文 PDF。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer looks the record up online, then looks for a full-text PDF that is free and legal to get."
+          }
+        }
+      }
+    },
+    "电脑正在查题录和全文…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer is looking up the record and the full text…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

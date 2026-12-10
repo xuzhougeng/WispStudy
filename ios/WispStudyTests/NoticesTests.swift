@@ -81,4 +81,25 @@ final class NoticesTests: XCTestCase {
         later.forget()
         XCTAssertTrue(later.recent.isEmpty)
     }
+
+    @MainActor
+    func testARunAboutAPaperOpensThePaperAndIsNotShownWhileThePaperIs() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "notices-\(UUID().uuidString)"))
+        let notices = Notices(defaults: defaults, center: nil)
+        func made(_ id: String) throws -> Notice {
+            var note = Self.note(id, what: "run", conversation: "").object
+            note["paper"] = "P-1"
+            note["said"] = "「根尖」的播客做好了（3 分钟），已存为这篇的附件"
+            return try XCTUnwrap(Notice(.object(note)))
+        }
+        XCTAssertEqual(Notices.routes(try made("N-1")), [.library(id: "L-1", name: "根尖"), .paper(library: "L-1", paper: "P-1", title: "")])
+        // On screen, the paper's row says it is done: the paper reads itself again instead.
+        notices.showingPaper = ShellView.paper(on: [.library(id: "L-1", name: "根尖"), .paper(library: "L-1", paper: "P-1", title: "Roots")])
+        XCTAssertFalse(notices.take(try made("N-2"), active: true))
+        XCTAssertEqual(notices.freshened?.id, "N-2")
+        XCTAssertTrue(notices.take(try made("N-3"), active: false), "in the background it is told")
+        notices.showingPaper = ShellView.paper(on: [.library(id: "L-1", name: "根尖"), .paper(library: "L-1", paper: "P-1", title: "Roots"), .podcasts(library: "L-1", title: "根尖")])
+        XCTAssertNil(notices.showingPaper)
+        XCTAssertTrue(notices.take(try made("N-4"), active: true))
+    }
 }

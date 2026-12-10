@@ -51,6 +51,11 @@ pub enum Heard {
     Ask { secret: String, ask: Ask, reply: Reply },
     /// The phone stopped the question whose id is `ask`: it ends with `done` and `stopped: true`.
     Stop { secret: String, ask: String },
+    /// 生成播客: the podcast of `paper` in `library`, made by the window. What comes of it goes back through `reply`
+    /// (`started`, `progress`, then `done` or `failed`), and to a phone that asks again while it is made.
+    Podcast { secret: String, library: String, paper: String, reply: Reply },
+    /// A phone added a paper to `library` (`add`): the window reads the library again where it holds it.
+    Changed { library: String },
     /// The phone ended the pairing; it was let go here, and the window forgets it.
     Unpaired { secret: String },
     /// The pairing waited `remote::PAIRING_SECS` for a phone that never said hello; it was let go here.
@@ -518,8 +523,9 @@ impl Pairing {
             (Arrived::Again, _) => return,
             // A question is not asked twice: its events go where the phone is now, and when it ended already, its last
             // frame is sent again there.
-            (Arrived::Moved, Request::Ask(ask)) => {
-                if let Some(last) = self.finished(&ask.id) { self.push(via, last, false); }
+            // Nor is a paper added twice, or a podcast made twice: their frames go where the phone is now as well.
+            (Arrived::Moved, Request::Ask(_) | Request::Add { .. } | Request::Podcast { .. }) => {
+                if let Some(last) = self.finished(request.id()) { self.push(via, last, false); }
                 return;
             }
             // Asked again by another relay, a request that reads is answered again on it.
@@ -543,6 +549,11 @@ impl Pairing {
                 self.push(via, remote::ok(&id, json!({})), false);
                 if arrived == Arrived::New { self.tell(Heard::Stop { secret: self.secret.clone(), ask }); }
             }
+            Request::Podcast { id, library, paper } => {
+                let reply = Reply { re: id.clone(), pairing: self.clone() };
+                // No window makes podcasts: the engine says so.
+                if !self.tell(Heard::Podcast { secret: self.secret.clone(), library: library.clone(), paper: paper.clone(), reply }) { self.answer_here(via, Request::Podcast { id, library, paper }) }
+            }
             request => {
                 if self.working.fetch_add(1, Ordering::SeqCst) >= WORKERS_MOST {
                     self.working.fetch_sub(1, Ordering::SeqCst);
@@ -559,14 +570,27 @@ impl Pairing {
         }
     }
 
-    /// A request answered by the engine, its frames posted to the relay `via` as they are made.
+    /// A request answered by the engine, its frames posted to the relay `via` as they are made. A paper added (`add`)
+    /// takes a while, in which the phone may change relays: its answer goes where the phone is when it is made, and is
+    /// kept to be sent again there, as an `ask`'s last frame is.
     fn answer_here(&self, via: usize, request: Request) {
         let root = self.shared.root.read().unwrap_or_else(PoisonError::into_inner).clone();
         let near = self.shared.near.read().unwrap_or_else(PoisonError::into_inner).clone();
         let device = self.device();
         let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
+        let added = match &request { Request::Add { id, library, .. } => Some((id.clone(), library.clone())), _ => None };
+        let mut changed = false;
+        let mut send = |frame: Frame| match &added {
+            Some((id, _)) => {
+                changed |= frame.head["ok"]["outcome"] == "added";
+                self.finish(id, frame.clone());
+                self.push(self.last.load(Ordering::SeqCst), frame, true)
+            }
+            None => self.push(via, frame, true),
+        };
         let mut said = None;
-        (self.shared.around)(&mut || said = remote::answer(&request, &desk, &mut |frame| self.push(via, frame, true)));
+        (self.shared.around)(&mut || said = remote::answer(&request, &desk, &mut send));
+        if let Some((_, library)) = added.filter(|_| changed) { self.tell(Heard::Changed { library }); }
         let Some(phone) = said else { return };
         let first = {
             let mut kept = self.device.lock().unwrap_or_else(PoisonError::into_inner);
@@ -945,6 +969,21 @@ impl PhoneSide {
         }
     }
 
+    /// 添加文献: the paper `text` names added to `library`; the row the computer answers (`outcome`, `paperId`, `pdf`, …).
+    pub fn add(&mut self, library: &str, text: &str) -> Result<Value, String> {
+        let id = self.send(json!({"do": "add", "library": library, "text": text}))?;
+        let answer = self.answer(&id, Duration::from_secs(300))?;
+        ok_of(answer).map(|(value, _)| value)
+    }
+
+    /// 生成播客: the podcast of `paper` made on the computer; each event handed to `heard`, until `done` or `failed`.
+    pub fn podcast(&mut self, library: &str, paper: &str, heard: &mut dyn FnMut(&Value)) -> Result<Value, String> {
+        let id = self.send(json!({"do": "podcast", "library": library, "paper": paper}))?;
+        let ended = self.events(&id, heard);
+        self.answered(&id);
+        ended
+    }
+
     /// End the pairing from the phone: the computer is told, and deletes the room once it read it.
     pub fn unpair(&mut self) -> Result<(), String> {
         let sealed = self.keys.seal_frame(Side::Desk, &Frame::new(json!({"v": remote::V, "note": {"kind": "unpaired"}})));
@@ -994,6 +1033,44 @@ pub fn play_mock(root: &Path, ask: &Ask, reply: &Reply, stop: &AtomicBool) {
     }
     let shown = remote::shown(&text, &sources, &library, &no_attachment);
     reply.event(json!({"kind": "done", "conversation": "", "stopped": stopped, "shown": shown}));
+}
+
+/// Make a podcast as `remote_desk --mock-ask` does, without a model or a speech service: four turns of a fixed script, a
+/// progress event a turn, each turn a second of a tone in its host's pitch, kept with the paper as the window keeps one
+/// (`podcast::file_name`, a WAV and its script), then `done`. For the phone apps' tries and the end-to-end test here.
+pub fn play_mock_podcast(root: &Path, library: &str, paper: &str, reply: &Reply, pause: Duration) {
+    use wisp_core::podcast;
+    let made = (|| -> Result<(String, String, f32), String> {
+        let info = wisp_core::tools::find_library(root, library)?;
+        let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+        let found = store.get_paper(paper).map_err(|_| "这个文献库里没有这篇文献：它可能已经被移除了。".to_string())?;
+        reply.event(json!({"kind": "started"}));
+        let lines = ["这是 remote_desk 的演示播客，不是模型写的。", "每一段只是一秒钟的声音。", "做好后它和真的播客一样存为附件。", "手机上可以听，也能看稿子。"];
+        let mut events = lines.iter().enumerate().map(|(at, line)| wisp_core::ai::ChatEvent::Text(format!("{}：{line}\n", if at % 2 == 0 { "女" } else { "男" }))).collect::<Vec<_>>().into_iter();
+        let tone = |voice: &str, _: &str, take: &mut dyn FnMut(&[u8])| {
+            let pitch = if voice == "stella" { 440.0 } else { 220.0 };
+            let samples = wisp_core::speech::SAMPLE_RATE as usize;
+            let pcm: Vec<u8> = (0..samples).flat_map(|n| (((n as f32 * pitch * std::f32::consts::TAU / samples as f32).sin() * 6000.0) as i16).to_le_bytes()).collect();
+            take(&pcm);
+            Ok(())
+        };
+        let made = podcast::make(|| events.next(), tone, |progress| {
+            std::thread::sleep(pause);
+            reply.event(json!({"kind": "progress", "turns": progress.turns, "seconds": progress.seconds}));
+        })?;
+        let name = podcast::file_name(&found.title, false);
+        let temp = std::env::temp_dir().join(format!("wisp-mock-podcast-{}", remote::new_id()));
+        let (audio, text) = (temp.join(format!("{name}.wav")), temp.join(format!("{name}.md")));
+        std::fs::create_dir_all(&temp).and_then(|_| std::fs::write(&audio, podcast::wav(&made.pcm))).and_then(|_| std::fs::write(&text, podcast::transcript(&found.title, &made.turns, false))).map_err(|e| e.to_string())?;
+        let sound = store.import_file(paper, &audio, "other").map_err(|e| format!("{e:#}"));
+        let script = store.import_file(paper, &text, "other").map_err(|e| format!("{e:#}"));
+        let _ = std::fs::remove_dir_all(&temp);
+        Ok((sound?.id, script?.id, wisp_core::speech::seconds(made.pcm.len() / 2)))
+    })();
+    match made {
+        Ok((sound, script, seconds)) => reply.event(json!({"kind": "done", "sound": sound, "script": script, "seconds": seconds})),
+        Err(why) => reply.event(json!({"kind": "failed", "message": why})),
+    };
 }
 
 /// The library asked about (its id), the first paper of it as `P1`, and a few words of its first page to quote.

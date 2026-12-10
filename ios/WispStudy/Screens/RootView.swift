@@ -48,7 +48,10 @@ struct ShellView: View {
         // that a notice about it is not shown.
         .onAppear { openNotice() }
         .onChange(of: model.notices.toOpen) { openNotice() }
-        .onChange(of: router.path) { _, path in model.notices.showing = Self.conversation(on: path) }
+        .onChange(of: router.path) { _, path in
+            model.notices.showing = Self.conversation(on: path)
+            model.notices.showingPaper = Self.paper(on: path)
+        }
         .alert("这篇文献没有 PDF", isPresented: Binding { router.withoutPDF != nil } set: { if !$0 { router.withoutPDF = nil } }, presenting: router.withoutPDF) { link in
             Button("看这篇文献") { router.path.append(.paper(library: link.library, paper: link.paper, title: "")) }
             Button("好", role: .cancel) {}
@@ -61,6 +64,12 @@ struct ShellView: View {
         guard let notice = model.notices.toOpen else { return }
         model.notices.toOpen = nil
         router.path = Notices.routes(notice)
+    }
+
+    /// The paper the top of `path` shows, as `Notices.paperKey` names it.
+    static func paper(on path: [Route]) -> String? {
+        guard case .paper(let library, let paper, _) = path.last else { return nil }
+        return Notices.paperKey(library: library, paper: paper)
     }
 
     /// The conversation the top of `path` shows, read or asked in.

@@ -68,6 +68,11 @@ fn window(hear: async_channel::Receiver<Heard>, root: PathBuf) -> Arc<Mutex<Vec<
                 Heard::Stop { ask, .. } => {
                     if let Some(stop) = stops.lock().unwrap().get(&ask) { stop.store(true, Ordering::SeqCst) }
                 }
+                Heard::Podcast { library, paper, reply, .. } => {
+                    let root = root.clone();
+                    std::thread::spawn(move || wisp_net::remote::play_mock_podcast(&root, &library, &paper, &reply, Duration::ZERO));
+                }
+                Heard::Changed { library } => kept.lock().unwrap().push(format!("changed {library}")),
                 Heard::Unpaired { .. } => kept.lock().unwrap().push("unpaired".into()),
                 Heard::Expired { .. } => kept.lock().unwrap().push("expired".into()),
             }
@@ -298,6 +303,21 @@ fn reads_a_library(relay: Far) -> Far {
         if frame.head["event"]["kind"] == "done" { break frame }
     };
     assert_eq!(ended.head["event"]["stopped"], true);
+
+    // 生成播客: started, a progress a turn, then `done` with the two attachments, which the paper then lists as its podcast.
+    let mut events: Vec<Value> = vec![];
+    let done = phone.podcast(&library, &paper, &mut |event| events.push(event.clone())).unwrap();
+    assert_eq!(done["kind"], "done", "{done}");
+    let kinds: Vec<&str> = events.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["started", "progress", "progress", "progress", "progress", "done"]);
+    let (listed, _) = phone.call("list_podcasts", json!({"library": library})).unwrap();
+    assert_eq!(listed["podcasts"][0]["sound"]["file"], done["sound"], "{listed}");
+
+    // 添加文献: a text that names no paper is refused with the sentence that says what to type, and the window is not
+    // told of a change. (One that names a paper looks it up on the network: not in this test.)
+    let refused = phone.add(&library, "roots in wet soil").unwrap_err();
+    assert!(refused.contains("DOI"), "{refused}");
+    assert!(!told.lock().unwrap().iter().any(|line| line.starts_with("changed")));
 
     // The phone ends the pairing; the desk lets it go.
     phone.unpair().unwrap();
