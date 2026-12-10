@@ -2,13 +2,10 @@ package com.wisp.study.android.ui
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -99,19 +96,6 @@ private fun Way(icon: ImageVector, label: String, primary: Boolean = false, tag:
     }
     if (primary) Button(onClick, modifier, shape = RoundedCornerShape(14.dp)) { content() }
     else OutlinedButton(onClick, modifier, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = wisp.ink)) { content() }
-}
-
-/** A newer release, offered on the welcome screen and the shelf: its APK, which the browser downloads, or set aside. */
-@Composable
-fun UpdateNote(state: AppState, modifier: Modifier = Modifier) {
-    val release = state.updates.offered ?: return
-    val context = LocalContext.current
-    Note(stringResource(R.string.update_offer, release.version), modifier.testTag("update")) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { state.updates.setAside() }) { Text(stringResource(R.string.update_later)) }
-            TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.apk))) }) { Text(stringResource(R.string.update_open)) }
-        }
-    }
 }
 
 /** 粘贴配对链接: the link the computer offers as text, which is how an emulator without a camera pairs. */

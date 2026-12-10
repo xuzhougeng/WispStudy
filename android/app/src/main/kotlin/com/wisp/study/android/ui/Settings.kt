@@ -17,6 +17,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.wisp.study.android.AppState
 import com.wisp.study.android.BuildConfig
 import com.wisp.study.android.R
+import com.wisp.study.android.Updates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,6 +45,8 @@ import java.util.Date
 fun SettingsScreen(s: Screen) {
     val state = s.state
     val scope = rememberCoroutineScope()
+    // What 检查更新 said is for this visit to 设置.
+    DisposableEffect(Unit) { onDispose { state.updates.forgetAsked() } }
     var cache by remember { mutableStateOf<Long?>(null) }
     var sounds by remember { mutableStateOf<Long?>(null) }
     var unpairing by remember { mutableStateOf(false) }
@@ -95,6 +99,15 @@ fun SettingsScreen(s: Screen) {
                 Spacer(Modifier.size(12.dp))
                 Switch(checked = state.updates.enabled, onCheckedChange = { state.updates.turn(it) })
             }
+            Button(stringResource(R.string.check_now), "check-updates", enabled = state.updates.asked != Updates.Asked.Checking) { state.updates.checkNow() }
+            when (val asked = state.updates.asked) {
+                Updates.Asked.Checking -> Small(stringResource(R.string.update_checking))
+                Updates.Asked.Current -> Small(stringResource(R.string.update_current, BuildConfig.VERSION_NAME))
+                Updates.Asked.DebugBuild -> Small(stringResource(R.string.update_debug))
+                is Updates.Asked.Failed -> Text(stringResource(failure(asked.why)), style = MaterialTheme.typography.bodySmall, color = wisp.gone, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("check-failed"))
+                null -> {}
+            }
+            UpdateNote(state, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             Small(stringResource(R.string.updates_note))
 
             SectionHead(stringResource(R.string.privacy))

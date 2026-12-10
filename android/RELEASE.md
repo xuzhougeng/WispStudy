@@ -16,7 +16,7 @@ An Android release is never the repository's latest release (`gh release create 
    ```
 
    The workflow checks the tag against `wispVersion` and stops on a mismatch, checks the four secrets are set, builds and tests, signs, checks the certificate (one, the release key's) and publishes the release with the APK and `SHA256SUMS`, not as the latest.
-3. **Check** the release page: one APK named `WispStudy-<version>.apk`, the run's log showing apksigner's lines and the certificate `23:BB:B2:95:…:DA:D8:6A`, and `releases/latest` still the desktop's. Phones offer it within a day.
+3. **Check** the release page: one APK named `WispStudy-<version>.apk`, the run's log showing apksigner's lines and the certificate `23:BB:B2:95:…:DA:D8:6A`, and `releases/latest` still the desktop's. Phones offer it within a day, and install it from inside the app (`docs/dev/mobile.md`, "The app updates itself"): the release's notes are what the card shows, its `## 安装` section left out, and an APK of another name than `WispStudy-<version>.apk` is not found.
 
 If a run fails after the tag was pushed, fix the workflow on `main` and run it by hand: **Actions › Android release › Run workflow**, from `main`, with the tag and *publish* on (or `gh workflow run android-release.yml --ref main -f tag=android-v<version> -f publish=true`). A manual run takes the workflow from the branch it is run from and builds the tag's tree; re-running the failed run would use the tag's own copy of the workflow and fail the same way.
 
@@ -82,5 +82,5 @@ The APK is installed from outside a store, which Android asks about once. What t
 
 - 下载 `WispStudy-<version>.apk`，在手机上打开它。第一次装时，手机会问是否允许浏览器（或文件管理器）安装应用：允许即可，装完可以再关掉。
 - 应用不需要 Google 服务，国内的手机都能装。它只用网络和相机（扫配对二维码）两项权限，不收集任何信息。
-- 更新：应用每天最多看一次 GitHub 上 Android 版的发布，有新版本会提示，点「下载安装包」由浏览器下载那一版的 APK；它不会自己下载或安装。新版本要用同一个方式装，覆盖旧的，配对和缓存都留着。
+- 更新：应用每天最多看一次 GitHub 上 Android 版的发布，有新版本会提示，点「更新」就在应用里下载那一版的 APK，核对过校验值和签名后交给系统安装，覆盖旧的，配对和缓存都留着。第一次更新时手机会问是否允许 Wisp Study 安装应用，允许即可。
 - Some phones (Xiaomi, Huawei, OPPO, vivo) show a warning of their own for an app from outside their store; the app is safe to install, and the certificate's fingerprint is given on the page for checking.

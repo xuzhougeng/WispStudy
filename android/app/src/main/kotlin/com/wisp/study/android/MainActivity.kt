@@ -19,6 +19,8 @@ class MainActivity : ComponentActivity() {
             intent?.getStringExtra("demo")?.let { if (state.mode == AppState.Mode.WELCOME) state.startDemo(if (it == "fast") 0.15 else 1.0) }
             take(intent)
         }
+        // A debug build tries the update against a stand-in of GitHub's API: `-e updates http://10.0.2.2:8766` (empty: GitHub).
+        if (BuildConfig.DEBUG) intent?.getStringExtra("updates")?.let { state.updates.tryAgainst(it) }
         state.updates.checkIfDue()
         setContent { WispTheme { Root(state) } }
     }
@@ -32,6 +34,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         state.active = true
+        // Back from the system's setting that lets the app install apps: the update goes on.
+        state.updates.cameBack(this)
     }
 
     override fun onPause() {
