@@ -309,4 +309,75 @@ mod tests {
         assert_eq!(std::fs::read_dir(run.work_dir().join(".runs")).unwrap().count(), 0);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    /// The browser plugin of the repository (`plugins/browser/`, `wisp_core::browser`), run as the app runs it against
+    /// a page served from here: the page opened and read, a link that is a PDF followed, a button clicked as a person
+    /// clicks it, a field filled, and the browser still there after the run that started it ended with its group.
+    /// Needs Python 3 and Chrome, Edge or another Chromium, and opens a browser window that it closes again:
+    /// `cargo test -p wisp_net -- --ignored browser_plugin`.
+    #[test]
+    #[ignore]
+    fn browser_plugin_opens_reads_clicks_and_downloads() {
+        use std::io::{BufRead, BufReader};
+        use wisp_core::browser;
+        const PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>测试页</title></head><body><h1>一篇文献</h1><a href=\"/paper.pdf\">全文 PDF</a><button onclick=\"document.getElementById('o').textContent='已求助 '+event.isTrusted\">求助</button><input name=\"q\" placeholder=\"搜索\"><input type=\"password\" name=\"p\"><p id=\"o\"></p></body></html>";
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                // A thread a connection: a browser opens some it sends nothing on.
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut first = String::new();
+                    if reader.read_line(&mut first).unwrap_or(0) == 0 { return }
+                    let mut header = String::new();
+                    while reader.read_line(&mut header).unwrap_or(0) > 2 { header.clear() }
+                    let (status, kind, body): (&str, &str, &[u8]) = match first.split(' ').nth(1) {
+                        Some("/") => ("200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
+                        Some("/paper.pdf") => ("200 OK", "application/pdf", b"%PDF-1.4\n%%EOF\n"),
+                        _ => ("404 Not Found", "text/plain", b"none"),
+                    };
+                    let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = stream.write_all(body);
+                });
+            }
+        });
+        let root = std::env::temp_dir().join(format!("wisp-plugin-browser-{}", wisp_core::model::new_id("T")));
+        let dir = root.join(browser::FOLDER);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/browser");
+        for file in browser::FILES { std::fs::copy(source.join(file), dir.join(file)).unwrap(); }
+        let plugins = plugin::list(&root);
+        let found = plugins.iter().find(|plugin| plugin.folder == browser::FOLDER).unwrap();
+        let of = |name: &str| Run::of(found, found.tools.iter().find(|tool| tool.name == name).unwrap(), &plugin::Runtime::default());
+        let call = |name: &str, args: Value| { let run = of(name); super::run(&run, &args, &run.env(None, None), "browser") };
+        let opened = call("browser_open", json!({"url": site})).unwrap();
+        assert!(opened.contains("测试页") && opened.contains("# 一篇文献") && opened.contains("[1]<a /paper.pdf>全文 PDF</a>") && opened.contains("[2]<button>求助</button>"), "{opened}");
+        // The run that started the browser has ended, and its group with it: the browser is there for the next one,
+        // with the page it was left on. A link that is a file is downloaded into the work folder.
+        let followed = call("browser_follow", json!({"ref": 1})).unwrap();
+        assert!(followed.contains("下载了文件") && followed.contains("import_pdf") && followed.contains("测试页"), "{followed}");
+        assert_eq!(std::fs::read(dir.join("work/downloads/paper.pdf")).unwrap(), b"%PDF-1.4\n%%EOF\n");
+        // What is clicked is what the person was asked about; and the page takes the click for a person's.
+        let refused = call("browser_click", json!({"ref": 2, "text": "删除"})).unwrap_err();
+        assert!(refused.contains("不是你说的「删除」"), "{refused}");
+        let clicked = call("browser_click", json!({"ref": 2, "text": "求助"})).unwrap();
+        assert!(clicked.contains("已求助 true"), "{clicked}");
+        let typed = call("browser_type", json!({"ref": 3, "text": "干细胞"})).unwrap();
+        assert!(typed.contains("value=\"干细胞\""), "{typed}");
+        assert!(call("browser_type", json!({"ref": 4, "text": "secret"})).unwrap_err().contains("密码"));
+        assert!(call("browser_open", json!({"url": "file:///etc/passwd"})).unwrap_err().contains("只能打开 http 和 https"));
+        assert_eq!(call("browser_js", json!({"code": "document.querySelector('[name=q]').value + await Promise.resolve('!')"})).unwrap().lines().next(), Some("干细胞!"));
+        // A screenshot is a picture the run drew: the conversation shows it.
+        let shot = of("browser_screenshot");
+        let (said, drawn) = drawing(&shot, &json!({}), &shot.env(None, None), "shot");
+        assert!(said.is_ok() && drawn.len() == 1 && drawn[0].starts_with(dir.join("work/shots")), "{said:?} {drawn:?}");
+        assert!(call("browser_tabs", json!({})).unwrap().contains("paper.pdf"));
+        let quit = shell(&format!("{} browser.py quit", plugin::Runtime::default().python())).current_dir(&dir).env("WISP_WORK_DIR", dir.join("work")).output().unwrap();
+        assert!(quit.status.success(), "{quit:?}");
+        // The browser may still be writing its profile as it goes.
+        std::thread::sleep(Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

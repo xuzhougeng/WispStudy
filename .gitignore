@@ -2,3 +2,7 @@ target/
 *.sqlite
 dist/
 /downloads/
+
+# A plugin run from the checkout keeps its files here.
+plugins/*/work/
+__pycache__/
