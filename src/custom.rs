@@ -179,6 +179,8 @@ pub enum Do {
     InstallUnasked,
     /// Ask again whether the receiver of Wisp Bridge runs.
     AskBridge,
+    /// Copy the prompt that has an agent fetch the browser plugin and set it up.
+    CopyBrowserPrompt,
     CopyOfBridge(crate::plugins::Copied),
 }
 
@@ -555,6 +557,7 @@ impl Workspace {
             Do::SetMirror(mirror, url) => self.set_mirror(mirror, url, cx),
             Do::InstallUnasked => self.toggle_install_unasked(cx),
             Do::AskBridge => self.ask_bridge(cx),
+            Do::CopyBrowserPrompt => self.copy_browser_prompt(cx),
             Do::CopyOfBridge(what) => self.copy_of_bridge(what, cx),
             Do::AddConnector => {
                 self.settings.connectors.push(Connector::default());

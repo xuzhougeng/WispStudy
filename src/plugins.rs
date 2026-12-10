@@ -11,6 +11,10 @@
 //! of its own with the steps that set it up in their order, each with the place it leads to. A new one is a variant of
 //! `Program`, what its row says, and its page.
 //!
+//! The browser plugin (`wisp_core::browser`) is a tool that is fetched, not brought: until its folder is there it is a
+//! row of the tools that leads to a page (`Page::Browser`) with the prompt the person hands an agent that runs commands
+//! on this computer, which fetches it from the repository and sets it up. Once it is there it is a plugin like any other.
+//!
 //! Wisp Bridge (`wisp_core::bridge`) sends what a browser is signed in to into a library. Its receiver is asked whether
 //! it runs when 插件 is opened and when the window comes back to it (the person was in a terminal or a browser), so a
 //! step done shows by itself.
@@ -25,6 +29,7 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::path::PathBuf;
 use wisp_core::bridge::{self, Receiver};
+use wisp_core::browser;
 use wisp_core::plugin::{self, Plugin, PluginTool, Run};
 use wisp_core::update;
 
@@ -59,6 +64,8 @@ pub enum Page {
     Tool(String),
     /// Python 与 R: the interpreters and mirrors plugins run with (`plugin_runtime.rs`).
     Runtime,
+    /// How the browser plugin gets here (`wisp_core::browser`): the prompt, and the steps after it.
+    Browser,
 }
 
 /// A tool tried from its plugin's page: which one, and what it answered once it has.
@@ -74,9 +81,15 @@ fn tool_icon() -> Div {
     div().flex().flex_none().items_center().justify_center().size(px(38.)).rounded(px(10.)).bg(Theme::bg_sunken()).border_1().border_color(Theme::line()).child(ui::icon("code", 20., Theme::text_secondary()))
 }
 
+fn browser_icon() -> Div {
+    div().flex().flex_none().items_center().justify_center().size(px(38.)).rounded(px(10.)).bg(Theme::bg_sunken()).border_1().border_color(Theme::line()).child(ui::icon("globe", 20., Theme::text_secondary()))
+}
+
 /// What switching a plugin on means, for the question asked before it and for its page.
 fn caution(plugin: &Plugin) -> &'static str {
-    if plugin.builtin {
+    if plugin.folder == browser::FOLDER {
+        t("启用后，助手可以在一个专门的浏览器窗口里打开网页、读页面、把网页给的文件下载到插件的工作文件夹，这些不询问；点按钮、填字、运行脚本之前每次都先问你。你在那个窗口里登录过的网站，它都能以你的身份去看。插件的程序以你的身份运行，没有沙箱。")
+    } else if plugin.builtin {
         t("启用后，助手可以写代码并在这台电脑上运行。代码以你的身份运行，没有沙箱：能读写你的文件、访问网络。对话里会显示完整的代码。手动允许三次后，可以选择在本次对话中一直允许运行代码。")
     } else {
         t("这个插件在这台电脑上以你的身份运行它文件夹里的程序，没有沙箱：能读写你的文件、访问网络。只启用你自己写的，或来源可信的插件。")
@@ -263,6 +276,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The prompt that has an agent fetch the browser plugin and set it up, onto the clipboard: with where this
+    /// computer keeps its plugins, in the language the window speaks.
+    pub(crate) fn copy_browser_prompt(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.browser_prompt()));
+        self.say(t("已复制配置提示词"), cx);
+    }
+
+    fn browser_prompt(&self) -> String {
+        browser::prompt(&self.plugins_folder(), std::env::consts::OS, crate::i18n::is_english())
+    }
+
+    /// The browser plugin, once its folder is among the plugins.
+    fn browser_plugin(&self) -> Option<&Plugin> {
+        self.plugins.iter().find(|plugin| plugin.folder == browser::FOLDER)
+    }
+
     pub(crate) fn copy_of_bridge(&mut self, what: Copied, cx: &mut Context<Self>) {
         let (text, said) = match what {
             Copied::Commands => (bridge::commands(cfg!(target_os = "windows")), t("已复制命令")),
@@ -294,6 +323,7 @@ impl Workspace {
             Some(Page::Program(Program::Bridge)) => return self.bridge_page(cx),
             Some(Page::Tool(folder)) => if let Some(plugin) = self.plugins.iter().find(|plugin| plugin.folder == *folder) { return self.tool_page(plugin, window, cx) },
             Some(Page::Runtime) => return self.runtime_page(window, cx),
+            Some(Page::Browser) => return self.browser_page(cx),
             None => {}
         }
         // The plugins that are tools: each with its switch, off until it is turned.
@@ -304,7 +334,7 @@ impl Workspace {
                 .child(div().id(("tool-plugin", i)).flex().items_center().flex_1().min_w_0().gap(px(14.)).p(px(18.))
                     .cursor_pointer().hover(|s| s.bg(Theme::hover()))
                     .on_click(self.on(Cmd::Custom(Do::SelectPlugin(Page::Tool(plugin.folder.clone()))), cx))
-                    .child(tool_icon())
+                    .child(if plugin.folder == browser::FOLDER { browser_icon() } else { tool_icon() })
                     .child(div().flex().flex_col().flex_1().min_w_0().gap(px(3.))
                         .child(div().flex().items_center().gap(px(8.)).font_weight(FontWeight::MEDIUM).child(div().min_w_0().truncate().child(plugin.name.clone()))
                             .when(plugin.builtin, |d| d.child(ui::chip(t("自带"), Theme::text_tertiary(), Theme::bg_sunken()))))
@@ -314,6 +344,22 @@ impl Workspace {
                 .child(switch(("tool-plugin-on", i), self.plugin_on(&plugin.folder)).on_click(self.on(Cmd::Custom(Do::TogglePlugin(plugin.folder.clone())), cx)))
                 .into_any_element()
         }).collect();
+        // The browser plugin is fetched, not brought: until it is here, a row that leads to how it gets here.
+        let offered = self.browser_plugin().is_none();
+        let mut tools: Vec<AnyElement> = tools;
+        if offered {
+            tools.push(marked(div(), browser::FOLDER).flex().w_full()
+                .child(div().id("tool-plugin-browser").flex().items_center().w_full().gap(px(14.)).p(px(18.))
+                    .cursor_pointer().hover(|s| s.bg(Theme::hover()))
+                    .on_click(self.on(Cmd::Custom(Do::SelectPlugin(Page::Browser)), cx))
+                    .child(browser_icon())
+                    .child(div().flex().flex_col().flex_1().min_w_0().gap(px(3.))
+                        .child(div().font_weight(FontWeight::MEDIUM).child(browser::FOLDER))
+                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).truncate().child(t("让助手操作一个真实的浏览器窗口：经学校的订阅取全文，在文献求助站点上办事"))))
+                    .child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("未安装")))
+                    .child(ui::icon("chevron-right", 16., Theme::text_tertiary())))
+                .into_any_element());
+        }
         let programs = Program::ALL.into_iter().map(|program| {
             let (standing, color) = self.plugin_standing(program);
             marked(div(), program.name()).flex().w_full()
@@ -331,7 +377,7 @@ impl Workspace {
         let docs = |page: &str| Cmd::OpenUrl(format!("{}/blob/main/docs/{page}", update::PROJECT_URL));
         div().flex().flex_col().flex_none().w_full().gap(px(18.))
             .child(div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(tf!("插件 ({})", "Plugins ({})", self.plugins.len() + Program::ALL.len())))
+                .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(tf!("插件 ({})", "Plugins ({})", self.plugins.len() + Program::ALL.len() + usize::from(offered))))
                 .child(ui::secondary_button("plugin-write", t("插件怎么写")).on_click(self.on(docs("PLUGINS.md"), cx)))
                 .child(ui::secondary_button("plugin-open", t("打开插件文件夹")).on_click(self.on(Cmd::Custom(Do::OpenPlugins), cx)))
                 .child(ui::primary_button("plugin-new", t("从模板新建插件")).on_click(self.on(Cmd::Custom(Do::NewPlugin), cx))))
@@ -353,7 +399,7 @@ impl Workspace {
         let on = self.plugin_on(folder);
         let (standing, color) = self.tool_standing(plugin);
         let trial = self.settings_view.as_ref().and_then(|view| view.trial.as_ref()).filter(|trial| trial.folder == *folder);
-        let header = div().flex().flex_none().items_center().gap(px(14.)).child(tool_icon())
+        let header = div().flex().flex_none().items_center().gap(px(14.)).child(if plugin.folder == browser::FOLDER { browser_icon() } else { tool_icon() })
             .child(div().flex().flex_col().flex_1().min_w_0().gap(px(4.))
                 .child(div().flex().items_center().gap(px(10.)).child(div().min_w_0().truncate().text_size(text_px(22.)).line_height(text_px(28.)).font_weight(FontWeight::SEMIBOLD).child(plugin.name.clone()))
                     .when(plugin.builtin, |d| d.child(ui::chip(t("自带"), Theme::text_tertiary(), Theme::bg_sunken()))))
@@ -373,6 +419,8 @@ impl Workspace {
             row(t("插件文件夹"), Some(plugin.dir.display().to_string().into()), button("tool-plugin-reveal", reveal).on_click(self.on(Cmd::Custom(Do::RevealPlugin(folder.clone())), cx))).into_any_element(),
             row(t("工作文件夹"), Some(t("工具运行时存放文件的地方，助手让代码写下的文件也在这里；运行时写进这里的图片会显示在对话里。").into()), button("tool-plugin-work", t("打开")).on_click(self.on(Cmd::Custom(Do::OpenPluginWork(folder.clone())), cx))).into_any_element(),
         ]);
+        // The browser plugin came by a prompt, and is brought up to date and set up anew by the same one.
+        if plugin.folder == browser::FOLDER { files.insert(0, row(t("配置与更新"), Some(t("把配置提示词交给能在本机运行命令的助手：重新配置，或把插件换成仓库里最新的。").into()), button("tool-plugin-browser-setup", t("查看")).on_click(self.on(Cmd::Custom(Do::SelectPlugin(Page::Browser)), cx))).into_any_element()) }
         if !plugin.builtin {
             files.push(row(t("移除插件"), Some(t("文件夹移到插件文件夹的 removed 里，不会删除。").into()), button("tool-plugin-remove", t("移除")).text_color(Theme::danger()).on_click(self.on(Cmd::Custom(Do::RemovePlugin(folder.clone())), cx))).into_any_element());
         }
@@ -428,6 +476,45 @@ impl Workspace {
             .child(command)
             .children(example.map(|example| div().flex_none().w(px(width)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(tf!("试运行用的参数：{example}", "Tried with: {example}"))))
             .children(answered)
+            .into_any_element()
+    }
+
+    /// How the browser plugin gets here and what there is to do after: the prompt for an agent that runs commands on
+    /// this computer, signing in in the window it opens, and the switch. A step that can be seen done is ticked.
+    fn browser_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let installed = self.browser_plugin();
+        let on = installed.is_some() && self.plugin_on(browser::FOLDER);
+        let (status, color) = installed.map_or((t("未安装"), Theme::text_tertiary()), |plugin| self.tool_standing(plugin));
+        let header = div().flex().flex_col().gap(px(18.))
+            .child(div().flex().child(ui::ghost_button("plugin-back", Some("arrow-left"), Some(t("插件").into())).on_click(self.on(Cmd::Custom(Do::BackToPlugins), cx))))
+            .child(div().flex().items_center().gap(px(14.)).child(browser_icon())
+                .child(div().flex().flex_col().flex_1().min_w_0().gap(px(4.))
+                    .child(div().text_size(text_px(22.)).line_height(text_px(28.)).font_weight(FontWeight::SEMIBOLD).child(browser::FOLDER))
+                    .child(div().text_size(text_px(12.)).text_color(color).child(status)))
+                .child(button("browser-home", t("项目主页")).on_click(self.on(Cmd::OpenUrl(browser::HOMEPAGE.into()), cx))));
+        // The prompt as it will be copied: the person sees what they hand over.
+        let prompt = div().flex().items_start().w_full().gap(px(8.)).mt(px(6.)).rounded(px(8.)).bg(Theme::bg_sunken()).pl(px(12.)).pr(px(6.)).py(px(6.))
+            .child(div().flex().flex_col().flex_1().min_w_0().py(px(3.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(self.selectable("browser-prompt", self.browser_prompt(), cx)))
+            .child(ui::icon_action("browser-prompt-copy", "copy", Theme::text_secondary(), t("复制提示词")).on_click(self.on(Cmd::Custom(Do::CopyBrowserPrompt), cx)));
+        let switch_step = if on {
+            t("已经启用。在它的页面上点 browser_tabs 的「试运行」，可以看它在这台电脑上跑不跑得起来。")
+        } else if installed.is_some() {
+            t("插件已经在插件文件夹里了。打开它的开关，在它的页面上点 browser_tabs 的「试运行」看看。")
+        } else {
+            t("配置完成后回到这个窗口，它会出现在插件的列表里，再打开它的开关。")
+        };
+        let open = installed.map(|_| button("browser-open", t("打开插件页")).on_click(self.on(Cmd::Custom(Do::SelectPlugin(Page::Tool(browser::FOLDER.into()))), cx)).into_any_element());
+        let steps = vec![
+            step(1, installed.is_some(), t("把配置提示词交给能在本机运行命令的助手"), t("WispTerm、Claude Code 这类工具都可以。它会从 Wisp Study 的 GitHub 仓库把插件取到你的插件文件夹里，找到浏览器，问你怎么访问学校的资源，写好配置并试运行。"), Some(button("browser-copy", t("复制提示词")).on_click(self.on(Cmd::Custom(Do::CopyBrowserPrompt), cx)).into_any_element()), Some(prompt.into_any_element())),
+            step(2, false, t("在打开的浏览器窗口里登录"), t("配置时会打开一个单独的浏览器窗口，和你平时的浏览器互不相干。在里面把学校的图书馆或 WebVPN、文献求助站点各登录一次，密码只由你自己输入。助手只碰得到在这个窗口里登录过的网站。"), None, None),
+            step(3, on, t("启用插件"), switch_step, open, None),
+            step(4, false, t("在对话里用"), t("对助手说「这篇学校应该订了，用浏览器把全文取回来」「到求助站点看看这篇有没有人应助」。打开网页、读页面不询问；点按钮、填字、运行脚本之前每次都先问你。"), None, None),
+        ];
+        div().flex().flex_col().flex_none().w_full().gap(px(22.))
+            .child(header)
+            .child(note(t("让助手操作一个真实的浏览器窗口。「查找全文」只找开放获取的版本；你所在机构订阅的文献，在校园网里或登录了图书馆之后浏览器打得开，助手就能在这个窗口里把 PDF 取回来。在文献求助站点上，它替你查看、填写求助，提交前问你。")))
+            .child(group(Some(t("安装步骤")), steps))
+            .child(note(t("这个插件不随 Wisp Study 安装：它的文件在 Wisp Study 的 GitHub 仓库里，由你交给提示词的那个助手取来，更新也是这样。它和别的插件一样没有沙箱，以你的身份运行。出版商一般不许成批下载，让它一篇一篇地取你要读的文献。")))
             .into_any_element()
     }
 

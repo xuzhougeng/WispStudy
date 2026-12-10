@@ -129,7 +129,7 @@ pwsh -File scripts/package-windows.ps1                # 便携版加 dist\WispSt
 - **图片库**：在 PDF 上框出一张图或一个表，收藏进「收藏」下的图片库；图号和图注从页面上读出来，也可以让模型看图写图注、标签和解读。按标签和关键词找图，一键回到原文的那一页。
 - **查找开放全文**：为没有 PDF 的文献批量查找开放获取的全文，下载后附到原条目；不绕过付费墙。
 - **命令行与 MCP**：`wisp` 不开窗口就能新建文献库，导入本地 PDF / 文件夹、题录文件和 Zotero，并读写同一个数据目录；`wisp mcp` 把同一组工具交给外部的 AI 客户端，应用自己也能提供这个 MCP 服务（「设置 › 通用」）；Claude Code、Claude、Codex、WorkBuddy 在那里一键接入，客户端里能直接看 PDF 的页面和图片库的图（WorkBuddy 等支持 MCP Apps 的客户端放进可翻页的阅读面板），回答里的 `wisp-study://` 链接点开就回到窗口里的那一页。见 [docs/CLI.md](docs/CLI.md) 和 [SKILL.md](SKILL.md)。
-- **插件**：给助手添加自己的工具，一个带 `plugin.json` 的文件夹加一个脚本。自带的 `execute_code` 让助手写代码在本机运行（计算、统计、画图，图直接显示在对话里），缺包时给 Python 或 R 安装（pip、CRAN、Bioconductor），用哪个 Python、哪个 R、R 包装在哪、用哪个镜像由你设；默认关闭，启用后会先给你看代码。手动允许三次后，可以选择在本次对话里一直允许运行代码；它也是写新插件的模板。
+- **插件**：给助手添加自己的工具，一个带 `plugin.json` 的文件夹加一个脚本。自带的 `execute_code` 让助手写代码在本机运行（计算、统计、画图，图直接显示在对话里），缺包时给 Python 或 R 安装（pip、CRAN、Bioconductor），用哪个 Python、哪个 R、R 包装在哪、用哪个镜像由你设；默认关闭，启用后会先给你看代码。手动允许三次后，可以选择在本次对话里一直允许运行代码；它也是写新插件的模板。另有一个按需取来的 [`browser`](plugins/browser/README.md)：助手操作一个单独的真实浏览器窗口，经你所在机构的订阅取全文、在文献求助站点上办事；它不随应用安装，在「设置 › 自定义 › 插件」里复制一段配置提示词，交给 WispTerm、Claude Code 这类工具从本仓库取来并配置好。
 - **手机**：手机上的 Wisp Study 和电脑配对后，可以看电脑上的文献库、文献、PDF 和以前的对话，向电脑上的助手提问，回答里的出处点开就翻到 PDF 的那一页。在 iPad 和展开的折叠屏上，列表和点开的内容左右并排；三折叠全展开时，列表、文献或对话、PDF 各占一屏。手机和电脑连着同一个 Wi-Fi 时直接连，不需要服务器；出门在外经过你自己的中转服务器：服务器上运行的 `wisp relay`（可以给它设一个密钥，别人知道了地址也用不了它），或者 Cloudflare 账号上的一个 Worker。内容都加了密。iPhone 版在测试（[TestFlight](https://testflight.apple.com/join/7JJQQ4c9)），Android 版是一个 APK，有自己的发布：[Android 版发布](https://github.com/xuzhougeng/WispStudy/releases?q=%22Wisp+Study+for+Android%22&expanded=true)。见[功能详解](docs/FEATURES.md#手机在手机上看文献库问助手)。
 - **设置**：浅色 / 深色，可改键的快捷键，全局代理和每个模型服务单独的代理。改动即时保存。
 
@@ -217,7 +217,7 @@ pwsh -File scripts/package-windows.ps1                # 便携版加 dist\WispSt
 | [功能详解](docs/FEATURES.md) | 每个页面能做什么 |
 | [数据与隐私](docs/DATA.md) | 文件放在哪里，哪些数据会离开本机 |
 | [命令行与 MCP](docs/CLI.md) | `wisp` 的用法、工具一览、MCP 配置 |
-| [写插件](docs/PLUGINS.md) | 给助手添加自己的工具：`plugin.json`、一次调用的约定、自带的 `execute_code` |
+| [写插件](docs/PLUGINS.md) | 给助手添加自己的工具：`plugin.json`、一次调用的约定、自带的 `execute_code`、按需取来的 `browser` |
 | [智能体技能说明](SKILL.md) | 供外部智能体使用的 `SKILL.md`：支持范围、建库与导入流程、命令示例 |
 | [开发](docs/DEVELOPMENT.md) | 构建、测试、代码结构 |
 

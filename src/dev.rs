@@ -2299,12 +2299,13 @@ impl Workspace {
                     }))
                 }
                 // `plugin` opens Wisp Bridge's page on 设置 › 自定义 (after `settings:plugins`), `plugin:back` is the list again,
-                // `plugin:runtime` the page of Python 与 R, and `plugin:<folder>` the page of a plugin that is a tool (`plugin:execute_code`). `plugin-on:<folder>` turns its
+                // `plugin:runtime` the page of Python 与 R, `plugin:browser-setup` how the browser plugin gets here, and `plugin:<folder>` the page of a plugin that is a tool (`plugin:execute_code`). `plugin-on:<folder>` turns its
                 // switch (on asks first: `submit` answers), `plugin-new` makes one from the template, `plugin-try:<folder>`
                 // runs the example of its first tool.
                 "plugin" => Some(Cmd::Custom(match arg {
                     "back" => crate::custom::Do::BackToPlugins,
                     "runtime" => crate::custom::Do::SelectPlugin(crate::plugins::Page::Runtime),
+                    "browser-setup" => crate::custom::Do::SelectPlugin(crate::plugins::Page::Browser),
                     "" => crate::custom::Do::SelectPlugin(crate::plugins::Page::Program(crate::plugins::Program::Bridge)),
                     folder => crate::custom::Do::SelectPlugin(crate::plugins::Page::Tool(folder.to_string())),
                 })),
