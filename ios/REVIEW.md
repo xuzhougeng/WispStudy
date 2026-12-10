@@ -47,7 +47,8 @@ What to put in App Store Connect's review notes, and what a reviewer needs to kn
 - Background audio: `UIBackgroundModes` `audio` plays a podcast on with the app in the background or the phone locked,
   with the lock screen's controls. A podcast is a conversation about a paper that the person made with the desktop app
   and kept with the paper on their computer; the phone fetches its sound from there and plays it (it keeps none of it
-  anywhere but its own cache). Nothing plays unless the person opens a podcast and it plays.
+  anywhere but its own cache). Nothing plays unless the person opens a podcast and it plays. The demo has one, so a
+  reviewer can hear it without a computer: 看看演示 › 播客 (on the shelf) › the one paper, then lock the phone.
 - User-generated content: the questions the person asks go to their own computer only; nothing is shared with other
   people, so there is no reporting or blocking to offer.
 

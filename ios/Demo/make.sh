@@ -6,7 +6,10 @@
 # 1. typesets the sample article (article/typeset.swift) into fixtures/demo-article.pdf;
 # 2. runs the `seed` example into a scratch WISP_STUDY_HOME, and adds the demo's paper with
 #    that PDF, its reading marks and a conversation (paper/, a helper outside the workspace);
-# 3. calls the tools of `remote::ALLOWED` the phone shows through `wisp`, and keeps each
+# 3. gives that paper the demo's podcast: its sound and script, kept in fixtures/ as
+#    「播客 - …」 (made once with DeepSeek's two voices from the article, as the desktop's 播客
+#    makes one, and kept: making it again costs a script and speech);
+# 4. calls the tools of `remote::ALLOWED` the phone shows through `wisp`, and keeps each
 #    answer as fixtures/calls/<n>.json, listed with its arguments in fixtures/calls.json.
 #
 # The ids in the fixtures change with every run (they carry the time); the app reads them
@@ -27,7 +30,15 @@ cargo +stable build -p wisp_core --example seed
 "$root/target/debug/examples/seed" "$home"
 # The helper uses the workspace's lock, so it builds what the workspace builds.
 cp "$root/Cargo.lock" "$demo/paper/Cargo.lock"
-CARGO_TARGET_DIR="$root/target/demo-paper" cargo +stable run --release --manifest-path "$demo/paper/Cargo.toml" -- "$home" 植物根尖单细胞 "$out/demo-article.pdf"
+added=$(CARGO_TARGET_DIR="$root/target/demo-paper" cargo +stable run --release --manifest-path "$demo/paper/Cargo.toml" -- "$home" 植物根尖单细胞 "$out/demo-article.pdf")
+echo "$added"
+paper=$(echo "$added" | sed -n 's/^added \([^ ]*\) .*/\1/p')
+# The podcast's files are attached under their own names, which are what the demo finds them by.
+python3 - "$out" > "$home/podcast.json" <<'PY'
+import glob, json, sys
+print(json.dumps([{"path": path, "kind": "other"} for path in sorted(glob.glob(sys.argv[1] + "/播客 - *"))]))
+PY
+"$root/target/debug/wisp" add_files --data-dir "$home" -l 植物根尖单细胞 --paper-id "$paper" --files "$(cat "$home/podcast.json")" > /dev/null
 
 rm -rf "$out/calls" && mkdir -p "$out/calls"
 WISP_STUDY_HOME="$home" python3 - "$root/target/debug/wisp" "$out" <<'PY'
@@ -65,6 +76,8 @@ for library in libraries:
         if any(f.get("format") == "pdf" for f in record.get("files", [])):
             call("list_references", {"library": lib, "paperId": paper["id"], "limit": 200})
             call("read_fulltext", {"library": lib, "paperId": paper["id"], "page": 1, "pages": 8})
+    for podcast in call("list_podcasts", {"library": lib})["podcasts"]:
+        call("read_podcast", {"library": lib, "paperId": podcast["paperId"]})
     for conversation in conversations:
         answer = call("read_conversation", {"library": lib, "id": conversation, "maxChars": 100000})
         # `shown` is what remote::shown makes of an answer: its citation labels as links. These
