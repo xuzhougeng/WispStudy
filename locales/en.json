@@ -2041,6 +2041,8 @@
   "「朗读」（PDF 工具栏和选中的文字）用这个声音读；「播客」不用它，两位主持人一女一男，各有自己的声音。都要用 DeepSeek 的语音服务：先在「模型」里添加 DeepSeek 并填写 API Key。": "Read aloud (PDF toolbar and selected text) uses this voice. Podcasts don't: their two hosts, a woman and a man, keep their own voices. Both need DeepSeek's speech service: add DeepSeek under Models and fill in its API key.",
   "播客": "Podcast",
   "播客对话稿": "Podcast script",
+  "PDF 的版面": "PDF layout",
+  "PDF 的对照译文": "PDF facing translation",
   "正在写播客稿…": "Writing the podcast script…",
   "停止播客": "Stop podcast",
   "播客：两位主持人聊这篇论文": "Podcast: two hosts talk this paper over",
