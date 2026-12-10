@@ -10,6 +10,9 @@ struct Turn: Identifiable, Equatable {
     }
     let id = UUID()
     var question: String
+    /// What went with the question: passages quoted and pieces cut out of the paper's PDF.
+    var passages: [Passage] = []
+    var cuts: [Cut] = []
     var tools: [Tool] = []
     var answer: String = ""
     var done = false
@@ -78,7 +81,11 @@ struct AssistantView: View {
             .onChange(of: sent) { toEnd(scroller, animated: true, after: .milliseconds(400)) }
         }
         .safeAreaInset(edge: .bottom) {
-            Composer(text: $text, focused: $focused, answering: asking != nil, away: model.presence == .away && !peer.isDemo, send: { ask(text) }, stop: stop)
+            Composer(text: $text, focused: $focused, answering: asking != nil, away: model.presence == .away && !peer.isDemo, given: !chips.isEmpty, send: { ask(text) }, stop: stop) {
+                if !chips.isEmpty, let paper {
+                    QuoteChips(chips: chips) { model.quoting.remove($0, library: library, paper: paper) }
+                }
+            }
         }
         .navigationTitle(Text(paper == nil ? "助手" : "问这篇文献"))
         .navigationBarTitleDisplayMode(.inline)
@@ -129,17 +136,29 @@ struct AssistantView: View {
         }
     }
 
+    /// What waits at this paper's box, put there from its PDF.
+    private var chips: [Quoting.Chip] {
+        guard let paper else { return [] }
+        return model.quoting.chips(library: library, paper: paper)
+    }
+
     private func ask(_ question: String) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, asking == nil else { return }
+        guard !question.isEmpty || !chips.isEmpty, asking == nil else { return }
+        // A computer of an earlier build would pass the passages and pictures over without a word: they stay at the box.
+        if !chips.isEmpty, model.takes == nil {
+            turns.append(Turn(question: question, done: true, failure: model.hello == nil ? String(localized: "电脑还没有回话，稍后再试。") : String(localized: "把电脑上的 Wisp Study 更新到最新版本，才收得到引用的原文和框出的图。")))
+            return
+        }
+        let given = paper.map { model.quoting.take(library: library, paper: $0) } ?? []
         text = ""
         // As in the chats of the system's apps for an assistant: the keyboard goes once the question is sent,
         // so the answer has the screen.
         focused = false
         sent += 1
-        turns.append(Turn(question: question))
+        turns.append(Turn(question: question, passages: given.passages, cuts: given.cuts))
         let index = turns.count - 1
-        let asking = peer.ask(Question(library: library, paper: paper, conversation: conversation, text: question))
+        let asking = peer.ask(Question(library: library, paper: paper, conversation: conversation, text: question, quotes: given.passages, pictures: given.cuts))
         self.asking = asking
         running = Task {
             for await event in asking.events {
@@ -223,11 +242,16 @@ struct TurnView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Spacer(minLength: 48)
-                Text(verbatim: turn.question)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.bubble))
-                    .textSelection(.enabled)
-                    .accessibilityLabel(Text("问：\(turn.question)"))
+                VStack(alignment: .trailing, spacing: 8) {
+                    if !turn.passages.isEmpty || !turn.cuts.isEmpty { GivenView(passages: turn.passages, cuts: turn.cuts) }
+                    if !turn.question.isEmpty {
+                        Text(verbatim: turn.question)
+                            .textSelection(.enabled)
+                            .accessibilityLabel(Text("问：\(turn.question)"))
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.bubble))
             }
             if !turn.tools.isEmpty { ToolLines(tools: turn.tools) }
             if !turn.answer.isEmpty {
@@ -311,14 +335,17 @@ struct ToolLines: View {
     }
 }
 
-/// The one composer card at the bottom: the question, and send or stop.
-struct Composer: View {
+/// The one composer card at the bottom: what goes with the question (`chips`), the question, and send or stop.
+struct Composer<Chips: View>: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     let answering: Bool
     let away: Bool
+    /// Something waits at the box to go with the question: it can be sent without words.
+    var given = false
     let send: () -> Void
     let stop: () -> Void
+    @ViewBuilder var chips: () -> Chips
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -327,6 +354,7 @@ struct Composer: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            chips()
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("问点什么…", text: $text, axis: .vertical)
                     .lineLimit(1...6)
@@ -367,5 +395,6 @@ struct Composer: View {
         .background(.bar)
     }
 
-    private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !given }
 }
+

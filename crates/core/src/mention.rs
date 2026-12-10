@@ -28,8 +28,16 @@ use crate::model::{Paper, author_names};
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// The kind of `[@library:<id>]`: a library on the shelf, named in the home page's assistant.
+/// The kind of `[@library:<id>]`: a library on the shelf, named in the home page's assistant, or in a library's as
+/// another library than the one it is in.
 pub const LIBRARY: &str = "library";
+/// The kind of `[@shelf:all]`: every other library on the shelf, named in a library's assistant (`ALL`).
+pub const SHELF: &str = "shelf";
+/// The one value a token of `SHELF` has.
+pub const ALL: &str = "all";
+/// What the row of every library is found by when typed after `@`, beside its name: it is not listed until one of
+/// them is begun (`all_typed`).
+pub const ALL_WORDS: [&str; 6] = ["all", "所有", "全部", "所有文献库", "全部文献库", "shelf"];
 /// The kind of `[@tag:<name>]`: the papers of the library that have a tag.
 pub const TAG: &str = "tag";
 /// The kind of `[@section:<id>]`: a section of one of the library's manuscripts.
@@ -41,7 +49,7 @@ pub const EXCERPT: &str = "excerpt";
 /// The kind of `[@conversation:<id>]`: an earlier conversation of the library, by its id.
 pub const CONVERSATION: &str = "conversation";
 /// The kinds a token other than a paper's may name. A kind not here leaves its token as written.
-pub const KINDS: [&str; 6] = [LIBRARY, TAG, SECTION, FIGURE, EXCERPT, CONVERSATION];
+pub const KINDS: [&str; 7] = [LIBRARY, TAG, SECTION, FIGURE, EXCERPT, CONVERSATION, SHELF];
 /// How far back from the caret an `@` is looked for, in characters: what is typed after it to find a paper.
 pub const QUERY_MAX: usize = 40;
 /// Rows the popup offers.
@@ -187,6 +195,7 @@ pub fn readable(text: &str) -> String {
             Named::Other { kind: SECTION, .. } => out.push('§'),
             Named::Other { kind: EXCERPT, .. } => out.push('¶'),
             Named::Other { kind: CONVERSATION, .. } => out.push_str("@对话"),
+            Named::Other { kind: SHELF, .. } => out.push_str("@所有文献库"),
             Named::Other { kind: FIGURE, value } => out.push_str(&figure_named(&decode(value)).map_or_else(|| format!("@{}", decode(value)), |named| key_written(named.key))),
             Named::Other { value, .. } => out.push_str(&format!("@{}", decode(value))),
         }
@@ -194,6 +203,13 @@ pub fn readable(text: &str) -> String {
     }
     out.push_str(&text[at..]);
     out
+}
+
+/// Whether what is typed after `@` begins one of the words the row of every library is found by (`ALL_WORDS`), or
+/// is one of them begun: `al`, `所`, `全部文`. Nothing typed finds nothing.
+pub fn all_typed(query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    !query.is_empty() && ALL_WORDS.iter().any(|word| word.starts_with(&query))
 }
 
 /// The `@` being typed before the caret: from the `@` to the caret, while what follows it is a query (no line break,
@@ -680,6 +696,10 @@ pub enum Thing<'a> {
     /// A paper and the label the conversation cites it by.
     Paper { paper: &'a Paper, label: String },
     Library(&'a LibraryInfo),
+    /// Another library of the shelf, named in the assistant of the library it is asked from: read through `search_shelf`.
+    Shelved(&'a LibraryInfo),
+    /// Every other library of the shelf, named so.
+    Shelf(Vec<&'a LibraryInfo>),
     /// A tag, and every paper that has it with its label in the conversation (empty when it has none).
     Tag { name: String, papers: Vec<(String, &'a Paper)> },
     /// A section and the manuscript it is in.
@@ -698,7 +718,8 @@ impl Thing<'_> {
     fn same(&self, other: &Thing) -> bool {
         match (self, other) {
             (Thing::Paper { paper: a, .. }, Thing::Paper { paper: b, .. }) => a.id == b.id,
-            (Thing::Library(a), Thing::Library(b)) => a.id == b.id,
+            (Thing::Library(a), Thing::Library(b)) | (Thing::Shelved(a), Thing::Shelved(b)) => a.id == b.id,
+            (Thing::Shelf(_), Thing::Shelf(_)) => true,
             (Thing::Tag { name: a, .. }, Thing::Tag { name: b, .. }) => a == b,
             (Thing::Section { section: a, .. }, Thing::Section { section: b, .. }) => a.id == b.id,
             (Thing::Figure(a), Thing::Figure(b)) => a.cited() == b.cited() && a.key == b.key,
@@ -712,7 +733,8 @@ impl Thing<'_> {
     pub fn written(&self, english: bool) -> String {
         match self {
             Thing::Paper { paper, label } => format!("[{label}]（{}）", short_name(paper, english)),
-            Thing::Library(info) => format!("文献库「{}」", info.name),
+            Thing::Library(info) | Thing::Shelved(info) => format!("文献库「{}」", info.name),
+            Thing::Shelf(libraries) => format!("书架上别的所有文献库（{} 个）", libraries.len()),
             Thing::Tag { name, papers } => format!("标签「{name}」（{} 篇）", papers.len()),
             Thing::Section { manuscript, section } => format!("稿件「{}」的「{}」一节", manuscript.shown_title(), section.name.trim()),
             Thing::Figure(figure) => format!("{} 的 {}", figure.cited(), figure.key),
@@ -737,6 +759,16 @@ pub fn resolve<'a>(text: &str, find: impl Fn(&Named) -> Option<Thing<'a>>, engli
     }
     out.push_str(&text[at..]);
     (out, named)
+}
+
+/// How a library named from inside another is read: said once under the libraries named. It names the two tools of
+/// `tools::GROUPS`' `shelf`, which is what brings them into the conversation's table (`tools::table`).
+const SHELF_READ: &str = "它们是用户的另外的文献库，在这里只读、不能改。用 search_shelf 在其中按词找文献（libraries 填名称或 ID，省略就是书架上别的所有文献库；queries 写几种说法，文献多是英文的）；找到的文献带 label（如 P7），之后读它、引用它都用这个标签，和这个文献库自己的文献一样。用户要把其中的文献放进这个文献库时用 copy_papers，窗口会先请用户确认。";
+
+/// A library of the shelf as a note lists it: its name, id, size and what it is about.
+fn shelved_line(info: &LibraryInfo) -> String {
+    let topic: String = info.topic.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
+    format!("文献库「{}」（ID {}）：{} 篇{}", info.name, info.id, info.paper_count, if topic.is_empty() { String::new() } else { format!("。主题：{topic}") })
 }
 
 /// What goes after a question that names things with @: each of them, with what it takes to read it. Empty without any.
@@ -770,6 +802,12 @@ pub fn note(named: &[Thing]) -> String {
             Thing::Library(info) => {
                 let topic: String = info.topic.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
                 out.push_str(&format!("- 文献库「{}」（ID {}）：{} 篇{}。工具带上 library（名称或 ID）就是读这个文献库。\n", info.name, info.id, info.paper_count, if topic.is_empty() { String::new() } else { format!("。主题：{topic}") }));
+            }
+            Thing::Shelved(info) => out.push_str(&format!("- {}\n  {SHELF_READ}\n", shelved_line(info))),
+            Thing::Shelf(libraries) => {
+                out.push_str("- 书架上别的所有文献库（不算这个文献库）：\n");
+                for info in libraries { out.push_str(&format!("  - {}\n", shelved_line(info))) }
+                out.push_str(&format!("  {SHELF_READ}\n"));
             }
             Thing::Tag { name, papers } => {
                 let listed: Vec<String> = papers.iter().take(TAG_LISTED).map(|(label, paper)| if label.is_empty() { short_name(paper, false) } else { format!("[{label}] {}", short_name(paper, false)) }).collect();
@@ -906,6 +944,33 @@ mod tests {
 
     fn paper(id: &str, title: &str, authors: &str, year: Option<i32>) -> Paper {
         Paper { id: id.into(), title: title.into(), authors: authors.into(), year, added_at: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn another_library_named_from_inside_one_is_read_through_the_shelf() {
+        let cns = LibraryInfo { id: "L-cns".into(), name: "CNS".into(), topic: "Cell,\nNature and Science".into(), paper_count: 7739, ..Default::default() };
+        let plant = LibraryInfo { id: "L-plant".into(), name: "植物单细胞".into(), paper_count: 913, ..Default::default() };
+        let find = |named: &Named| match named {
+            Named::Other { kind: LIBRARY, value: "L-cns" } => Some(Thing::Shelved(&cns)),
+            Named::Other { kind: SHELF, value: ALL } => Some(Thing::Shelf(vec![&cns, &plant])),
+            _ => None,
+        };
+        let asked = format!("{} 里有没有 Evo-Devo 的文献？{} 呢？{}", token(LIBRARY, "L-cns"), token(SHELF, ALL), token(SHELF, ALL));
+        let (text, named) = resolve(&asked, find, false);
+        assert_eq!(text, "文献库「CNS」 里有没有 Evo-Devo 的文献？书架上别的所有文献库（2 个） 呢？书架上别的所有文献库（2 个）");
+        assert_eq!(named.len(), 2);
+        let note = note(&named);
+        // Each library by name, id, size and topic on one line; how they are read, with the tools by name.
+        assert!(note.contains("- 文献库「CNS」（ID L-cns）：7739 篇。主题：Cell, Nature and Science\n"), "{note}");
+        assert!(note.contains("  - 文献库「植物单细胞」（ID L-plant）：913 篇\n"), "{note}");
+        assert_eq!(note.matches("search_shelf").count(), 2);
+        assert!(note.contains("copy_papers") && note.contains("只读"));
+        // Not what a conversation of the home page is told, which reads with `library`.
+        assert!(!note.contains("工具带上 library"));
+        assert_eq!(readable(&asked), "@L-cns 里有没有 Evo-Devo 的文献？@所有文献库 呢？@所有文献库");
+        // The row of every library is found once one of its words is begun, in either language.
+        for typed in ["a", "ALL", "所", "所有文", "全部", "shelf"] { assert!(all_typed(typed), "{typed}") }
+        for typed in ["", " ", "alle", "cns", "文献"] { assert!(!all_typed(typed), "{typed}") }
     }
 
     #[test]

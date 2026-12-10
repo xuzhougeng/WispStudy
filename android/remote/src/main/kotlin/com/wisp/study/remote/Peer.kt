@@ -104,9 +104,13 @@ data class Notice(
     }
 }
 
-data class Hello(val name: String, val app: String, val contract: Int, val libraries: JsonElement) {
+data class Hello(
+    val name: String, val app: String, val contract: Int, val libraries: JsonElement,
+    /** What the computer takes with a question beside its words; null from a computer of an earlier build. */
+    val takes: Takes? = null,
+) {
     companion object {
-        fun of(ok: JsonElement) = Hello(ok.at("name").text, ok.at("app").text, ok.at("contract").int ?: 0, ok.at("libraries"))
+        fun of(ok: JsonElement) = Hello(ok.at("name").text, ok.at("app").text, ok.at("contract").int ?: 0, ok.at("libraries"), Takes.of(ok.at("takes")))
     }
 }
 
@@ -123,6 +127,10 @@ data class Question(
     /** The conversation gone on with, or null for a new one. */
     val conversation: String?,
     val text: String,
+    /** Passages quoted from a PDF for it (引用给助手). */
+    val quotes: List<Passage> = emptyList(),
+    /** Pieces of pages cut out for it (框一块问). */
+    val pictures: List<Cut> = emptyList(),
 )
 
 /** An `ask` under way: its id (for `stop`) and its events, sent when collected. */
@@ -226,7 +234,7 @@ sealed class PodcastEvent {
 /** The tools a phone may call, as `remote::ALLOWED` lists them: each reads, none writes. */
 val ALLOWED = setOf(
     "list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes",
-    "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations",
+    "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations", "read_pdf_translation",
     "read_layout",
 )
 

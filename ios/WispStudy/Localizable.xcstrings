@@ -127,6 +127,46 @@
         }
       }
     },
+    "一个问题最多带 %lld 张图。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A question takes at most %lld pictures."
+          }
+        }
+      }
+    },
+    "一个问题最多带 %lld 张图。先发出去，或者去掉一张。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A question takes at most %lld pictures. Send it first, or take one away."
+          }
+        }
+      }
+    },
+    "一个问题最多带 %lld 段原文。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A question takes at most %lld passages."
+          }
+        }
+      }
+    },
+    "一个问题最多带 %lld 段原文。先发出去，或者去掉一段。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A question takes at most %lld passages. Send it first, or take one away."
+          }
+        }
+      }
+    },
     "上一个": {
       "localizations": {
         "en": {
@@ -369,6 +409,16 @@
         }
       }
     },
+    "去掉": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        }
+      }
+    },
     "发送": {
       "localizations": {
         "en": {
@@ -465,6 +515,146 @@
           "stringUnit": {
             "state": "translated",
             "value": "Figure"
+          }
+        }
+      }
+    },
+    "图加起来太大了：先发出去，或者去掉一张。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The pictures are too large together: send the question first, or take one away."
+          }
+        }
+      }
+    },
+    "图太大了：一个问题的图加起来最多 %lld KB。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The pictures are too large: a question’s pictures come to at most %lld KB together."
+          }
+        }
+      }
+    },
+    "对照译文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation"
+          }
+        }
+      }
+    },
+    "引用的一段原文太长了：一段最多 %lld 个字。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A quoted passage is too long: a passage is at most %lld characters."
+          }
+        }
+      }
+    },
+    "引用给助手": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quote to Assistant"
+          }
+        }
+      }
+    },
+    "把电脑上的 Wisp Study 更新到最新版本，才收得到引用的原文和框出的图。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Wisp Study on the computer to the latest version to send it quoted passages and boxed pieces of pages."
+          }
+        }
+      }
+    },
+    "拖出一个框，框住要问的图、公式或表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag a box around the figure, formula or table to ask about"
+          }
+        }
+      }
+    },
+    "框一块问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask About a Box"
+          }
+        }
+      }
+    },
+    "电脑上已译 %lld / %lld 段，其余还是原文。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$lld paragraphs are translated on the computer; the rest is the original."
+          }
+        }
+      }
+    },
+    "电脑上的 Wisp Study 需要更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wisp Study on the computer needs an update"
+          }
+        }
+      }
+    },
+    "电脑上还没有这篇的译文。在电脑上打开这篇的 PDF，点工具栏的「译文」翻好后，这里就能对照着看。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer has no translation of this paper yet. Open its PDF on the computer and click Translation in the toolbar; once it is translated, you can read it here."
+          }
+        }
+      }
+    },
+    "电脑还没有回话，稍后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer has not answered yet. Try again in a moment."
+          }
+        }
+      }
+    },
+    "第 %lld 页上框出的一块": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A box from page %lld"
+          }
+        }
+      }
+    },
+    "这个框太小了，或者图太大了：再框一次。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This box is too small, or the picture too large: draw it again."
           }
         }
       }
@@ -2057,6 +2247,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ask the Assistant"
+          }
+        }
+      }
+    },
+    "问助手和看译文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the Assistant, Read the Translation"
           }
         }
       }

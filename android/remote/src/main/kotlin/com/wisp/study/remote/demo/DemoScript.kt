@@ -70,6 +70,16 @@ class DemoScript(private val fixtures: DemoFixtures) {
         val chinese = question.text.any { it in '一'..'鿿' }
         fun has(vararg words: String) = words.any { it in text }
         val title = fixtures.demoPaper?.title ?: "Cell Identity Along a Model Root Tip"
+        // A passage quoted or a piece cut out: the demo's answers are written beforehand and cannot read them, which it
+        // says, with what came, as a computer's assistant would be given it. No words of its own: the phone's language.
+        if (question.quotes.isNotEmpty() || question.pictures.isNotEmpty()) {
+            val zh = if (question.text.isEmpty()) java.util.Locale.getDefault().language == "zh" else chinese
+            val pages = (question.quotes.map { it.page } + question.pictures.map { it.page }).joinToString(if (zh) "、" else ", ")
+            val quotes = question.quotes.size
+            val pictures = question.pictures.size
+            return Reply(emptyList(), if (zh) "这里收到了 $quotes 段引用的原文和 $pictures 张框出的图（第 $pages 页）。演示里的回答是预先写好的，读不了它们；连上自己的电脑后，电脑上的助手会连同页码一起读到它们，再回答。"
+                else "This got $quotes quoted passage(s) and $pictures cut-out picture(s) (page $pages). The demo's answers are written beforehand and cannot read them; paired with your own computer, its assistant reads them with their pages and answers.")
+        }
         fun read(what: String) = listOf(
             Tool("t1", "get_paper", if (chinese) "读文献记录" else "Read the paper's record"),
             Tool("t2", "read_fulltext_section", what),

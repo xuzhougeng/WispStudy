@@ -337,4 +337,24 @@
     <string name="podcast_make_yes">生成</string>
     <string name="podcast_making">正在电脑上生成播客…</string>
     <string name="podcast_making_progress">已写好并读出 %1$d 段 · %2$s</string>
+    <!-- 引用给助手, 框一块问 and 对照译文 in the PDF reader -->
+    <string name="quote_to_assistant">引用给助手</string>
+    <string name="ask_box">框一块问</string>
+    <string name="box_hint">拖出一个框，框住要问的图、公式或表</string>
+    <string name="box_too_small">这个框太小了，或者图太大了：再框一次。</string>
+    <string name="facing_translation">对照译文</string>
+    <string name="translation_none">电脑上还没有这篇的译文。在电脑上打开这篇的 PDF，点工具栏的「译文」翻好后，这里就能对照着看。</string>
+    <string name="translation_partial">电脑上已译 %1$d / %2$d 段，其余还是原文。</string>
+    <string name="on">开</string>
+    <string name="off">关</string>
+    <string name="computer_not_yet">电脑还没有回话，稍后再试。</string>
+    <string name="computer_too_old_title">电脑上的 Wisp Study 需要更新</string>
+    <string name="computer_too_old">把电脑上的 Wisp Study 更新到最新版本，才收得到引用的原文和框出的图。</string>
+    <string name="quote_too_many">一个问题最多带 %d 段原文。先发出去，或者去掉一段。</string>
+    <string name="quote_too_long">引用的一段原文太长了：一段最多 %d 个字。</string>
+    <string name="cut_too_many">一个问题最多带 %d 张图。先发出去，或者去掉一张。</string>
+    <string name="cut_too_large">图加起来太大了：先发出去，或者去掉一张。</string>
+    <string name="page_short">第 %d 页</string>
+    <string name="cut_of_page">第 %d 页上框出的一块</string>
+    <string name="remove">去掉</string>
 </resources>

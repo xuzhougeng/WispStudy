@@ -16,6 +16,10 @@ struct PDFScreen: View {
     @State private var pages = 0
     @State private var reader = PDFReader()
     @State private var outlineShown = false
+    @State private var asking = PDFAsk()
+    @State private var said: String?
+    @State private var tooOld = false
+    @Environment(AppModel.self) private var model
     @AppStorage(PageTint.key) private var tintKey = PageTint.off.rawValue
     /// What the computer read of the PDF's pages; nil from a computer that sends none, and then nothing of it is offered.
     @State private var layout: PDFLayout?
@@ -66,10 +70,11 @@ struct PDFScreen: View {
                 let left = target.page > 0 ? 0 : places.page(library: target.library, paper: target.paper, file: file, demo: peer.isDemo) ?? 0
                 VStack(spacing: 0) {
                     ZStack {
-                        PDFKitView(document: document, page: target.page > 0 ? target.page : (left > 1 ? left : 0), quote: target.page > 0 ? target.quote : "", reader: reader, layout: layout, tint: tint, found: $foundQuote, current: $page, count: $pages, tapped: { tapped = $0 }, follow: follow(page:at:))
+                        PDFKitView(document: document, page: target.page > 0 ? target.page : (left > 1 ? left : 0), quote: target.page > 0 ? target.quote : "", reader: reader, asking: asking, layout: layout, tint: tint, found: $foundQuote, current: $page, count: $pages, tapped: { tapped = $0 }, follow: follow(page:at:))
                             // Under the home indicator, not under the keyboard or the search: a match is placed in the part seen.
                             .ignoresSafeArea(.container, edges: .bottom)
                             .accessibilityIdentifier("pdf")
+                            .overlay { if asking.boxing { BoxOverlay(done: { cut($0, file: file) }, cancel: { asking.boxing = false }) } }
                         if let following, let layout {
                             ColumnReader(document: document, layout: layout, tint: tint, start: (following.index, following.at), top: $top, tapped: { tapped = $0 }, leave: leave(page:at:))
                                 .ignoresSafeArea(.container, edges: .bottom)
@@ -82,6 +87,8 @@ struct PDFScreen: View {
                     .onChange(of: top) { _, top in
                         if following != nil, let top, let layout, layout.reading.indices.contains(top) { page = layout.reading[top].page + 1 }
                     }
+                    .onAppear { readyToAsk(file: file) }
+                    .task(id: file) { await readTranslation(file: file) }
                     .task(id: file) { await readLayout(file: file, document: document) }
                     .sheet(item: $tapped) { tap in card(tap, document: document) }
                     if reader.searching { PDFSearchBar(reader: reader) }
@@ -91,7 +98,20 @@ struct PDFScreen: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if foundQuote == false {
+            if let said {
+                Text(verbatim: said)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 24).padding(.bottom, 24)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("pdf-said")
+                    .task(id: said) {
+                        try? await Task.sleep(for: .seconds(5))
+                        withAnimation { self.said = nil }
+                    }
+            } else if foundQuote == false {
                 Text("这一页上没找到引用的原句")
                     .font(.footnote)
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -117,6 +137,7 @@ struct PDFScreen: View {
                     Button { if reader.searching { reader.end() } else { leaveColumns(); reader.searching = true } } label: { Image(systemName: "magnifyingglass") }
                         .accessibilityLabel(Text("在 PDF 里找"))
                         .accessibilityIdentifier("pdf-find")
+                    askButtons
                     Menu {
                         Picker(selection: Binding(get: { tint }, set: { tintKey = $0.rawValue })) {
                             ForEach(PageTint.allCases, id: \.self) { tint in Text(tint.label).tag(tint) }
@@ -138,7 +159,95 @@ struct PDFScreen: View {
         }
         .sheet(isPresented: $outlineShown, onDismiss: nil) { OutlineSheet(reader: reader) }
         .onChange(of: outlineShown) { _, shown in if shown { leaveColumns() } }
+        .alert("电脑上的 Wisp Study 需要更新", isPresented: $tooOld) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("把电脑上的 Wisp Study 更新到最新版本，才收得到引用的原文和框出的图。")
+        }
         .task { await fetch() }
+    }
+
+    /// 框一块问 and 对照译文, one entry of the bar so the page's number keeps its room on a phone: the box always (the
+    /// computer may be older, which is said when it is chosen), the translation once the computer answered whether it
+    /// has one. The entry is lit while either is on.
+    private var askButtons: some View {
+        Menu {
+            Button { startBox() } label: { Label("框一块问", systemImage: "viewfinder") }
+                .accessibilityIdentifier("pdf-box")
+            if case .unknown = asking.translated {} else {
+                Toggle(isOn: Binding(get: { asking.facing }, set: { _ in toggleFacing() })) { Label("对照译文", systemImage: "translate") }
+                    .accessibilityIdentifier("pdf-facing")
+            }
+        } label: {
+            Image(systemName: "sparkles").lit(asking.facing || asking.boxing)
+        }
+        .accessibilityLabel(Text("问助手和看译文"))
+        .accessibilityIdentifier("pdf-ask")
+    }
+
+    /// What the selection's 引用给助手 does. Set each time the reader is shown: coming back from the conversation a
+    /// quote opened may find the screen made anew.
+    private func readyToAsk(file: String) {
+        asking.quoted = { selection in
+            guard let passage = PDFAsk.passage(of: selection, file: file) else { return }
+            put(.passage(passage))
+        }
+    }
+
+    /// Whether the computer has this PDF's translation (the desktop's 对照译文). A computer of an earlier build refuses
+    /// the tool, and nothing is offered.
+    private func readTranslation(file: String) async {
+        guard let answer = try? await peer.call("read_pdf_translation", ["library": .string(target.library), "paperId": .string(target.paper), "fileId": .string(file)]) else { return }
+        let translation = PDFTranslation(answer.json)
+        asking.translated = translation.passages.isEmpty ? .none : .some(translation)
+    }
+
+    private func toggleFacing() {
+        switch asking.translated {
+        case .unknown: return
+        case .none:
+            said = String(localized: "电脑上还没有这篇的译文。在电脑上打开这篇的 PDF，点工具栏的「译文」翻好后，这里就能对照着看。")
+        case .some(let translation):
+            leaveColumns()
+            asking.setFacing(!asking.facing, in: reader.view)
+            if asking.facing, translation.translated < translation.paragraphs {
+                said = String(localized: "电脑上已译 \(translation.translated) / \(translation.paragraphs) 段，其余还是原文。")
+            }
+        }
+    }
+
+    private func startBox() {
+        if asking.boxing { asking.boxing = false; return }
+        guard ready() else { return }
+        leaveColumns()
+        reader.view?.clearSelection()
+        asking.boxing = true
+    }
+
+    /// Whether the computer can be sent a passage or a picture now: one of an earlier build is said to need updating.
+    private func ready() -> Bool {
+        if model.takes != nil { return true }
+        if model.hello == nil { said = String(localized: "电脑还没有回话，稍后再试。") } else { tooOld = true }
+        return false
+    }
+
+    /// The box drawn over the pages (in the view's points) cut out of the page under its middle.
+    private func cut(_ rect: CGRect, file: String) {
+        asking.boxing = false
+        guard let view = reader.view, let takes = model.takes, let page = view.page(for: CGPoint(x: rect.midX, y: rect.midY), nearest: true) else { return }
+        let held = model.quoting.chips(library: target.library, paper: target.paper).cuts.reduce(0) { $0 + $1.data.count }
+        guard let cut = PDFCutter.cut(page, region: view.convert(rect, to: page), budget: max(takes.pictureBytes - held, 0)) else {
+            said = String(localized: "这个框太小了，或者图太大了：再框一次。")
+            return
+        }
+        put(.cut(cut))
+    }
+
+    /// A passage or a piece put at the paper's box, and the paper's conversation shown.
+    private func put(_ kind: Quoting.Chip.Kind) {
+        guard ready(), let takes = model.takes else { return }
+        if let why = model.quoting.add(kind, library: target.library, paper: target.paper, takes: takes) { said = why; return }
+        openPaperTalk(router, library: target.library, paper: target.paper, title: target.title)
     }
 
     /// The layout the computer read of the file, asked for once the PDF is open. A computer that does not know the
@@ -235,6 +344,7 @@ struct PDFKitView: UIViewRepresentable {
     let page: Int
     let quote: String
     let reader: PDFReader
+    let asking: PDFAsk
     var layout: PDFLayout?
     var tint: PageTint = .off
     @Binding var found: Bool?
@@ -247,6 +357,7 @@ struct PDFKitView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PDFView {
         let view = LaidOutPDFView()
+        view.asking = asking
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
@@ -282,6 +393,7 @@ struct PDFKitView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
+        (view as? LaidOutPDFView)?.asking = asking
         let coordinator = context.coordinator
         coordinator.parent = self
         let laid = (layout != nil) != (coordinator.laid)
@@ -368,9 +480,23 @@ struct PDFKitView: UIViewRepresentable {
         return nil
     }
 
-    /// A PDF view that does `once` after its first layout with a size.
+    /// A PDF view that does `once` after its first layout with a size, and offers 引用给助手 for a selection.
     final class LaidOutPDFView: PDFView {
         var once: (@MainActor (PDFView) -> Void)?
+        weak var asking: PDFAsk?
+
+        /// 引用给助手 first in the selection's menu: the passage goes to the paper's question box, nowhere else. Not
+        /// while the translation is on the pages, whose words are not the ones selected under them.
+        override func buildMenu(with builder: any UIMenuBuilder) {
+            super.buildMenu(with: builder)
+            guard let asking, asking.quoted != nil, !asking.facing, let selection = currentSelection, !(selection.string ?? "").allSatisfy(\.isWhitespace) else { return }
+            let quote = UIAction(title: String(localized: "引用给助手"), image: UIImage(systemName: "text.quote")) { [weak self] _ in
+                guard let self, let selection = self.currentSelection else { return }
+                self.asking?.quoted?(selection)
+                self.clearSelection()
+            }
+            builder.insertChild(UIMenu(options: .displayInline, children: [quote]), atStartOfMenu: .root)
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()

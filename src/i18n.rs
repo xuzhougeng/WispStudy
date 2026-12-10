@@ -74,6 +74,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("{}：{n} 个网页", "{0}: {1} {1|web page|web pages}"),
     ("改了 {n} 篇，{n} 篇不用改", "Changed {0}, {1} already as asked"),
     ("改了 {n} 篇", "Changed {0} {0|paper|papers}"),
+    ("从「{}」复制了 {n} 篇，{n} 篇并到了已有的条目上", "Copied {1} from “{0}”, {2} joined to entries already here"),
+    ("从「{}」复制了 {n} 篇", "Copied {1} {1|paper|papers} from “{0}”"),
     ("在「{}」留了 {n} 条批注，{n} 条的原文没有找到", "Left {1} {1|comment|comments} in “{0}”; the words of {2} were not found"),
     ("在「{}」留了 {n} 条批注", "Left {1} {1|comment|comments} in “{0}”"),
     ("「{}」的{}译文不用改", "The {1:t} translation of “{0}” needs no change"),
