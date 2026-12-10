@@ -30,15 +30,19 @@ enum Route: Hashable {
     case conversation(library: String, id: String, paper: String?)
     case figure(library: String, figure: String)
     case notes(NotesScope)
+    /// 播客: the podcasts of a library, or of every library when `library` is nil.
+    case podcasts(library: String?, title: String)
+    /// A podcast's player.
+    case podcast(Podcast)
 }
 
 extension Route {
     /// What a list leads to: on a large screen it stands in the pane on the right of the list (and so does
-    /// everything opened from it); the shelf, a library, 笔记 and 历史 are lists, on the left.
+    /// everything opened from it); the shelf, a library, 笔记, 历史 and 播客 are lists, on the left.
     var opened: Bool {
         switch self {
-        case .paper, .pdf, .assistant, .conversation, .figure: true
-        case .library, .history, .notes: false
+        case .paper, .pdf, .assistant, .conversation, .figure, .podcast: true
+        case .library, .history, .notes, .podcasts: false
         }
     }
 

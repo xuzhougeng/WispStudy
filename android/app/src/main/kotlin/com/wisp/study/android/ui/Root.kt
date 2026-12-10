@@ -76,6 +76,14 @@ fun Shell(state: AppState, peer: Peer) {
         state.notices.toOpen?.let { nav.reset(noticeRoutes(it)); state.notices.toOpen = null }
     }
     LaunchedEffect(nav) { snapshotFlow { nav.conversation }.collect { state.notices.showing = it } }
+    // The podcast's notification tapped: its player, unless it is on show.
+    LaunchedEffect(state.listening.toOpen) {
+        if (!state.listening.toOpen) return@LaunchedEffect
+        state.listening.toOpen = false
+        val now = state.listening.now ?: return@LaunchedEffect
+        val shown = nav.stack.any { (it.route as? Route.Podcast)?.let { r -> r.library == now.library && r.paper == now.paper } == true }
+        if (!shown) nav.push(Route.Podcast(now.library, now.paper, now.title, now.libraryName))
+    }
     Column(Modifier.fillMaxSize()) {
         if (peer.isDemo) DemoBanner { state.leaveDemo() }
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -136,6 +144,8 @@ private fun Pane(state: AppState, peer: Peer, nav: Nav, entry: Entry, modifier: 
                     is Route.Conversation -> ConversationScreen(ctx, route)
                     is Route.Figure -> FigureScreen(ctx, route)
                     is Route.Notes -> NotesScreen(ctx, route)
+                    is Route.Podcasts -> PodcastsScreen(ctx, route)
+                    is Route.Podcast -> PodcastScreen(ctx, route)
                     Route.Settings -> SettingsScreen(ctx)
                 }
             }

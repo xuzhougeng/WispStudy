@@ -30,7 +30,9 @@ There is no Apple Developer team in the project (`DEVELOPMENT_TEAM` is empty): i
 To run it on a phone, set the team in Xcode's Signing & Capabilities, or `DEVELOPMENT_TEAM` in `project.yml`.
 
 Launch arguments: `-demo` opens the demo at once, and with it `-fast` makes the demo's assistant answer with
-shorter pauses.
+shorter pauses. In a debug build `-podcastPartPause <ms>` waits that long after each part of a podcast's sound, a slow
+way to the computer for seeing it play while it comes and wait where it has not come yet (6000 is a little slower than
+the sound plays).
 
 ## Trying it against a computer
 
@@ -43,6 +45,7 @@ booted simulator and hands it the pairing link. A relay over plain `http` is tak
 | | |
 |---|---|
 | `WispStudy/App` | The app, its state (`AppModel`: welcome, demo or paired), the PDF cache |
+| `WispStudy/Podcast` | 播客: the list's rows and the script (`Podcast`), the sound fetched while it plays (`PodcastFetch`, `GrowingFile`, `PodcastCache`), read by AVPlayer through a loader of its own (`PodcastLoader`), and the one player the app owns (`PodcastPlayer`: background, lock screen, where it was left) |
 | `WispStudy/Peer` | `Peer`, what every screen talks to; `RelayPeer` and its HTTP (`RelayClient`), the keys and sealing (`Seal`), the Keychain, links |
 | `WispStudy/Demo` | `DemoPeer`: answers from `Demo/fixtures`, and the scripted assistant (`DemoScript`) |
 | `WispStudy/Screens` | The screens, SwiftUI |

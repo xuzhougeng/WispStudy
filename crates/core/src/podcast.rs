@@ -4,7 +4,7 @@
 //! here: what the model is given and told, how its script is read, and the WAV file the sound is kept in.
 
 use crate::ai::{self, HttpRequest, Profile};
-use crate::model::Paper;
+use crate::model::{Paper, PaperFile};
 use crate::speech;
 
 /// The two hosts: what a line of the script begins with, the host's name, and the voice (`speech::VOICES`).
@@ -239,6 +239,22 @@ pub fn kept(title: &str, format: &str) -> Option<bool> {
     // The English word alone begins many a file's name: only as `file_name` writes it, before the title or the ending.
     if !title.starts_with(KEPT[0]) && ![" - ", "."].iter().any(|next| title.strip_prefix(KEPT[1]).is_some_and(|rest| rest.starts_with(next))) { return None }
     match format { "wav" => Some(true), "md" => Some(false), _ => None }
+}
+
+/// A paper's kept podcast among `files` (its attachments), the latest of each half: its sound and its script.
+pub fn latest<'a>(files: impl IntoIterator<Item = &'a PaperFile>) -> (Option<&'a PaperFile>, Option<&'a PaperFile>) {
+    let (mut sound, mut script): (Option<&PaperFile>, Option<&PaperFile>) = (None, None);
+    for file in files {
+        let Some(audio) = kept(&file.title, &file.format) else { continue };
+        let slot = if audio { &mut sound } else { &mut script };
+        if slot.is_none_or(|was| file.added_at >= was.added_at) { *slot = Some(file) }
+    }
+    (sound, script)
+}
+
+/// How many samples a kept sound of `bytes` holds: what follows the 44 bytes of the header `wav` writes.
+pub fn samples(bytes: u64) -> usize {
+    bytes.saturating_sub(44) as usize / 2
 }
 
 #[cfg(test)]

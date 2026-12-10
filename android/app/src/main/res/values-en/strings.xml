@@ -168,7 +168,7 @@
     <string name="cache">Cache</string>
     <string name="pdf_cache">PDF cache</string>
     <string name="clear_cache">Clear Cache</string>
-    <string name="cache_note">PDFs you have read stay on this phone so they open without fetching again; up to 300 MB, the ones read longest ago go first. The system may also remove them when space runs low; they are fetched from the computer again when needed.</string>
+    <string name="cache_note">PDFs you have read and podcasts you have heard stay on this phone so they open without fetching again; up to 300 MB of PDFs and 500 MB of podcasts, the ones used longest ago go first. The system may also remove them when space runs low; they are fetched from the computer again when needed.</string>
     <string name="privacy">Privacy</string>
     <string name="privacy_body">Wisp Study collects nothing: no account, no analytics, no third-party services, and no Google services. What passes between the phone and the computer is encrypted on its way through the relay; the relay cannot read it and does not keep it on disk.</string>
     <string name="privacy_camera">The camera is used only to read the pairing QR code; nothing it sees is kept or sent.</string>
@@ -234,4 +234,32 @@
     <string name="put_away">Put away</string>
     <string name="notices_allow">Also notify me when the computer finishes something</string>
     <string name="notices_channel">Done on the computer</string>
+    <!-- Podcasts -->
+    <string name="podcasts">Podcasts</string>
+    <string name="podcast">Podcast</string>
+    <string name="podcast_row">Podcast · %1$s</string>
+    <string name="podcasts_empty">No podcasts yet</string>
+    <string name="podcasts_empty_why">On the computer, open a paper\'s PDF and choose Podcast in its toolbar: two hosts talk it over. Podcasts made there show here.</string>
+    <string name="podcast_playing">Playing</string>
+    <string name="podcast_left_at">Left at %1$s</string>
+    <string name="podcast_heard">Heard</string>
+    <string name="podcast_made_on">Made %1$s</string>
+    <string name="podcast_taking">Fetching the sound…</string>
+    <string name="podcast_waiting">Waiting for the sound…</string>
+    <string name="podcast_retrying">The sound broke off; fetching the rest…</string>
+    <string name="podcast_failed">The sound did not come</string>
+    <string name="podcast_no_script">This podcast has no script; it plays all the same.</string>
+    <string name="podcast_follow">Back to what\'s playing</string>
+    <string name="podcast_cache">Podcast cache</string>
+    <string name="back_15">Back 15 seconds</string>
+    <string name="forward_15">Forward 15 seconds</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="host_0">Stella</string>
+    <string name="host_1">Tide</string>
+    <string name="seconds_n">%d s</string>
+    <plurals name="minutes">
+        <item quantity="one">%d min</item>
+        <item quantity="other">%d min</item>
+    </plurals>
 </resources>

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Search
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.R
+import com.wisp.study.remote.Podcasts
 import com.wisp.study.remote.at
 import com.wisp.study.remote.bool
 import com.wisp.study.remote.int
@@ -84,10 +86,16 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
     val held = s.keep("held") { Held<JsonElement?>(null) }
     val context = LocalContext.current
     LaunchedEffect(route.id) { LastLibrary.set(context, route.id) }
+    // 播客 is offered only when the library has one.
+    val podcasts = s.keep("podcasts") { Held(0) }
+    LaunchedEffect(route.id) { podcasts.value = Podcasts.count(s.peer, listOf(route.id)) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Bar(route.name, onBack = s.back) {
+            if (podcasts.value > 0) IconButton(onClick = { s.open(Route.Podcasts(route.id, route.name)) }, modifier = Modifier.testTag("podcasts")) {
+                Icon(Icons.Outlined.Headphones, contentDescription = stringResource(R.string.podcasts))
+            }
             IconButton(onClick = { s.open(Route.Notes(route.id, null, route.name)) }, modifier = Modifier.testTag("notes")) {
                 Icon(Icons.AutoMirrored.Outlined.Notes, contentDescription = stringResource(R.string.notes))
             }

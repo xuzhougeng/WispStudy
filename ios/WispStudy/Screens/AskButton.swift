@@ -15,6 +15,7 @@ struct AskTarget: Equatable {
 struct AskButton: View {
     let target: AskTarget
     @Environment(Router.self) private var router
+    @Environment(AppModel.self) private var model
     @Environment(\.inList) private var inList
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var listener = Listener()
@@ -90,6 +91,8 @@ struct AskButton: View {
                         guard !Task.isCancelled, pressing else { return }
                         held = true
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        // A podcast playing is paused while the question is said: the microphone takes the sound.
+                        if model.player.playing { model.player.pause() }
                         if let refused = await listener.start() { denied = refused; return }
                         // The finger lifted while it was being set up (the first time, the system asks for
                         // permission first): nothing was said, so nothing is heard.

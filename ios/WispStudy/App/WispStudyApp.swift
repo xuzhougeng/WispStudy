@@ -66,6 +66,8 @@ final class AppModel {
     private var noticesTask: Task<Void, Never>?
     /// What the computer told of by itself, and what of it to open.
     let notices = Notices()
+    /// The podcast playing, which plays on whatever screen is open.
+    let player = PodcastPlayer()
     /// The app is in front (the scene active).
     var active = true
 
@@ -189,6 +191,7 @@ final class AppModel {
     }
 
     private func stop() {
+        player.stop()
         presenceTask?.cancel()
         presenceTask = nil
         reachTask?.cancel()

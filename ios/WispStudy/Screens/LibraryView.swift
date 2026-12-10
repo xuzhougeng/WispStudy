@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A library's papers, with search; 笔记 and 历史 in the toolbar, the library's assistant in the floating button; a long press on a paper
+/// A library's papers, with search; 播客 (when it has one), 笔记 and 历史 in the toolbar, the library's assistant in the floating button; a long press on a paper
 /// offers quick questions and the ways to its PDF, notes and conversations (`paperActions`).
 struct LibraryView: View {
     let library: String
@@ -10,6 +10,8 @@ struct LibraryView: View {
     @State private var query = ""
     /// The library last opened: the one the shelf's floating button asks.
     @AppStorage("lastLibrary") private var lastLibrary = ""
+    /// How many podcasts the library holds: 播客 is in the toolbar when there is one.
+    @State private var podcasts = 0
 
     var body: some View {
         Loaded(load: load, retry: reload) { answer in
@@ -48,10 +50,18 @@ struct LibraryView: View {
         .contentMargins(.bottom, 88, for: .scrollContent)
         .overlay(alignment: .bottomTrailing) { AskButton(target: AskTarget(library: library, title: name)) }
         .onAppear { lastLibrary = library }
+        .task { podcasts = await Podcast.count(peer: peer, libraries: [library]) }
         .navigationTitle(Text(verbatim: name))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if podcasts > 0 {
+                    NavigationLink(value: Route.podcasts(library: library, title: name)) {
+                        Image(systemName: "headphones")
+                    }
+                    .accessibilityLabel(Text("播客"))
+                    .accessibilityIdentifier("podcasts")
+                }
                 NavigationLink(value: Route.notes(NotesScope(library: library, paper: nil, title: name))) {
                     Image(systemName: "note.text")
                 }

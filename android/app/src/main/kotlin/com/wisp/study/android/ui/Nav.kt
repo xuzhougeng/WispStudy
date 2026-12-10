@@ -16,13 +16,17 @@ sealed class Route {
     data class Figure(val library: String, val figure: String) : Route()
     /** 笔记 of a library ([paper] null), of a paper, or of every library ([library] null); [kind] chosen at first. */
     data class Notes(val library: String?, val paper: String?, val title: String, val kind: String? = null) : Route()
+    /** 播客 of a library, or of every library ([library] null). */
+    data class Podcasts(val library: String?, val title: String) : Route()
+    /** The player of a paper's podcast; [libraryName] is shown under it. */
+    data class Podcast(val library: String, val paper: String, val title: String, val libraryName: String = "") : Route()
     data object Settings : Route()
 
     /**
      * What a list leads to: on a large screen it stands in the pane on the right of the list (and so does everything
-     * opened from it), the shelf, a library, 笔记, 历史 and 设置 on the left.
+     * opened from it), the shelf, a library, 笔记, 播客, 历史 and 设置 on the left.
      */
-    val opened: Boolean get() = this is Paper || this is Pdf || this is Assistant || this is Conversation || this is Figure
+    val opened: Boolean get() = this is Paper || this is Pdf || this is Assistant || this is Conversation || this is Figure || this is Podcast
 
     /** A conversation a PDF or a figure can stand beside. */
     val talk: Boolean get() = this is Assistant || this is Conversation

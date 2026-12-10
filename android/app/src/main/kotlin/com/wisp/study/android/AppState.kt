@@ -36,6 +36,8 @@ class AppState(private val context: Context) {
     private val store = PairingStore(context)
     val cache = PdfCache(File(context.cacheDir, "pdf"))
     val updates = Updates(context, scope)
+    /** 播客: the player, which plays on while the screens come and go. */
+    val listening = Listening(context, scope)
     val http = UrlHttp("WispStudy-Android/${BuildConfig.VERSION_NAME}")
 
     var mode by mutableStateOf(Mode.WELCOME); private set
@@ -199,6 +201,8 @@ class AppState(private val context: Context) {
     }
 
     private fun stop(close: Boolean = true) {
+        // The sound came from this computer (or the demo): it stops with it.
+        listening.stop()
         presenceJob?.cancel()
         presenceJob = null
         routeJob?.cancel()

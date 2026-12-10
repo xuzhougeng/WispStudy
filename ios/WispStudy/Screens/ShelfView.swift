@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The shelf: the computer's libraries, and whether the computer is there; a search over every library's papers at
-/// the top, and the ways into 笔记 above the libraries.
+/// the top, and the ways into 笔记 (and 播客, when there are any) above the libraries.
 struct ShelfView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.peer) private var peer
@@ -9,6 +9,8 @@ struct ShelfView: View {
     @State private var query = ""
     /// The library last opened, which the floating button asks; the first on the shelf when it is gone.
     @AppStorage("lastLibrary") private var lastLibrary = ""
+    /// How many podcasts the libraries hold together: 播客 is shown when there is one.
+    @State private var podcasts = 0
 
     var body: some View {
         Loaded(load: model.greeting, retry: model.sayHello) { hello in
@@ -21,7 +23,7 @@ struct ShelfView: View {
                 List {
                     if !model.notices.recent.isEmpty { JustDone(notices: model.notices) }
                     Section {
-                        NotesShortcuts()
+                        NotesShortcuts(podcasts: podcasts)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                     }
@@ -56,6 +58,12 @@ struct ShelfView: View {
             if let target = askTarget { AskButton(target: target) }
         }
         .refreshable { await model.sayHello() }
+        // Every library asked at once whenever the computer said its libraries again.
+        .task(id: model.hello) {
+            guard let hello = model.hello else { return }
+            let counted = await Podcast.count(peer: peer, libraries: hello.libraries.array.map { $0["id"].text })
+            if !Task.isCancelled { podcasts = counted }
+        }
         .navigationTitle("文献库")
         // The title in the bar beside the gear: a large title would stand on a row of its own under an empty bar.
         .navigationBarTitleDisplayMode(.inline)
@@ -182,25 +190,49 @@ private struct NoticeRow: View {
     }
 }
 
-/// The ways into 笔记 the shelf keeps at hand: every library's notes, or those of one kind.
+/// The ways into 笔记 the shelf keeps at hand: every library's notes, or those of one kind; under them 播客, every
+/// library's, when there are any.
 private struct NotesShortcuts: View {
+    let podcasts: Int
     @Environment(Router.self) private var router
+    @Environment(AppModel.self) private var model
     @Environment(\.inList) private var inList
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
-        LazyVGrid(columns: columns, spacing: 10) {
-            tile(nil, label: "全部笔记", symbol: "tray.full")
-            ForEach([Notebook.Kind.notes, .highlights, .comments], id: \.self) { kind in
-                tile(kind, label: kind.label, symbol: kind.symbol)
+        VStack(spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 10) {
+                tile(nil, label: "全部笔记", symbol: "tray.full")
+                ForEach([Notebook.Kind.notes, .highlights, .comments], id: \.self) { kind in
+                    tile(kind, label: kind.label, symbol: kind.symbol)
+                }
+            }
+            .accessibilityIdentifier("notes-shortcuts")
+            if podcasts > 0 {
+                let playing = model.player.playing
+                tile(.podcasts(library: nil, title: ""), label: "播客", symbol: "headphones") {
+                    if playing {
+                        Image(systemName: "waveform")
+                            .symbolEffect(.variableColor.iterative, isActive: true)
+                            .foregroundStyle(Palette.accent)
+                            .accessibilityLabel(Text("正在播放"))
+                    }
+                    Text(verbatim: "\(podcasts)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("podcasts-shortcut")
             }
         }
-        .accessibilityIdentifier("notes-shortcuts")
     }
 
     private func tile(_ kind: Notebook.Kind?, label: LocalizedStringKey, symbol: String) -> some View {
+        tile(.notes(NotesScope(library: nil, paper: nil, kind: kind)), label: label, symbol: symbol) { EmptyView() }
+    }
+
+    private func tile(_ route: Route, label: LocalizedStringKey, symbol: String, @ViewBuilder trailing: () -> some View) -> some View {
         // A button rather than a link: in a list a link draws its chevron beside each tile.
-        Button { router.push(.notes(NotesScope(library: nil, paper: nil, kind: kind)), fromList: inList) } label: {
+        Button { router.push(route, fromList: inList) } label: {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .font(.body.weight(.medium))
@@ -213,6 +245,7 @@ private struct NotesShortcuts: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
+                trailing()
             }
             .padding(.horizontal, 12).padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)

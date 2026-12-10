@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.FormatUnderlined
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
@@ -52,6 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.R
+import com.wisp.study.remote.Podcast
+import com.wisp.study.remote.Podcasts
 import com.wisp.study.remote.at
 import com.wisp.study.remote.bool
 import com.wisp.study.remote.double
@@ -67,7 +70,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonElement
 
 /** A paper as the phone shows it: what `get_paper` gives, its marks and its conversations. */
-class Sheet(val record: JsonElement, val marks: List<JsonElement>, val conversations: List<JsonElement>)
+class Sheet(val record: JsonElement, val marks: List<JsonElement>, val conversations: List<JsonElement>, val podcast: Podcast? = null)
 
 /** A paper: the record, the journal's metrics, abstract, notes, tags, files, its conversations and its marks. */
 @Composable
@@ -84,7 +87,9 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 // Marks and conversations are extras: the paper is shown without them when they fail.
                 val marks = async { runCatching { s.peer.call("list_pdf_annotations", jsonOf("library" to route.library, "paperId" to route.paper, "limit" to 200)).json.at("annotations").list }.getOrDefault(emptyList()) }
                 val talks = async { runCatching { s.peer.call("list_note_sources", jsonOf("library" to route.library, "paperId" to route.paper)).json.at("conversations").list }.getOrDefault(emptyList()) }
-                Sheet(record.await(), marks.await(), talks.await())
+                // An earlier computer refuses `list_podcasts`: no podcast, quietly.
+                val podcast = async { runCatching { Podcasts.list(s.peer, listOf(route.library to ""), route.paper, limit = 1).firstOrNull() }.getOrNull() }
+                Sheet(record.await(), marks.await(), talks.await(), podcast.await())
             }
         }?.let { load.value = it }
     }
@@ -117,6 +122,13 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                 item {
                     if (pdf != null) Action(Icons.Outlined.PictureAsPdf, stringResource(R.string.read_pdf), "read-pdf") {
                         s.open(Route.Pdf(PdfTarget(route.library, route.paper, pdf.at("id").text, title)))
+                    }
+                }
+                sheet.podcast?.let { podcast ->
+                    item {
+                        Action(Icons.Outlined.Headphones, stringResource(R.string.podcast_row, length(podcast.seconds)), "podcast") {
+                            s.open(Route.Podcast(route.library, route.paper, title))
+                        }
                     }
                 }
                 val metrics = record.at("journalMetrics")
