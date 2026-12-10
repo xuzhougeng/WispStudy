@@ -99,7 +99,8 @@ final class RelayPeer: Peer, @unchecked Sendable {
         let (events, continuation) = AsyncStream<AskEvent>.makeStream()
         let task = Task {
             do {
-                let frames = try await link.stream(["do": "ask", "library": .string(question.library), "paper": question.paper.json, "conversation": question.conversation.json, "text": .string(question.text)], id: id, untilEnd: true)
+                let (head, body) = question.wire
+                let frames = try await link.stream(head, body: body, id: id, untilEnd: true)
                 for try await frame in frames {
                     if let error = Link.error(of: frame) { continuation.yield(.failed(error.message)); break }
                     guard let event = Self.event(frame.head["event"]) else { continue }
@@ -460,11 +461,11 @@ extension RelayPeer {
 
         /// Sends a request and gives the frames that answer it, as they come; ends with an error when the
         /// computer is silent for `streamWait`.
-        func stream(_ body: JSON, id: String = randomHex(), silence: Duration = RelayPeer.streamWait, untilEnd: Bool = false) async throws -> AsyncThrowingStream<Frame, Error> {
+        func stream(_ request: JSON, body: Data = Data(), id: String = randomHex(), silence: Duration = RelayPeer.streamWait, untilEnd: Bool = false) async throws -> AsyncThrowingStream<Frame, Error> {
             let frames = register(id)
             startPolling()
             do {
-                try await send(body, id: id, keep: true, untilEnd: untilEnd)
+                try await send(request, body: body, id: id, keep: true, untilEnd: untilEnd)
             } catch {
                 forget(id)
                 throw error
@@ -486,17 +487,17 @@ extension RelayPeer {
             pending.removeAll { $0.id == id }
         }
 
-        private func seal(_ body: JSON, id: String) throws -> Data {
-            var head = body.object
+        private func seal(_ request: JSON, body: Data = Data(), id: String) throws -> Data {
+            var head = request.object
             head["v"] = .number(Double(Frame.version))
             head["id"] = .string(id)
-            return try Seal.seal(Frame(head: .object(head)).bytes(), key: keys.toDesk, room: keys.room, to: .desk)
+            return try Seal.seal(Frame(head: .object(head), body: body).bytes(), key: keys.toDesk, room: keys.room, to: .desk)
         }
 
         /// Seals a request for the desk and posts it on the relay in use; a room the relay forgot is opened again
         /// first. `keep`: kept until answered, to be sent again on another relay.
-        func send(_ body: JSON, id: String, keep: Bool = false, untilEnd: Bool = false) async throws {
-            let sealed = try seal(body, id: id)
+        func send(_ request: JSON, body: Data = Data(), id: String, keep: Bool = false, untilEnd: Bool = false) async throws {
+            let sealed = try seal(request, body: body, id: id)
             if keep { pending.append((id, sealed, untilEnd)) }
             sending.insert(id)
             defer { sending.remove(id) }

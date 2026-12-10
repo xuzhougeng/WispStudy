@@ -55,6 +55,9 @@ final class AppModel {
     /// computer or the relay is away.
     private(set) var greeting: Load<Hello> = .loading
     var hello: Hello? { greeting.value }
+    /// What a question may carry to this computer besides its words: the demo's bounds, the computer's own, or nil
+    /// for a computer of an earlier build (or one not heard from yet), to which nothing but words is sent.
+    var takes: Takes? { mode == .demo ? .demo : hello?.takes }
     private var greetingTask: Task<Void, Never>?
     var presence: Presence = .connecting
     /// How the computer is reached now (设置): nil until the relay is chosen, and for the demo.
@@ -74,6 +77,8 @@ final class AppModel {
     let player = PodcastPlayer()
     /// The podcasts asked of the computer from here (生成播客), followed whatever screen is open.
     let makings = PodcastMakings()
+    /// What waits at a paper's question box, put there from its PDF (引用给助手, 框一块问).
+    let quoting = Quoting()
     /// The app is in front (the scene active).
     var active = true
 
@@ -211,6 +216,7 @@ final class AppModel {
     private func stop() {
         player.stop()
         makings.stopAll()
+        quoting.forget()
         presenceTask?.cancel()
         presenceTask = nil
         reachTask?.cancel()

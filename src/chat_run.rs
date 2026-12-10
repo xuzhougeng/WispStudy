@@ -984,7 +984,12 @@ impl Workspace {
         let prompt = mention_note(&prompt, &lib.keys, &lib.papers, &lib.tags, &lib.writing.manuscripts, &shelf, offers, &figures.seen, &talks, &kept, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
         // The passages selected in a PDF go first, written as the answers cite: the labels are known by now.
         // A question asked again has them in its words already; the box's stay for the box.
-        let quotes = if asked_again { vec![] } else { std::mem::take(&mut chat.quotes) };
+        // A phone's question brings its own (`Asked::take_quotes`), never the box's.
+        let quotes = match &mut chat.phone {
+            Some(asked) if asked_again => asked.take_quotes(),
+            _ if asked_again => vec![],
+            _ => std::mem::take(&mut chat.quotes),
+        };
         // A passage of an attachment is written with its number, as the answers cite it.
         let numbers: Vec<Option<usize>> = quotes.iter().map(|quote| lib.attachment_number(&quote.paper_id, &quote.file_id)).collect();
         let chat = chat_of!(lib, talk);

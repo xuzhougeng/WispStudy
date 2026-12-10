@@ -27,7 +27,7 @@
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::bell::{Done, Spot};
-use crate::chat_state::{Chat, ChatItem, PreparedCall};
+use crate::chat_state::{Chat, ChatImage, ChatItem, ChatQuote, PreparedCall};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::modal::Modal;
@@ -195,6 +195,16 @@ pub(crate) struct Asked {
     told: HashMap<usize, &'static str>,
     /// `done` or `failed` was sent: nothing more is.
     ended: bool,
+    /// The passages the phone quoted (引用给助手), for `send_question` to write before the question as it writes those
+    /// quoted at the desk.
+    quotes: Vec<ChatQuote>,
+}
+
+impl Asked {
+    /// The passages quoted with the question, taken once.
+    pub(crate) fn take_quotes(&mut self) -> Vec<ChatQuote> {
+        std::mem::take(&mut self.quotes)
+    }
 }
 
 /// The answer to the question at `at`, as the phone is sent it: its pieces (the text between tool calls) one after another.
@@ -719,6 +729,19 @@ impl Workspace {
                 None => (Talk::Library, Scope::Library, None, None),
             },
         };
+        // What came with the question: the passages quoted, each under its paper (the one asked about when it names none),
+        // and the pieces of pages cut out, made pictures a model takes as one pasted at the desk is.
+        let quoted = |quote: &remote::Quote| quote.paper.clone().or_else(|| ask.paper.clone()).or_else(|| match &scope { Scope::Paper(one) => Some(one.clone()), _ => None });
+        let quotes: Vec<ChatQuote> = ask.quotes.iter().filter_map(|quote| Some(ChatQuote { paper_id: quoted(quote)?, file_id: quote.file.clone(), page: quote.page, last: quote.last, text: quote.text.clone() })).collect();
+        let mut images = vec![];
+        for picture in &ask.pictures {
+            match crate::picture::prepare(picture.bytes.clone()) {
+                Ok(image) => images.push(ChatImage { id: wisp_core::model::new_id("I"), image: Arc::new(image) }),
+                Err(why) => return refuse(&reply, remote::REFUSED, &why),
+            }
+        }
+        // A passage sent with no words asks what the desk asks of one sent so.
+        let text = if ask.text.trim().is_empty() && !quotes.is_empty() { t("这段原文说了什么？在这篇文献里起什么作用？").to_string() } else { ask.text.clone() };
         // The one on show is gone on with where it is; any other is put in a place of its own for the question, and set aside after.
         let here = taken.as_ref().is_some_and(|conversation| lib.chat(talk).id == conversation.id);
         let mut held = Chat::new("", cx);
@@ -732,8 +755,8 @@ impl Workspace {
         let key = chat.key;
         chat.given = Some(scope);
         if !here { chat.about = about }
-        chat.phone = Some(Asked { secret: secret.clone(), reply, library: library.clone(), key, at: chat.messages.len(), showing: Default::default(), sent: None, due: false, calls: HashMap::new(), refused: HashSet::new(), told: HashMap::new(), ended: false });
-        let sent = self.send_question(talk, Some((ask.text.clone(), vec![], vec![])), None, cx);
+        chat.phone = Some(Asked { secret: secret.clone(), reply, library: library.clone(), key, at: chat.messages.len(), showing: Default::default(), sent: None, due: false, calls: HashMap::new(), refused: HashSet::new(), told: HashMap::new(), ended: false, quotes });
+        let sent = self.send_question(talk, Some((text, images, vec![])), None, cx);
         let model = self.chat_profile(crate::mention::Place::Chat(talk)).model;
         let Some(lib) = self.lib.as_mut() else { return };
         let chat = lib.chat_mut(talk);

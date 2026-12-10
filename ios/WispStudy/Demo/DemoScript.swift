@@ -47,6 +47,18 @@ struct DemoScript: Sendable {
         func has(_ words: String...) -> Bool { words.contains { text.contains($0) } }
         let paper = fixtures.demoPaper
         let title = paper?.title ?? "Cell Identity Along a Model Root Tip"
+        // A passage quoted or a piece cut out: the demo's answers are written beforehand and cannot read them, which it
+        // says, with what came, as a computer's assistant would be given it.
+        if !question.quotes.isEmpty || !question.pictures.isEmpty {
+            // A question of no words of its own is answered in the app's language.
+            let zh = question.text.isEmpty ? Bundle.main.preferredLocalizations.first?.hasPrefix("zh") ?? true : chinese
+            let pages = (question.quotes.map(\.page) + question.pictures.map(\.page)).map(String.init).joined(separator: zh ? "、" : ", ")
+            let quotes = question.quotes.count, pictures = question.pictures.count
+            let said = zh
+                ? "这里收到了 \(quotes) 段引用的原文和 \(pictures) 张框出的图（第 \(pages) 页）。演示里的回答是预先写好的，读不了它们；连上自己的电脑后，电脑上的助手会连同页码一起读到它们，再回答。"
+                : "This got \(quotes) quoted passage(s) and \(pictures) cut-out picture(s) (page \(pages)). The demo's answers are written beforehand and cannot read them; paired with your own computer, its assistant reads them with their pages and answers."
+            return Reply(tools: [], text: said)
+        }
         func read(_ what: String) -> [Tool] {
             [Tool(call: "t1", name: "get_paper", title: chinese ? "读文献记录" : "Read the paper's record"),
              Tool(call: "t2", name: "read_fulltext_section", title: what)]
