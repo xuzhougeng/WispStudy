@@ -566,6 +566,11 @@ html:not(.js) .steps-list { display: none; }
 .dl-sub + .dl-sub-lead + .dl-grid { margin-top: 22px; }
 .dl-phones { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dl .btn.dl-wait, .dl-grid .dl .btn.dl-wait { background: var(--sunken); color: var(--ink-3); border-color: var(--line); cursor: default; }
+/* TestFlight: the steps beside a QR code for a visitor on a computer; on a touch phone the button is the way, so the code goes. */
+.dl-tf { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: end; }
+.dl-steps { margin: 16px 0 0; padding-left: 1.4em; list-style: decimal; font-size: .86rem; line-height: 1.7; color: var(--ink-2); }
+.dl-qr { display: block; width: 112px; height: 112px; border: 1px solid var(--line); border-radius: 8px; }
+@media (hover: none) and (pointer: coarse) { .dl-tf { grid-template-columns: minmax(0, 1fr); } .dl-qr { display: none; } }
 .dl-fp { display: block; margin-top: 6px; padding: 0; background: none; font-size: .72rem; color: var(--ink-3); overflow-wrap: anywhere; }
 .dl-foot { margin-top: clamp(36px, 5vw, 56px); display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 56px); align-items: start; }
 .dl-foot ul { margin-top: 12px; font-size: .92rem; color: var(--ink-2); }
