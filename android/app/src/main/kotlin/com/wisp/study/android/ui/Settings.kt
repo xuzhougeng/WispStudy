@@ -34,6 +34,7 @@ import com.wisp.study.android.AppState
 import com.wisp.study.android.BuildConfig
 import com.wisp.study.android.R
 import com.wisp.study.remote.OfflineShelf
+import com.wisp.study.remote.Relays
 import com.wisp.study.android.Updates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -70,11 +71,13 @@ fun SettingsScreen(s: Screen) {
                     Text(stringResource(R.string.status), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                     PresenceBadge(state.presence, "")
                 }
-                // Which way the computer is reached now: its own relay on this network, or the far one (step 5).
+                // Which way the computer is reached now: its own relay on this network, or the far one (step 5); a pairing
+                // whose only relay is the computer's own (no relay elsewhere learnt) reaches it on this network alone.
                 val route = state.route
                 val host = { url: String -> runCatching { URI(url).host }.getOrNull() ?: url }
-                if (route == null) Labeled(stringResource(R.string.relay), host(pairing.relay))
-                else Labeled(stringResource(R.string.reached_by), stringResource(if (route.near) R.string.route_near else R.string.route_far, host(route.url)))
+                val localOnly = Relays.isLocal(host(pairing.relay))
+                if (route == null) Labeled(stringResource(R.string.relay), if (localOnly) stringResource(R.string.relay_none) else host(pairing.relay))
+                else Labeled(stringResource(R.string.reached_by), stringResource(if (localOnly) R.string.route_local_only else if (route.near) R.string.route_near else R.string.route_far, host(route.url)))
                 Labeled(stringResource(R.string.paired_on), DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(pairing.pairedAtMs)))
                 state.hello?.app?.takeIf { it.isNotEmpty() }?.let { Labeled(stringResource(R.string.computer_version), it) }
                 Button(stringResource(R.string.unpair), "unpair", danger = true) { unpairing = true }

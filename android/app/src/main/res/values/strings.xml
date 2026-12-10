@@ -7,6 +7,7 @@
     <string name="notice_link_incomplete">这个配对链接不完整，请在电脑上重新生成。</string>
     <string name="error_away">电脑没有回应：它可能睡着了，或者 Wisp Study 没开。</string>
     <string name="error_offline">连不上中转服务器：手机没有网络，或者中转服务器没有开着。</string>
+    <string name="error_offline_near">连不上电脑：这次配对只走电脑所在的本机网络，手机要和电脑连着同一个网络。要在别的网络里也能用，在电脑的 设置 › 手机 里填上中转服务器，手机回到这个网络里连上一次就会记住它。</string>
     <string name="error_unpaired">和电脑的配对已经取消。</string>
     <string name="error_app_too_old">电脑上的 Wisp Study 比这个应用新，请更新应用。</string>
     <string name="error_broken">收到的内容读不出来。</string>
@@ -198,6 +199,8 @@
     <string name="reached_by">连接方式</string>
     <string name="route_near">本机网络 · %1$s</string>
     <string name="route_far">中转服务器 · %1$s</string>
+    <string name="route_local_only">只在本机网络 · %1$s</string>
+    <string name="relay_none">没有</string>
     <string name="paired_on">配对于</string>
     <string name="computer_version">电脑上的版本</string>
     <string name="shortcut_unpaired">和电脑的配对已经取消</string>

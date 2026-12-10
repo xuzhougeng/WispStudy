@@ -469,6 +469,16 @@
         }
       }
     },
+    "只在本机网络": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local network only"
+          }
+        }
+      }
+    },
     "和库里的文献比": {
       "localizations": {
         "en": {
@@ -595,6 +605,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ask About a Box"
+          }
+        }
+      }
+    },
+    "没有": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
           }
         }
       }
@@ -2151,12 +2171,12 @@
         }
       }
     },
-    "连不上电脑：手机要和电脑在同一个网络里，并且允许 Wisp Study 访问本地网络（iPhone 的 设置 › Wisp Study › 本地网络）。": {
+    "连不上电脑：这次配对只走电脑所在的本机网络，手机要和电脑连着同一个网络，并且允许 Wisp Study 访问本地网络（iPhone 的 设置 › Wisp Study › 本地网络）。要在别的网络里也能用，在电脑的 设置 › 手机 里填上中转服务器，手机回到这个网络里连上一次就会记住它。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Can't reach the computer: the phone must be on the same network as the computer and allowed to reach the local network (Settings › Wisp Study › Local Network on the iPhone)."
+            "value": "Can't reach the computer: this pairing goes only through the computer's local network, so the phone must be on the same network as the computer and allowed to reach the local network (Settings › Wisp Study › Local Network on the iPhone). To use it from other networks too, set a relay in Settings › Phone on the computer; the phone remembers it once it connects on this network again."
           }
         }
       }

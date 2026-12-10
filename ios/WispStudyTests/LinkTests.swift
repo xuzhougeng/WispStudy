@@ -106,6 +106,11 @@ final class NearLinkTests: XCTestCase {
         XCTAssertEqual(Hello(["name": "Mac", "near": .null]).near, .none)
         XCTAssertEqual(Hello(["name": "Mac", "near": "http://192.168.1.20:4880"]).near, .at(URL(string: "http://192.168.1.20:4880")!))
         XCTAssertEqual(Hello(["name": "Mac", "near": "http://example.org"]).near, .unsaid, "a relay the app may not use")
+        // The far relay the computer goes through now: taken when the app may use it; null, none or another not.
+        XCTAssertEqual(Hello(["name": "Mac", "relay": "https://relay.example.org"]).relay, URL(string: "https://relay.example.org"))
+        XCTAssertNil(Hello(["name": "Mac"]).relay)
+        XCTAssertNil(Hello(["name": "Mac", "relay": .null]).relay)
+        XCTAssertNil(Hello(["name": "Mac", "relay": "http://example.org"]).relay, "a relay the app may not use")
     }
 
     func testAPairingKeptByAnEarlierBuildHasNoNearRelay() throws {

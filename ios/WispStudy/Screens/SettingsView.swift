@@ -10,6 +10,15 @@ struct SettingsView: View {
     @State private var offlineCache: Int?
     @State private var unpairing = false
 
+    /// How the computer is reached, in a word: 只在本机网络 when the pairing knows no relay but the computer's own.
+    private func reachWord(_ reach: Reach) -> LocalizedStringKey {
+        switch reach {
+        case .direct: "直接连接"
+        case .relayed: "经中转"
+        case .localOnly: "只在本机网络"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -22,9 +31,14 @@ struct SettingsView: View {
                     Section {
                         LabeledContent("电脑") { Text(verbatim: model.hello?.name ?? pairing.name) }
                         LabeledContent("状态") { PresenceBadge(presence: model.presence, name: "").labelsHidden() }
-                        LabeledContent("中转服务器") { Text(verbatim: pairing.relay.host() ?? pairing.relay.absoluteString).lineLimit(1) }
+                        // A pairing whose only relay is the computer's own knows no relay elsewhere: none is named.
+                        if model.reach == .localOnly {
+                            LabeledContent("中转服务器") { Text("没有") }
+                        } else {
+                            LabeledContent("中转服务器") { Text(verbatim: pairing.relay.host() ?? pairing.relay.absoluteString).lineLimit(1) }
+                        }
                         if let reach = model.reach {
-                            LabeledContent("连接") { Text(reach == .direct ? "直接连接" : "经中转") }
+                            LabeledContent("连接") { Text(reachWord(reach)) }
                                 .accessibilityIdentifier("reach")
                         }
                         LabeledContent("配对于") { Text(pairing.pairedAt, format: .dateTime.year().month().day()) }

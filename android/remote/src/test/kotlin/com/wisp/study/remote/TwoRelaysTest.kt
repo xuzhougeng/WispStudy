@@ -37,6 +37,7 @@ class TwoRelaysTest {
     }
     @Volatile private var onWifi = true
     private val learnt = mutableListOf<String?>()
+    private val relays = mutableListOf<String>()
     private val peers = mutableListOf<RelayPeer>()
 
     private enum class Way { FAR, NEAR }
@@ -53,6 +54,8 @@ class TwoRelaysTest {
         val seen = HashMap<String, Way>()
         /** What `hello` says of the computer's own relay: a URL, null, or nothing ([ABSENT], an older computer). */
         @Volatile var nearSaid: Any? = ABSENT
+        /** What `hello` says of the far relay the computer goes through now: a URL, null, or nothing ([ABSENT]). */
+        @Volatile var relaySaid: Any? = ABSENT
         /** Requests that come by these relays are read and not answered (the relay dies before the answer). */
         val silentOn = HashSet<Way>()
         /** The asks: their last frame once they ended. */
@@ -73,6 +76,7 @@ class TwoRelaysTest {
                     "hello" -> {
                         val ok = mutableMapOf<String, Any?>("name" to "书房的 Mac", "app" to "0.33.0", "contract" to 1, "libraries" to emptyList<Any>())
                         if (nearSaid !== ABSENT) ok["near"] = nearSaid
+                        if (relaySaid !== ABSENT) ok["relay"] = relaySaid
                         listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to ok)))
                     }
                     "call" -> listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to mapOf("query" to head.at("args").at("query")))))
@@ -112,11 +116,12 @@ class TwoRelaysTest {
     @After
     fun tearDown() = peers.forEach { it.close() }
 
-    private fun peer(near: String? = NEAR): RelayPeer = RelayPeer(
-        Pairing(FAR, Base64Url.encode(secret), "Mac", 0, near), hosts, "a".repeat(32), "Test", "0.1.0",
+    private fun peer(near: String? = NEAR, relay: String = FAR): RelayPeer = RelayPeer(
+        Pairing(relay, Base64Url.encode(secret), "Mac", 0, near), hosts, "a".repeat(32), "Test", "0.1.0",
         Timing(answerWaitMs = 8_000, streamWaitMs = 8_000, lookEveryMs = 100, backoffFirstMs = 100),
         localNetwork = { onWifi },
         nearLearnt = { synchronized(learnt) { learnt += it } },
+        relayLearnt = { synchronized(relays) { relays += it } },
     ).also { peers += it }
 
     private fun test(body: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { withTimeout(30_000) { body() } }
@@ -206,6 +211,54 @@ class TwoRelaysTest {
         peer.networkChanged()
         delay(200)
         assertEquals("a near relay forgotten is not tried", Route(false, FAR), peer.routeNow)
+    }
+
+    /**
+     * A pairing made while the computer ran its own relay alone, told by `hello` of the far relay the computer goes
+     * through now: it takes it as its far relay, keeps it with the pairing, and away from the local network goes on
+     * through it; an `OFFLINE` before that says the pairing knows the local network alone.
+     */
+    @Test
+    fun aPairingOnTheLocalNetworkAloneLearnsTheFarRelayFromHello() = test {
+        val peer = peer(near = null, relay = NEAR)
+        peer.hello()
+        eventually("the computer's own relay used") { peer.routeNow == Route(false, NEAR) }
+        assertTrue(synchronized(relays) { relays.isEmpty() })
+
+        desk.relaySaid = FAR
+        desk.nearSaid = NEAR
+        peer.hello()
+        assertEquals(listOf(FAR), synchronized(relays) { relays.toList() })
+        // On the local network the computer's own relay is still the one used, now as the near one.
+        eventually("the near relay taken") { peer.routeNow == Route(true, NEAR) }
+        assertEquals("home", peer.echo("home"))
+
+        // Away from it: the far relay.
+        near.down = true
+        assertEquals("away", peer.echo("away"))
+        eventually("on the far relay") { peer.routeNow == Route(false, FAR) }
+        assertTrue(far.asked("call"))
+        // Told again, nothing more is kept.
+        peer.hello()
+        assertEquals(listOf(FAR), synchronized(relays) { relays.toList() })
+    }
+
+    @Test
+    fun aPairingOnTheLocalNetworkAloneSaysSoWhenOutOfReach() = test {
+        val peer = peer(near = null, relay = NEAR)
+        near.down = true
+        try { peer.echo("gone"); throw AssertionError("answered") } catch (e: PeerError) {
+            assertEquals(PeerError.Code.OFFLINE, e.code)
+            assertTrue(e.localOnly)
+        }
+        // A pairing with a relay elsewhere is told so no more.
+        val paired = peer()
+        paired.hello()
+        far.down = true
+        try { paired.echo("gone"); throw AssertionError("answered") } catch (e: PeerError) {
+            assertEquals(PeerError.Code.OFFLINE, e.code)
+            assertFalse(e.localOnly)
+        }
     }
 
     @Test

@@ -93,7 +93,7 @@ class Held<T>(initial: T) {
 fun words(error: PeerError): String = error.said ?: stringResource(
     when (error.code) {
         PeerError.Code.AWAY -> R.string.error_away
-        PeerError.Code.OFFLINE -> R.string.error_offline
+        PeerError.Code.OFFLINE -> if (error.localOnly) R.string.error_offline_near else R.string.error_offline
         PeerError.Code.UNPAIRED -> R.string.error_unpaired
         PeerError.Code.APP_TOO_OLD, PeerError.Code.TOO_NEW -> R.string.error_app_too_old
         PeerError.Code.BROKEN -> R.string.error_broken

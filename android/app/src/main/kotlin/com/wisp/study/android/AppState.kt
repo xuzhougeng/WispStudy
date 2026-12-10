@@ -139,10 +139,16 @@ class AppState(private val context: Context) {
         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
 
     private fun relayPeer(pairing: Pairing): RelayPeer? = try {
-        RelayPeer(pairing, http, store.deviceId, deviceName(), BuildConfig.VERSION_NAME, localNetwork = { localNetwork }, nearLearnt = { near -> scope.launch { learntNear(pairing.secret, near) } }, offline = offline)
+        RelayPeer(pairing, http, store.deviceId, deviceName(), BuildConfig.VERSION_NAME, localNetwork = { localNetwork }, nearLearnt = { near -> scope.launch { learntNear(pairing.secret, near) } }, relayLearnt = { relay -> scope.launch { learntRelay(pairing.secret, relay) } }, offline = offline)
     } catch (_: IllegalArgumentException) { null }
 
     /** The computer's own relay as its `hello` said it now, kept with the pairing for the next start. */
+    /** A `hello` moved the pairing to the far relay the computer goes through now: kept as the pairing's relay. */
+    private fun learntRelay(secret: String, relay: String) {
+        val pairing = pairing?.takeIf { it.secret == secret && it.relay != relay } ?: return
+        this.pairing = pairing.copy(relay = relay).also { store.pairing = it }
+    }
+
     private fun learntNear(secret: String, near: String?) {
         val pairing = pairing?.takeIf { it.secret == secret && it.near != near } ?: return
         this.pairing = pairing.copy(near = near).also { store.pairing = it }

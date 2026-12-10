@@ -31,8 +31,9 @@ import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * A pairing as the phone keeps it. [relay] is the relay it was paired through; [near] the relay the computer runs
- * itself on the local network, from the link and then from each `hello` (step 5, "Two relays"), or null.
+ * A pairing as the phone keeps it. [relay] is the relay it was paired through, or the far relay a `hello` moved it to
+ * since; [near] the relay the computer runs itself on the local network, from the link and then from each `hello`
+ * (step 5, "Two relays"), or null.
  */
 data class Pairing(
     val relay: String,
@@ -97,6 +98,8 @@ class RelayPeer(
     private val localNetwork: () -> Boolean = { true },
     /** The computer's own relay as a `hello` told it (null: it runs none now), for the pairing to keep. */
     private val nearLearnt: (String?) -> Unit = {},
+    /** The far relay a `hello` moved the pairing to, for the pairing to keep as its relay. */
+    private val relayLearnt: (String) -> Unit = {},
     /** Where the shelves of kept answers are (the app's `files/offline`); null, a folder of its own in the temporary directory (the tests). */
     offline: java.io.File? = null,
 ) : Peer {
@@ -116,7 +119,8 @@ class RelayPeer(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
-    private val far = Way(pairing.relay)
+    /** The far relay: the one paired through, until a `hello` names another the computer goes through now ([learnRelay]). */
+    @Volatile private var far = Way(pairing.relay)
     @Volatile private var near: Way? = pairing.near?.let { Way(it) }
     /** The relay used now: [far] until the first choice. */
     private val wayNow = MutableStateFlow(far)
@@ -153,7 +157,11 @@ class RelayPeer(
     override suspend fun hello(): Hello {
         saidHello = true
         val answer = shelf.answer("hello", JsonObject(emptyMap()), { state.value }) {
-            request(mapOf("do" to "hello", "device" to device)).also { (it.json as? JsonObject)?.get("near")?.let(::learnNear) }
+            request(mapOf("do" to "hello", "device" to device)).also {
+                // The far relay first: the near one is then learnt beside it, the old far one's place included.
+                (it.json as? JsonObject)?.get("relay")?.let(::learnRelay)
+                (it.json as? JsonObject)?.get("near")?.let(::learnNear)
+            }
         }
         return Hello.of(answer.json)
     }
@@ -388,6 +396,24 @@ class RelayPeer(
         if (!closed && (url != null || way === old)) scope.launch { choose() }
     }
 
+    /**
+     * What a `hello` said of the far relay the computer goes through now: one this pairing does not use yet takes the
+     * far one's place (a pairing made on the local network alone, or through an earlier relay), is kept with the
+     * pairing, and the relay is chosen again, so a phone on the far one moves to it at once. The computer answers the
+     * pairing there already, and keeps it there once it hears the phone by it. `null`, none, or one this app may not
+     * reach: nothing changes.
+     */
+    private fun learnRelay(said: JsonElement) {
+        val url = said.str?.trimEnd('/')?.takeIf(Relays::allowed) ?: return
+        if (url == far.url || url == near?.url) return
+        far = Way(url)
+        relayLearnt(url)
+        if (!closed && chosen) scope.launch { choose() }
+    }
+
+    /** Whether the pairing knows no relay but the computer's own on the local network: away from it, nothing reaches it. */
+    private val localOnly: Boolean get() = runCatching { java.net.URI(far.url).host }.getOrNull()?.let(Relays::isLocal) ?: false
+
     // Requests
 
     /** Sends a request and waits for the one answer: a frame, or the parts of an answer too large for one. */
@@ -479,14 +505,14 @@ class RelayPeer(
                         set(Presence.OFFLINE)
                         // Another relay was taken: the request went there with the others not answered.
                         if (failed() && answered) return
-                        if (tries >= 2) throw PeerError(PeerError.Code.OFFLINE)
+                        if (tries >= 2) throw PeerError(PeerError.Code.OFFLINE, localOnly = localOnly)
                         delay(1000L shl tries)
                     }
                     else -> throw PeerError(PeerError.Code.NOT_TAKEN)
                 }
             }
             tries++
-            if (tries > 4) throw PeerError(PeerError.Code.OFFLINE)
+            if (tries > 4) throw PeerError(PeerError.Code.OFFLINE, localOnly = localOnly)
         }
     }
 
