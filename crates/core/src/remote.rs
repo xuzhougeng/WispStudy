@@ -733,9 +733,20 @@ pub struct Desk<'a> {
     pub device: &'a str,
     /// The relay the computer runs itself now (step 5), which `hello` tells the phone; `None` when it runs none.
     pub near: Option<&'a str>,
+    /// The same relay by the computer's address on the network, when `near` is by a `.local` name: what `hello` tells
+    /// an Android phone, which cannot look such a name up (`wisp_net::relay::near_by_address`).
+    pub near_address: Option<&'a str>,
     pub fetch: Fetch<'a>,
     pub download: Download<'a>,
     pub reach: Reach<'a>,
+}
+
+impl Desk<'_> {
+    /// The computer's own relay as `hello` names it to `device`: by its address to an Android phone, which reaches no
+    /// `.local` name, by `near` (the name, which stays when the address changes) to any other.
+    pub fn near_for(&self, device: &Device) -> Option<&str> {
+        if device.platform() == Some("android") { self.near_address.or(self.near) } else { self.near }
+    }
 }
 
 /// Answer a phone's `hello`, `call` or `file`: each frame is handed to `send` as it is made, and a `false` from it (the
@@ -753,7 +764,7 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
                 return None;
             }
             let libraries = tools::call(desk.root, "list_libraries", &json!({}), desk.fetch, desk.download).map(|listed| listed["libraries"].clone()).unwrap_or_else(|_| json!([]));
-            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near, "takes": takes()})));
+            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near_for(device), "takes": takes()})));
             Some(device.clone())
         }
         Request::Call { id, tool, args } => {
@@ -1399,6 +1410,22 @@ mod tests {
     }
 
     #[test]
+    fn an_android_phone_is_told_the_near_relay_by_address() {
+        let no_fetch = |_: &str| -> Result<String, String> { Err("offline".into()) };
+        let no_download = |_: &str| -> Result<Vec<u8>, String> { Err("offline".into()) };
+        let root = std::path::PathBuf::from("unused");
+        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: Some("http://desk.local:4880"), near_address: Some("http://192.168.1.20:4880"), fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
+        let device = |platform: &str| Device { id: "D".into(), platform: platform.into(), ..Default::default() };
+        assert_eq!(desk.near_for(&device("android")), Some("http://192.168.1.20:4880"));
+        // An iPhone looks the name up, which stays when the address changes; a phone that did not say is taken as one.
+        for other in ["ios", ""] { assert_eq!(desk.near_for(&device(other)), Some("http://desk.local:4880"), "{other}") }
+        // A computer whose relay is by its address already has none beside it.
+        let by_address = Desk { near: Some("http://192.168.1.20:4880"), near_address: None, ..desk };
+        assert_eq!(by_address.near_for(&device("android")), Some("http://192.168.1.20:4880"));
+        assert_eq!(Desk { near: None, ..by_address }.near_for(&device("android")), None);
+    }
+
+    #[test]
     fn a_request_is_read() {
         let hello = request(&json!({"v": 1, "id": "a1", "do": "hello", "device": {"id": "D", "name": "Pixel", "app": "1.0", "platform": "android"}})).unwrap();
         assert_eq!(hello, Request::Hello { id: "a1".into(), device: Device { id: "D".into(), name: "Pixel".into(), app: "1.0".into(), platform: "android".into() } });
@@ -1542,7 +1569,7 @@ mod tests {
         drop(store);
         let no_fetch = |_: &str| -> Result<String, String> { Err("offline".into()) };
         let no_download = |_: &str| -> Result<Vec<u8>, String> { Err("offline".into()) };
-        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
+        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: None, near_address: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
         let ask = |paper: &str| {
             let mut frames = vec![];
             answer(&Request::Call { id: "r1".into(), tool: "read_layout".into(), args: json!({"library": info.id, "paperId": paper}) }, &desk, &mut |frame| { frames.push(frame); true });
@@ -1597,7 +1624,7 @@ mod tests {
     fn a_phone_sends_a_file_in_parts_and_it_is_taken_in_once() {
         let (root, library, download) = desk_with(vec![]);
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
-        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let ris = "TY  - JOUR\nTI  - Roots bend toward water\nAU  - Zhang, Wei\nPY  - 2021\nDO  - 10.1000/roots\nER  - \n\nTY  - JOUR\nTI  - Leaves in shade\nAU  - Li, Na\nPY  - 2020\nER  - \n";
         let bytes = ris.as_bytes();
         let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
@@ -1630,7 +1657,7 @@ mod tests {
             <div id="js_content"><p>写给刚开始做实验的人。</p><p>第二段。</p></div><script></script></body></html>"#;
         let (root, library, download) = desk_with(vec![("https://mp.weixin.qq.com/s/abc", page), ("https://blog.example.org/check", "<html><body>环境异常 完成验证后即可继续访问</body></html>")]);
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
-        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let read = webpage::article(page, "https://mp.weixin.qq.com/s/abc");
         let row = add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read)).unwrap();
         assert_eq!((row["outcome"].as_str(), row["kind"].as_str(), row["title"].as_str()), (Some("added"), Some("article"), Some("读博第三年的一点体会")));

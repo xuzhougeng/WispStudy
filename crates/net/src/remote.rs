@@ -595,7 +595,8 @@ impl Pairing {
         let root = self.shared.root.read().unwrap_or_else(PoisonError::into_inner).clone();
         let near = self.shared.near.read().unwrap_or_else(PoisonError::into_inner).clone();
         let device = self.device();
-        let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
+        let near_address = near.as_deref().and_then(crate::relay::near_by_address);
+        let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), near_address: near_address.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
         // What is kept to be sent again, by what the phone names it: an `add` by its id, a file by its upload; and the
         // library a paper may come into.
         let added = match &request {
