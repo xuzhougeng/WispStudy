@@ -127,6 +127,26 @@
         }
       }
     },
+    "上一个": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous"
+          }
+        }
+      }
+    },
+    "下一个": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next"
+          }
+        }
+      }
+    },
     "下划线": {
       "localizations": {
         "en": {
@@ -455,6 +475,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This diagram could not be drawn; here is its source"
+          }
+        }
+      }
+    },
+    "在 PDF 里找": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find in PDF"
           }
         }
       }
@@ -1487,6 +1517,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The computer is away; the question will be answered when it is back."
+          }
+        }
+      }
+    },
+    "目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contents"
           }
         }
       }

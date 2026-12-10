@@ -154,6 +154,12 @@
     <string name="taking_pdf">Fetching this PDF from the computer</string>
     <string name="quote_not_found">The quoted sentence was not found on this page</string>
     <string name="quote_cannot_look">Before Android 15 this phone\'s PDF reader cannot search a page, so the quoted sentence is not marked. It is on page %d:</string>
+    <string name="pdf_find">Find in PDF</string>
+    <string name="pdf_find_none">Nothing found</string>
+    <string name="pdf_find_previous">Previous</string>
+    <string name="pdf_find_next">Next</string>
+    <string name="pdf_find_done">Done</string>
+    <string name="pdf_outline">Contents</string>
     <string name="figure">Figure</string>
     <string name="settings_demo">This is the demo: the libraries are samples and the assistant’s answers are written in advance.</string>
     <string name="paired_computer">Paired computer</string>

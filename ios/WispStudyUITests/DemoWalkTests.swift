@@ -37,8 +37,25 @@ final class DemoWalkTests: XCTestCase {
         let read = app.buttons["read-pdf"]
         XCTAssertTrue(read.waitForExistence(timeout: 5))
         read.tap()
-        XCTAssertTrue(app.otherElements["pdf"].waitForExistence(timeout: 20) || app.navigationBars.staticTexts["第 1 / 4 页"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.navigationBars.staticTexts["第 1 / 4 页"].waitForExistence(timeout: 10))
+        // At page 1, or where it was left the last time.
+        let anyPage = app.navigationBars.staticTexts.matching(NSPredicate(format: "label MATCHES '第 [1-4] / 4 页'")).firstMatch
+        XCTAssertTrue(app.otherElements["pdf"].waitForExistence(timeout: 20) || anyPage.waitForExistence(timeout: 20))
+        XCTAssertTrue(anyPage.waitForExistence(timeout: 10))
+
+        // Its outline goes to a heading's page; a search there counts the matches through the whole PDF.
+        app.buttons["pdf-outline"].tap()
+        let results = app.buttons["3 Results"]
+        XCTAssertTrue(results.waitForExistence(timeout: 5))
+        results.tap()
+        XCTAssertTrue(app.navigationBars.staticTexts["第 3 / 4 页"].waitForExistence(timeout: 10))
+        app.buttons["pdf-find"].tap()
+        let field = app.textFields["pdf-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("quiescent")
+        let count = app.staticTexts["pdf-search-count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertEqual(count.label, "3 / 5", "the first match on the page being read, of every match")
+        app.buttons["pdf-search-done"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // A question about the paper, and its answer
