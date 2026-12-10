@@ -103,6 +103,9 @@ targets:
       # The protocol's vectors, read where they are in the repository: never a copy.
       - path: ../crates/core/data/remote_vectors.json
         buildPhase: resources
+      # What the computer answers `read_layout` for a paper of two columns (pagemap.rs keeps it so).
+      - path: ../crates/core/data/layout_sample.json
+        buildPhase: resources
     dependencies:
       - target: WispStudy
     settings:

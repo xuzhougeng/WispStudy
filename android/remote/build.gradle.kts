@@ -22,6 +22,8 @@ tasks.test {
     val repository = rootProject.projectDir.parentFile
     systemProperty("wisp.vectors", repository.resolve("crates/core/data/remote_vectors.json").path)
     systemProperty("wisp.demo", repository.resolve("ios/Demo/fixtures").path)
+    systemProperty("wisp.layout", repository.resolve("crates/core/data/layout_sample.json").path)
     inputs.file(repository.resolve("crates/core/data/remote_vectors.json"))
+    inputs.file(repository.resolve("crates/core/data/layout_sample.json"))
     inputs.dir(repository.resolve("ios/Demo/fixtures"))
 }

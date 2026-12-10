@@ -148,6 +148,7 @@ pub mod ocr;
 pub mod oauth;
 pub mod openaccess;
 pub mod openlink;
+pub mod pagemap;
 pub mod panes;
 pub mod organise;
 pub mod passage;

@@ -181,6 +181,15 @@
     <string name="pdf_find_next">下一个</string>
     <string name="pdf_find_done">完成</string>
     <string name="pdf_outline">目录</string>
+    <string name="pdf_menu">阅读设置</string>
+    <string name="pdf_tint">页面颜色</string>
+    <string name="tint_off">原色</string>
+    <string name="tint_sepia">护眼</string>
+    <string name="tint_dark">夜间</string>
+    <string name="pdf_columns">按栏阅读</string>
+    <string name="pdf_pages">整页阅读</string>
+    <string name="reference_n">参考文献 %d</string>
+    <string name="reference_unread">参考文献表里没有认出这一条。</string>
     <string name="figure">图</string>
     <string name="settings_demo">现在是演示：文献库是示例，助手的回答是事先写好的。</string>
     <string name="paired_computer">已配对的电脑</string>

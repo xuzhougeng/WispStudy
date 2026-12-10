@@ -180,6 +180,15 @@
     <string name="pdf_find_next">Next</string>
     <string name="pdf_find_done">Done</string>
     <string name="pdf_outline">Contents</string>
+    <string name="pdf_menu">Reading options</string>
+    <string name="pdf_tint">Page colour</string>
+    <string name="tint_off">Original</string>
+    <string name="tint_sepia">Sepia</string>
+    <string name="tint_dark">Night</string>
+    <string name="pdf_columns">Read by column</string>
+    <string name="pdf_pages">Whole pages</string>
+    <string name="reference_n">Reference %d</string>
+    <string name="reference_unread">This entry was not found in the reference list.</string>
     <string name="figure">Figure</string>
     <string name="settings_demo">This is the demo: the libraries are samples and the assistant’s answers are written in advance.</string>
     <string name="paired_computer">Paired computer</string>
