@@ -1035,7 +1035,7 @@ pub(crate) fn panel_at(folder: &Path, figure: &Figure, rect: [usize; 4], scale: 
     let [x0, y0, x1, y1] = boxed(rect);
     let (w, h) = ((x1 - x0).max(1.), (y1 - y0).max(1.));
     div().relative().flex_none().w(px(w * scale)).h(px(h * scale)).overflow_hidden()
-        .child(img(folder.join(&figure.picture)).absolute().left(px(-x0 * scale)).top(px(-y0 * scale)).w(px(figure.w as f32 * scale)).h(px(figure.h as f32 * scale)))
+        .child(img(crate::loaded::file(folder.join(&figure.picture))).absolute().left(px(-x0 * scale)).top(px(-y0 * scale)).w(px(figure.w as f32 * scale)).h(px(figure.h as f32 * scale)))
         .when(!outlines.is_empty(), |d| d.child(outlines_over(outlines, scale, (w * scale, h * scale), 2.5)))
 }
 
@@ -2042,7 +2042,7 @@ impl Workspace {
                         let scale = (LIST_PICTURE.0 / leaf.w.max(1) as f32).min(LIST_PICTURE.1 / leaf.h.max(1) as f32);
                         rows.push(div().id(("picture-page", page)).flex().flex_col().flex_none().gap(px(3.)).p(px(5.)).rounded(px(8.)).border_1().border_dashed().border_color(if chosen { Theme::accent() } else { Theme::line_strong() }).when(chosen, |d| d.bg(Theme::accent_soft())).cursor_pointer().hover(|s| s.bg(if chosen { Theme::accent_soft() } else { Theme::hover() }))
                             .child(div().relative().flex().items_center().justify_center().w(px(LIST_PICTURE.0)).h(px(LIST_PICTURE.1)).rounded(px(4.)).overflow_hidden().bg(gpui::white())
-                                .child(img(folder.join(&leaf.picture)).w(px(leaf.w as f32 * scale)).h(px(leaf.h as f32 * scale)))
+                                .child(img(crate::loaded::file(folder.join(&leaf.picture))).w(px(leaf.w as f32 * scale)).h(px(leaf.h as f32 * scale)))
                                 .child(self.picture_tick(SharedString::from(format!("picture-page-tick-{page}")), Some(false), waits, t("把这一页当作图"), Act::Take(page), cx)))
                             .child(div().w(px(LIST_PICTURE.0)).truncate().text_size(text_px(12.)).line_height(text_px(17.)).text_color(if chosen { Theme::text() } else { Theme::text_secondary() }).child(tf!("第 {} 页", "Page {}", page)))
                             .on_click(self.on(act(Act::Page(page)), cx)).into_any_element());
@@ -2087,7 +2087,7 @@ impl Workspace {
             .when(!lk.fixed() && !waits, |d| d.child(ui::secondary_button("picture-take", t("把这一页当作图")).h(text_px(28.)).text_size(text_px(12.5)).on_click(self.on(Cmd::Audit(Do::Picture(Act::Take(page))), cx))))
             .when(waits, |d| d.child(ui::spinner("picture-leaf-waits", 13., Theme::accent())));
         div().flex().flex_col().flex_1().min_w_0().min_h_0().child(div().id("picture-leaf").flex().flex_col().flex_1().min_w_0().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(10.)).child(head)
-            .child(div().flex().flex_none().justify_center().w_full().py(px(GROUND)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken()).child(img(folder.join(&leaf.picture)).w(px(leaf.w as f32 * scale)).h(px(leaf.h as f32 * scale)))))
+            .child(div().flex().flex_none().justify_center().w_full().py(px(GROUND)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken()).child(img(crate::loaded::file(folder.join(&leaf.picture))).w(px(leaf.w as f32 * scale)).h(px(leaf.h as f32 * scale)))))
     }
 
     /// The figure on show with its panels framed: those compared with a full line and their number hung outside the
@@ -2137,7 +2137,7 @@ impl Workspace {
         };
         let bounds = lk.bounds.clone();
         div().id("picture-view").relative().flex_none().w(px(w)).h(px(h)).bg(gpui::white()).cursor(cursor)
-            .child(img(folder.join(&figure.picture)).w(px(w)).h(px(h)))
+            .child(img(crate::loaded::file(folder.join(&figure.picture))).w(px(w)).h(px(h)))
             // Where the picture is in the window, for the pointer: laid over the picture itself, not after it.
             .child(canvas(move |now, _, _| bounds.set(now), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
             .children(frames)

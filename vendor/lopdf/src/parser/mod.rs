@@ -262,12 +262,47 @@ fn null(input: ParserInput) -> NomResult<Object> {
     map(tag(&b"null"[..]), |_| Object::Null).parse(input)
 }
 
+// quiet.md: how deep arrays and dictionaries may stand in one another. Each level is a run of nom's frames on the
+// stack (measured: about 2 KB in a release build, 20 KB in a debug one), and a file of a few kilobytes nested a few
+// hundred deep overflowed the 512 KB of a thread of the system's pool on macOS: an overflow aborts the process, which
+// no `catch_unwind` stops. Deeper is refused as a parse error; files nest a few levels.
+const MAX_NESTING: usize = 64;
+
+thread_local! {
+    static NESTING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// quiet.md: one level of `MAX_NESTING` taken, given back when dropped, however the parse ends.
+struct Nested;
+
+impl Drop for Nested {
+    fn drop(&mut self) {
+        NESTING.with(|nesting| nesting.set(nesting.get() - 1));
+    }
+}
+
+fn nested(input: ParserInput) -> Result<Nested, nom::Err<NomError>> {
+    NESTING.with(|nesting| {
+        if nesting.get() >= MAX_NESTING {
+            return Err(nom::Err::Failure(NomError::from_error_kind(input, ErrorKind::TooLarge)));
+        }
+        nesting.set(nesting.get() + 1);
+        Ok(Nested)
+    })
+}
+
 fn array(input: ParserInput) -> NomResult<Vec<Object>> {
-    delimited(pair(tag(&b"["[..]), space), many0(_direct_object), tag(&b"]"[..])).parse(input)
+    // quiet.md: counted once the bracket is there, so that only an array takes a level.
+    let (input, _) = pair(tag(&b"["[..]), space).parse(input)?;
+    let _nested = nested(input)?;
+    terminated(many0(_direct_object), tag(&b"]"[..])).parse(input)
 }
 
 pub(crate) fn dictionary(input: ParserInput) -> NomResult<Dictionary> {
-    delimited(pair(tag(&b"<<"[..]), space), inner_dictionary, tag(&b">>"[..])).parse(input)
+    // quiet.md: counted once the brackets are there, as `array` is.
+    let (input, _) = pair(tag(&b"<<"[..]), space).parse(input)?;
+    let _nested = nested(input)?;
+    terminated(inner_dictionary, tag(&b">>"[..])).parse(input)
 }
 
 fn inner_dictionary(input: ParserInput) -> NomResult<Dictionary> {

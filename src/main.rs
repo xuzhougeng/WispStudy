@@ -62,6 +62,7 @@ mod pdf_figures;
 mod pdf_mode;
 mod layouts;
 mod leafing;
+mod loaded;
 mod filing;
 mod floating;
 mod folds;

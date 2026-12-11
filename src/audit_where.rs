@@ -337,7 +337,7 @@ impl Workspace {
         let ahead: BTreeSet<&str> = near.flat_map(|lead| [lead.first, lead.second]).filter_map(|id| lk.run.panel(id)).filter(|panel| lk.lit.figures.iter().all(|one| one.figure != panel.figure)).filter_map(|panel| lk.run.figure(panel.figure)).map(|figure| figure.picture.as_str()).collect();
         div().relative().flex().flex_none().h_full().overflow_hidden().border_l_1().border_color(Theme::line()).px(px(PAD)).pt(px(6.)).map(|d| if parts.aside { d.gap(px(PAD)) } else { d.flex_col() })
             .child(figures).child(pair)
-            .children(ahead.into_iter().map(|picture| img(folder.join(picture)).absolute().top_0().left_0().size(px(0.))))
+            .children(ahead.into_iter().map(|picture| img(crate::loaded::file(folder.join(picture))).absolute().top_0().left_0().size(px(0.))))
     }
 
     /// One figure: its name and what is done with it, and the figure in its room, lit at the open lead's panels.
@@ -421,7 +421,7 @@ impl Workspace {
             Some(outline.iter().map(|corner| [corner[0] + x, corner[1] + y]).collect())
         }).collect();
         div().w(px(size.0)).h(px(size.1)).bg(gpui::white())
-            .child(img(folder.join(&figure.picture)).absolute().top_0().left_0().w(px(size.0)).h(px(size.1)))
+            .child(img(crate::loaded::file(folder.join(&figure.picture))).absolute().top_0().left_0().w(px(size.0)).h(px(size.1)))
             .child(canvas(|_, _, _| {}, move |bounds, _, window, _| for [x0, y0, x1, y1] in &dim {
                 window.paint_quad(fill(Bounds { origin: bounds.origin + point(px(*x0), px(*y0)), size: gpui::size(px(x1 - x0), px(y1 - y0)) }, Theme::bg_body().opacity(DIMMED)));
             }).absolute().top_0().left_0().size_full())

@@ -128,37 +128,6 @@ fn pixels(svg: &str, scale: f32, ground: [u8; 3]) -> Result<image::RgbaImage, St
     image::RgbaImage::from_raw(width, height, bytes).ok_or_else(|| "公式太大了".to_string())
 }
 
-/// What the picture of a formula is loaded by: the key stands for its SVG.
-#[derive(Clone)]
-struct Sheet {
-    key: u64,
-    svg: Arc<str>,
-    ground: [u8; 3],
-}
-
-impl Hash for Sheet {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key.hash(state);
-    }
-}
-
-/// The pixels of a formula, made off the main thread and kept by the window like any picture it loads.
-struct Picture;
-
-impl Asset for Picture {
-    type Source = Sheet;
-    type Output = Result<Arc<RenderImage>, ImageCacheError>;
-
-    // Not an `async fn`: its future would hold on to `_cx`, and the trait wants one that outlives the call.
-    #[allow(clippy::manual_async_fn)]
-    fn load(source: Self::Source, _cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        async move {
-            let picture = pixels(&source.svg, SCREEN_SCALE, source.ground).map_err(|err| ImageCacheError::Other(Arc::new(anyhow::anyhow!(err))))?;
-            Ok(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
-        }
-    }
-}
-
 /// The button that copies a formula's TeX, at its top right while the pointer is over it (`group`).
 fn copy_button(id: &str, group: &SharedString, tex: &str) -> Div {
     let copied = format!("$$\n{tex}\n$$");
@@ -173,8 +142,9 @@ fn copy_button(id: &str, group: &SharedString, tex: &str) -> Div {
 /// The picture of a formula, centred in the column at its own size, made smaller where the column is narrower.
 pub fn picture(id: &str, tex: &str, set: &Rc<Set>) -> AnyElement {
     let group = SharedString::from(format!("{id}-group"));
-    let sheet = Sheet { key: set.key, svg: set.svg.clone(), ground: set.ground };
-    let loaded = ImageSource::Custom(Arc::new(move |window, cx| window.use_asset::<Picture>(&sheet, cx)));
+    // Kept while drawn, as a picture of the window is (`loaded`).
+    let (svg, ground) = (set.svg.clone(), set.ground);
+    let loaded = crate::loaded::source(("formula", set.key), move || pixels(&svg, SCREEN_SCALE, ground).map(crate::loaded::render));
     let source = tex.to_string();
     let picture = img(loaded).object_fit(ObjectFit::Contain).with_fallback(move || div().font_family(theme::MONO_FONT).text_size(theme::text_px(12.5)).text_color(Theme::text_secondary()).child(source.clone()).into_any_element());
     let mut frame = div().w_full().max_w(px(set.width.max(1.)));
