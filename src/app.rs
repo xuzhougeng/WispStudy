@@ -558,6 +558,8 @@ pub struct Library {
     pub refereeing: Option<crate::referee::Reviewing>,
     /// 圆桌: the talk at the round table this library keeps, when it has one (`roundtable.rs`).
     pub roundtable: Option<crate::roundtable::Seating>,
+    /// 狼人杀: the game this conversation keeps, when it has one (`werewolf.rs`).
+    pub werewolf: Option<crate::werewolf::Table>,
     /// 核查: the check of a paper's data tables this library keeps, when it has one (`audit.rs`).
     pub auditing: Option<crate::audit::Checking>,
     /// 核查's figures: the check of a paper's figures this library keeps, when it has one (`audit_pictures.rs`).
@@ -1394,6 +1396,7 @@ impl Workspace {
         self.explore_take_up(window, cx);
         self.referee_take_up(window, cx);
         self.roundtable_take_up(window, cx);
+        self.werewolf_take_up(cx);
         self.audit_take_up(cx);
         self.extract_missing(cx);
     }
@@ -1647,6 +1650,7 @@ impl Workspace {
             explore_side,
             refereeing: None,
             roundtable: None,
+            werewolf: None,
             auditing: None,
             picturing: None,
             audit_desk: Default::default(),

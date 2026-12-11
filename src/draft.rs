@@ -511,6 +511,11 @@ impl Workspace {
             self.home.files.clear();
             return self.audit_anew(files, window, cx);
         }
+        // And 狼人杀, in a conversation made for it (`werewolf.rs`).
+        if !has_pastes && !has_images && files.is_empty() && matches!(read, Ok(ai::Input::Werewolf)) {
+            self.home.input.update(cx, |input, cx| input.set_text("", cx));
+            return self.werewolf_begin(window, cx);
+        }
         // 审一份稿件: the box's file is refereed, and its words are what the referees are asked to mind.
         if let Some(setup) = self.home.refereeing {
             let Some(file) = files.iter().find(|path| reviewed(path)).cloned() else { return self.fail(t("先附上要审的稿件：一份 PDF 或 Word 文件。"), cx) };
@@ -858,6 +863,7 @@ impl Workspace {
         // A manuscript closed with its × leaves the conversation the page; 稿件 in the conversation's header brings it back.
         // A canvas of ideas beside the conversation (`explore.rs`) has the page before a manuscript does.
         // So has the report of a review (`referee.rs`), and a talk at the round table before it (`roundtable.rs`).
+        if self.werewolf_on_show() { return self.render_with_werewolf(width, window, cx) }
         if self.roundtable_on_show() { return self.render_with_roundtable(width, window, cx) }
         if self.referee_on_show() { return self.render_with_referee(width, window, cx) }
         // And 核查's column (`audit.rs`).
@@ -925,6 +931,10 @@ impl Workspace {
 
     /// What a draft's conversation shows before anything is said in it: its files still being taken in, or a line on what it is.
     pub(crate) fn render_draft_start(&self) -> AnyElement {
+        // Beside a game of 狼人杀.
+        if self.lib.as_ref().is_some_and(|lib| lib.werewolf.is_some()) {
+            return ui::empty_state("users", t("狼人杀在右边"), t("模型们在右边玩。这里还是你和助手的对话：可以问某一步该怎么看、谁的发言站不住。")).into_any_element();
+        }
         // Beside a round table, where what was said is talked over.
         if self.lib.as_ref().is_some_and(|lib| lib.roundtable.is_some()) {
             return ui::empty_state("users", t("圆桌在右边"), t("嘉宾讨论的时候，这里还是你和助手的对话：把整场记录交给这里（引号按钮），可以问某个分歧该怎么看、让助手按报告列一个实验方案。想对嘉宾说话，用圆桌底部的插话框。")).into_any_element();

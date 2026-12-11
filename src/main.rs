@@ -76,6 +76,7 @@ mod referee;
 mod roundtable;
 mod roundtable_ledger;
 mod roundtable_report;
+mod werewolf;
 mod stage;
 mod references;
 mod audit;

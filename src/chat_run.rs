@@ -839,6 +839,17 @@ impl Workspace {
                 self.audit_open(cx);
                 return false;
             }
+            // 狼人杀's column, beside the conversation (`werewolf.rs`).
+            Ok(ai::Input::Werewolf) => {
+                if !self.werewolf_here(talk) {
+                    if let Some(chat) = self.lib.as_mut().map(|lib| chat_of!(lib, talk)) { chat.error = t("这个命令在「助手」页的对话里用。").into() }
+                    cx.notify();
+                    return false;
+                }
+                if let Some(chat) = self.lib.as_mut().map(|lib| chat_of!(lib, talk)) { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
+                self.werewolf_open(cx);
+                return false;
+            }
             Err(err) => {
                 chat.error = err;
                 cx.notify();
