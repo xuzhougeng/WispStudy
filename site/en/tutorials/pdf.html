@@ -38,7 +38,7 @@
   <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Read</nav>
 
   <header class="doc-head">
-    <p class="kicker">Tutorial 06 · Read</p>
+    <p class="kicker">Tutorial 07 · Read</p>
     <h1>Just one PDF to read: drop it in and read</h1>
     <p class="lead">A colleague sends a PDF in the group chat. You only want to read it right away and mark a few lines. You have not decided which library it belongs in, and you may not even have a library yet. Drag it onto the home page and you are in reading mode, with your annotations and reading position remembered. If it is worth keeping, add it to a library in one step and read on; to send it on, export a copy of the PDF with your annotations written in.</p>
     <dl class="facts">
@@ -149,14 +149,35 @@
 
       <section id="s5">
         <h2><i>5</i>Open from Finder or File Explorer, and make it the default</h2>
-        <p>You do not need to have Wisp Study open. In Finder or File Explorer, right-click the PDF and choose “Open With › Wisp Study”. The window comes to the front and goes into reading mode just as with a drop on the home page. It does not matter where the window was, and you do not have to go back to the home page first.</p>
+        <p>You do not need to have Wisp Study open. In Finder or File Explorer, right-click the PDF and choose “Open With › Wisp Study”. From v0.35.0 on, the PDF opens in a reading window of its own, and the main window stays as it was: the list, a conversation, a manuscript, even Settings left open.</p>
+        <p>In this run the main window had “植物单细胞转录组” (plant single-cell transcriptomics) open, at one paper's details. First <code>Lee 2025 Arabidopsis life cycle atlas.pdf</code> was opened from the Downloads folder with “Open With”; the library already holds this atlas of the Arabidopsis life cycle. The reading window opened with the paper's title at the top, and what it reads is the library's paper: marks and the place you read to are kept in that library as usual. Then <code>Zhu 2025 CPK1 root hair.pdf</code>, which no library holds, became a second tab of the same window, like a tab of a browser:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/pdf-12-tabs.jpg" width="1372" height="870" loading="lazy" alt="A reading window of its own with two tabs at the top: A single-cell, spatial transcript… and Zhu 2025 CPK1 root hair (the current one, with ×). On the right: find, page overview, 1 / 20 pages, zoom 169%, the add-to-library icon and Main window. Below, page 1 of the Nature Communications paper CPK1 activates CNGCs through phosphorylation for Ca2+ signaling to promote root hair growth in Arabidopsis, with Annotations (0) at the top right.">
+          <figcaption><b>Figure 9.</b> Two PDFs opened from outside are two tabs of the reading window. The first is the library's paper; the second is in no library, and its tab is named after the file at first.</figcaption>
+        </figure>
+
+        <ul>
+          <li>Click a tab to switch; <kbd>Ctrl</kbd> + <kbd>Tab</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Tab</kbd> go to the next / previous one. The tab's ×, the middle mouse button or <kbd>⌘</kbd> + <kbd>W</kbd> close the one you are reading; close the last and the window closes.</li>
+          <li>This window is for reading: pages, zoom, find, page overview, and with text selected copy, highlight, underline, notes and translation, all kept just as in the main window. To ask the assistant, click “Main window” at the top right: the paper moves to the main window, its tab closes and your place is kept. Read aloud, adding to the figure library and the citation check are done in the main window too; asked for here, they say “This is done in the main window.”</li>
+          <li>If the file is the paper the main window is reading, no tab opens: the main window comes to the front.</li>
+        </ul>
+        <p>The second tab is in no library, so its toolbar has “Add to library” (the book with a plus). Click it for the libraries and “New library…”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/pdf-13-tab-shelve.jpg" width="1372" height="870" loading="lazy" alt="The same reading window, with a small menu under the toolbar: 植物单细胞转录组, 30 papers, and below it New library….">
+          <figcaption><b>Figure 10.</b> Adding a tab's PDF to a library: choose one.</figcaption>
+        </figure>
+
+        <p>Choosing “植物单细胞转录组” says “Added to “植物单细胞转录组”.”; the tab stays and you read on, now in the library's paper. A tab you only glanced at and closed leaves nothing behind, as described below.</p>
+        <aside class="note"><b>Tip</b>A PDF dropped on the home page still goes into reading mode in the main window (section 1). In v0.34.0 and earlier there is no reading window, and “Open With” too goes into reading mode in the main window.</aside>
 
         <h3>Several at once</h3>
         <p>Open several PDFs together and they go to the “PDF” page of the home page, with every page in the grid. To read one of them, click its name and choose “Read”:</p>
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-10-several.jpg" width="1372" height="870" loading="lazy" alt="The PDF page with three files: Wang 2026 maize ligule.pdf, 17 pages; Zha 2023 rice leaf sheath.pdf, 13 pages; Chau 2025 marker groups.pdf, 11 pages. The menu under the first name: Read, Show in Finder, Remove. Below, the grid of their pages; the foot says 41 pages · originals 27.3 MB.">
-          <figcaption><b>Figure 9.</b> Three PDFs opened together. Click a file's name and choose “Read” for reading mode, or merge and split them right here.</figcaption>
+          <figcaption><b>Figure 11.</b> Three PDFs opened together. Click a file's name and choose “Read” for reading mode, or merge and split them right here.</figcaption>
         </figure>
 
         <p>What else this page does is in <a href="pages.html">Put your PDFs in order</a>.</p>
@@ -188,7 +209,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-08-marks.jpg" width="1372" height="867" loading="lazy" alt="Page 1 of the maize ligular region paper in reading mode, Fit page · 69%: one sentence of the abstract highlighted in yellow, the next underlined in blue, a sticky-note icon in the margin by the top right of the abstract, and a yellow text box in the empty left column reading BR → adaxial cell elongation → larger leaf angle. On the right the open “Annotations (4)” list: Page 1 · Highlight, Page 1 · Underline, Page 1 · Text box, Page 1 · Note (Starting point: a single-nucleus atlas of the ligular region), each with Locate, Note or Text, and Delete on its right; at the bottom of the list a green “Export PDF with annotations…”.">
-          <figcaption><b>Figure 10.</b> The four marks and the “Annotations” list. The way to export is at the bottom of the list.</figcaption>
+          <figcaption><b>Figure 12.</b> The four marks and the “Annotations” list. The way to export is at the bottom of the list.</figcaption>
         </figure>
 
         <p>Click “Export PDF with annotations…” and choose where to save it. The message at the top reads “Exported the PDF with 4 marks to …”, followed by the file's path. According to the feature description, the same entry is in the “⋯” menu when the toolbar has no room for it, and in the right-click menu of the PDF file's row; the latter was seen in this run on a file row unfolded in the list. What is exported is the file on show: the main text, or one of the attachments.</p>
@@ -196,7 +217,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-09-exported.jpg" width="1372" height="1028" loading="lazy" alt="The top half of page 1 of the exported PDF, drawn by PyMuPDF: the title and authors, the same sentence of the abstract highlighted in yellow, the next underlined in blue, a yellow sticky-note icon in the margin, and in the left column a text box with yellow fill and border reading BR → adaxial cell elongation → larger leaf angle.">
-          <figcaption><b>Figure 11.</b> The exported file opened in another program: the highlight, underline, note and text box are all there, in the colours they have in Wisp Study.</figcaption>
+          <figcaption><b>Figure 13.</b> The exported file opened in another program: the highlight, underline, note and text box are all there, in the colours they have in Wisp Study.</figcaption>
         </figure>
 
         <p>Reading the file's annotations back with PyMuPDF: page 1 holds 4 standard PDF annotations, of the types Highlight, Underline, Text (the note) and FreeText (the text box). The note's content is the sentence written in it, and the text box's content is the words in the box. The exported file still has 17 pages and all 239 links of the original; the original in the library was not touched (in the Chinese run its checksum was the same before and after).</p>
@@ -206,7 +227,8 @@
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
-          <li>Drag a PDF onto the home page, or use “Open With › Wisp Study”, and you go straight into reading mode. A DOI on the first page is looked up in the background to complete the title and authors.</li>
+          <li>Drag a PDF onto the home page and you go straight into reading mode. A DOI on the first page is looked up in the background to complete the title and authors.</li>
+          <li>A PDF opened with “Open With › Wisp Study” is read in a reading window of its own, a tab each, and the main window stays as it was; to ask about it, click “Main window”.</li>
           <li>A PDF that is in no library sits in a conversation named after it. If you marked it or asked about it, you find it under “Recent conversations”; one you only looked at leaves nothing behind.</li>
           <li>Several opened at once go to the “PDF” page. To open PDFs with a double click, make Wisp Study the default PDF reader in “Settings › General”.</li>
           <li>When it is worth keeping, click the book with a plus at the top right and choose a library, or make a new one. The PDF, annotations, reading position and what you asked go along, and you read on. If the library already has the paper, “Append” adds to the record there.</li>
@@ -219,8 +241,8 @@
   </div>
 
   <nav class="pager" aria-label="Previous and next">
-    <a class="prev" href="migrate.html"><small>Previous · 05</small><strong>Bring in the papers you already have</strong></a>
-    <a class="next" href="pages.html"><small>Next · 07</small><strong>Put your PDFs in order</strong></a>
+    <a class="prev" href="migrate.html"><small>Previous · 06</small><strong>Bring in the papers you already have</strong></a>
+    <a class="next" href="pages.html"><small>Next · 08</small><strong>Put your PDFs in order</strong></a>
   </nav>
 </main>
 
@@ -236,7 +258,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> Figures 1–8 and the steps of sections 1 to 4 come from a run on December 4, 2026 with v0.29.0, with the English interface and no model set up. Figures 10 and 11 come from a run on November 24, 2026 with v0.19.0, with the English interface, on a library of 40 papers, “Plant single-cell transcriptomics”; no model was used, and Figure 11 is page 1 of the exported file drawn by PyMuPDF. Figure 9 and the steps of section 5 come from a run on December 2, 2026 with v0.27.0; no model was used. “Overwrite”, and that what you asked goes along, are told from the description of the feature and were not tried here; of “New library…” only the dialog was looked at. The text uses the labels of the English interface (Settings › General › Interface language).</p>
+      <p><b>About this tutorial.</b> Figures 1–8 and the steps of sections 1 to 4 come from a run on December 4, 2026 with v0.29.0, with the English interface and no model set up. Figures 12 and 13 come from a run on November 24, 2026 with v0.19.0, with the English interface, on a library of 40 papers, “Plant single-cell transcriptomics”; no model was used, and Figure 13 is page 1 of the exported file drawn by PyMuPDF. Figure 11 and the steps of section 5 from “Several at once” on come from a run on December 2, 2026 with v0.27.0; no model was used. Figures 9 and 10 and the reading window at the start of section 5 come from a run on December 11, 2026 with v0.35.0 and show the Chinese interface: “植物单细胞转录组” was 30 papers found in PubMed that day, the two PDFs are open-access papers, “Open With” was simulated in a development build, and no model was used. Adding to a library and closing a tab were tried; “Main window” and <kbd>Ctrl</kbd> + <kbd>Tab</kbd> follow the description of the feature. “Overwrite”, and that what you asked goes along, are told from the description of the feature and were not tried here; of “New library…” only the dialog was looked at. The text uses the labels of the English interface (Settings › General › Interface language).</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>
