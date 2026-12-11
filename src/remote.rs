@@ -472,7 +472,7 @@ fn when(at: &str) -> String {
 }
 
 /// The computer's name, as the phone will call it: the one the system shows (macOS's 电脑名称), else the host's.
-fn computer_name() -> String {
+pub(crate) fn computer_name() -> String {
     static NAME: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         #[cfg(target_os = "macos")]
         if let Ok(output) = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output() {
