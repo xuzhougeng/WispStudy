@@ -1,5 +1,5 @@
 //! 掼蛋 in the window: a game of `wisp_core::guandan` as a column beside a conversation, with 圆桌's stage over it
-//! (`stage.rs`), opened as 狼人杀's is: `/掼蛋` or `/guandan` typed in full (`ai::GUANDAN`), on the home page in a
+//! (`stage.rs`), opened as 狼人杀's is: `/guandan` (`ai::GUANDAN`, offered in the `/` list) or `/掼蛋`, on the home page in a
 //! conversation made for it (`guandan_begin`), in a conversation already open beside it (`guandan_open`). The column
 //! first asks how the game is played (`Setup`: whether the person takes a seat, who plays the others, how far).
 //!
@@ -172,7 +172,7 @@ fn turn_of(at: usize, event: &Event) -> Option<stage::Turn> {
     let first = words.split(['。', '！', '？', '\n']).next().unwrap_or("").trim();
     let mut gist: String = first.chars().take(GIST).collect();
     if first.chars().count() > GIST { gist.push('…') }
-    Some(stage::Turn { key: format!("gd-{at}").into(), speaker: *seat, to: None, retort: Retort::Answer, gist: gist.into(), shifts: false })
+    Some(stage::Turn { key: format!("gd-{at}").into(), speaker: *seat, to: None, retort: Retort::Answer, gist: gist.into(), shifts: false, cry: None, tag: None })
 }
 
 fn seat_name(seat: usize) -> String {
