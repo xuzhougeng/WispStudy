@@ -38,6 +38,8 @@ pub enum MenuKind {
     ExtractRetry,
     /// 圆桌: the model a guest speaks with, by the guest's number (`roundtable.rs`).
     GuestModel(usize),
+    /// What 圆桌's record is written out as.
+    RoundtableExport,
     /// 筛选记录: the latest writes of 筛选, each to be taken back (`screen_record.rs`).
     ScreenRecord,
     /// The orders 筛选's queue can be in (`screening::ORDERS`).
@@ -654,6 +656,11 @@ impl Workspace {
                 items.push(MenuItem { label: tf!("跟对话一样（{}）", "As the conversation ({})", chat).into(), checked: chosen.is_empty(), note: None, cmd: Cmd::Roundtable(crate::roundtable::Do::Model(guest, String::new())) });
                 breaks.push(items.len());
                 self.model_items(|m| m.speaks(), &chosen, |id| Cmd::Roundtable(crate::roundtable::Do::Model(guest, id)), &mut items, &mut breaks);
+            }
+            MenuKind::RoundtableExport => {
+                use crate::roundtable::{Do, Export};
+                items.push(MenuItem { label: t("网页（报告与完整记录）").into(), checked: false, note: Some(t("可点的焦点、发言和参考文献").into()), cmd: Cmd::Roundtable(Do::Export(Export::Html)) });
+                items.push(MenuItem { label: t("Markdown").into(), checked: false, note: None, cmd: Cmd::Roundtable(Do::Export(Export::Markdown)) });
             }
             MenuKind::ExtractRetry => {
                 let Some(lib) = self.lib.as_ref() else { return };
