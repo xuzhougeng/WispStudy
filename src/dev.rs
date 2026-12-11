@@ -307,7 +307,8 @@ impl Workspace {
                 // nothing asked; `rtshow:overview|transcript|report` chooses the part read, `rtfilter:<guest>` the guest
                 // of 实录 (0 for all), `rtspot:<guest>[;<round>]` the guest read, `rtreplay` the last round said on the stage again, `rtsay:<words>` writes the field at the foot and sends it, `rtown:<who>` asks for a
                 // guest, `rtaway:<guest>` / `rtaway:-<guest>` sends one away or asks it back, and `rtdo:confirm|go|stop|
-                // next|conclude|pause|auto|skip|hand|copy|close|show|rewrite` are the buttons.
+                // next|conclude|pause|auto|skip|hand|copy|close|show|rewrite|final|draft|follow|unsay` are the buttons;
+                // `rtfind`, `rtview`, `rtangle`, `rtaim`, `rtlean` and `rtexport` are below.
                 "roundtable" => {
                     let mut parts = arg.split(';');
                     let question = parts.next().unwrap_or("").to_string();
@@ -372,7 +373,7 @@ impl Workspace {
                         "confirm" => Some(Do::Confirm),
                         "go" => Some(Do::Go),
                         "stop" => Some(Do::Stop),
-                        "next" => Some(Do::Next(None)),
+                        "next" => Some(Do::Next(None, false)),
                         "conclude" => Some(Do::Conclude),
                         "pause" => Some(Do::Pace(Pace::Pause)),
                         "auto" => Some(Do::Pace(Pace::Auto)),
@@ -382,8 +383,64 @@ impl Workspace {
                         "close" => Some(Do::Beside(false)),
                         "show" => Some(Do::Beside(true)),
                         "rewrite" => Some(Do::Rewrite(Aim::Action)),
+                        "final" => Some(Do::Finalize(true)),
+                        "draft" => Some(Do::Finalize(false)),
+                        "follow" => Some(Do::Follow),
+                        "unsay" => Some(Do::Unsay(0)),
                         _ => None,
                     }.map(Cmd::Roundtable)
+                }
+                // `rtfind:<letter>` shows a focus in 概览 as a click on a mark of it does; `rtfind:<round>;<guest>` a speech in 实录.
+                "rtfind" => {
+                    use crate::roundtable::{Do, Find};
+                    let find = match arg.split_once(';') {
+                        Some((round, guest)) => round.parse().ok().zip(guest.parse().ok()).map(|(round, guest)| Find::Speech(round, guest)),
+                        None => self.lib.as_ref().and_then(|lib| lib.roundtable.as_ref()).and_then(|rt| rt.ledger.iter().find(|crux| crux.letter == arg)).map(|crux| Find::Crux(crux.id.clone())),
+                    };
+                    find.map(|find| Cmd::Roundtable(Do::Find(find)))
+                }
+                // `rtview:round=<n>` reads 实录 of one round (0 for all); `rtview:yours|gists` of what the person said and
+                // was answered, or by the gists (`-yours`, `-gists` back); `rtview:points|full` reads the report by its
+                // points or whole.
+                "rtview" => {
+                    use crate::roundtable::Do;
+                    match arg {
+                        "yours" | "-yours" => Some(Do::Yours(!arg.starts_with('-'))),
+                        "gists" | "-gists" => Some(Do::Gists(!arg.starts_with('-'))),
+                        "points" | "full" => Some(Do::Points(arg == "points")),
+                        other => other.strip_prefix("round=").and_then(|n| n.parse::<usize>().ok()).map(|n| Do::RoundFilter((n > 0).then_some(n))),
+                    }.map(Cmd::Roundtable)
+                }
+                // `rtangle:free|steelman|assumptions|extremes|practice` chooses how the next round asks; `rtaim:insight|action`
+                // the report's kind, before the table opens.
+                "rtangle" => {
+                    use wisp_core::roundtable::Angle;
+                    let angle = match arg { "steelman" => Angle::Steelman, "assumptions" => Angle::Assumptions, "extremes" => Angle::Extremes, "practice" => Angle::Practice, _ => Angle::Free };
+                    Some(Cmd::Roundtable(crate::roundtable::Do::Angle(angle)))
+                }
+                "rtaim" => Some(Cmd::Roundtable(crate::roundtable::Do::Aim(if arg == "action" { wisp_core::roundtable::Aim::Action } else { wisp_core::roundtable::Aim::Insight }))),
+                // `rtlean:<letter>` opens the field for the person's word on a focus; `rtlean:<letter>;<words>` writes it and
+                // gives it to the next round.
+                "rtlean" => {
+                    use crate::roundtable::Do;
+                    let (letter, words) = arg.split_once(';').unwrap_or((arg, ""));
+                    let id = self.lib.as_ref().and_then(|lib| lib.roundtable.as_ref()).and_then(|rt| rt.ledger.iter().find(|crux| crux.letter == letter)).map(|crux| crux.id.clone());
+                    match id {
+                        Some(id) => {
+                            self.run(Cmd::Roundtable(Do::Lean(Some((id, words.to_string())))), window, cx);
+                            (!words.is_empty()).then_some(Cmd::Roundtable(Do::LeanSay))
+                        }
+                        None => None,
+                    }
+                }
+                // `rtexport:<file.html|file.md>` writes the record out there as 导出 does, with no panel.
+                "rtexport" => {
+                    if let Some(rt) = self.lib.as_ref().and_then(|lib| lib.roundtable.as_ref()) {
+                        let byline = self.roundtable_byline();
+                        let text = if arg.ends_with(".md") { rt.run.markdown(&byline) } else { rt.run.html(&byline) };
+                        if let Err(err) = std::fs::write(arg, text) { eprintln!("rtexport: {arg}: {err}") }
+                    }
+                    None
                 }
                 "referee" => {
                     use wisp_core::referee::{Angle, Mode};
