@@ -24,7 +24,11 @@
 //! when no wolf is left, which is asked first; the wolves when no villager or no god is left (屠边, `Win::Edge`) or no
 //! good player at all (屠城, `Win::City`). A game still going after `Rules::days` nights ends with no winner.
 //!
-//! Left out: the sheriff, a wolf giving himself up, the idiot and other roles, anything a model is asked or told.
+//! What a model at the table is told and asked, and how its answer is read and held to the rules, is `play`.
+//!
+//! Left out: the sheriff, a wolf giving himself up, the idiot and other roles.
+
+pub mod play;
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
