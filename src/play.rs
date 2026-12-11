@@ -148,6 +148,11 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether a game's dialog is open: the keys 筛选 binds (1 to 3, the space bar) are let go on to `play_key` then.
+    pub(crate) fn game_open(&self) -> bool {
+        self.playing().is_some()
+    }
+
     fn playing(&self) -> Option<&Playing> {
         match &self.modal {
             Some(Modal::Play(playing)) => Some(playing),
@@ -295,7 +300,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The space bar, which no binding has, and 1 to 9 for the pages of Typos: heard by the window while a game is open.
+    /// The space bar and 1 to 9 for the pages of Typos, heard by the window while a game is open. 筛选 binds the space
+    /// bar and 1 to 3; its actions let them go on while a game is open (`screen_key`), so they come here.
     pub(crate) fn play_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(playing) = self.playing() else { return };
         if event.keystroke.modifiers.modified() { return }
@@ -321,14 +327,15 @@ impl Workspace {
             Kind::Leap => tf!("越过 {score} 堆", "{score} piles cleared"),
             Kind::Pairs => tf!("翻了 {score} 次", "{score} turns"),
             Kind::Catch => {
-                let left = match game { Game::Catch(catch) => catch.lives, _ => 0 };
+                // The miss that takes the last life ends the game: what is left to spare is one fewer.
+                let left = match game { Game::Catch(catch) => catch.lives.saturating_sub(1), _ => 0 };
                 tf!("接到 {score} 篇 · 还能漏 {left} 次", "{score} caught · {left} to spare")
             }
             Kind::Typos => {
                 let left = match game { Game::Typos(typos) => typos.seconds_left(), _ => 0 };
                 tf!("改了 {score} 处 · 还剩 {left} 秒", "{score} fixed · {left} s left")
             }
-            Kind::Shelf => tf!("挪了 {score} 次", "{score} moves"),
+            Kind::Shelf => tf!("挪了 {score} 步", "{score} moves"),
         };
         let best = playing.best.map(|best| best_words(kind, best));
         let how = match kind {
