@@ -5,7 +5,7 @@
 //! jokers for later; it lets a partner's play stand; it beats an opponent's play with the least that will, and bombs
 //! only when the opponent is near the end, the play is high, or its own hand is.
 
-use super::{Act, Answer, Ask, Card, Combo, Game, Kind, beating, partner, plays, readings};
+use super::{ACE, Act, Answer, Ask, Card, Combo, Game, Kind, beating, partner, plays, readings};
 
 /// What a play costs the hand: how high it is, less the cards it sheds, more for each group it breaks (a bomb's most)
 /// and each wild heart or joker it spends.
@@ -57,15 +57,18 @@ pub fn choose(game: &Game, ask: &Ask) -> Answer {
             if *by == partner(ask.seat) { return Answer::pass() }
             let options = beating(hand, level, top);
             let plain = options.iter().filter(|combo| !combo.kind.bomb()).min_by_key(|combo| (cost(combo, hand, level), combo.rank));
+            // The opponent near the end, or its own hand: then what is kept is spent.
+            let pressing = game.holds(*by).len() <= 10 || hand.len() <= 8;
             if let Some(combo) = plain {
-                // What the hand would rather keep (a broken bomb, a wild heart, a joker) is spent only when it matters.
-                let dear = cost(combo, hand, level) - combo.rank as i32 + 2 * combo.cards.len() as i32 >= 9;
-                let pressing = game.holds(*by).len() <= 10 || top.rank >= 14;
-                if !dear || pressing { return playing(combo) }
+                // What the hand would rather keep (a broken bomb, a wild heart, a joker, the level's rank and above)
+                // is spent only when it matters, or on a play as high as the ace.
+                let dear = cost(combo, hand, level) - combo.rank as i32 + 2 * combo.cards.len() as i32 >= 9 || combo.rank > ACE;
+                if !dear || pressing || top.rank >= ACE { return playing(combo) }
                 return Answer::pass();
             }
+            // A bomb is not bombed for its own sake: one trick would burn every bomb at the table.
             let bomb = options.iter().filter(|combo| combo.kind.bomb()).min_by_key(|combo| (combo.class(), combo.rank));
-            let worth = game.holds(*by).len() <= 10 || top.rank >= 15 || top.kind.bomb() || hand.len() <= 8;
+            let worth = pressing || (top.rank > ACE && !top.kind.bomb() && hand.len() <= 16);
             match bomb {
                 Some(combo) if worth => playing(combo),
                 _ => Answer::pass(),
@@ -92,6 +95,23 @@ mod tests {
         assert_eq!(game.pending()[0].seat, 2);
         game.answer(2, Answer::pass()).unwrap();
         assert_eq!(choose(&game, &game.pending()[0]), Answer::pass(), "a partner's pair stands");
+    }
+
+    #[test]
+    fn it_keeps_its_level_cards_and_bombs_while_the_opponent_is_far_from_the_end() {
+        let many = "♠3 ♣4 ♦6 ♠7 ♣8 ♦9 ♠10 ♣J ♦Q ♠K ♣K ♦A";
+        // A full house of 5s on the first trick: the only answer is the level's three, kept.
+        let mut game = Game::with_hands(Rules { goal: Goal::One }, vec![cards(&format!("♠2 ♣2 ♦2 ♠3 ♥3 {many}")), cards("♠4"), cards("♠5"), cards(&format!("♥5 ♣5 ♦5 ♠9 ♣9 {many}"))], 2, 4);
+        game.answer(4, Answer::cards(cards("♥5 ♣5 ♦5 ♠9 ♣9"))).unwrap();
+        assert_eq!(choose(&game, &game.pending()[0]), Answer::pass());
+        // A bomb from an opponent with a full hand is not bombed.
+        let mut game = Game::with_hands(Rules { goal: Goal::One }, vec![cards(&format!("♠J ♣J ♦J ♥J {many}")), cards("♠4"), cards("♠5"), cards(&format!("♠6 ♣6 ♦6 ♥6 {many}"))], 2, 4);
+        game.answer(4, Answer::cards(cards("♠6 ♣6 ♦6 ♥6"))).unwrap();
+        assert_eq!(choose(&game, &game.pending()[0]), Answer::pass());
+        // With the opponent near the end, it is.
+        let mut game = Game::with_hands(Rules { goal: Goal::One }, vec![cards(&format!("♠J ♣J ♦J ♥J {many}")), cards("♠4"), cards("♠5"), cards("♠6 ♣6 ♦6 ♥6 ♠8")], 2, 4);
+        game.answer(4, Answer::cards(cards("♠6 ♣6 ♦6 ♥6"))).unwrap();
+        assert_eq!(choose(&game, &game.pending()[0]).cards.len(), 4);
     }
 
     #[test]

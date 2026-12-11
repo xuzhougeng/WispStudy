@@ -391,7 +391,10 @@ impl Workspace {
                 table.say.update(cx, |input, cx| input.set_text("", cx));
                 table.scroll.scroll_to_bottom();
             }
-            Err(err) => table.error = err,
+            Err(err) => {
+                table.error = err;
+                table.scroll.scroll_to_bottom();
+            }
         }
         self.guandan_pump(cx);
     }
@@ -446,6 +449,7 @@ impl Workspace {
                 return self.guandan_answer(Answer { words, ..Answer::default() }, cx);
             }
             Do::Hint => {
+                if table.yours().is_none() { return }
                 let hints = Self::guandan_hints(table);
                 if hints.is_empty() {
                     table.error = t("没有压得过的牌，只能不出。").into();
@@ -460,6 +464,8 @@ impl Workspace {
                     table.picked = used;
                     table.error.clear();
                 }
+                // The foot changes height; what was played last stays in view.
+                table.scroll.scroll_to_bottom();
             }
             Do::Stop => table.stopped = true,
             Do::Go => {
@@ -550,7 +556,7 @@ impl Workspace {
         let read = (width - 40.).clamp(120., READ_W);
         let column = |inner: Div| div().flex().justify_center().child(inner.flex_none().w(px(read)));
         let rows = match table.played.as_ref() {
-            None => vec![self.guandan_setup(cx)],
+            None => vec![self.guandan_setup(read, cx)],
             Some(played) => self.guandan_rows(played, table),
         };
         let record = div().id("gd-record").size_full().overflow_y_scroll().track_scroll(&table.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(6.))
@@ -565,14 +571,16 @@ impl Workspace {
     }
 
     /// Before the deal: whether the person plays, who has the other seats, how far the game goes.
-    fn guandan_setup(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn guandan_setup(&self, read: f32, cx: &mut Context<Self>) -> AnyElement {
         let Some(setup) = self.lib.as_ref().and_then(|lib| lib.guandan.as_ref()).map(|table| table.setup) else { return div().into_any_element() };
         let choice = |id: SharedString, words: String, on: bool, cmd: Do, this: &Self, cx: &mut Context<Self>| {
             let button = if on { ui::primary_button(id, words) } else { ui::secondary_button(id, words) };
             button.h(text_px(26.)).text_size(text_px(12.)).on_click(this.on(Cmd::Guandan(cmd), cx)).into_any_element()
         };
-        let row = |label: &'static str, items: Vec<AnyElement>| div().flex().flex_wrap().items_center().gap(px(6.)).child(div().w(px(64.)).flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t(label))).children(items);
-        let note = |words: String| div().pl(px(70.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(words);
+        let row = |label: &'static str, items: Vec<AnyElement>| div().w(px(read - 30.)).flex().flex_wrap().items_center().gap(px(6.)).child(div().w(px(64.)).flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t(label))).children(items);
+        // What wraps (a note, a row of buttons) is given its width in pixels, or it is measured narrower than it
+        // is drawn and the card is as tall as the narrow measure.
+        let note = |words: String| div().w(px(read - 30.)).pl(px(70.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(words);
         let sits = vec![
             choice("gd-sit".into(), t("入座").into(), setup.sit, Do::Sit(true), self, cx),
             choice("gd-watch".into(), t("旁观").into(), !setup.sit, Do::Sit(false), self, cx),
@@ -646,7 +654,9 @@ impl Workspace {
                         .child(div().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(tf!("第 {} 把", "Hand {}", event.hand)))
                         .child(div().flex_1().h(px(1.)).bg(Theme::line()))
                         .into_any_element());
-                    rows.push(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(line(event, viewer)).into_any_element());
+                    let What::Hand { level, levels, .. } = &event.what else { continue };
+                    let said = tf!("打 {}：1、3 号打到 {}，2、4 号打到 {}。", "At {}: seats 1 and 3 are at {}, 2 and 4 at {}.", rank_words(*level), rank_words(levels[0]), rank_words(levels[1]));
+                    rows.push(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(said).into_any_element());
                 }
                 What::Played { seat, combo } => {
                     let name = if viewer == Some(*seat) || played.person == Some(*seat) { tf!("{} 号（你）", "Seat {} (you)", seat) } else { seat_name(*seat) };
@@ -741,8 +751,9 @@ impl Workspace {
                     .cursor_pointer()
                     .px(px(3.)).flex().flex_col().items_start()
                     .text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(card_colour(card))
-                    .child(div().line_height(px(16.)).child(if card.joker() { if card.rank == guandan::BIG_JOKER { t("大") } else { t("小") }.to_string() } else { guandan::rank_name(card.rank) }))
-                    .child(div().line_height(px(13.)).text_size(text_px(11.)).child(if card.joker() { t("王").to_string() } else { card.suit.mark().to_string() }))
+                    // The line a card above leaves showing says the whole card: its rank and its suit.
+                    .child(div().line_height(px(16.)).child(if card.joker() { if card.rank == guandan::BIG_JOKER { t("大") } else { t("小") }.to_string() } else { format!("{}{}", guandan::rank_name(card.rank), card.suit.mark()) }))
+                    .when(card.joker(), |d| d.child(div().line_height(px(13.)).text_size(text_px(11.)).child(t("王"))))
                     .on_click(self.on(Cmd::Guandan(Do::Toggle(at)), cx))
             }))
         }));
