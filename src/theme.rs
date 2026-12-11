@@ -194,6 +194,9 @@ impl Theme {
     pub fn bg_body() -> Hsla { pick(0xFFFFFF, 0x222326) }
     /// Insets on the working plane: inputs at rest, table header, code.
     pub fn bg_sunken() -> Hsla { pick(0xF7F7F5, 0x2A2B2F) }
+    /// The cloth of 掼蛋's table (`guandan.rs`), and its edge.
+    pub fn felt() -> Hsla { pick(0xE5EFE7, 0x22302A) }
+    pub fn felt_edge() -> Hsla { pick(0xC5D9CB, 0x34493D) }
     pub fn hover() -> Hsla { if dark() { hsla(0., 0., 1., 0.06) } else { hsla(0., 0., 0., 0.045) } }
     pub fn pressed() -> Hsla { if dark() { hsla(0., 0., 1., 0.11) } else { hsla(0., 0., 0., 0.08) } }
     pub fn text() -> Hsla { pick(0x1F2329, 0xE6E7EA) }

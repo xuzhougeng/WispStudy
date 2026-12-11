@@ -112,7 +112,7 @@ fn greeting_after(last: Option<usize>, seed: u64) -> usize {
 /// Of the slash commands, those a conversation can begin with: not the ones the window carries out on one that is
 /// there, nor the one that works on the manuscript being written (`ai::LINK_CITES`), of which the home page has none.
 fn first_offers(mut offers: Vec<Offer>) -> Vec<Offer> {
-    offers.retain(|offer| (!offer.runs || offer.custom || [ai::WEREWOLF, ai::GUANDAN, ai::ROUNDTABLE].contains(&offer.name.as_str())) && (offer.custom || offer.name != ai::LINK_CITES));
+    offers.retain(|offer| (!offer.runs || offer.custom || offer.name == ai::ROUNDTABLE) && (offer.custom || offer.name != ai::LINK_CITES));
     offers
 }
 
@@ -519,7 +519,7 @@ impl Workspace {
             if question.is_empty() { return self.run_draft(Do::Roundtable(true), window, cx) }
             return self.roundtable_begin(question, crate::roundtable::Setup::default(), window, cx);
         }
-        // And 狼人杀, in a conversation made for it (`werewolf.rs`).
+        // And the hidden games, 狼人杀 in a conversation made for it (`werewolf.rs`).
         if !has_pastes && !has_images && files.is_empty() && matches!(read, Ok(ai::Input::Werewolf)) {
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             return self.werewolf_begin(window, cx);
@@ -1011,15 +1011,13 @@ mod tests {
     #[test]
     fn the_home_box_offers_what_a_conversation_can_begin_with() {
         let names = |typed: &str| first_offers(ai::slash_matches(typed, &[], &[], &[])).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "roundtable", "werewolf", "guandan"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "roundtable"]);
         assert!(names("/new").is_empty() && names("/compact").is_empty() && names("/linkcites").is_empty());
         // Each is written out for its words to follow, and stands for a request once it has them; those that open a
         // page of their own are carried out by the box.
         assert!(names("/").iter().all(|name| match ai::read_input(&format!("/{name} x"), &[], &[], &[]) {
             Ok(ai::Input::Ask(_)) => true,
             Ok(ai::Input::Roundtable(question)) => name == ai::ROUNDTABLE && question == "x",
-            Ok(ai::Input::Werewolf) => name == ai::WEREWOLF,
-            Ok(ai::Input::Guandan) => name == ai::GUANDAN,
             _ => false,
         }));
     }

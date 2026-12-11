@@ -4137,7 +4137,6 @@
   "你要说的话": "What you say",
   "人数": "Players",
   "胜负": "To win",
-  "开一局狼人杀：几个模型围坐一桌玩，你旁观或入座": "Play a game of Werewolf: models sit round a table and play, and you watch or take a seat",
   "开一场圆桌：几位嘉宾各持一种观点讨论你的问题，最后写成报告": "Hold a round table: guests each holding one view discuss your question, then a report is written",
   "圆桌在首页的输入框里开：它会开一个自己的对话。": "A round table begins in the home page's box: it opens a conversation of its own.",
   "看全部": "Show all",
@@ -4201,5 +4200,7 @@
   "等你出牌": "Your turn",
   "说一句（可以不说）": "Say something (optional)",
   "轮到你先出：点选牌，再点出牌。": "Your lead: pick cards, then play.",
-  "开一局掼蛋：你和对家对两个对手，其他座位是代码或模型": "Play a game of Guandan: you and your partner against two opponents, the other seats played by code or by models"
+  "复盘这一把": "Review this hand",
+  "把这一把的出牌和你每一次的手牌交给左边的对话，请助手分析哪几手可以出得更好": "Hand this hand's plays and what you held at each turn to the conversation on the left, and ask the assistant which plays could have been better",
+  "复盘这一把掼蛋：材料在附件里，写好了四家的起手牌、出牌顺序，和我每一次决定时的手牌、能出的牌、代码玩家会怎么出。挑出影响结果最大的三到五次决定，说当时更好的出法（只用材料里列出的出法）和理由，分清哪些是当时就看得出来的、哪些是看了别家的牌才知道的；最后用两三句话说这一把我该记住什么。": "Review this hand of Guandan: the attachment has the four hands as dealt, every play in order, and at each of my decisions what I held, what I could play and what the code player would have played. Pick the three to five decisions that mattered most to the result, say what would have been better then (only among the plays the attachment lists) and why, and keep apart what could be seen at the time from what only the others' cards tell; end with two or three sentences on what I should take from this hand."
 }

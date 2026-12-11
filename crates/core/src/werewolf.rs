@@ -27,6 +27,75 @@
 //! What a model at the table is told and asked, and how its answer is read and held to the rules, is `play`.
 //!
 //! Left out: the sheriff, a wolf giving himself up, the idiot and other roles.
+//!
+//! In more detail (this mode is hidden, so what a maintainer needs is kept here and not in `docs/dev/`):
+//!
+//! - `Rules::standard(n)`: 6 to 12 players, `n / 3` wolves, the seer and the witch, the hunter from 7, the guard from
+//!   10, the rest villagers; `Win::Edge` (屠边: no villager or no god left) or `Win::City` (屠城: no good player left);
+//!   `days` nights before a game ends with no winner. `Game::new` deals by lot from a seed (`roll`, splitmix64 kept in
+//!   the record, so a game is the same from the same seed), `Game::seated` in the order written.
+//! - `pending()` is every decision that can be made now (`Ask`: the seat, the `Act`, the seats it may pick, whether it
+//!   may pass) and `answer(seat, Answer)` takes one: checked against the rules (an error is a sentence for the player,
+//!   to ask again with), then `go_on` moves through every stage that waits for nobody. `Answer` is one shape for every
+//!   act (`pick`, `words`, `save`, `thought`), each reading what it needs, so a model is given one JSON object to fill.
+//! - A night asks the guard, the seer and the first wolf at once; the wolves one after another, each seeing what the
+//!   earlier ones said and named; the witch once they are done (`Act::Brew` says whom she was told was bitten, only
+//!   while the antidote is unused). The pack bites whom most named, passing counted as a name, a tie to the one named
+//!   last. A seat guarded and saved dies (同守同救); the guard does not guard one seat two nights running; the witch cannot
+//!   save herself and uses one potion a night.
+//! - At daybreak the dead are said without how (`Dawn`; how is `Died`, seen by nobody). Then `Stage::Due`: last words
+//!   (the first night's dead, every day's, whoever the hunter shot) and the hunter's shot (unless poisoned), one after
+//!   another. A day is every living seat speaking in turn from a seat drawn by lot, then all voting at once, the votes
+//!   told together; a tie is spoken over by those tied and voted on by the rest, and a second tie exiles nobody. The
+//!   village's win is asked before the wolves'.
+//! - Everything is an `Event` with who sees it (`Seen::All`, `Seats`, `Nobody`); `view(seat)` is what a seat knows and
+//!   the only thing a player is to be handed; `Event::line` says it in a sentence. A wolf's word to the pack is seen by
+//!   the pack, a check by the seer, what a player thinks (`Answer::thought`) by that seat alone, not even its pack.
+//!
+//! Models at the table (`werewolf/play.rs`): a seat is one model, asked one decision at a time. `system` is who it is
+//! (its seat and role, what its side wants, a line of what its role may keep to itself) and the rules of the roles
+//! dealt; it is the same for the seat all game. `prompt` is the seat's `view` as lines, in the order things happened,
+//! then who is alive, then the decision with the seats it may pick and the JSON to fill (`thought` first, then `words`
+//! and `pick` or `save` as the act needs). `read` takes a seat as a number, as words with a number in them (「3号」) or
+//! `null`. `decide` holds each answer against the rules on a copy of the game; one that does not pass is asked again in
+//! the same talk (the reply, then the reason), and after `TRIES` the seat gets `least` (passing, or the first seat
+//! offered), said in `Decided::fell_back`. A model's own failure is the caller's.
+//!
+//! What a seat is handed only grows at its end: a seat's next request starts with the whole of its last one but for the
+//! line of who is alive and the question, so a service that caches by prefix reads most of it from there. That was
+//! measured, the other way (the table's events first, the seat's own after) was not: it rewrites the middle of the
+//! request whenever something only the seat saw comes. Measured with `werewolf_probe` (`crates/net/examples`) in
+//! December 2026, nine players, 屠边, five games: one with `deepseek/deepseek-flash` in every seat (45 decisions, all
+//! first time, 59% of the input read from the cache, 379 s), four with `deepseek/deepseek-flash`,
+//! `kimi/k3.1-pro-highspeed`, `closeai/gemini-4-neon` and `grok/grok-4.7` taking the seats in turn (209 decisions: one
+//! asked again, by DeepSeek, one not answered by the service; cached 63–68% DeepSeek, 57–72% Kimi, 37–47% Grok, 0%
+//! Gemini through its proxy; 9 to 26 minutes a game, Kimi about 45 s a request). The village won three, the wolves two.
+//! The play was the game's: a seer checked a wolf on the first night and claimed it the first day, a wolf voted out its
+//! own pack mate to look good, wolves claimed the seer with a false check and had the true one exiled on day 1, a witch
+//! read the pack from a dead wolf's last words and poisoned the last of them. Claude and Codex were not reachable
+//! through the gateway that day.
+//!
+//! A speech and last words are asked with what they stand on beside the words (`Stand`: `claim`, the role the words
+//! claim; `check`, a check they report, `{seat, wolf}`; `aim`, the one seat they go after), read in the forms models
+//! write them (`play::stand`: a role in either language, a verdict as a flag or as 查杀 / 金水) and held only against the
+//! table (other seats of the game, `Game::answer`), never against the truth: a wolf claims the seer as the words do.
+//! They are kept on `What::Said` for the window's stage (查杀！, 对跳！, 点名) and are not in what another seat is told
+//! (`Event::line`), so the seats play on the words as before. Measured with `werewolf_probe` in December 2026, six
+//! players, three games on each side with the same seeds, `deepseek/deepseek-flash`, `codex/gpt-6-luna` and
+//! `kimi/kimi-for-coding-highspeed` in turn: every decision held the first time on both sides (67 before, 71 after);
+//! the cache read 54 → 50% for DeepSeek, 71 → 70% GPT, 58 → 58% Kimi; of 26 speeches 19 marked a claim, 6 a check and
+//! 23 an aim, and each mark said what its words said (a true seer's 查杀 and the wolf's counter-claim with a 查杀 back, a
+//! 金水, a witch owning up).
+//!
+//! A speech the person typed is read for the same by rules (`play::stand_in`): a claim in so many words (我是预言家, 我跳女巫,
+//! 我是5号村民, I'm the seer; not 我不是), a check only from a seat that claims the seer in it or before (anyone else naming a
+//! 金水 repeats someone's; 4号给我查杀 is a check on the speaker), the seat it goes after by what it votes for (its last word
+//! on it), then one it calls a wolf, then one it suspects in its own name; seats in figures or 三号. Held against what
+//! the models marked of their own 26 speeches in the measurement above, the rules read the same claim in 25, the same
+//! check in all 26, and the same seat in 21, and the five others they left unmarked: a mark missed, none made up.
+//!
+//! Left out: the sheriff, a wolf giving himself up, the idiot and other roles, and wolves talking more than once a
+//! night.
 
 pub mod play;
 
