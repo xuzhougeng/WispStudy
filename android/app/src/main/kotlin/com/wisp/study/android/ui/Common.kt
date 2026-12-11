@@ -99,6 +99,7 @@ fun words(error: PeerError): String = error.said ?: stringResource(
         PeerError.Code.BROKEN -> R.string.error_broken
         PeerError.Code.NOT_TAKEN -> R.string.error_not_taken
         PeerError.Code.NOT_IN_DEMO -> R.string.error_not_in_demo
+        PeerError.Code.CANNOT_SCREEN -> R.string.error_cannot_screen
         else -> R.string.error_failed
     }
 )

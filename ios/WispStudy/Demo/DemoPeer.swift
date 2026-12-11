@@ -11,6 +11,10 @@ final class DemoPeer: Peer, @unchecked Sendable {
     /// Conversations asked in this demo, so that 历史 shows them. Guarded by `lock`.
     private var asked: [DemoConversation] = []
     private var stopped: Set<String> = []
+    /// 筛选 in the demo: the decisions made here, by paper, and each write's papers in the order decided. Kept while
+    /// the app runs, never written: the demo's queue comes back with the app. Guarded by `lock`.
+    private var decided: [String: String] = [:]
+    private var writes: [[String]] = []
     private let lock = NSLock()
 
     init(fixtures: DemoFixtures = .bundled, pace: Double = 1) {
@@ -38,6 +42,7 @@ final class DemoPeer: Peer, @unchecked Sendable {
         case "search_conversations": return CallAnswer(json: searchConversations(args))
         case "search_fulltext": return CallAnswer(json: fixtures.searchFulltext(args))
         case "list_podcasts": return CallAnswer(json: fixtures.podcasts(args))
+        case "screening_queue": return CallAnswer(json: fixtures.screeningQueue(args, decided: lock.withLock { decided }))
         // The demo's computer has translated nothing: the reader says so when 对照译文 is tapped.
         case "read_pdf_translation": return CallAnswer(json: fixtures.answer(tool, args) ?? ["paragraphs": 0, "translated": 0, "passages": []])
         default: break
@@ -130,6 +135,31 @@ final class DemoPeer: Peer, @unchecked Sendable {
     }
 
     func seenNow() async -> Presence { .here }
+
+    /// A decision of 筛选, kept in memory as the computer would write it.
+    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened {
+        try await pause(0.3)
+        let library = fixtures.libraryId(library) ?? library
+        return lock.withLock {
+            let was = decided[paper] ?? "pending"
+            decided[paper] = status
+            let write = write.flatMap { writes.indices.contains($0) ? $0 : nil } ?? { writes.append([]); return writes.count - 1 }()
+            writes[write].append(paper)
+            let left = fixtures.screeningQueue(["library": .string(library)], decided: decided)["total"].int ?? 0
+            return Screened(["write": .number(Double(write)), "paper": .string(paper), "screening": .string(status), "was": .string(was), "left": .number(Double(left))])
+        }
+    }
+
+    func unscreen(library: String, write: Int) async throws -> Screened {
+        try await pause(0.3)
+        let library = fixtures.libraryId(library) ?? library
+        return lock.withLock {
+            guard writes.indices.contains(write), let paper = writes[write].popLast() else { return Screened(["paper": nil]) }
+            decided[paper] = nil
+            let left = fixtures.screeningQueue(["library": .string(library)], decided: decided)["total"].int ?? 0
+            return Screened(["paper": .string(paper), "back": true, "screening": "pending", "left": .number(Double(left))])
+        }
+    }
 
     /// No podcast is made in the demo; its paper has one already.
     func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> {
@@ -271,6 +301,27 @@ struct DemoFixtures: Sendable {
     }
 
     func libraryName(_ id: String) -> String { libraries.first { $0["id"].text == id }?["name"].text ?? id }
+
+    /// `screening_queue` over the kept queue of a library (`make.sh` keeps all of it): the papers decided in this demo
+    /// leave it, and its part (`group`), counts and page are worked out here as the computer works them out.
+    func screeningQueue(_ args: [String: JSON], decided: [String: String]) -> JSON {
+        guard let kept = answer("screening_queue", ["library": args["library"] ?? .null]) else {
+            return ["goal": "", "total": 0, "matching": 0, "offset": 0, "counts": [:], "papers": []]
+        }
+        let queue = kept["papers"].array.filter { decided[$0["id"].text] == nil }
+        let group = args["group"]?.string ?? ""
+        let matching = group.isEmpty ? queue : queue.filter { $0["group"].text == group }
+        var counts: [String: JSON] = [:]
+        for paper in queue { counts[paper["group"].text] = .number(Double((counts[paper["group"].text]?.int ?? 0) + 1)) }
+        let offset = max(args["offset"]?.int ?? 0, 0), limit = max(args["limit"]?.int ?? 20, 0)
+        var answer = kept.object
+        answer["total"] = .number(Double(queue.count))
+        answer["matching"] = .number(Double(matching.count))
+        answer["offset"] = .number(Double(offset))
+        answer["counts"] = .object(counts)
+        answer["papers"] = .array(Array(matching.dropFirst(offset).prefix(limit)))
+        return .object(answer)
+    }
 
     /// `list_papers`, its search done here over the kept list: every word in the title, the authors, the journal, the tags or the DOI.
     func papers(_ args: [String: JSON]) -> JSON {

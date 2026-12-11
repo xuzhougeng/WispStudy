@@ -72,8 +72,9 @@ is yours to check.
   computer, heard while they come) and a podcast in the demo. Build 9, uploaded by the script on 2026-12-10 from `main` at the merge of PR 694, is the first with 添加文献 and 生成播客 from
   the phone, the PDF reader (目录, 找字, the page left at, selection), the offline shelf, Mermaid drawn on the phone and
   paper titles in Spotlight. Build 10, uploaded on 2026-12-10 from `main` at the merge of PR 700, is the first with the
-  share extension and the 待发箱 (and the reader of PRs 698 and 699). The next upload of 0.1.0 is build **11**:
-  `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 11 --upload`. Ask App Store Connect (TestFlight › Builds) for the
+  share extension and the 待发箱 (and the reader of PRs 698 and 699). Build 11, uploaded by the script on 2026-12-11
+  from the branch of the PR that added it, is the first with 筛选 on the phone (it needs a desktop newer than 0.35.0).
+  The next upload of 0.1.0 is build **12**: `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 12 --upload`. Ask App Store Connect (TestFlight › Builds) for the
   highest number before choosing one: an upload from another Mac or checkout does not show here.
 - **The App Group** `group.com.wisp.study.ios`, which the app and its share extension `WispStudyShare` share
   (待发箱, `docs/dev/mobile.md`), was made by hand on 2026-12-10 on developer.apple.com and ticked on the App IDs
