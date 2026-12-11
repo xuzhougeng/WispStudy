@@ -49,7 +49,8 @@
 //! - Scripted: `guandan`,
 //!   `gddo:sit|watch|bots|models|one|to=N|deal|stop|go|again|thoughts|nothoughts|close|show|hint|pass|play|clear|review=N`,
 //!   `gdpick:<n>[,<n>…]`, `gdload:<game.json>[;seat=N]` (a `guandan_probe` record or a kept game; `src/dev.rs`);
-//!   局域网: `gddo:host|unhost|leave`, `gdjoin:<address>;<code>`.
+//!   局域网: `gddo:host|unhost|leave`, `gdjoin:<address>;<code>`; a debug build's room takes the code of
+//!   `WISP_STUDY_LAN_CODE`, so a second window (its own `WISP_STUDY_HOME`) joins at `127.0.0.1` with it.
 //!
 //! 局域网 (`guandan/lan.rs`, over `wisp_core::lan` and `wisp_net::lan`): 开放给局域网 in the setup opens the game to
 //! Wisp Study on the other computers of the network, which join from their own setup with the address and the room
@@ -773,10 +774,10 @@ impl Workspace {
             let place = game.out.iter().position(|out| *out == seat);
             let name = if played.person == Some(seat) { tf!("{} 号（你）", "Seat {} (you)", seat) } else { seat_name(seat) };
             let count = place.map_or_else(|| tf!("{} 张", "{} cards", left), |place| place_words(place + 1).to_string());
-            let mut player = if played.person == Some(seat) { None } else { Some(lan::seat_title(&played.models, &played.titles, seat)) };
-            // A guest away from this window's room: the code plays for it until it is back.
-            let lan_seat = played.models.get(seat - 1).is_some_and(|model| model == LAN) && table.guest.is_none();
-            if lan_seat && table.host.as_ref().is_none_or(|host| host.away.contains(&seat)) && let Some(name) = player.as_mut() { *name = tf!("{} · 掉线，代码代打", "{} · away, the code plays", name) }
+            let player = if played.person == Some(seat) { None } else { Some(lan::seat_title(&played.models, &played.titles, seat)) };
+            // A guest away from this window's room: the code plays for it until it is back, said before the name,
+            // which may be cut short.
+            let away = self.guandan_away(played, table, seat);
             let turn = pending.contains(&seat);
             let thinking = turn && played.person != Some(seat) && table.busy() && !table.stopped;
             let words = said[seat - 1].clone();
@@ -789,6 +790,7 @@ impl Workspace {
                         .when(thinking, |d| d.child(ui::spinner(("gd-thinking", seat), 11., Theme::text_tertiary()))))
                     .child(div().flex().gap(px(4.)).text_size(text_px(11.))
                         .child(div().text_color(if left <= 6 && place.is_none() { Theme::warning() } else { Theme::text_secondary() }).child(count))
+                        .when(away, |d| d.child(div().id(("gd-away", seat)).flex_none().text_color(Theme::warning()).child(t("掉线")).tooltip(ui::tip(t("这位玩家连不上了，代码替他出牌，回来后再交还")))))
                         .children(player.map(|player| div().max_w(px(90.)).truncate().text_color(Theme::text_tertiary()).child(player)))));
             let bubble = words.map(|(at, words)| ui::fade_in(("gd-said", at), div().max_w(px(160.)).px(px(8.)).py(px(3.)).rounded(px(8.)).bg(Theme::bg_sunken()).border_1().border_color(Theme::line()).text_size(text_px(11.)).text_color(Theme::text()).child(format!("「{}」", words))).into_any_element());
             let at = match side(seat) {
@@ -886,10 +888,17 @@ impl Workspace {
         rows
     }
 
+    /// Whether a guest's seat of this window's game is played by the code because the guest is away (or the room is
+    /// closed).
+    fn guandan_away(&self, played: &Played, table: &Table, seat: usize) -> bool {
+        let lan_seat = played.models.get(seat - 1).is_some_and(|model| model == LAN) && table.guest.is_none() && played.person != Some(seat);
+        lan_seat && table.host.as_ref().is_none_or(|host| host.away.contains(&seat))
+    }
+
     fn guandan_waiting(&self, played: &Played, table: &Table) -> Option<String> {
         if played.game.over() || table.yours().is_some() || table.stopped || !table.error.is_empty() { return None }
         // A model deciding, or a guest (at another computer, or this one's seat seen from there).
-        let mut seats: Vec<usize> = played.game.pending().iter().map(|ask| ask.seat).filter(|seat| Some(*seat) != played.person && played.models.get(seat - 1).is_some_and(|model| model != BOT)).collect();
+        let mut seats: Vec<usize> = played.game.pending().iter().map(|ask| ask.seat).filter(|seat| Some(*seat) != played.person && played.models.get(seat - 1).is_some_and(|model| model != BOT) && !self.guandan_away(played, table, *seat)).collect();
         if seats.is_empty() { return None }
         seats.sort();
         seats.dedup();

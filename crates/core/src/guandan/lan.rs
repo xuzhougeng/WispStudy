@@ -41,13 +41,14 @@ impl Game {
 }
 
 /// What the guest of `seat` is shown of `played` (none before the deal): the game by its eyes, who plays each seat
-/// by kind only (the code player, a guest, a model) and by the names in `seats`, the seat as its own.
+/// by kind only (the code player, a person, a model) and by the names in `seats`, the seat as its own.
 pub fn sight(played: Option<&Played>, seat: usize, seats: Vec<String>) -> Sight {
     let played = played.map(|played| Played {
         id: played.id.clone(),
         created_at: played.created_at.clone(),
         game: played.game.seen_by(seat),
-        models: played.models.iter().map(|model| if model == BOT || model == LAN { model.clone() } else { "model".into() }).collect(),
+        // The host's own seat is a person at another computer, as a guest's is, whatever it was kept as.
+        models: played.models.iter().enumerate().map(|(at, model)| if played.person == Some(at + 1) || model == LAN { LAN.into() } else if model == BOT { model.clone() } else { "model".into() }).collect(),
         titles: seats.clone(),
         person: Some(seat),
     });
@@ -112,7 +113,8 @@ mod tests {
         let played = Played { id: "G-1".into(), game: Game::new(Rules::default(), 3), models: vec![BOT.into(), "P-secret".into(), LAN.into(), String::new()], titles: vec!["你".into(), "m".into(), "甲".into(), "m".into()], person: Some(1), ..Played::default() };
         let sight = sight(Some(&played), 3, vec!["主机".into(), "m".into(), "甲".into(), "m".into()]);
         let shown = sight.played.unwrap();
-        assert_eq!(shown.models, vec!["bot", "model", "lan", "model"]);
+        // Seat 1 is the host's own, kept as the code player's.
+        assert_eq!(shown.models, vec!["lan", "model", "lan", "model"]);
         assert_eq!(shown.person, Some(3));
         assert_eq!(shown.titles[0], "主机");
         assert_eq!(shown.game.holds(3), played.game.holds(3));

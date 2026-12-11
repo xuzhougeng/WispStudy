@@ -102,7 +102,12 @@ impl Workspace {
         if table.host.is_some() || table.guest.is_some() { return }
         // A guest takes a seat the person does not: the person sits while the room is open.
         table.setup.sit = true;
-        let room = Room::new(GAME, &crate::remote::computer_name(), open_seats(true));
+        // A scripted window's guest has to know the code before the host draws it (`WISP_STUDY_LAN_CODE`, `guandan.rs`).
+        let fixed: Option<String> = if cfg!(debug_assertions) { wisp_core::settings::env("LAN_CODE") } else { None };
+        let room = match fixed {
+            Some(code) => Room::with_code(GAME, &crate::remote::computer_name(), open_seats(true), &code),
+            None => Room::new(GAME, &crate::remote::computer_name(), open_seats(true)),
+        };
         let code = room.code().to_string();
         let (running, heard) = match wisp_net::lan::start_here(room) {
             Ok(started) => started,

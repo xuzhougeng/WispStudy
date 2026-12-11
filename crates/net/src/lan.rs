@@ -132,7 +132,8 @@ fn one(stream: TcpStream, shared: &Shared) {
                 Ok(body) => {
                     whole = true;
                     asked.body = body;
-                    answer(&asked, shared)
+                    let peer = reader.get_ref().stream.try_clone().ok();
+                    answer(&asked, shared, &|| peer.as_ref().is_none_or(closed))
                 }
                 Err(_) => (400, json!({ "error": "请求读不出来。" })),
             }
@@ -146,8 +147,26 @@ fn one(stream: TcpStream, shared: &Shared) {
     if !whole { linger(&mut timed) }
 }
 
-/// What the room does with a request, the held and the handed-on ones seen through.
-fn answer(asked: &Asked, shared: &Shared) -> (u16, Value) {
+/// Whether the other end of a connection has closed it: a guest whose app quit stops counting as at the table now,
+/// not when its request would have been answered.
+fn closed(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() { return true }
+    let mut byte = [0u8; 1];
+    let gone = match stream.peek(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(err) => err.kind() != std::io::ErrorKind::WouldBlock,
+    };
+    let _ = stream.set_nonblocking(false);
+    gone
+}
+
+/// How often a held request looks whether its guest is still there.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// What the room does with a request, the held and the handed-on ones seen through; `gone` says whether the guest
+/// closed the connection.
+fn answer(asked: &Asked, shared: &Shared, gone: &dyn Fn() -> bool) -> (u16, Value) {
     let reply = {
         let mut room = shared.room();
         let reply = room.handle(asked, Instant::now());
@@ -163,7 +182,8 @@ fn answer(asked: &Asked, shared: &Shared) -> (u16, Value) {
             while room.version() <= since && !room.closed() && !shared.stopped.load(Ordering::SeqCst) {
                 let left = until.saturating_duration_since(Instant::now());
                 if left.is_zero() { break }
-                room = shared.changed.wait_timeout(room, left).map_or_else(|poisoned| poisoned.into_inner().0, |(room, _)| room);
+                room = shared.changed.wait_timeout(room, left.min(LOOK)).map_or_else(|poisoned| poisoned.into_inner().0, |(room, _)| room);
+                if gone() { break }
             }
             room.holding(seat, false, Instant::now());
             (200, serde_json::to_value(room.sight_for(seat)).unwrap_or_default())
@@ -329,6 +349,23 @@ mod tests {
         assert_eq!(Guest::join(&address, &join("1234", "乙")).unwrap().1.seat, 3);
         // A token no longer at the table is told so.
         assert!(guest.sight(0).unwrap_err().contains("重新加入"));
+    }
+
+    #[test]
+    fn a_guest_whose_app_quit_while_waiting_counts_as_there_no_longer_than_gone() {
+        use std::io::Write as _;
+        let (running, _heard) = start(0, Room::with_code("guandan", "主机", vec![3], "1234")).unwrap();
+        let address = format!("127.0.0.1:{}", running.port());
+        let (guest, joined) = Guest::join(&address, &join("1234", "甲")).unwrap();
+        let version = guest.sight(0).unwrap().version;
+        // A request for the sight held, its connection then dropped as a quitting app drops it.
+        let mut raw = TcpStream::connect(("127.0.0.1", running.port())).unwrap();
+        write!(raw, "GET /table/sight?since={version} HTTP/1.1\r\nAuthorization: Bearer {}\r\n\r\n", joined.token).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(running.with(|room| room.present(3, Instant::now() + lan::GONE * 2)));
+        drop(raw);
+        std::thread::sleep(LOOK + Duration::from_millis(500));
+        assert!(!running.with(|room| room.present(3, Instant::now() + lan::GONE)));
     }
 
     #[test]
