@@ -8,73 +8,19 @@
 //! (`guandan_heard`). A tick every `TICK` looks who is away, so a seat whose guest left is played for.
 //!
 //! A guest's column holds the game as its seat is sent it, never runs it (`guandan_pump` returns at once) and keeps
-//! nothing in the library: it asks for the sight over and over (`guest_listen`), each request held by the host until
+//! nothing in the library: it asks for the sight over and over (`crate::lan_table`), each request held by the host until
 //! something changed, and sends the seat's decision once it held against the rules on what it was sent
 //! (`guandan_send`).
 
 use super::Table;
+pub(super) use crate::lan_table::{Hosting, Seated};
 use crate::app::Workspace;
 use crate::i18n::t;
+use crate::lan_table::Saw;
 use gpui::*;
-use std::time::{Duration, Instant};
 use wisp_core::guandan::lan::{sight, Sight, GAME, LAN};
 use wisp_core::guandan::{Answer, Ask, BOT};
-use wisp_core::lan::{Heard, Join, Room};
-
-/// How often the host looks who is away.
-const TICK: Duration = Duration::from_secs(2);
-/// How long a guest waits before asking again after the host could not be reached.
-const AGAIN: Duration = Duration::from_secs(3);
-
-/// The room this window opened.
-pub(super) struct Hosting {
-    running: wisp_net::lan::Running,
-    pub code: String,
-    /// Where the guests reach it: the `.local` name, then the address.
-    pub addresses: Vec<String>,
-    /// The seats a guest had and is away from, as last looked.
-    pub away: Vec<usize>,
-}
-
-impl Hosting {
-    pub fn present(&self, seat: usize, now: Instant) -> bool {
-        self.running.with(|room| room.present(seat, now))
-    }
-
-    /// Who sits where, by seat.
-    pub fn guests(&self) -> Vec<(usize, String)> {
-        self.running.with(|room| room.guests().iter().map(|guest| (guest.seat, guest.name.clone())).collect())
-    }
-
-    /// What a person tells the others to type.
-    pub fn invitation(&self) -> String {
-        tf!("Wisp Study 掼蛋 · 地址 {} · 房间码 {}", "Wisp Study Guandan · address {} · room code {}", self.addresses.first().cloned().unwrap_or_default(), self.code)
-    }
-}
-
-/// The game of another computer this window sits at.
-pub(super) struct Seated {
-    guest: wisp_net::lan::Guest,
-    pub seat: usize,
-    pub host: String,
-    pub seats: Vec<String>,
-    /// The room's version last shown, and the least a sight must be of after a decision was taken.
-    version: u64,
-    at_least: u64,
-    /// Which joining this is, so the requests of an earlier one stop.
-    pub id: u64,
-    /// Why the host could not be reached, while it cannot.
-    pub trouble: String,
-    pub closed: bool,
-    /// A decision is on its way.
-    pub sending: bool,
-}
-
-impl Seated {
-    pub fn address(&self) -> &str {
-        self.guest.address()
-    }
-}
+use wisp_core::lan::Heard;
 
 /// The seats a guest takes: the partner's first, then the others; every seat when the person watches.
 fn open_seats(sit: bool) -> Vec<usize> {
@@ -93,7 +39,6 @@ impl Workspace {
 
     /// The game opened to the network (`on`), or closed: the guests are told, and their seats played for.
     pub(super) fn guandan_host(&mut self, on: bool, cx: &mut Context<Self>) {
-        let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
         let Some(table) = self.gd_table() else { return };
         if !on {
             table.host = None;
@@ -102,41 +47,17 @@ impl Workspace {
         if table.host.is_some() || table.guest.is_some() { return }
         // A guest takes a seat the person does not: the person sits while the room is open.
         table.setup.sit = true;
-        // A scripted window's guest has to know the code before the host draws it (`WISP_STUDY_LAN_CODE`, `guandan.rs`).
-        let fixed: Option<String> = if cfg!(debug_assertions) { wisp_core::settings::env("LAN_CODE") } else { None };
-        let room = match fixed {
-            Some(code) => Room::with_code(GAME, &crate::remote::computer_name(), open_seats(true), &code),
-            None => Room::new(GAME, &crate::remote::computer_name(), open_seats(true)),
-        };
-        let code = room.code().to_string();
-        let (running, heard) = match wisp_net::lan::start_here(room) {
-            Ok(started) => started,
+        let (hosting, heard) = match Hosting::open(GAME, open_seats(true)) {
+            Ok(opened) => opened,
             Err(err) => {
-                table.error = tf!("牌桌开不起来：{}", "The table could not be opened: {}", err);
+                table.error = err;
                 return cx.notify();
             }
         };
-        let port = running.port();
-        let mut addresses = vec![format!("{}:{port}", wisp_net::relay::near_host())];
-        if let Some(ip) = wisp_net::relay::near_address() {
-            let ip = format!("{ip}:{port}");
-            if !addresses.contains(&ip) { addresses.push(ip) }
-        }
+        let code = hosting.code.clone();
         table.error.clear();
-        table.host = Some(Hosting { running, code: code.clone(), addresses, away: Vec::new() });
-        // What the room hears, for as long as it is open.
-        let at = library.clone();
-        cx.spawn(async move |this, cx| {
-            while let Ok(news) = heard.recv().await {
-                if this.update(cx, |this, cx| this.in_library(&at, cx, |this, cx| this.guandan_heard(news, cx))).is_err() { break }
-            }
-        }).detach();
-        // Who is away, looked at while the room is open.
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(TICK).await;
-            let open = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.guandan_tick(&code, cx)).unwrap_or(false)).unwrap_or(false);
-            if !open { break }
-        }).detach();
+        table.host = Some(hosting);
+        self.lan_hear(code, heard, Self::guandan_heard, Self::guandan_tick, cx);
         self.guandan_keep(cx);
     }
 
@@ -144,12 +65,7 @@ impl Workspace {
     fn guandan_tick(&mut self, code: &str, cx: &mut Context<Self>) -> bool {
         let Some(table) = self.gd_table() else { return false };
         let Some(host) = table.host.as_mut().filter(|host| host.code == code) else { return false };
-        let now = Instant::now();
-        let away: Vec<usize> = host.guests().into_iter().map(|(seat, _)| seat).filter(|seat| !host.present(*seat, now)).collect();
-        if away != host.away {
-            host.away = away;
-            self.guandan_pump(cx);
-        }
+        if host.look() { self.guandan_pump(cx) }
         true
     }
 
@@ -167,7 +83,7 @@ impl Workspace {
                 let said = self.guandan_guest_answer(seat, answer);
                 let said = said.map(|()| {
                     self.guandan_pump(cx);
-                    self.gd_table().and_then(|table| table.host.as_ref()).map_or(0, |host| host.running.with(|room| room.version()))
+                    self.gd_table().and_then(|table| table.host.as_ref()).map_or(0, Hosting::version)
                 });
                 let _ = reply.send(said);
             }
@@ -210,16 +126,11 @@ impl Workspace {
             }
         }).collect();
         let sights: Vec<(usize, serde_json::Value)> = guests.iter().map(|(seat, _)| (*seat, serde_json::to_value(sight(played, *seat, seats.clone())).unwrap_or_default())).collect();
-        let dealt = played.is_some();
-        host.running.with(|room| {
-            room.set_dealt(dealt);
-            room.show(sights);
-        });
+        host.show(played.is_some(), sights);
     }
 
     /// Sit at the game at the address typed, with its code.
     pub(super) fn guandan_join(&mut self, cx: &mut Context<Self>) {
-        let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
         let Some(table) = self.gd_table() else { return };
         if table.host.is_some() || table.played.is_some() { return }
         let address = table.address.read(cx).text().trim().to_string();
@@ -230,34 +141,26 @@ impl Workspace {
         }
         table.error = t("正在加入…").into();
         cx.notify();
-        let join = Join { game: GAME.into(), code, name: crate::remote::computer_name() };
-        let work = cx.background_executor().spawn(async move { wisp_net::lan::Guest::join(&address, &join) });
-        cx.spawn(async move |this, cx| {
-            let joined = work.await;
-            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
-                let Some(table) = this.gd_table() else { return };
-                match joined {
-                    Ok((guest, joined)) => {
-                        let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64);
-                        table.error.clear();
-                        table.guest = Some(Seated { guest, seat: joined.seat, host: joined.host, seats: Vec::new(), version: 0, at_least: 0, id, trouble: String::new(), closed: false, sending: false });
-                        this.guest_listen(library.clone(), id, cx);
-                    }
-                    Err(err) => table.error = err,
+        self.lan_join(GAME, address, code, |this, joined, cx| {
+            let Some(table) = this.gd_table() else { return };
+            match joined {
+                Ok(seated) => {
+                    let id = seated.id;
+                    table.error.clear();
+                    table.guest = Some(seated);
+                    this.lan_listen(id, |this| this.gd_table()?.guest.as_mut(), Self::guest_saw, cx);
                 }
-                cx.notify();
-            }));
-        }).detach();
+                Err(err) => table.error = err,
+            }
+            cx.notify();
+        }, cx);
     }
 
     /// Get up from the game of another computer: it is told, and the column is a setup again.
     pub(super) fn guandan_leave(&mut self, cx: &mut Context<Self>) {
         let Some(table) = self.gd_table() else { return };
         let Some(seated) = table.guest.take() else { return };
-        if !seated.closed {
-            let guest = seated.guest.clone();
-            cx.background_executor().spawn(async move { guest.leave() }).detach();
-        }
+        seated.leave(cx);
         table.played = None;
         table.error.clear();
         table.picked.clear();
@@ -265,45 +168,18 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Ask for the seat's sight over and over while this joining stands, each request held until something changed.
-    fn guest_listen(&mut self, library: String, id: u64, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            let asked = this.update(cx, |this, cx| this.in_library(&library, cx, |this, _| {
-                this.gd_table().and_then(|table| table.guest.as_ref()).filter(|seated| seated.id == id && !seated.closed).map(|seated| (seated.guest.clone(), seated.version))
-            }).flatten()).ok().flatten();
-            let Some((guest, since)) = asked else { break };
-            let seen = cx.background_executor().spawn(async move { guest.sight(since) }).await;
-            let failed = seen.is_err();
-            let going = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.guest_saw(id, seen, cx)).unwrap_or(false)).unwrap_or(false);
-            if !going { break }
-            if failed { cx.background_executor().timer(AGAIN).await }
-        }).detach();
-    }
-
     /// What the seat was sent, shown; whether to go on asking.
     fn guest_saw(&mut self, id: u64, seen: Result<wisp_core::lan::Seen, String>, cx: &mut Context<Self>) -> bool {
         let Some(table) = self.gd_table() else { return false };
         let Some(seated) = table.guest.as_mut().filter(|seated| seated.id == id) else { return false };
-        let seen = match seen {
-            Ok(seen) => seen,
-            Err(err) => {
-                // A token the room no longer knows will not be let in again by asking.
-                let gone = err.contains("重新加入");
-                seated.trouble = err;
-                seated.closed = gone;
-                cx.notify();
-                return !gone;
-            }
+        let saw = seated.saw(seen);
+        cx.notify();
+        let sight = match saw {
+            Saw::Same => return true,
+            Saw::Stop => return false,
+            Saw::New(sight) => sight,
         };
-        seated.trouble.clear();
-        if seen.closed {
-            seated.closed = true;
-            cx.notify();
-            return false;
-        }
-        if seen.version <= seated.version || seen.version < seated.at_least { return true }
-        seated.version = seen.version;
-        let Ok(sight) = serde_json::from_value::<Sight>(seen.sight) else { return true };
+        let Ok(sight) = serde_json::from_value::<Sight>(sight) else { return true };
         seated.seats = sight.seats;
         let before = table.played.as_ref().map(|played| (played.id.clone(), played.person.map(|seat| played.game.holds(seat).to_vec()).unwrap_or_default()));
         match (sight.played, before) {
@@ -319,7 +195,6 @@ impl Workspace {
             }
             (None, _) => table.played = None,
         }
-        cx.notify();
         true
     }
 
@@ -335,31 +210,26 @@ impl Workspace {
             table.scroll.scroll_to_bottom();
             return cx.notify();
         }
-        seated.sending = true;
-        let (guest, id) = (seated.guest.clone(), seated.id);
-        let body = serde_json::to_value(&answer).unwrap_or_default();
-        let work = cx.background_executor().spawn(async move { guest.answer(&body) });
+        if !seated.send(serde_json::to_value(&answer).unwrap_or_default(), library, Self::guandan_sent, cx) { return }
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            let taken = work.await;
-            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
-                let Some(table) = this.gd_table() else { return };
-                let Some(seated) = table.guest.as_mut().filter(|seated| seated.id == id) else { return };
-                seated.sending = false;
-                match taken {
-                    Ok(version) => {
-                        seated.at_least = version;
-                        table.error.clear();
-                        table.picked.clear();
-                        table.hint = 0;
-                        table.say.update(cx, |input, cx| input.set_text("", cx));
-                    }
-                    Err(err) => table.error = err,
-                }
-                table.scroll.scroll_to_bottom();
-                cx.notify();
-            }));
-        }).detach();
+    }
+
+    /// What came of the decision sent.
+    fn guandan_sent(&mut self, id: u64, taken: Result<u64, String>, cx: &mut Context<Self>) {
+        let Some(table) = self.gd_table() else { return };
+        let Some(seated) = table.guest.as_mut().filter(|seated| seated.id == id) else { return };
+        seated.sent(&taken);
+        match taken {
+            Ok(_) => {
+                table.error.clear();
+                table.picked.clear();
+                table.hint = 0;
+                table.say.update(cx, |input, cx| input.set_text("", cx));
+            }
+            Err(err) => table.error = err,
+        }
+        table.scroll.scroll_to_bottom();
+        cx.notify();
     }
 }
 

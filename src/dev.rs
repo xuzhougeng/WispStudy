@@ -308,7 +308,8 @@ impl Workspace {
                 // stage saying the speeches from event E on;
                 // `wwdo:players=N|edge|city|sit|watch|deal|stop|go|again|skip|thoughts|nothoughts|close|show` are the
                 // setup's and the head's buttons, `wwpick:<seat>|none|rescue` the person's seat's choice, `wwsay:<words>`
-                // what it says, `wwspot:<seat>` a player's history (0 for everyone).
+                // what it says, `wwspot:<seat>` a player's history (0 for everyone). 局域网 as 掼蛋's: `wwdo:host|unhost|leave`,
+                // `wwjoin:<address>;<code>`.
                 "werewolf" => {
                     self.werewolf_begin(window, cx);
                     None
@@ -356,9 +357,21 @@ impl Workspace {
                         "nothoughts" => Some(Do::Thoughts(false)),
                         "close" => Some(Do::Beside(false)),
                         "show" => Some(Do::Beside(true)),
+                        "host" => Some(Do::Host(true)),
+                        "unhost" => Some(Do::Host(false)),
+                        "leave" => Some(Do::Leave),
                         other => other.strip_prefix("players=").and_then(|n| n.parse().ok()).map(Do::Players),
                     };
                     what.map(Cmd::Werewolf)
+                }
+                "wwjoin" => {
+                    let (address, code) = arg.split_once(';').unwrap_or((arg, ""));
+                    if let Some(table) = self.lib.as_ref().and_then(|lib| lib.werewolf.as_ref()) {
+                        let (field, code_field) = (table.address.clone(), table.code.clone());
+                        field.update(cx, |input, cx| input.set_text(address.trim(), cx));
+                        code_field.update(cx, |input, cx| input.set_text(code.trim(), cx));
+                    }
+                    Some(Cmd::Werewolf(crate::werewolf::Do::Join))
                 }
                 "wwpick" => Some(Cmd::Werewolf(match arg {
                     "none" => crate::werewolf::Do::Pick(None),

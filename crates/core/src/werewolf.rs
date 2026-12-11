@@ -97,6 +97,7 @@
 //! Left out: the sheriff, a wolf giving himself up, the idiot and other roles, and wolves talking more than once a
 //! night.
 
+pub mod lan;
 pub mod play;
 
 use serde::{Deserialize, Serialize};
@@ -350,7 +351,8 @@ pub fn seats_in_words(seats: &[usize]) -> String {
 }
 
 /// A decision the game waits for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "camelCase")]
 pub enum Act {
     Guard,
     Bite,
@@ -371,7 +373,7 @@ impl Act {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ask {
     pub seat: usize,
     pub act: Act,
