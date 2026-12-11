@@ -58,11 +58,20 @@ class ScreeningTest {
         val screens = mutableListOf<Pair<String, List<Choice>>>()
         val pages = mutableListOf<JsonObject>()
         var gate: CompletableDeferred<Unit>? = null
+        /** While set, an `unscreen` waits for it; what reaches the computer is noted in order. */
+        var undoGate: CompletableDeferred<Unit>? = null
+        val order = mutableListOf<String>()
+        override suspend fun unscreen(library: String, write: Int): Screened {
+            undoGate?.await()
+            order += "unscreen"
+            return demo.unscreen(library, write)
+        }
         override suspend fun call(tool: String, args: JsonObject): CallAnswer = demo.call(tool, args).also { if (tool == "screening_queue") pages += args }
         override suspend fun screen(library: String, decisions: List<Choice>, write: Int?, id: String): Screened {
             screens += id to decisions
             gate?.await()
             if (lost > 0) { lost--; throw PeerError(PeerError.Code.AWAY) }
+            order += "screen"
             return demo.screen(library, decisions, write, id)
         }
     }
@@ -197,6 +206,50 @@ class ScreeningTest {
         assertNull(s.retrying)
         assertEquals(listOf(first.at("id").text), s.decided.map { it.id })
         assertEquals(39, s.total)
+    }
+
+    @Test
+    fun aDecisionMadeWhileOneIsTakenBackWaitsForIt() = test {
+        val slow = Weak(DemoPeer(fixtures, "演示电脑", pace = 0.0))
+        val screening = Screening(library, slow, this)
+        screening.start()
+        val first = screening.state.value.current!!
+        screening.decide("included")
+        settled(screening)
+        slow.undoGate = CompletableDeferred()
+        val undoing = async { screening.undo() }
+        delay(10)
+        screening.decide("included")
+        delay(20)
+        assertEquals("nothing is sent while 撤销 is on its way", listOf("screen"), slow.order)
+        slow.undoGate!!.complete(Unit)
+        undoing.await()
+        settled(screening)
+        assertEquals(listOf("screen", "unscreen", "screen"), slow.order)
+        assertEquals("the one taken back is the one meant", first.at("id"), screening.state.value.current!!.at("id"))
+        assertEquals(1, screening.state.value.decided.size)
+    }
+
+    @Test
+    fun aVisitWithDecisionsOnTheirWayIsTakenUpAgain() = test {
+        val slow = Weak(DemoPeer(fixtures, "演示电脑", pace = 0.0)).apply { gate = CompletableDeferred() }
+        val first = Screening.of(library, slow, this)
+        first.start()
+        repeat(3) { first.decide("irrelevant") }
+        assertTrue(first.state.value.sending)
+        // Left and come back while they are on their way: the same, and its first page read again without them.
+        val again = Screening.of(library, slow, this)
+        assertTrue(again === first)
+        again.start()
+        val s = again.state.value
+        assertEquals("the computer still counts them; the phone does not", 37, s.total)
+        val held = s.queue.map { it.at("id").text }
+        assertTrue(s.decided.none { it.id in held })
+        assertEquals(s.counts.values.sum(), s.total)
+        slow.gate!!.complete(Unit)
+        settled(again)
+        // Nothing on its way: the next visit is a new one.
+        assertTrue(Screening.of(library, slow, this) !== first)
     }
 
     @Test

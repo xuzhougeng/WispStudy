@@ -380,7 +380,9 @@ class PeerError(val code: Code, val said: String? = null, val localOnly: Boolean
         /** The demo has nothing for this. */
         NOT_IN_DEMO(null),
         /** A peer that has no `screen` (筛选 from the phone). */
-        CANNOT_SCREEN(null);
+        CANNOT_SCREEN(null),
+        /** A paper decided on the phone was taken out of the library on the computer since. */
+        PAPER_GONE(null);
 
         companion object {
             fun of(wire: String) = entries.firstOrNull { it.wire == wire } ?: FAILED

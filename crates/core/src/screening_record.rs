@@ -45,6 +45,16 @@ CREATE TABLE IF NOT EXISTS screening_write_papers (
     reviewed_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (write_id, seq)
 );
+
+-- The requests of a phone whose decisions went into a write (`screen`, 筛选 on
+-- the phone), by the request's id, written in the same transaction as the
+-- decisions: one sent again (its answer was lost, the computer restarted) is
+-- answered from the write and not written twice.
+CREATE TABLE IF NOT EXISTS screening_requests (
+    id TEXT PRIMARY KEY NOT NULL,
+    write_id INTEGER NOT NULL REFERENCES screening_writes(id) ON DELETE CASCADE,
+    made_at TEXT NOT NULL
+);
 "#;
 
 /// The kinds of write, with the name of the face of 筛选 each is made on.
@@ -125,6 +135,12 @@ impl Store {
     /// write that stands, else into a new write of `kind` under the goal
     /// `criteria`; the write they went into is returned.
     pub fn record_screenings(&mut self, open: Option<i64>, kind: &str, criteria: &str, decisions: &[Decision]) -> Result<i64> {
+        self.record_screenings_for(None, open, kind, criteria, decisions)
+    }
+
+    /// `record_screenings` for a phone's request `request`, kept with the
+    /// write in the same transaction (`screening_request` finds it again).
+    pub fn record_screenings_for(&mut self, request: Option<&str>, open: Option<i64>, kind: &str, criteria: &str, decisions: &[Decision]) -> Result<i64> {
         if !KINDS.iter().any(|(key, _)| *key == kind) { bail!("不支持的筛选记录：{kind}") }
         let tx = self.db.transaction()?;
         let standing = match open {
@@ -149,8 +165,17 @@ impl Store {
                 params![id, seq, b.paper_id, b.screening, b.reason.trim(), b.reviewed_at, d.status, d.reason.trim(), d.reviewed_at],
             )?;
         }
+        if let Some(request) = request { tx.execute("INSERT INTO screening_requests(id, write_id, made_at) VALUES (?1, ?2, ?3)", params![request, id, now_iso()])?; }
         tx.commit()?;
         Ok(id)
+    }
+
+    /// The write a phone's request `request` went into, if it was written,
+    /// and what `paper` was before its last line there.
+    pub fn screening_request(&self, request: &str, paper: &str) -> Result<Option<(i64, String)>> {
+        let Some(write) = self.db.query_row("SELECT write_id FROM screening_requests WHERE id = ?1", [request], |r| r.get::<_, i64>(0)).optional()? else { return Ok(None) };
+        let was = self.db.query_row("SELECT was_status FROM screening_write_papers WHERE write_id = ?1 AND paper_id = ?2 ORDER BY seq DESC LIMIT 1", params![write, paper], |r| r.get::<_, String>(0)).optional()?;
+        Ok(Some((write, was.unwrap_or_default())))
     }
 
     /// 筛选记录, the latest first. A write with no paper left (each decision

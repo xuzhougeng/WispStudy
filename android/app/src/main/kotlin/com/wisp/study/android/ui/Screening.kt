@@ -93,7 +93,7 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun ScreeningScreen(s: Screen, route: Route.Screening) {
-    val screening = s.keep("screening") { Screening(route.library, s.peer, s.state.scope).also { m -> s.state.scope.launch { m.start() } } }
+    val screening = s.keep("screening") { Screening.of(route.library, s.peer, s.state.scope).also { m -> s.state.scope.launch { m.start() } } }
     val state by screening.state.collectAsState()
     val scope = s.state.scope
     val haptics = LocalHapticFeedback.current

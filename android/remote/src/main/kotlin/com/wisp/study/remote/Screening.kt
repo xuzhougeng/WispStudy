@@ -113,7 +113,8 @@ class Screening(
             set { it.copy(loading = false, error = e as? PeerError ?: PeerError(PeerError.Code.FAILED, e.message)) }
             return
         }
-        val unsent = (waiting + (batch?.decisions ?: emptyList())).map { it.id }.toSet()
+        val onTheirWay = waiting + (batch?.decisions ?: emptyList())
+        val unsent = onTheirWay.map { it.id }.toSet()
         val papers = answer.at("papers").list
         exhausted = papers.size >= (answer.at("matching").int ?: 0)
         skips = !answer.at("skipped").isNull
@@ -121,8 +122,9 @@ class Screening(
             it.copy(
                 loading = false, error = null, queue = papers.filter { p -> p.at("id").text !in unsent },
                 goal = answer.at("goal").text.ifEmpty { answer.at("topic").text },
-                total = answer.at("total").int ?: papers.size,
-                counts = answer.at("counts").fields.mapNotNull { (k, v) -> v.int?.let { k to it } }.toMap(),
+                // The computer still counts the decisions on their way as waiting.
+                total = ((answer.at("total").int ?: papers.size) - onTheirWay.size).coerceAtLeast(0),
+                counts = answer.at("counts").fields.mapNotNull { (k, v) -> v.int?.let { n -> k to (n - onTheirWay.count { it.paper.at("group").text == k }).coerceAtLeast(0) } }.toMap(),
             )
         }
         // The page was short of the decisions still on their way.
@@ -206,6 +208,8 @@ class Screening(
         } finally {
             inFlight = false
             set { it }
+            // Decided while it was on its way: sent now, after it.
+            if (waiting.isNotEmpty()) scope.launch { send() }
         }
     }
 
@@ -221,7 +225,9 @@ class Screening(
         try {
             while (true) {
                 val sent = batch ?: run {
-                    if (waiting.isEmpty()) return
+                    // 撤销 is on its way: the computer takes back the last line of the write, so nothing is written
+                    // before it is answered (`undo` sends what waits once it is).
+                    if (waiting.isEmpty() || inFlight) return
                     val taken = waiting.take(most)
                     repeat(taken.size) { waiting.removeFirst() }
                     Batch(randomHex(), taken, System.currentTimeMillis()).also { batch = it }
@@ -238,7 +244,7 @@ class Screening(
                         val left = screened.left?.let { (it - waiting.size).coerceAtLeast(0) } ?: s.total
                         if (gone.isEmpty()) s.copy(total = left, retrying = null)
                         // Taken out of the library on the computer since: nothing to decide there any more.
-                        else s.copy(total = left, retrying = null, decided = s.decided.filter { it.id !in gone }, failure = PeerError(PeerError.Code.NOT_FOUND, GONE))
+                        else s.copy(total = left, retrying = null, decided = s.decided.filter { it.id !in gone }, failure = PeerError(PeerError.Code.PAPER_GONE))
                     }
                     if (now.queue.size < LOW) scope.launch { more() }
                 } catch (e: CancellationException) {
@@ -325,9 +331,6 @@ class Screening(
 
     companion object {
         const val PAGE = 20
-        /** A decision whose paper was taken out of the library on the computer, in the computer's words for it. */
-        const val GONE = "电脑上的文献库里没有这篇文献：它可能已经被删掉了。"
-
         /** Fewer papers held than this, the next page is asked for. */
         const val LOW = 10
         /** As `remote::SCREEN_MOST`: the most decisions one `screen` carries, whatever a computer says. */
@@ -335,6 +338,19 @@ class Screening(
 
         /** Whether a decision that got this is sent again: no answer, or no relay. What the computer refused stays so. */
         fun passes(error: PeerError) = error.code in setOf(PeerError.Code.AWAY, PeerError.Code.OFFLINE, PeerError.Code.BUSY, PeerError.Code.BROKEN, PeerError.Code.NOT_TAKEN)
+
+        /** The screening of each library whose decisions may still be on their way. Read and changed on one thread. */
+        private val held = mutableMapOf<String, Screening>()
+
+        /**
+         * The screening of [library] for a visit to 筛选: the one of an earlier visit when its decisions are still on
+         * their way (the person left and came back on a weak network), so they are not decided and sent a second time
+         * beside it; else a new one.
+         */
+        fun of(library: String, peer: Peer, scope: CoroutineScope): Screening {
+            held[library]?.takeIf { it.peer === peer && it.state.value.sending }?.let { return it }
+            return Screening(library, peer, scope).also { held[library] = it }
+        }
 
         /** The parts of the queue a menu offers, in the window's order; empty is all of it. */
         val GROUPS = listOf("", "included", "uncertain", "irrelevant", "differs", "stale", "none")

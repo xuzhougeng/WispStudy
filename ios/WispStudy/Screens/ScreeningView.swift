@@ -82,6 +82,19 @@ final class Screening {
         self.retry = retry
     }
 
+    /// The screening of each library whose decisions may still be on their way.
+    private static var held: [String: Screening] = [:]
+
+    /// The screening of `library` for a visit to 筛选: the one of an earlier visit when its decisions are still on
+    /// their way (the person left and came back on a weak network), so they are not decided and sent a second time
+    /// beside it; else a new one.
+    static func of(library: String, peer: any Peer) -> Screening {
+        if let kept = held[library], kept.peer === peer, kept.sending { return kept }
+        let made = Screening(library: library, peer: peer)
+        held[library] = made
+        return made
+    }
+
     var current: JSON? { queue.first }
     /// Nothing left to show: not a page still on its way.
     var ended: Bool { queue.isEmpty && (exhausted || total == 0) }
@@ -92,10 +105,14 @@ final class Screening {
         let fresh = await Load.of { try await self.page(offset: 0) }
         switch fresh {
         case .loaded(let answer):
-            let unsent = Set(((batch?.decisions ?? []) + waiting).map(\.id))
+            let onTheirWay = (batch?.decisions ?? []) + waiting
+            let unsent = Set(onTheirWay.map(\.id))
             let papers = answer["papers"].array
             queue = papers.filter { !unsent.contains($0["id"].text) }
             take(answer)
+            // The computer still counts the decisions on their way as waiting.
+            total = max(total - onTheirWay.count, 0)
+            for made in onTheirWay { if let count = counts[made.paper["group"].text] { counts[made.paper["group"].text] = max(count - 1, 0) } }
             exhausted = papers.count >= answer["matching"].int ?? 0
             skips = !answer["skipped"].isNull
             load = .loaded(())
@@ -143,7 +160,11 @@ final class Screening {
         }
         guard !sending, let write else { return }
         inFlight = true
-        defer { inFlight = false }
+        defer {
+            inFlight = false
+            // Decided while it was on its way: sent now, after it.
+            if !waiting.isEmpty { Task { await send() } }
+        }
         do {
             let taken = try await peer.unscreen(library: library, write: write)
             guard let paper = taken.paper else { decided.removeAll(); return }
@@ -172,7 +193,9 @@ final class Screening {
             if let batch {
                 sent = batch
             } else {
-                guard !waiting.isEmpty else { return }
+                // 撤销 is on its way: the computer takes back the last line of the write, so nothing is written
+                // before it is answered (`undo` sends what waits once it is).
+                guard !waiting.isEmpty, !inFlight else { return }
                 let taken = Array(waiting.prefix(most))
                 waiting.removeFirst(taken.count)
                 sent = Batch(id: randomHex(), decisions: taken, since: .now)
@@ -297,7 +320,7 @@ struct ScreeningView: View {
         }
         .task {
             guard screening == nil else { return }
-            let made = Screening(library: library, peer: peer)
+            let made = Screening.of(library: library, peer: peer)
             screening = made
             await made.start()
         }
