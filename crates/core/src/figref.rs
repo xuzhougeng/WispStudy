@@ -272,7 +272,23 @@ pub fn taken_apart(marks: &[Mark], drawings: &[Drawing], page: (f32, f32), frame
     let rects: Vec<[f32; 4]> = spans.iter().map(|(start, end, _)| lines[*start..*end].iter().map(line_box).reduce(union).unwrap_or_default()).collect();
     let keys: Vec<Option<Key>> = spans.iter().map(|(.., caption)| key_of(&caption.label)).collect();
     let legends: Vec<Legend> = rects.iter().zip(&keys).map(|(rect, key)| Legend { rect: *rect, table: key.is_some_and(|key| key.kind == Kind::Table) }).collect();
-    let layers = figfind::layers(marks, drawings, page, &legends, frame);
+    // A number that says nothing after it (no two words: a panel's letter at most) and stands within the
+    // piece it would take is a label in that figure ("Fig. 5g" over the panel another figure shows
+    // larger), not its caption: a caption stands by its figure, not in it. The page is taken apart again
+    // without it, and again while another label takes the figure in its place, so the figure is one that
+    // no caption of the page takes and goes to the legend on the page next to it.
+    let within = |rect: [f32; 4], piece: [f32; 4]| rect[0] >= piece[0] && rect[1] >= piece[1] && rect[2] <= piece[2] && rect[3] <= piece[3];
+    let mute = |legend: &str| legend.split_whitespace().filter(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 2).count() < 2;
+    let mut kept: Vec<usize> = (0..spans.len()).collect();
+    let layers = loop {
+        let mut layers = figfind::layers(marks, drawings, page, &kept.iter().map(|at| legends[*at]).collect::<Vec<_>>(), frame);
+        let mut captioned = vec![None; spans.len()];
+        for (piece, at) in layers.found.captioned.iter().zip(&kept) { captioned[*at] = *piece }
+        layers.found.captioned = captioned;
+        let labels: Vec<usize> = kept.iter().copied().filter(|at| mute(&spans[*at].2.legend) && layers.found.captioned[*at].is_some_and(|piece| within(rects[*at], piece))).collect();
+        if labels.is_empty() { break layers }
+        kept.retain(|at| !labels.contains(at));
+    };
     let found = &layers.found;
     let mut out = vec![];
     for (at, (start, _, caption)) in spans.iter().enumerate() {
@@ -615,8 +631,8 @@ impl Index {
     /// figure before and the lower of the figure after. So the lone captions, in the order the file
     /// shows them, are paired with the lone figures of the pages next to theirs in that same order, as
     /// many as can be (`paired`). Legends still alone then are a list of them, and the figures follow on
-    /// pages of their own in the same order: matched when there are at least as many figures as
-    /// legends. Only a caption that reads as one is given a figure (`CAPTION`), not running text that
+    /// pages of their own in the same order, before any page that shows a figure with its legend: matched
+    /// when there are at least as many figures as legends. Only a caption that reads as one is given a figure (`CAPTION`), not running text that
     /// begins a line with a number, and none whose number another caption shows already.
     pub fn settle(&mut self) {
         self.places.sort_by(|a, b| a.page.cmp(&b.page).then(a.shown.caption[1].total_cmp(&b.shown.caption[1])));
@@ -636,11 +652,15 @@ impl Index {
         let legends: Vec<usize> = (0..self.places.len()).filter(|at| alone(&self.places[*at])).collect();
         let pages: Vec<usize> = legends.iter().map(|at| self.places[*at].page).collect();
         let mut found: Vec<(usize, usize)> = paired(&pages, &figures.iter().map(|(page, _)| *page).collect::<Vec<_>>()).into_iter().map(|(legend, figure)| (legends[legend], figure)).collect();
-        // The legends still alone, and the figures on the pages after the last of them that no caption stands on.
+        // The legends still alone, and the figures on the pages after the last of them that no caption stands
+        // on, as far as the first page that shows a figure with its legend by it: a list of legends is
+        // followed by its figures, not by the paper's typeset pages (a legend alone among those would take
+        // the reporting summary at the end).
         let listed: Vec<usize> = legends.iter().copied().filter(|at| !found.iter().any(|(taken, _)| taken == at)).collect();
         if let Some(last) = listed.iter().map(|at| self.places[*at].page).max() {
             let captioned: Vec<usize> = self.places.iter().map(|place| place.page).collect();
-            let after: Vec<usize> = (0..figures.len()).filter(|at| figures[*at].0 > last && !captioned.contains(&figures[*at].0) && !found.iter().any(|(_, taken)| taken == at)).collect();
+            let typeset = self.places.iter().filter(|place| place.page > last && place.shown.figure.is_some() && !place.shown.legend.is_empty()).map(|place| place.page).min().unwrap_or(usize::MAX);
+            let after: Vec<usize> = (0..figures.len()).filter(|at| figures[*at].0 > last && figures[*at].0 < typeset && !captioned.contains(&figures[*at].0) && !found.iter().any(|(_, taken)| taken == at)).collect();
             if after.len() >= listed.len() { found.extend(listed.into_iter().zip(after)) }
         }
         for (at, figure) in found {
@@ -835,6 +855,44 @@ mod tests {
         assert_eq!(paired(&[2, 4, 7], &[3, 5, 8, 12]), vec![(0, 0), (1, 1), (2, 2)]);
         assert_eq!(paired(&[5], &[4, 6]), vec![(0, 0)]);
         assert_eq!(paired(&[5, 9], &[]), vec![]);
+    }
+
+    #[test]
+    fn a_number_set_in_a_figure_is_no_caption_of_it() {
+        // Nature Plants (Lee et al. 2025): Fig. 1 fills page 3, its legend is at the foot of page 2, and over
+        // one panel of it "Fig. 5g" says where that panel is shown larger.
+        let mut marks = glyphs(60., 60., &["cells of seedling hypocotyls were confirmed by the spatial data in most stages."]);
+        marks.extend(glyphs(420., 372., &["Fig. 5g"]));
+        // Nature Metabolism has two over its Fig. 1, one with a panel's letter under it.
+        marks.extend(glyphs(600., 100., &["Fig. 1c", "i"]));
+        let shapes = drawn(&[[60., 110., 300., 400.], [310., 110., 540., 400.], [60., 410., 540., 740.]]);
+        let (shown, loose) = seen(&marks, &shapes, PAGE, None);
+        assert_eq!(shown.iter().map(|shown| (shown.label.as_str(), shown.figure)).collect::<Vec<_>>(), vec![("Fig. 5g", None), ("Fig. 1c", None)]);
+        assert_eq!(loose.len(), 1);
+        let [x0, y0, x1, y1] = loose[0];
+        assert!(x0 <= 60. && y0 <= 110. && x1 >= 540. && y1 >= 740., "{loose:?}");
+        // So the legend on the page before takes it, and the label, weighing less, is not where Fig. 5 is.
+        let mut index = Index::default();
+        index.add(1, vec![caption(1, 640., None)], vec![], 842.);
+        index.add(2, shown, loose.clone(), 842.);
+        index.add(3, vec![caption(2, 270., Some([110., 50., 490., 265.]))], vec![], 842.);
+        index.add(7, vec![caption(5, 450., Some([40., 55., 560., 445.]))], vec![], 842.);
+        index.add(27, vec![], vec![[0., 0., 595., 842.]], 842.);
+        index.settle();
+        assert_eq!(index.find(figure(1)).unwrap().apart, Some((2, loose[0])));
+        assert_eq!(index.find(figure(5)).unwrap().page, 7);
+    }
+
+    #[test]
+    fn a_legend_alone_among_typeset_figures_takes_none_from_the_end() {
+        // A legend whose figure was not found takes no page of the back matter, past the paper's own figures.
+        let mut index = Index::default();
+        index.add(1, vec![caption(1, 640., None)], vec![], 842.);
+        index.add(3, vec![caption(2, 270., Some([110., 50., 490., 265.]))], vec![], 842.);
+        index.add(5, vec![caption(3, 420., Some([40., 50., 560., 415.]))], vec![], 842.);
+        index.add(27, vec![], vec![[0., 0., 595., 842.]], 842.);
+        index.settle();
+        assert_eq!(index.find(figure(1)).unwrap().apart, None);
     }
 
     #[test]

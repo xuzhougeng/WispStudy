@@ -18,6 +18,16 @@
 //! The record (`Roundtable`) is a queue of steps, as a review's is (`referee.rs`): `next_job` hands out the next step
 //! that can be done, `finish` writes what came of it. Nothing here reaches outside: `work` is given the fetching,
 //! the web search and the models as functions (`Outside`).
+//!
+//! The host's summing up of a round patches the table's focuses (`CruxPatch`, `ledger.rs`): a focus keeps its id
+//! from round to round, so the record says of each when it was raised, where each guest stood on it round by round,
+//! and when it settled. The report is read as points with what each rests on (`written.rs`), and written out as a
+//! page or as Markdown.
+
+mod ledger;
+mod written;
+pub use ledger::{Change, ChangeKind, Crux, changes, letter};
+pub use written::{Evidence, Point, Ref, Section, points};
 
 use crate::ai;
 use crate::explore::{object, text, twice};
@@ -228,12 +238,105 @@ pub struct Guest {
     pub gone: bool,
 }
 
+/// What a speech does to the guest it answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Retort {
+    /// It answers, neither for nor against (and every reply of an earlier build).
+    #[default]
+    Answer,
+    /// 反驳: it says the other is wrong, and why.
+    Object,
+    /// 追问: it asks the other for what its claim rests on.
+    Press,
+    /// 让步: it grants the other a point.
+    Concede,
+    /// 补充: it builds on what the other said.
+    Build,
+}
+
+impl Retort {
+    pub fn label(self) -> &'static str {
+        match self {
+            Retort::Answer => "回应",
+            Retort::Object => "反驳",
+            Retort::Press => "追问",
+            Retort::Concede => "让步",
+            Retort::Build => "补充",
+        }
+    }
+
+    fn read(word: &str) -> Retort {
+        match word.trim().to_lowercase().as_str() {
+            "object" | "objection" | "rebut" | "反驳" => Retort::Object,
+            "press" | "ask" | "question" | "追问" => Retort::Press,
+            "concede" | "agree" | "让步" | "认同" => Retort::Concede,
+            "build" | "extend" | "补充" => Retort::Build,
+            _ => Retort::Answer,
+        }
+    }
+}
+
 /// What a speech says to another guest.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reply {
     pub to: String,
     pub point: String,
+    pub kind: Retort,
+}
+
+/// How a round asks: what the guests are told to do besides answering its topic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Angle {
+    /// As the guests see fit.
+    #[default]
+    Free,
+    /// 换位复述: each first says the strongest reason of the one it disagrees with most, then answers it.
+    Steelman,
+    /// 查默认前提: each names an assumption the others take for granted and says what follows if it fails.
+    Assumptions,
+    /// 极端情形: each pushes the others' claims to an extreme case and says whether they still hold.
+    Extremes,
+    /// 落地建议: each says what should be done, by whom, how to tell it worked and when to stop.
+    Practice,
+}
+
+impl Angle {
+    pub const ALL: [Angle; 5] = [Angle::Free, Angle::Steelman, Angle::Assumptions, Angle::Extremes, Angle::Practice];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Angle::Free => "自由讨论",
+            Angle::Steelman => "换位复述",
+            Angle::Assumptions => "查默认前提",
+            Angle::Extremes => "极端情形",
+            Angle::Practice => "落地建议",
+        }
+    }
+
+    /// What it asks of the guests, in a line, for the person choosing it.
+    pub fn about(self) -> &'static str {
+        match self {
+            Angle::Free => "各位按自己的判断回应分歧",
+            Angle::Steelman => "先复述对方最强的理由，再回应",
+            Angle::Assumptions => "找出对方没说出口的前提，问它不成立会怎样",
+            Angle::Extremes => "把对方的说法推到极端情形，看还站不站得住",
+            Angle::Practice => "说清该怎么做、谁来做、怎样算成、何时停",
+        }
+    }
+
+    /// What a guest is told to do in a round of it.
+    fn instruction(self) -> &'static str {
+        match self {
+            Angle::Free => "",
+            Angle::Steelman => "这一轮的方式是「换位复述」：先用一两句话把你最不同意的那位嘉宾最强的理由复述出来，要复述到他本人会点头，再说你为什么仍然不同意，或者被说服到什么程度。",
+            Angle::Assumptions => "这一轮的方式是「查默认前提」：找出别的嘉宾论证里没有说出口的一个前提，说清它是什么、凭什么不一定成立、它不成立时结论会怎样；也承认你自己依赖的一个前提。",
+            Angle::Extremes => "这一轮的方式是「极端情形检验」：把别的嘉宾的说法推到一个极端但现实中可能出现的情形（样本极小、效应极大、条件反过来……），看它还站不站得住；也说你自己的主张在哪种极端下会失效。",
+            Angle::Practice => "这一轮的方式是「给出落地建议」：别再重复立场，说清你建议具体怎么做、先做什么、需要什么条件、用什么指标判断成没成、出现什么情况就该停。",
+        }
+    }
 }
 
 /// Whether a guest held what it held before, or moved.
@@ -260,9 +363,160 @@ pub struct Speech {
     /// What moved, when it moved.
     pub shift: String,
     pub cites: Vec<Cite>,
+    /// How it answers what the person said to the round, in a sentence; empty when the person said nothing.
+    pub to_you: String,
     /// The model that spoke, by its title, and whether it stood in for the one chosen.
     pub by: String,
     pub stood_in: bool,
+}
+
+impl Speech {
+    /// What it does to the others, the sharpest first: an objection over a question over the rest.
+    pub fn retort(&self) -> Option<Retort> {
+        [Retort::Object, Retort::Press, Retort::Concede, Retort::Build, Retort::Answer].into_iter().find(|kind| self.replies.iter().any(|reply| reply.kind == *kind)).filter(|_| !self.replies.is_empty())
+    }
+}
+
+/// Where a focus stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// 待讨论: the guests are split on it.
+    #[default]
+    Open,
+    /// 渐趋一致: they are coming together.
+    Converging,
+    /// 已达成共识: settled, with what they settled on.
+    Settled,
+    /// Set aside: merged into another, or no longer worth the table's time.
+    Dropped,
+}
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Open => "待讨论",
+            Status::Converging => "渐趋一致",
+            Status::Settled => "已达成共识",
+            Status::Dropped => "已搁置",
+        }
+    }
+
+    /// Still argued over.
+    pub fn active(self) -> bool {
+        matches!(self, Status::Open | Status::Converging)
+    }
+}
+
+/// Who raised a focus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Raiser {
+    #[default]
+    Host,
+    /// The person, by what they said to a round.
+    You,
+    Guest(usize),
+}
+
+/// The two ends of a focus that is a matter of more or less: where the guests stand is a place between them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Axis {
+    pub left: String,
+    pub right: String,
+}
+
+/// What a guest did with its position on a focus in a round.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Took {
+    /// Its first word on it.
+    #[default]
+    New,
+    Held,
+    Shifted,
+    /// It gave the point up.
+    Conceded,
+}
+
+impl Took {
+    pub fn label(self) -> &'static str {
+        match self {
+            Took::New => "首次表态",
+            Took::Held => "维持观点",
+            Took::Shifted => "观点有调整",
+            Took::Conceded => "已让步",
+        }
+    }
+}
+
+/// Where the person counts as a guest: in a position, or as who raised a focus.
+pub const YOU: usize = 0;
+
+/// A guest's position on a focus after a round (`guest` `YOU` for the person).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Position {
+    pub guest: usize,
+    /// The round it was taken in: set as the digest is put in the record.
+    pub round: usize,
+    /// Where between the axis's ends, 0 the left and 100 the right; none for a focus with no axis.
+    pub at: Option<u8>,
+    pub text: String,
+    pub took: Took,
+}
+
+/// What a round's summing up says of one focus: a new one, or what changed of one there was (by its `id`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CruxPatch {
+    /// The focus's name in the record, kept from round to round.
+    pub id: String,
+    pub question: String,
+    pub status: Status,
+    pub raised_by: Raiser,
+    pub axis: Option<Axis>,
+    /// What would settle it: the evidence or the experiment.
+    pub settle_by: String,
+    /// What it settled on, once it has.
+    pub resolution: String,
+    pub positions: Vec<Position>,
+}
+
+/// What a speech did to a focus, as the host reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Push {
+    #[default]
+    Raise,
+    Deepen,
+    Oppose,
+    Concede,
+    Settle,
+    Support,
+}
+
+impl Push {
+    pub fn label(self) -> &'static str {
+        match self {
+            Push::Raise => "提出",
+            Push::Deepen => "深化",
+            Push::Oppose => "质疑",
+            Push::Concede => "认可此点",
+            Push::Settle => "促成共识",
+            Push::Support => "补充依据",
+        }
+    }
+}
+
+/// A speech's part in a focus: the guest that said it in the round summed up, the focus by its id, and what it did.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effect {
+    pub guest: usize,
+    pub crux: String,
+    pub kind: Push,
 }
 
 /// One side of a split.
@@ -290,13 +544,18 @@ pub struct Move {
     pub note: String,
 }
 
-/// The host's summing up of a round.
+/// The host's summing up of a round. `consensus` and `splits` are what a summing up of an earlier build said in
+/// place of `cruxes`, read for the records that have them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Digest {
     pub summary: String,
     pub consensus: Vec<String>,
     pub splits: Vec<Split>,
+    /// The focuses this round raised or changed.
+    pub cruxes: Vec<CruxPatch>,
+    /// What each speech of the round did to the focuses.
+    pub effects: Vec<Effect>,
     pub moves: Vec<Move>,
     pub open: Vec<String>,
     /// What the next round could ask, the host's choice first.
@@ -309,18 +568,24 @@ pub struct Digest {
 pub struct Round {
     pub n: usize,
     pub topic: String,
+    /// How it asks.
+    pub angle: Angle,
+    /// Its topic is the person's own (written, or a focus they chose), not the host's proposal.
+    pub own: bool,
     /// The person's words, as they wrote them.
     pub words: Vec<String>,
     pub speeches: Vec<Speech>,
     pub digest: Option<Digest>,
 }
 
-/// The report: its kind and its text (the byline and the references are the record's).
+/// The report: its kind and its text (the byline and the references are the record's), and whether the person
+/// called it final.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Report {
     pub aim: Aim,
     pub body: String,
+    pub confirmed: bool,
 }
 
 /// A talk: the question, who came, what each said, and the report.
@@ -345,6 +610,8 @@ pub struct Roundtable {
     /// What the person said that no round has yet.
     pub words: Vec<String>,
     pub report: Option<Report>,
+    /// How the person asked the report to be changed, while it is being written anew.
+    pub amending: String,
     pub spent: Spent,
 }
 
@@ -376,6 +643,9 @@ pub struct Job {
     pub rounds: Vec<Round>,
     /// For a check: the citations of the round's speeches, by guest.
     pub cites: Vec<(usize, Vec<Cite>)>,
+    /// For the report: the one written before, and how the person asked it to be changed.
+    pub report: Option<Report>,
+    pub amend: String,
 }
 
 /// What `work` reaches outside with.
@@ -525,7 +795,11 @@ impl Roundtable {
             Kind::Check => self.rounds.get(step.round.saturating_sub(1)).map_or(vec![], |round| round.speeches.iter().map(|speech| (speech.guest, speech.cites.clone())).collect()),
             _ => vec![],
         };
-        Some(Job { step: at, kind: step.kind, round: step.round, of: step.of, plan: self.plan.clone(), title: self.title.clone(), aim: self.aim, sources: self.sources.clone(), guests: self.seated().cloned().collect(), guest, rounds, cites })
+        let (report, amend) = match step.kind {
+            Kind::Report => (self.report.clone().filter(|_| !self.amending.is_empty()), self.amending.clone()),
+            _ => (None, String::new()),
+        };
+        Some(Job { step: at, kind: step.kind, round: step.round, of: step.of, plan: self.plan.clone(), title: self.title.clone(), aim: self.aim, sources: self.sources.clone(), guests: self.seated().cloned().collect(), guest, rounds, cites, report, amend })
     }
 
     /// The steps that did not come.
@@ -609,7 +883,7 @@ impl Roundtable {
         for guest in self.guests.iter_mut().filter(|guest| failed.contains(&guest.id) || guest.name.is_empty()) { guest.gone = true }
         self.steps.retain(|step| !(step.kind == Kind::Guest && step.state == State::Failed));
         let question = self.plan.question.clone();
-        self.open_round(&question);
+        self.open_round(&question, Angle::Free, false);
         true
     }
 
@@ -627,13 +901,51 @@ impl Roundtable {
         true
     }
 
-    /// The next round, on what the person chose (else what the host proposed): only while the table waits for it.
-    pub fn next_round(&mut self, topic: &str) -> bool {
+    /// The next round, on what the person chose (else what the host proposed), asked in the way chosen: only while
+    /// the table waits for it. `own` is whether the topic is the person's own rather than one the host proposed.
+    pub fn next_round(&mut self, topic: &str, angle: Angle, own: bool) -> bool {
         if self.awaiting() != Some(Wait::Next) { return false }
-        let topic = if topic.trim().is_empty() { self.rounds.last().and_then(|round| round.digest.as_ref()).and_then(|digest| digest.next.first().cloned()).unwrap_or_default() } else { topic.trim().to_string() };
+        let proposed = self.rounds.last().and_then(|round| round.digest.as_ref()).and_then(|digest| digest.next.first().cloned()).unwrap_or_default();
+        let (topic, own) = if topic.trim().is_empty() { (proposed, false) } else { (topic.trim().to_string(), own) };
         if topic.is_empty() { return false }
-        self.open_round(&topic);
+        self.open_round(&topic, angle, own);
         true
+    }
+
+    /// What the person said that waits for the next round, taken back.
+    pub fn unsay(&mut self, at: usize) {
+        if at < self.words.len() { self.words.remove(at); }
+    }
+
+    /// The kind of report the table works towards, before it is written.
+    pub fn set_aim(&mut self, aim: Aim) {
+        if self.report.is_none() && !self.closing { self.aim = aim }
+    }
+
+    /// The report written anew as the person asks (`words`): only once it is there and nothing is writing it.
+    pub fn amend(&mut self, words: &str) -> bool {
+        let words = words.trim();
+        if words.is_empty() || self.report.is_none() { return false }
+        let Some(step) = self.steps.iter_mut().find(|step| step.kind == Kind::Report && matches!(step.state, State::Done | State::Failed)) else { return false };
+        (step.state, self.amending) = (State::Waiting, words.to_string());
+        step.error.clear();
+        if let Some(report) = self.report.as_mut() { report.confirmed = false }
+        true
+    }
+
+    /// The person calls the report final, or takes that back.
+    pub fn confirm_report(&mut self, confirmed: bool) {
+        if let Some(report) = self.report.as_mut() { report.confirmed = confirmed }
+    }
+
+    /// The guests of a round in the order they speak in it.
+    pub fn order(&self, round: usize) -> Vec<usize> {
+        let mut order: Vec<usize> = self.steps.iter().filter(|step| step.kind == Kind::Speak && step.round == round).map(|step| step.of).collect();
+        // A guest whose step is gone (a record of an earlier build), after them in its place at the table.
+        if let Some(said) = self.rounds.get(round.saturating_sub(1)) {
+            for speech in &said.speeches { if !order.contains(&speech.guest) { order.push(speech.guest) } }
+        }
+        order
     }
 
     /// The person closes the table: the report is written once what is under way is through.
@@ -649,14 +961,22 @@ impl Roundtable {
         let Some(step) = self.steps.iter_mut().find(|step| step.kind == Kind::Report && matches!(step.state, State::Done | State::Failed)) else { return false };
         (step.state, self.aim) = (State::Waiting, aim);
         step.error.clear();
+        self.amending.clear();
         true
     }
 
-    fn open_round(&mut self, topic: &str) {
+    /// A round opened. After the first, where everyone speaks at once, the guests speak in turn, each round starting
+    /// one further along the table: nobody always speaks first and is never answered within the round, or always last
+    /// and has the last word.
+    fn open_round(&mut self, topic: &str, angle: Angle, own: bool) {
         let n = self.rounds.len() + 1;
         let words = std::mem::take(&mut self.words);
-        self.rounds.push(Round { n, topic: topic.to_string(), words, ..Default::default() });
-        let seated: Vec<usize> = self.seated().map(|guest| guest.id).collect();
+        self.rounds.push(Round { n, topic: topic.to_string(), angle, own, words, ..Default::default() });
+        let mut seated: Vec<usize> = self.seated().map(|guest| guest.id).collect();
+        if !seated.is_empty() {
+            let turn = n.saturating_sub(1) % seated.len();
+            seated.rotate_left(turn);
+        }
         // Before a report that waits: the report is written after them.
         let at = self.steps.iter().position(|step| step.kind == Kind::Report).unwrap_or(self.steps.len());
         let new = seated.into_iter().map(|of| Step { kind: Kind::Speak, round: n, of, ..Default::default() }).chain([Step { kind: Kind::Check, round: n, ..Default::default() }, Step { kind: Kind::Digest, round: n, ..Default::default() }]);
@@ -685,10 +1005,10 @@ impl Roundtable {
                 if let Some(round) = self.rounds.get_mut(step.round.saturating_sub(1)) {
                     round.speeches.retain(|said| said.guest != step.of);
                     round.speeches.push(Speech { guest: step.of, ..speech });
-                    // In the order they sat, whoever came first.
-                    let order: Vec<usize> = self.guests.iter().map(|guest| guest.id).collect();
-                    round.speeches.sort_by_key(|said| order.iter().position(|id| *id == said.guest));
                 }
+                // In the order they speak in, whoever came first.
+                let order = self.order(step.round);
+                if let Some(round) = self.rounds.get_mut(step.round.saturating_sub(1)) { round.speeches.sort_by_key(|said| order.iter().position(|id| *id == said.guest)) }
                 None
             }
             Came::Check(checked) => {
@@ -699,7 +1019,8 @@ impl Roundtable {
                 }
                 None
             }
-            Came::Digest(Ok(digest)) => {
+            Came::Digest(Ok(mut digest)) => {
+                for crux in digest.cruxes.iter_mut() { for position in crux.positions.iter_mut() { position.round = step.round } }
                 if let Some(round) = self.rounds.get_mut(step.round.saturating_sub(1)) { round.digest = Some(digest) }
                 // An `Auto` table goes on by itself while it has rounds left; then the report.
                 let last = step.round == self.rounds.len();
@@ -707,7 +1028,7 @@ impl Roundtable {
                     if self.rounds.len() < self.plan.rounds {
                         let topic = self.rounds.last().and_then(|round| round.digest.as_ref()).and_then(|digest| digest.next.first().cloned()).unwrap_or_else(|| self.plan.question.clone());
                         self.steps[at].state = State::Done;
-                        self.open_round(&topic);
+                        self.open_round(&topic, Angle::Free, false);
                         return;
                     }
                     self.steps[at].state = State::Done;
@@ -717,7 +1038,8 @@ impl Roundtable {
                 None
             }
             Came::Report(Ok(body)) => {
-                self.report = Some(Report { aim: self.aim, body });
+                self.report = Some(Report { aim: self.aim, body, confirmed: false });
+                self.amending.clear();
                 None
             }
             Came::Cast(Err(error)) | Came::Guest(Err(error)) | Came::Speak(Err(error)) | Came::Digest(Err(error)) | Came::Report(Err(error)) => Some(error),
@@ -766,8 +1088,19 @@ impl Roundtable {
         let name = |id: usize| self.guest(id).map_or_else(|| "？".to_string(), |guest| guest.name.clone());
         let mut out = format!("# 圆桌：{}\n\n问题：{}\n\n## 嘉宾\n", self.title, self.plan.question);
         for guest in self.seated() { out.push_str(&format!("- **{}**（{}）：{}\n", guest.name, guest.role, guest.stance)) }
+        let ledger = self.ledger();
+        if !ledger.is_empty() {
+            out.push_str("\n## 讨论焦点\n");
+            for crux in &ledger {
+                out.push_str(&format!("- 焦点 {}（{}）：{}", crux.letter, crux.status.label(), crux.question));
+                if !crux.resolution.is_empty() { out.push_str(&format!(" 结论：{}", crux.resolution)) }
+                out.push('\n');
+                for position in crux.standing() { out.push_str(&format!("  - {}：{}\n", if position.guest == YOU { "提问者".to_string() } else { name(position.guest) }, position.text)) }
+            }
+        }
         for round in &self.rounds {
             out.push_str(&format!("\n## 第 {} 轮：{}\n", round.n, round.topic));
+            if round.angle != Angle::Free { out.push_str(&format!("\n方式：{}\n", round.angle.label())) }
             for words in &round.words { out.push_str(&format!("\n> 提问者：{words}\n")) }
             for speech in &round.speeches {
                 out.push_str(&format!("\n### {}\n\n{}\n", name(speech.guest), speech.text));
@@ -880,12 +1213,30 @@ pub fn speak_prompt(job: &Job) -> String {
     let words = round.words.iter().map(|words| format!("「{words}」")).collect::<Vec<_>>().join("\n");
     let mut prompt = format!("讨论的问题：{}\n\n在座的其他嘉宾：\n{}\n\n资料（引用时写编号）：\n{}\n", job.plan.question, others, sources_in_words(&job.sources));
     if !before.is_empty() { prompt.push_str(&format!("\n前几轮的发言：\n{before}\n")) }
+    let focuses = focuses_in_words(&ledger::fold(&job.rounds[..job.rounds.len().saturating_sub(1)]), &job.guests);
+    if !focuses.is_empty() { prompt.push_str(&format!("\n主持人整理的讨论焦点：\n{focuses}\n")) }
     prompt.push_str(&format!("\n现在是第 {} 轮，议题：{}\n", round.n, round.topic));
-    if !words.is_empty() { prompt.push_str(&format!("提问者在这一轮前说了下面的话，原话转给你，请正面回应：\n{words}\n")) }
+    let angle = round.angle.instruction();
+    if !angle.is_empty() && round.n > 1 { prompt.push_str(&format!("{angle}\n")) }
+    if !words.is_empty() { prompt.push_str(&format!("提问者在这一轮前说了下面的话，原话转给你，请在发言里正面回应（同意、反对或补充都要说清理由），并在 to_you 里用一句话说你怎么回应他：\n{words}\n")) }
     if !now.is_empty() { prompt.push_str(&format!("这一轮在你之前已经发言的：\n{now}\n")) }
-    let answer = if round.n <= 1 { "这是开场：亮出你的立场和最硬的依据，并指出你预计和谁会有分歧。" } else { "至少点名回应一位嘉宾的一个具体分歧（写在 replies 里，to 写他的名字），说清你同意什么、不同意什么、凭什么；如果被说服了，就承认并说清改了什么（stance 写 shift）。" };
-    prompt.push_str(&format!("\n{answer}\n发言 150 到 300 字，用 Markdown，可以分段，不要标题。gist 是你这次发言浓缩成的一句话（不超过 30 个字），会显示在你头顶的气泡里，要像你会脱口而出的话。cites 列出你引用的文献：资料里的写 source 编号；不在资料里的写 title、year 和 doi（或 url），之后会去核实，核实不到会标「待核实」。\n输出：{{\"gist\": \"…\", \"text\": \"…\", \"replies\": [{{\"to\": \"…\", \"point\": \"…\"}}], \"stance\": \"hold\", \"shift\": \"\", \"cites\": [{{\"source\": 2, \"title\": \"\", \"year\": \"\", \"doi\": \"\", \"url\": \"\"}}]}}"));
+    let answer = if round.n <= 1 { "这是开场：亮出你的立场和最硬的依据，并指出你预计和谁会有分歧。replies 可以空着。" } else { "至少点名回应一位嘉宾的一个具体分歧（写在 replies 里，to 写他的名字），说清你同意什么、不同意什么、凭什么；如果被说服了，就承认并说清改了什么（stance 写 shift）。" };
+    prompt.push_str(&format!("\n{answer}\nreplies 里每条的 kind 说你对他做了什么：object（反驳：说他错了、错在哪）、press（追问：要他拿出依据或说清一处）、concede（让步：承认他说得对）、build（补充：顺着他往下说）。发言 150 到 300 字，用 Markdown，可以分段，不要标题。gist 是你这次发言浓缩成的一句话（不超过 30 个字），会显示在你头顶的气泡里，要像你会脱口而出的话。cites 列出你引用的文献：资料里的写 source 编号；不在资料里的写 title、year 和 doi（或 url），之后会去核实，核实不到会标「待核实」。\n输出：{{\"gist\": \"…\", \"text\": \"…\", \"replies\": [{{\"to\": \"…\", \"kind\": \"object\", \"point\": \"…\"}}], \"to_you\": \"\", \"stance\": \"hold\", \"shift\": \"\", \"cites\": [{{\"source\": 2, \"title\": \"\", \"year\": \"\", \"doi\": \"\", \"url\": \"\"}}]}}"));
     prompt
+}
+
+/// The focuses as a guest or the host is told them: each by its id, where it stands and where each guest stands on it.
+fn focuses_in_words(ledger: &[Crux], guests: &[Guest]) -> String {
+    let name = |id: usize| if id == YOU { "提问者".to_string() } else { guests.iter().find(|guest| guest.id == id).map_or_else(|| "一位已离席的嘉宾".to_string(), |guest| guest.name.clone()) };
+    ledger.iter().filter(|crux| crux.status != Status::Dropped).map(|crux| {
+        let mut line = format!("- [{}] 焦点 {}：{}（{}", crux.id, crux.letter, crux.question, crux.status.label());
+        if let Some(axis) = &crux.axis { line.push_str(&format!("；两端：0＝{}，100＝{}", axis.left, axis.right)) }
+        line.push('）');
+        if !crux.resolution.is_empty() { line.push_str(&format!("结论：{}", crux.resolution)) }
+        let standing: Vec<String> = crux.standing().iter().map(|position| format!("{}{}：{}", name(position.guest), position.at.map_or(String::new(), |at| format!("（{at}）")), position.text)).collect();
+        if !standing.is_empty() { line.push_str(&format!("\n    各方：{}", standing.join("；"))) }
+        line
+    }).collect::<Vec<_>>().join("\n")
 }
 
 /// The host sums a round up.
@@ -896,7 +1247,9 @@ pub fn digest_prompt(job: &Job) -> String {
         Aim::Insight => "下一轮最值得追问的 3 个问题（第一个是你最推荐的）：可以逼问一个分歧的根据、请人举反例、或检验一个假设。",
         Aim::Action => "下一轮最值得讨论的 3 个问题（第一个是你最推荐的）：可以是执行中的一步、一个风险、或一条验收标准。",
     };
-    format!("讨论的问题：{}\n嘉宾：{}\n\n讨论到现在：\n{}\n\n请整理第 {} 轮（议题：{}）：summary 用两三句话说这一轮推进了什么；consensus 列出已经达成的共识；splits 列出仍在争的焦点，每个焦点写清各方立场（guest 写嘉宾名字）；moves 写每位嘉宾这一轮是坚持原看法（holds 为 true）还是调整了（false），note 一句话说为什么；open 列出提到了但还没展开的问题；next 是{}{}\n输出：{{\"summary\": \"…\", \"consensus\": [\"…\"], \"splits\": [{{\"point\": \"…\", \"sides\": [{{\"guest\": \"…\", \"position\": \"…\"}}]}}], \"moves\": [{{\"guest\": \"…\", \"holds\": true, \"note\": \"…\"}}], \"open\": [\"…\"], \"next\": [\"…\"]}}", job.plan.question, names, transcript(&job.rounds, &job.guests, round.n), round.n, round.topic, next, language_note(&job.plan))
+    let before = ledger::fold(&job.rounds[..job.rounds.len().saturating_sub(1)]);
+    let focuses = if before.is_empty() { "（还没有。这一轮整理出最初的焦点。）".to_string() } else { focuses_in_words(&before, &job.guests) };
+    format!("讨论的问题：{}\n嘉宾：{}\n\n讨论到现在：\n{}\n\n到上一轮为止的讨论焦点（方括号里是 id）：\n{}\n\n请整理第 {} 轮（议题：{}）。\nsummary 用两三句话说这一轮推进了什么。\ncruxes 是讨论焦点的变化：焦点是一个具体的、能分出高下的分歧问题（如「主峰位置能读出染色质状态吗？」），不是笼统的话题。只写这一轮新出现的焦点，和这一轮有变化的旧焦点；旧焦点沿用它的 id，不要换个说法另起一个；新焦点的 id 用两三个英文词加连字符（如 scale-vs-position）。status：open（仍在争）、converging（渐趋一致）、settled（已达成共识，resolution 写结论）、dropped（并入别的焦点，或不值得再谈）。同时仍在争（open 和 converging）的焦点不超过 4 个：多了就把已经谈透的标 settled，或把重复的标 dropped。raisedBy 写最先提出它的嘉宾名字，由提问者的话引出的写「你」，你自己归纳出来的写「主持人」。settleBy 写用什么证据、数据或实验能分出高下。分歧确实是两头的（更像 A 还是更像 B），写 axis 的 left 和 right（各不超过 12 个字），positions 里的 at 是 0（完全站 left）到 100（完全站 right）；分歧不是两头的，就不写 axis 和 at。positions 只写这一轮表态或改了立场的人：guest 写嘉宾名字（提问者写「你」），text 一句话（不超过 40 个字），move 是 new（第一次表态）、held（坚持）、shifted（调整）、conceded（让步）。\neffects 标出每位嘉宾这一轮的发言对哪个焦点起了什么作用：crux 写焦点 id，kind 是 raise（提出）、deepen（深化）、oppose（质疑）、concede（采纳对方）、settle（促成共识）、support（补充依据）。\nmoves 写每位嘉宾这一轮是坚持原看法（holds 为 true）还是调整了（false），note 一句话说为什么。open 列出提到了但还没展开的问题。next 是{}{}\n输出：{{\"summary\": \"…\", \"cruxes\": [{{\"id\": \"scale-vs-position\", \"question\": \"…\", \"status\": \"open\", \"raisedBy\": \"…\", \"axis\": {{\"left\": \"…\", \"right\": \"…\"}}, \"settleBy\": \"…\", \"resolution\": \"\", \"positions\": [{{\"guest\": \"…\", \"at\": 20, \"text\": \"…\", \"move\": \"new\"}}]}}], \"effects\": [{{\"guest\": \"…\", \"crux\": \"scale-vs-position\", \"kind\": \"oppose\"}}], \"moves\": [{{\"guest\": \"…\", \"holds\": true, \"note\": \"…\"}}], \"open\": [\"…\"], \"next\": [\"…\"]}}", job.plan.question, names, transcript(&job.rounds, &job.guests, round.n), focuses, round.n, round.topic, next, language_note(&job.plan))
 }
 
 /// The host writes the report.
@@ -918,7 +1271,13 @@ pub fn report_prompt(job: &Job, refs: &[Cite]) -> String {
         Aim::Insight => "## 总体判断\n## 已有共识\n## 核心分歧（每个分歧：各方立场、分歧的原因与背后的假设）\n## 用什么证据或实验能检验这些分歧\n## 尚未展开的问题",
         Aim::Action => "## 建议\n## 执行步骤\n## 潜在风险与局限\n## 适用前提与中止条件\n## 已有共识\n## 仍需权衡的分歧\n## 后续验证方法",
     };
-    format!("讨论的问题：{}\n\n嘉宾：\n{}\n\n讨论记录：{}\n\n已核实的文献（引用时写 [编号]；发言里的 [S3] 若对应下面某一条，就写成那一条的编号，没有对应的不引用）：\n{}\n\n把这场讨论写成一篇{}，按下面几节写，每节都要有实在内容：\n{}\n「核心分歧」或「仍需权衡的分歧」里放一张多维对比表（Markdown 表格：行是比较的维度，列是嘉宾）。每条结论后面用 [R2·名字] 标出依据的发言，引用文献用上面的 [编号]；待核实的文献不要写进报告。不要写标题、作者和参考文献表，这些会另外加上。{}", job.plan.question, guests, said, refs, job.aim.label(), sections, language_note(&job.plan))
+    let ledger = ledger::fold(&job.rounds);
+    let focuses = if ledger.is_empty() { String::new() } else { format!("\n\n主持人整理的讨论焦点（写报告时可以用「焦点 A」这样指称）：\n{}", focuses_in_words(&ledger, &job.guests)) };
+    let mut prompt = format!("讨论的问题：{}\n\n嘉宾：\n{}\n\n讨论记录：{}{}\n\n已核实的文献（引用时写 [编号]；发言里的 [S3] 若对应下面某一条，就写成那一条的编号，没有对应的不引用）：\n{}\n\n把这场讨论写成一篇{}，按下面几节写，每节都要有实在内容：\n{}\n「核心分歧」或「仍需权衡的分歧」里放一张多维对比表（Markdown 表格：行是比较的维度，列是嘉宾）。每条结论后面用 [R2·名字] 标出依据的发言，引用文献用上面的 [编号]；待核实的文献不要写进报告。每节的要点尽量写成列表，一条一个判断。不要写标题、作者和参考文献表，这些会另外加上。{}", job.plan.question, guests, said, focuses, refs, job.aim.label(), sections, language_note(&job.plan));
+    if let Some(report) = job.report.as_ref().filter(|_| !job.amend.trim().is_empty()) {
+        prompt.push_str(&format!("\n\n这篇报告已经写过一版：\n<<<\n{}\n>>>\n提问者要求这样修改：「{}」\n只按他的要求改，其余部分尽量保持原样；改完输出整篇报告。", report.body, job.amend.trim()));
+    }
+    prompt
 }
 
 // ---- reading the answers
@@ -974,12 +1333,63 @@ pub fn read_speech(reply: &str, sources: &[Source]) -> Result<Speech, String> {
     if text_of.is_empty() { return Err("嘉宾没有说出话来。".into()) }
     let gist = text(&reply, "gist");
     let gist = if gist.is_empty() { clipped(&text_of, GIST) } else { clipped(&gist, GIST) };
-    let replies = reply["replies"].as_array().into_iter().flatten().map(|item| Reply { to: text(item, "to"), point: text(item, "point") }).filter(|reply| !reply.to.is_empty() && !reply.point.is_empty()).take(4).collect();
+    let replies = reply["replies"].as_array().into_iter().flatten().map(|item| Reply { to: text(item, "to"), point: text(item, "point"), kind: Retort::read(&text(item, "kind")) }).filter(|reply| !reply.to.is_empty() && !reply.point.is_empty()).take(4).collect();
     let stance = match text(&reply, "stance").to_lowercase().as_str() {
         "shift" | "shifts" | "change" => Stance::Shifts,
         _ => Stance::Holds,
     };
-    Ok(Speech { gist, text: text_of, replies, stance, shift: text(&reply, "shift"), cites: cites_of(&reply, "cites", sources, MOST_CITES), ..Default::default() })
+    Ok(Speech { gist, text: text_of, replies, stance, shift: text(&reply, "shift"), cites: cites_of(&reply, "cites", sources, MOST_CITES), to_you: text(&reply, "to_you"), ..Default::default() })
+}
+
+/// The person, as a model names them where a guest's name could stand.
+fn is_you(name: &str) -> bool {
+    matches!(name.trim().trim_matches(['「', '」', '"', '“', '”']).to_lowercase().as_str(), "你" | "提问者" | "用户" | "you" | "user" | "the person" | "asker")
+}
+
+/// The focuses a summing up names: each with its guests named as the table knows them (the person as `YOU`), at
+/// most `MOST_CRUXES`.
+fn cruxes_of(reply: &Value, table: &Roundtable) -> Vec<CruxPatch> {
+    const MOST_CRUXES: usize = 8;
+    let status = |word: &str| match word.trim().to_lowercase().as_str() {
+        "converging" => Status::Converging,
+        "settled" | "agreed" | "resolved" => Status::Settled,
+        "dropped" | "merged" => Status::Dropped,
+        _ => Status::Open,
+    };
+    let took = |word: &str| match word.trim().to_lowercase().as_str() {
+        "held" | "hold" => Took::Held,
+        "shifted" | "shift" => Took::Shifted,
+        "conceded" | "concede" => Took::Conceded,
+        _ => Took::New,
+    };
+    reply["cruxes"].as_array().into_iter().flatten().filter_map(|item| {
+        let raiser = text(item, "raisedBy");
+        let raised_by = if is_you(&raiser) { Raiser::You } else { table.guest_named(&raiser).map_or(Raiser::Host, Raiser::Guest) };
+        let axis = Some(Axis { left: clipped(&text(&item["axis"], "left"), 16), right: clipped(&text(&item["axis"], "right"), 16) }).filter(|axis| !axis.left.is_empty() && !axis.right.is_empty());
+        let positions = item["positions"].as_array().into_iter().flatten().filter_map(|position| {
+            let who = text(position, "guest");
+            let guest = if is_you(&who) { YOU } else { table.guest_named(&who)? };
+            let at = number(&position["at"]).map(|at| at.min(100) as u8).filter(|_| axis.is_some());
+            Some(Position { guest, round: 0, at, text: clipped(&text(position, "text"), 80), took: took(&text(position, "move")) })
+        }).collect();
+        let patch = CruxPatch { id: text(item, "id"), question: text(item, "question"), status: status(&text(item, "status")), raised_by, axis, settle_by: text(item, "settleBy"), resolution: text(item, "resolution"), positions };
+        (!patch.id.is_empty() || !patch.question.is_empty()).then_some(patch)
+    }).take(MOST_CRUXES).collect()
+}
+
+fn effects_of(reply: &Value, table: &Roundtable) -> Vec<Effect> {
+    reply["effects"].as_array().into_iter().flatten().filter_map(|item| {
+        let kind = match text(item, "kind").to_lowercase().as_str() {
+            "deepen" | "push" => Push::Deepen,
+            "oppose" => Push::Oppose,
+            "concede" => Push::Concede,
+            "settle" => Push::Settle,
+            "support" | "premise" => Push::Support,
+            _ => Push::Raise,
+        };
+        let crux = text(item, "crux");
+        Some(Effect { guest: table.guest_named(&text(item, "guest"))?, crux: crux.trim_start_matches("crux:").to_string(), kind }).filter(|effect| !effect.crux.is_empty())
+    }).take(16).collect()
 }
 
 /// The host's summing up, its guests named as the table knows them.
@@ -994,7 +1404,7 @@ pub fn read_digest(reply: &str, guests: &[Guest]) -> Result<Digest, String> {
         let Some(guest) = table.guest_named(&text(item, "guest")) else { continue };
         if !moves.iter().any(|other| other.guest == guest) { moves.push(Move { guest, holds: item["holds"].as_bool().unwrap_or(true), note: text(item, "note") }) }
     }
-    Ok(Digest { summary, consensus: strings(&reply, "consensus", 6), splits, moves, open: strings(&reply, "open", 5), next: strings(&reply, "next", 3) })
+    Ok(Digest { summary, consensus: strings(&reply, "consensus", 6), splits, cruxes: cruxes_of(&reply, &table), effects: effects_of(&reply, &table), moves, open: strings(&reply, "open", 5), next: strings(&reply, "next", 3) })
 }
 
 /// The report as written: Markdown, without a title of its own over it.
@@ -1180,11 +1590,11 @@ mod tests {
     }
 
     fn speech_reply(to: &str) -> String {
-        format!(r#"{{"gist": "没有对照组就别说话", "text": "我认为批次效应被高估了。", "replies": [{{"to": "{to}", "point": "你的基准不公平"}}], "stance": "hold", "cites": [{{"source": 1}}, {{"title": "Nowhere to be found", "year": "2019"}}]}}"#)
+        format!(r#"{{"gist": "没有对照组就别说话", "text": "我认为批次效应被高估了。", "replies": [{{"to": "{to}", "kind": "object", "point": "你的基准不公平"}}], "stance": "hold", "cites": [{{"source": 1}}, {{"title": "Nowhere to be found", "year": "2019"}}]}}"#)
     }
 
     fn digest_reply() -> String {
-        r#"{"summary": "两派在基准上争执。", "consensus": ["要有对照"], "splits": [{"point": "基准是否公平", "sides": [{"guest": "派别1", "position": "不公平"}, {"guest": "「派别2」", "position": "公平"}]}], "moves": [{"guest": "派别1", "holds": true, "note": "坚持"}, {"guest": "派别2", "holds": false, "note": "让步"}], "open": ["成本"], "next": ["基准怎样才算公平？", "举个反例"]}"#.into()
+        r#"{"summary": "两派在基准上争执。", "consensus": ["要有对照"], "splits": [{"point": "基准是否公平", "sides": [{"guest": "派别1", "position": "不公平"}, {"guest": "「派别2」", "position": "公平"}]}], "cruxes": [{"id": "peak", "question": "基准是否公平？", "status": "open", "raisedBy": "你", "axis": {"left": "不公平", "right": "公平"}, "settleBy": "换一组基准再比", "positions": [{"guest": "派别1", "at": 20, "text": "不公平", "move": "new"}, {"guest": "你", "text": "我看不公平"}, {"guest": "没这个人", "text": "?"}]}], "effects": [{"guest": "派别1", "crux": "peak", "kind": "oppose"}], "moves": [{"guest": "派别1", "holds": true, "note": "坚持"}, {"guest": "派别2", "holds": false, "note": "让步"}], "open": ["成本"], "next": ["基准怎样才算公平？", "举个反例"]}"#.into()
     }
 
     /// A model that answers each question by what it asks, and remembers what it was asked.
@@ -1276,7 +1686,7 @@ mod tests {
         assert_eq!(digest.moves.iter().map(|m| (m.guest, m.holds)).collect::<Vec<_>>(), vec![(1, true), (2, false)]);
         assert_eq!(table.awaiting(), Some(Wait::Next));
         // The next round asks what the host proposed, in turn.
-        assert!(table.next_round(""));
+        assert!(table.next_round("", Angle::Free, false));
         assert_eq!(table.rounds[1].topic, "基准怎样才算公平？");
         assert_eq!(table.queue().len(), 1, "one guest at a time after the first round");
         let job = table.next_job().unwrap();
@@ -1345,6 +1755,55 @@ mod tests {
         // Kept while it worked, read back it waits.
         table.next_job();
         assert_eq!(table.clone().resumed().steps[0].state, State::Waiting);
+    }
+
+    #[test]
+    fn rounds_take_turns_round_the_table_ask_their_way_and_the_report_is_changed_as_asked() {
+        let asked = RefCell::new(vec![]);
+        let ask = model(&asked);
+        let outside = Outside { fetch: &fetch, search: None, ask: &ask };
+        let mut table = Roundtable::new(Plan { question: "Q".into(), seats: 3, ..Default::default() });
+        run_all(&mut table, &outside);
+        // Said before the table opens, and one of it taken back: the rest goes to round 1.
+        table.interject("别忘了成本");
+        table.interject("说错了");
+        table.unsay(1);
+        table.set_aim(Aim::Action);
+        assert!(table.confirm());
+        assert_eq!((table.rounds[0].words.clone(), table.aim), (vec!["别忘了成本".to_string()], Aim::Action));
+        run_all(&mut table, &outside);
+        // Round 2 begins one further along the table, round 3 one further again.
+        assert!(table.next_round("你们的前提是什么？", Angle::Assumptions, true));
+        assert_eq!(table.order(2), vec![2, 3, 1]);
+        let job = table.next_job().unwrap();
+        assert_eq!(job.guest.id, 2);
+        let prompt = speak_prompt(&job);
+        assert!(prompt.contains("查默认前提") && prompt.contains("[peak] 焦点 A"), "the angle and the focuses so far are told");
+        table.finish(job.step, work(&job, &outside, &|_| {}));
+        run_all(&mut table, &outside);
+        assert_eq!(table.rounds[1].speeches.iter().map(|speech| speech.guest).collect::<Vec<_>>(), vec![2, 3, 1], "in the order they spoke");
+        assert!(table.rounds[1].own && table.rounds[1].angle == Angle::Assumptions);
+        assert!(table.next_round("", Angle::Free, true));
+        assert_eq!((table.order(3), table.rounds[2].own), (vec![3, 1, 2], false), "the host's proposal is not the person's own");
+        // The speeches say what they do to whom; the summing up names the focuses, the person among those on them.
+        let speech = &table.rounds[0].speeches[0];
+        assert_eq!((speech.retort(), speech.replies[0].kind), (Some(Retort::Object), Retort::Object));
+        let ledger = table.ledger();
+        assert_eq!(ledger.iter().map(|crux| (crux.letter.as_str(), crux.id.as_str())).collect::<Vec<_>>(), vec![("A", "peak")]);
+        assert!(ledger[0].yours() && ledger[0].positions.iter().any(|position| position.guest == 1 && position.at == Some(20)));
+        assert_eq!(table.rounds[0].digest.as_ref().unwrap().effects[0], Effect { guest: 1, crux: "peak".into(), kind: Push::Oppose });
+        run_all(&mut table, &outside);
+        assert!(table.conclude());
+        run_all(&mut table, &outside);
+        // The person asks for a change: the report is written again from the one there was, and is a draft again.
+        table.confirm_report(true);
+        assert!(table.amend("核心分歧第 1 条写得更具体"));
+        assert!(!table.report.as_ref().unwrap().confirmed);
+        let job = table.next_job().unwrap();
+        let prompt = report_prompt(&job, &[]);
+        assert!(prompt.contains("这篇报告已经写过一版") && prompt.contains("核心分歧第 1 条写得更具体"));
+        table.finish(job.step, work(&job, &outside, &|_| {}));
+        assert!(table.amending.is_empty() && table.report.is_some());
     }
 
     #[test]
