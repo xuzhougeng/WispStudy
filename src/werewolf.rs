@@ -1,5 +1,5 @@
 //! 狼人杀 in the window: a game of `wisp_core::werewolf` as a column beside a conversation, with 圆桌's stage over it
-//! (`stage.rs`). The slash command `/werewolf` (or `/狼人杀` typed in full, `ai::WEREWOLF`) opens it, on
+//! (`stage.rs`). A hidden command opens it (`ai::WEREWOLF`, `/werewolf` or `/狼人杀` typed in full, never offered or listed), on
 //! the home page in a conversation made for it (`werewolf_begin`), in a conversation already open beside it
 //! (`werewolf_open`). The column first asks how the game is played (`Setup`: how many players, 屠边 or 屠城, whether
 //! the person takes a seat); dealing it spreads the seats over the person's model services as 圆桌 spreads its guests.
@@ -16,6 +16,46 @@
 //! everything otherwise (上帝视角), what each seat thought among it unless the person hides it. The speeches are said
 //! on the stage one after another as they come (`Table::turns`), as 圆桌's are. A player chosen on the stage or in
 //! the strip of seats (`Table::spot`) stands in a light, and the record keeps to what concerns it (`concerns`).
+//!
+//! In more detail (this mode is hidden, so what a maintainer needs is kept here and not in `docs/dev/`):
+//!
+//! - `Table` is the game as the window holds it (`Library::werewolf`): the `Played` record, the seats being asked,
+//!   stopped, the error. `werewolf_pump` asks every seat a model plays that the game waits for (`Game::pending`) and is
+//!   not asked already, each in the background through `play::decide`; `werewolf_back` writes a decision into the game
+//!   only while it still waits for that one, and pumps again. A seat whose service does not answer (a dropped
+//!   connection, a service down) is asked again after `AGAIN`; failing twice, the model of another of the person's
+//!   services takes the seat for the rest of the game (the first of `werewolf_round` with another provider):
+//!   `Played::models` and `titles` are changed, so the strip shows it, and a notice says which seat changed to what.
+//!   Only with no other service, or when that one fails too, the game stops with the reason; 继续 asks again. Every
+//!   decision is kept (`Store::save_werewolf`); a conversation opened again has its last game (`werewolf_take_up`)
+//!   waiting for 继续, so opening one asks nothing of a model.
+//! - 入座 gives the person a seat by lot. The record and the seats' strip then show only that seat's `view` (its role,
+//!   its pack if a wolf) until the game is over, and its decision waits at the column's foot (`werewolf_foot`): what is
+//!   asked, a button for each seat it may pick, one to pass in the act's own word (空刀, 弃票, 不开枪), the antidote's, and
+//!   the field for a speech, last words or a word to the pack. 旁观 shows everything (上帝视角), with each seat's thought in
+//!   italics under its own line unless the eye in the head hides them.
+//! - A speech is said on the stage as 圆桌's are (`Table::turns`, the first sentence as its line), one after another as
+//!   they come; 跳过发言 cuts the queue. A seat out of the game is grey; seats being asked have the dots.
+//! - A player clicked on the stage or in the strip of seats (`Do::Spot`; clicked again, or the bar's 看全部, to leave it)
+//!   stands in the stage's light, and the record keeps to its history (`concerns`): what it said and thought, its words
+//!   to the pack, its own vote out of each count, what it did at night, how it left, under a heading for each night and
+//!   day with something in it. What the viewer may not see stays out as before, so a seated person reads another
+//!   player's speeches and votes only.
+//! - A speech is acted out by what it marked (`Stand`, `turn_of`): a wolf reported is shouted at the one reported (查杀！,
+//!   the stage's `Turn::cry`), as is a role claimed that another seat claimed first (对跳！ at that seat, `rival`: only
+//!   the first time this seat claims it, and only a role there is one of); a seat cleared (金水) or named (点名) is written
+//!   over the line before its name (`Turn::tag`), unshouted. The strip of seats says what the speeches told of each
+//!   (`claims`): the role it last claimed when that is news to the viewer, and the checks reported on it, by whom; a
+//!   speech's card in the record has its marks beside its label (`marks`). The person's speech, last words included,
+//!   has them read out of its words wherever it goes into the game (`werewolf_answer`, `play::stand_in`), so the
+//!   person's 查杀 is shouted as a model's is.
+//! - Scripted: `wwspot:<seat>` (0 for everyone).
+//! - Scripted: `werewolf`, `wwload:<game.json>[;seat=N][;from=E]` (a `werewolf_probe` record or a kept one; `from` has
+//!   the stage say its speeches from event E on, to see a shout of a record), `wwdo:…`, `wwpick:…`, `wwsay:…`
+//!   (`src/dev.rs`).
+//!
+//! Left out: a game shared with 圆桌's queue of steps (the two pumps stay apart until a third feature wants one),
+//! choosing each seat's model by hand, and saying more than one sentence of a speech on the stage.
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::i18n::t;
