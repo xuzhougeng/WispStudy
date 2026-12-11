@@ -132,6 +132,7 @@ pub mod layouts;
 pub mod learn;
 pub mod libraries;
 pub mod linkcite;
+pub mod lan;
 pub mod lookup;
 pub mod manuscript;
 pub mod threeway;

@@ -374,6 +374,9 @@ impl Workspace {
                 // does; `gddo:sit|watch|bots|models|one|to=N|deal|stop|go|again|thoughts|nothoughts|close|show|hint|pass|play|clear`
                 // are the setup's, the head's and the foot's buttons (`hint` picks the plays 提示 offers in turn), and
                 // `gdpick:<n>[,<n>…]` toggles cards of the person's hand by their place in it; `gddo:review=N` is 复盘 of hand N.
+                // 局域网: `gddo:host|unhost` opens the game to the network or closes it, `gdjoin:<address>;<code>` types
+                // both and joins another window's (`127.0.0.1;<code>` for one on this computer, its code in the host's
+                // `shot:`), `gddo:leave`.
                 "guandan" => {
                     self.guandan_begin(window, cx);
                     None
@@ -399,6 +402,9 @@ impl Workspace {
                         "pass" => Some(Do::Pass),
                         "play" => Some(Do::Play(None)),
                         "clear" => Some(Do::Clear),
+                        "host" => Some(Do::Host(true)),
+                        "unhost" => Some(Do::Host(false)),
+                        "leave" => Some(Do::Leave),
                         other => other.strip_prefix("to=").and_then(|n| n.parse().ok()).map(|level| Do::Goal(Goal::To { level }))
                             .or_else(|| other.strip_prefix("review=").and_then(|n| n.parse().ok()).map(Do::Review)),
                     };
@@ -429,6 +435,15 @@ impl Workspace {
                         Err(err) => eprintln!("gdload: {err}"),
                     }
                     None
+                }
+                "gdjoin" => {
+                    let (address, code) = arg.split_once(';').unwrap_or((arg, ""));
+                    if let Some(table) = self.lib.as_ref().and_then(|lib| lib.guandan.as_ref()) {
+                        let (field, code_field) = (table.address.clone(), table.code.clone());
+                        field.update(cx, |input, cx| input.set_text(address.trim(), cx));
+                        code_field.update(cx, |input, cx| input.set_text(code.trim(), cx));
+                    }
+                    Some(Cmd::Guandan(crate::guandan::Do::Join))
                 }
                 "gdpick" => {
                     for at in arg.split(',').filter_map(|n| n.trim().parse().ok()) { self.run_guandan(crate::guandan::Do::Toggle(at), cx) }

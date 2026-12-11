@@ -88,6 +88,7 @@
 //! choosing each seat's model by hand.
 
 pub mod bot;
+pub mod lan;
 pub mod play;
 pub mod review;
 
