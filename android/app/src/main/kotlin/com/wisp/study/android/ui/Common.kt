@@ -100,6 +100,7 @@ fun words(error: PeerError): String = error.said ?: stringResource(
         PeerError.Code.NOT_TAKEN -> R.string.error_not_taken
         PeerError.Code.NOT_IN_DEMO -> R.string.error_not_in_demo
         PeerError.Code.CANNOT_SCREEN -> R.string.error_cannot_screen
+        PeerError.Code.PAPER_GONE -> R.string.error_paper_gone
         else -> R.string.error_failed
     }
 )
@@ -108,7 +109,7 @@ fun words(error: PeerError): String = error.said ?: stringResource(
 private fun title(code: PeerError.Code): Int = when (code) {
     PeerError.Code.AWAY -> R.string.error_title_away
     PeerError.Code.OFFLINE -> R.string.error_title_offline
-    PeerError.Code.NOT_FOUND, PeerError.Code.NOT_IN_DEMO -> R.string.error_title_not_found
+    PeerError.Code.NOT_FOUND, PeerError.Code.NOT_IN_DEMO, PeerError.Code.PAPER_GONE -> R.string.error_title_not_found
     PeerError.Code.REFUSED -> R.string.error_title_refused
     PeerError.Code.BUSY -> R.string.error_title_busy
     PeerError.Code.APP_TOO_OLD, PeerError.Code.TOO_NEW -> R.string.error_title_app_too_old

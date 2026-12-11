@@ -39,7 +39,16 @@ final class ScreeningTests: XCTestCase {
             screens.append((id, decisions))
             while shut { try? await Task.sleep(for: .milliseconds(5)) }
             if lost > 0 { lost -= 1; throw PeerError.away() }
+            order.append("screen")
             return try await demo.screen(library: library, decisions: decisions, write: write, id: id)
+        }
+        /// While set, an `unscreen` waits; what reaches the computer is noted in order.
+        var undoShut = false
+        var order: [String] = []
+        override func unscreen(library: String, write: Int) async throws -> Screened {
+            while undoShut { try? await Task.sleep(for: .milliseconds(5)) }
+            order.append("unscreen")
+            return try await demo.unscreen(library: library, write: write)
         }
     }
 
@@ -175,6 +184,50 @@ final class ScreeningTests: XCTestCase {
         XCTAssertNil(screening.retrying)
         XCTAssertEqual(screening.decided.map(\.id), [first["id"].text])
         XCTAssertEqual(screening.total, 39)
+    }
+
+    @MainActor
+    func testADecisionMadeWhileOneIsTakenBackWaitsForIt() async throws {
+        let slow = Weak()
+        let screening = Screening(library: try library, peer: slow)
+        await screening.start()
+        let first = try XCTUnwrap(screening.current)
+        screening.decide("included")
+        await settled(screening)
+        slow.undoShut = true
+        let undoing = Task { await screening.undo() }
+        try? await Task.sleep(for: .milliseconds(20))
+        screening.decide("included")
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(slow.order, ["screen"], "nothing is sent while 撤销 is on its way")
+        slow.undoShut = false
+        await undoing.value
+        await settled(screening)
+        XCTAssertEqual(slow.order, ["screen", "unscreen", "screen"])
+        XCTAssertEqual(screening.current?["id"], first["id"], "the one taken back is the one meant")
+        XCTAssertEqual(screening.decided.count, 1)
+    }
+
+    @MainActor
+    func testAVisitWithDecisionsOnTheirWayIsTakenUpAgain() async throws {
+        let slow = Weak()
+        slow.shut = true
+        let first = Screening.of(library: try library, peer: slow)
+        await first.start()
+        for _ in 0..<3 { first.decide("irrelevant") }
+        XCTAssertTrue(first.sending)
+        // Left and come back while they are on their way: the same, and its first page read again without them.
+        let again = Screening.of(library: try library, peer: slow)
+        XCTAssertTrue(again === first)
+        await again.start()
+        XCTAssertEqual(again.total, 37, "the computer still counts them; the phone does not")
+        let held = Set(again.queue.map { $0["id"].text })
+        XCTAssertTrue(again.decided.allSatisfy { !held.contains($0.id) })
+        XCTAssertEqual(again.counts.values.reduce(0, +), again.total)
+        slow.shut = false
+        await settled(again)
+        // Nothing on its way: the next visit is a new one.
+        XCTAssertFalse(Screening.of(library: try library, peer: slow) === first)
     }
 
     @MainActor

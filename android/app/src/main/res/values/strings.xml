@@ -423,6 +423,7 @@
     <string name="remove">去掉</string>
     <!-- 筛选 on the phone (Screening.kt, ui/Screening.kt). -->
     <string name="error_cannot_screen">这台电脑上的 Wisp Study 还不能从手机筛选：请把它升级到最新版本。</string>
+    <string name="error_paper_gone">电脑上的文献库里没有这篇文献：它可能已经被删掉了。</string>
     <string name="screening">筛选</string>
     <string name="screening_waiting">筛选 · %d 篇等你判断</string>
     <string name="screen_left">还剩 %d 篇</string>

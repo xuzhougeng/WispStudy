@@ -622,7 +622,8 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
                 Some(listed) => listed.iter().map(|made| (made["paper"].as_str().unwrap_or_default().to_string(), made["status"].as_str().unwrap_or_default().to_string())).collect(),
                 None => vec![(words("paper"), words("status"))],
             };
-            if decisions.is_empty() || decisions.len() > SCREEN_MOST { return Err(Some(error(&id, REFUSED, &format!("一次最多送 {SCREEN_MOST} 个判断。")))) }
+            if decisions.is_empty() { return Err(Some(error(&id, REFUSED, "没有要送的判断。"))) }
+            if decisions.len() > SCREEN_MOST { return Err(Some(error(&id, REFUSED, &format!("一次最多送 {SCREEN_MOST} 个判断。")))) }
             Request::Screen { library: words("library"), decisions, write: head["write"].as_i64(), id }
         }
         "unscreen" => Request::Unscreen { library: words("library"), write: head["write"].as_i64().unwrap_or(0), id },
@@ -836,7 +837,7 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
             None
         }
         Request::Screen { id, library, decisions, write } => {
-            send(match screen(desk.root, library, decisions, *write) {
+            send(match screen(desk.root, id, library, decisions, *write) {
                 Ok(row) => ok(id, row),
                 Err((code, sentence)) => error(id, code, &sentence),
             });
@@ -876,7 +877,10 @@ fn left_in_queue(store: &Store, info: &crate::libraries::LibraryInfo) -> usize {
 /// the answer names the write they went into, and of the last decision its paper, what it became and what it was.
 /// A paper no longer in the library is passed over and named in `missing`, unless none is left to write. `most` is
 /// how many one `screen` may carry (`SCREEN_MOST`): a computer of an earlier build does not say it, and takes one.
-pub fn screen(root: &Path, library: &str, decisions: &[(String, String)], write: Option<i64>) -> Result<Value, (&'static str, String)> {
+/// `request` is the request's id, kept with the write (`Store::record_screenings_for`): the phone sends a request
+/// again under it when no answer came, for minutes, and the same id is answered from what was written, after a
+/// restart too, and never written twice.
+pub fn screen(root: &Path, request: &str, library: &str, decisions: &[(String, String)], write: Option<i64>) -> Result<Value, (&'static str, String)> {
     if let Some((_, status)) = decisions.iter().find(|(_, status)| !crate::screening::DECISIONS.iter().any(|(key, _, _)| key == status)) { return Err((REFUSED, format!("不支持的判断：{status}"))) }
     let (info, mut store) = screening_in(root, library)?;
     let (mut made, mut missing, mut last) = (vec![], vec![], None);
@@ -887,8 +891,14 @@ pub fn screen(root: &Path, library: &str, decisions: &[(String, String)], write:
         made.push(crate::screening_record::Decision { before: crate::screening::Before::of(&found), status: status.clone(), reason, reviewed_at: crate::time::now_iso() });
         last = Some((found.id, status, found.screening));
     }
-    let Some((paper, status, was)) = last else { return Err((NOT_FOUND, "电脑上的文献库里没有这篇文献：它可能已经被删掉了。".to_string())) };
-    let written = store.record_screenings(write, "phone", &info.criteria, &made).map_err(|e| (FAILED, format!("{e:#}")))?;
+    let Some((paper, status, mut was)) = last else { return Err((NOT_FOUND, "电脑上的文献库里没有这篇文献：它可能已经被删掉了。".to_string())) };
+    let written = match store.screening_request(request, &paper).map_err(|e| (FAILED, format!("{e:#}")))? {
+        Some((written, before)) => {
+            was = before;
+            written
+        }
+        None => store.record_screenings_for(Some(request), write, "phone", &info.criteria, &made).map_err(|e| (FAILED, format!("{e:#}")))?,
+    };
     let papers: Vec<&str> = made.iter().map(|d| d.paper_id()).collect();
     Ok(json!({"write": written, "paper": paper, "screening": status, "was": was, "papers": papers, "missing": missing, "most": SCREEN_MOST, "left": left_in_queue(&store, &info)}))
 }
@@ -1794,6 +1804,14 @@ mod tests {
         assert_eq!((many["ok"]["paper"].as_str(), many["ok"]["screening"].as_str(), many["ok"]["papers"].clone(), many["ok"]["missing"].clone(), many["ok"]["most"].as_u64()), (Some(ids[1].as_str()), Some("uncertain"), json!([ids[2], ids[1]]), json!(["P-none"]), Some(SCREEN_MOST as u64)));
         let store = Store::open(&info.dir).unwrap();
         assert_eq!((store.get_paper(&ids[2]).unwrap().screening.as_str(), store.screening_writes().unwrap()[0].papers()), ("irrelevant", 2));
+        // The same request again, as a phone sends it when its answer was lost (the desk restarted meanwhile, so nothing
+        // of it is kept in memory): the same answer, nothing written twice.
+        let again = answer(head(json!({"v": 1, "id": "m1", "do": "screen", "library": library, "decisions": [{"paper": ids[2], "status": "irrelevant"}, {"paper": "P-none", "status": "included"}, {"paper": ids[1], "status": "uncertain"}]})));
+        assert_eq!((again["ok"]["write"].clone(), again["ok"]["was"].as_str(), again["ok"]["papers"].clone()), (many["ok"]["write"].clone(), many["ok"]["was"].as_str(), many["ok"]["papers"].clone()));
+        let lines = |store: &Store| store.screening_writes().unwrap().iter().map(|w| w.papers()).sum::<usize>();
+        assert_eq!(lines(&Store::open(&info.dir).unwrap()), lines(&store));
+        let first_again = answer(head(json!({"v": 1, "id": "s1", "do": "screen", "library": library, "paper": ids[1], "status": "included"})));
+        assert_eq!(first_again["ok"]["write"].as_i64(), Some(write));
         // One undone takes the last of them back.
         let back = answer(head(json!({"v": 1, "id": "m2", "do": "unscreen", "library": library, "write": many["ok"]["write"]})));
         assert_eq!(back["ok"]["paper"].as_str(), Some(ids[1].as_str()));
@@ -1801,7 +1819,8 @@ mod tests {
         assert_eq!(answer(head(json!({"v": 1, "id": "m3", "do": "screen", "library": library, "decisions": [{"paper": ids[0], "status": "included"}, {"paper": ids[1], "status": "pending"}]})))["code"], REFUSED);
         assert_eq!(Store::open(&info.dir).unwrap().get_paper(&ids[0]).unwrap().screening, "pending");
         let too_many: Vec<Value> = (0..=SCREEN_MOST).map(|_| json!({"paper": ids[0], "status": "included"})).collect();
-        assert_eq!(request(&json!({"v": 1, "id": "m4", "do": "screen", "library": library, "decisions": too_many})).unwrap_err().unwrap().head["code"], REFUSED);
+        assert_eq!(request(&json!({"v": 1, "id": "m4", "do": "screen", "library": library, "decisions": too_many})).unwrap_err().unwrap().head["error"], format!("一次最多送 {SCREEN_MOST} 个判断。"));
+        assert_eq!(request(&json!({"v": 1, "id": "m5", "do": "screen", "library": library, "decisions": []})).unwrap_err().unwrap().head["error"], "没有要送的判断。");
         let _ = std::fs::remove_dir_all(&root);
     }
 

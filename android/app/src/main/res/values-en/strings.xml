@@ -433,6 +433,7 @@
     <string name="remove">Remove</string>
     <!-- 筛选 on the phone (Screening.kt, ui/Screening.kt). -->
     <string name="error_cannot_screen">The Wisp Study on this computer cannot screen from the phone yet: please update it to the latest version.</string>
+    <string name="error_paper_gone">The library on the computer no longer has this paper: it may have been deleted.</string>
     <string name="screening">Screening</string>
     <string name="screening_waiting">Screening · %d waiting for you</string>
     <string name="screen_left">%d left</string>
