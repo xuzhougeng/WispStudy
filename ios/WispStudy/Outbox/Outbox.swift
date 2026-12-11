@@ -367,6 +367,8 @@ extension Added {
         if let held { fields["held"] = .number(Double(held)) }
         if !papers.isEmpty { fields["papers"] = .array(papers.map(\.json)) }
         if !articleTitle.isEmpty || !articleSite.isEmpty || !articleURL.isEmpty { fields["article"] = ["title": .string(articleTitle), "site": .string(articleSite), "url": .string(articleURL)] }
+        if whole { fields["whole"] = .bool(true) }
+        if !tag.isEmpty { fields["tag"] = .string(tag) }
         return .object(fields)
     }
 }

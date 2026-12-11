@@ -74,8 +74,8 @@ is yours to check.
   paper titles in Spotlight. Build 10, uploaded on 2026-12-10 from `main` at the merge of PR 700, is the first with the
   share extension and the 待发箱 (and the reader of PRs 698 and 699). Build 11, uploaded by the script on 2026-12-11
   from the branch of the PR that added it, is the first with 筛选 on the phone (it needs a desktop newer than 0.35.0).
-  Build 12, uploaded on 2026-12-11 from `main` at the merge of the PR raising Android to 0.6.1, has the same phone
-  app as build 11. The next upload of 0.1.0 is build **13**: `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 13 --upload`. Ask App Store Connect (TestFlight › Builds) for the
+  Build 12, uploaded on 2026-12-11 from `main`, adds 整篇收进来 and a tag to what is added (PR 736), with the
+  answer an outbox item keeps holding them. The next upload of 0.1.0 is build **13**: `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 13 --upload`. Ask App Store Connect (TestFlight › Builds) for the
   highest number before choosing one: an upload from another Mac or checkout does not show here.
 - **The App Group** `group.com.wisp.study.ios`, which the app and its share extension `WispStudyShare` share
   (待发箱, `docs/dev/mobile.md`), was made by hand on 2026-12-10 on developer.apple.com and ticked on the App IDs
