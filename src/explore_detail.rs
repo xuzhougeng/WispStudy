@@ -278,7 +278,7 @@ impl Workspace {
     /// Whether the page on show is 探索's: the canvas, with or without the conversation, drawn in the main column.
     pub(crate) fn explore_canvas_on_show(&self) -> bool {
         let page = self.lib.as_ref().map(|lib| lib.page);
-        (self.in_draft() || page == Some(crate::app::Page::Ask)) && !self.roundtable_on_show() && !self.werewolf_on_show() && !self.referee_on_show() && !self.audit_on_show() && self.explore_on_show()
+        (self.in_draft() || page == Some(crate::app::Page::Ask)) && !self.roundtable_on_show() && !self.werewolf_on_show() && !self.guandan_on_show() && !self.referee_on_show() && !self.audit_on_show() && self.explore_on_show()
     }
 
     /// 后退 / 前进 in the column: what it showed before, read down to where it was left; the canvas brings it into view.
@@ -408,7 +408,7 @@ impl Workspace {
     /// How wide the column of what is pointed at was last drawn beside the canvas: 0 when it was not, or when the
     /// page on show is another that shares the conversation's edge (审稿's has the page before 探索's).
     pub(crate) fn explore_detail_drawn(&self) -> f32 {
-        if self.roundtable_on_show() || self.werewolf_on_show() || self.referee_on_show() || self.audit_on_show() || !self.explore_on_show() { return 0. }
+        if self.roundtable_on_show() || self.werewolf_on_show() || self.guandan_on_show() || self.referee_on_show() || self.audit_on_show() || !self.explore_on_show() { return 0. }
         self.lib.as_ref().map_or(0., |lib| lib.explore_side.detail)
     }
 

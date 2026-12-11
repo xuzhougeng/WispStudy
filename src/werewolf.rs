@@ -346,6 +346,7 @@ impl Workspace {
     /// The column beside the conversation on show: the game it has, or a new one to set up.
     pub(crate) fn werewolf_open(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
+        if let Some(guandan) = lib.guandan.as_mut() { guandan.away = true }
         match lib.werewolf.as_mut() {
             Some(table) => table.away = false,
             None => {

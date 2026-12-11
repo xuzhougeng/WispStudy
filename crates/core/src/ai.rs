@@ -1786,7 +1786,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 13] = [
+pub const SLASH: [Slash; 14] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1852,6 +1852,7 @@ pub const SLASH: [Slash; 13] = [
     },
     Slash { name: ROUNDTABLE, about: "开一场圆桌：几位嘉宾各持一种观点讨论你的问题，最后写成报告", hint: "", template: "", alone: "" },
     Slash { name: WEREWOLF, about: "开一局狼人杀：几个模型围坐一桌玩，你旁观或入座", hint: "", template: "", alone: "" },
+    Slash { name: GUANDAN, about: "开一局掼蛋：你和对家对两个对手，其他座位是代码或模型", hint: "", template: "", alone: "" },
     Slash { name: COMPACT, about: "把较早的对话压缩成摘要，腾出模型的上下文", hint: "", template: "", alone: "" },
     Slash { name: "new", about: "开始一次新对话", hint: "", template: "", alone: "" },
 ];
@@ -1876,6 +1877,11 @@ pub const ROUNDTABLE: &str = "roundtable";
 /// same command typed in Chinese, taken when typed in full and not listed.
 pub const WEREWOLF: &str = "werewolf";
 pub const WEREWOLF_TOO: &str = "狼人杀";
+
+/// The command that opens 掼蛋's column (`guandan`), as `WEREWOLF` opens 狼人杀's; `GUANDAN_TOO` is the same typed in
+/// Chinese.
+pub const GUANDAN: &str = "guandan";
+pub const GUANDAN_TOO: &str = "掼蛋";
 
 /// A command the person wrote: a name and the request it stands for, kept
 /// in `Settings::commands`. It is a prompt template and nothing more: it
@@ -1932,6 +1938,8 @@ pub enum Input {
     Werewolf,
     /// `ROUNDTABLE`: a round table on the question that follows, or on one still to be written when none does.
     Roundtable(String),
+    /// `GUANDAN`: a game of 掼蛋 beside a conversation made for it.
+    Guandan,
     /// A connector's tool called by its name, run without the model: `tool` the name the model knows it by, `args`
     /// made of what follows the name (`connector::direct_args`).
     Direct { tool: String, args: Value },
@@ -1952,11 +1960,12 @@ pub fn read_input(input: &str, custom: &[Command], skills: &[Skill], tools: &[cr
         if let Some(skill) = callable(custom, skills).find(|skill| skill.name.to_lowercase() == name.to_lowercase()) { return skill::request(skill, argument.trim()).map(Input::Ask) }
         if name == AUDIT && argument.trim().is_empty() { return Ok(Input::Audit) }
         if name == WEREWOLF_TOO { return Ok(Input::Werewolf) }
+        if name == GUANDAN_TOO { return Ok(Input::Guandan) }
         if let Some(tool) = crate::connector::called(tools, name) { return crate::connector::direct_args(tool, argument.trim()).map(|args| Input::Direct { tool: tool.name.clone(), args }) }
         let known = SLASH.iter().map(|command| (command.name, command.about)).chain(custom.iter().map(|command| (command.name.as_str(), command.about.as_str()))).chain(callable(custom, skills).map(|skill| (skill.name.as_str(), ""))).chain(direct(custom, skills, tools).map(|tool| (tool.name.as_str(), "")));
         return Err(format!("没有 /{name} 这个命令。可用：{}", known.map(|(name, about)| if about.is_empty() { format!("/{name}") } else { format!("/{name}（{about}）") }).collect::<Vec<_>>().join("、")));
     };
-    if command.template.is_empty() { return Ok(match command.name { COMPACT => Input::Compact, WEREWOLF => Input::Werewolf, ROUNDTABLE => Input::Roundtable(argument.trim().to_string()), _ => Input::NewChat }) }
+    if command.template.is_empty() { return Ok(match command.name { COMPACT => Input::Compact, WEREWOLF => Input::Werewolf, GUANDAN => Input::Guandan, ROUNDTABLE => Input::Roundtable(argument.trim().to_string()), _ => Input::NewChat }) }
     let argument = if argument.trim().is_empty() { command.alone } else { argument.trim() };
     if argument.is_empty() { return Err(format!("/{name} 后面写上内容：{}。", command.about)) }
     Ok(Input::Ask(command.template.replace("{}", argument)))
@@ -3642,6 +3651,9 @@ mod tests {
         assert_eq!(read_input("/roundtable 禁食的长期益处被高估了吗？", &[], &[], &[]).unwrap(), Input::Roundtable("禁食的长期益处被高估了吗？".into()));
         assert_eq!(read_input("/roundtable", &[], &[], &[]).unwrap(), Input::Roundtable(String::new()));
         assert!(slash_matches("/圆桌", &[], &[], &[]).iter().any(|offer| offer.name == ROUNDTABLE));
+        // 掼蛋 too.
+        assert_eq!((read_input("/掼蛋", &[], &[], &[]).unwrap(), read_input("/guandan", &[], &[], &[]).unwrap()), (Input::Guandan, Input::Guandan));
+        for typed in ["/g", "/掼"] { assert!(slash_matches(typed, &[], &[], &[]).iter().any(|offer| offer.name == GUANDAN && offer.runs), "{typed}") }
         // Letters of it in the description of a command or a skill do not put that one in the way of it.
         let bacteria = [Command { name: "strains".into(), about: "Compare bacteria".into(), template: "{}".into() }];
         assert!(slash_matches("/ria", &bacteria, &[], &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[], &[]).len() == 1);
@@ -3686,12 +3698,12 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "werewolf", "compact", "new", "style-check", "润色", "empty"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "werewolf", "guandan", "compact", "new", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
         let offers = slash_matches("/", &own, &[], &[]);
-        assert!(offers.iter().all(|offer| offer.custom == !SLASH.iter().any(|command| command.name == offer.name) && offer.runs == matches!(offer.name.as_str(), "new" | "compact" | "roundtable" | "werewolf")));
+        assert!(offers.iter().all(|offer| offer.custom == !SLASH.iter().any(|command| command.name == offer.name) && offer.runs == matches!(offer.name.as_str(), "new" | "compact" | "roundtable" | "werewolf" | "guandan")));
 
         let problem = |name: &str| command_name_problem(name, own.iter().map(|command| command.name.as_str()));
         for good in ["methods-check", "检查方法", "a_1"] { assert_eq!(problem(good), None, "{good}") }
@@ -3758,7 +3770,7 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "werewolf", "compact", "new"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "werewolf", "guandan", "compact", "new"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[], &[]).is_err());

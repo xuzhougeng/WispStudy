@@ -78,6 +78,7 @@ mod roundtable;
 mod roundtable_ledger;
 mod roundtable_report;
 mod werewolf;
+mod guandan;
 mod stage;
 mod references;
 mod audit;
