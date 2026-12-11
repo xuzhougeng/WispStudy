@@ -308,7 +308,8 @@ impl Workspace {
                 // stage saying the speeches from event E on;
                 // `wwdo:players=N|edge|city|sit|watch|deal|stop|go|again|skip|thoughts|nothoughts|close|show` are the
                 // setup's and the head's buttons, `wwpick:<seat>|none|rescue` the person's seat's choice, `wwsay:<words>`
-                // what it says, `wwspot:<seat>` a player's history (0 for everyone).
+                // what it says, `wwspot:<seat>` a player's history (0 for everyone). 局域网 as 掼蛋's: `wwdo:host|unhost|leave`,
+                // `wwjoin:<address>;<code>`.
                 "werewolf" => {
                     self.werewolf_begin(window, cx);
                     None
@@ -352,14 +353,25 @@ impl Workspace {
                         "stop" => Some(Do::Stop),
                         "go" => Some(Do::Go),
                         "again" => Some(Do::Again),
-                        "skip" => Some(Do::Skip),
                         "thoughts" => Some(Do::Thoughts(true)),
                         "nothoughts" => Some(Do::Thoughts(false)),
                         "close" => Some(Do::Beside(false)),
                         "show" => Some(Do::Beside(true)),
+                        "host" => Some(Do::Host(true)),
+                        "unhost" => Some(Do::Host(false)),
+                        "leave" => Some(Do::Leave),
                         other => other.strip_prefix("players=").and_then(|n| n.parse().ok()).map(Do::Players),
                     };
                     what.map(Cmd::Werewolf)
+                }
+                "wwjoin" => {
+                    let (address, code) = arg.split_once(';').unwrap_or((arg, ""));
+                    if let Some(table) = self.lib.as_ref().and_then(|lib| lib.werewolf.as_ref()) {
+                        let (field, code_field) = (table.address.clone(), table.code.clone());
+                        field.update(cx, |input, cx| input.set_text(address.trim(), cx));
+                        code_field.update(cx, |input, cx| input.set_text(code.trim(), cx));
+                    }
+                    Some(Cmd::Werewolf(crate::werewolf::Do::Join))
                 }
                 "wwpick" => Some(Cmd::Werewolf(match arg {
                     "none" => crate::werewolf::Do::Pick(None),
@@ -372,9 +384,12 @@ impl Workspace {
                     Some(Cmd::Werewolf(crate::werewolf::Do::Say))
                 }
                 // 掼蛋 (`guandan.rs`). `guandan` opens its column in a conversation made for it, as `/掼蛋` in the home box
-                // does; `gddo:sit|watch|bots|models|one|to=N|deal|stop|go|again|skip|thoughts|nothoughts|close|show|hint|pass|play|clear`
+                // does; `gddo:sit|watch|bots|models|one|to=N|deal|stop|go|again|thoughts|nothoughts|close|show|hint|pass|play|clear`
                 // are the setup's, the head's and the foot's buttons (`hint` picks the plays 提示 offers in turn), and
-                // `gdpick:<n>[,<n>…]` toggles cards of the person's hand by their place in it.
+                // `gdpick:<n>[,<n>…]` toggles cards of the person's hand by their place in it; `gddo:review=N` is 复盘 of hand N.
+                // 局域网: `gddo:host|unhost` opens the game to the network or closes it, `gdjoin:<address>;<code>` types
+                // both and joins another window's (`127.0.0.1;<code>` for one on this computer, its code in the host's
+                // `shot:`), `gddo:leave`.
                 "guandan" => {
                     self.guandan_begin(window, cx);
                     None
@@ -392,7 +407,6 @@ impl Workspace {
                         "stop" => Some(Do::Stop),
                         "go" => Some(Do::Go),
                         "again" => Some(Do::Again),
-                        "skip" => Some(Do::Skip),
                         "thoughts" => Some(Do::Thoughts(true)),
                         "nothoughts" => Some(Do::Thoughts(false)),
                         "close" => Some(Do::Beside(false)),
@@ -401,9 +415,48 @@ impl Workspace {
                         "pass" => Some(Do::Pass),
                         "play" => Some(Do::Play(None)),
                         "clear" => Some(Do::Clear),
-                        other => other.strip_prefix("to=").and_then(|n| n.parse().ok()).map(|level| Do::Goal(Goal::To { level })),
+                        "host" => Some(Do::Host(true)),
+                        "unhost" => Some(Do::Host(false)),
+                        "leave" => Some(Do::Leave),
+                        other => other.strip_prefix("to=").and_then(|n| n.parse().ok()).map(|level| Do::Goal(Goal::To { level }))
+                            .or_else(|| other.strip_prefix("review=").and_then(|n| n.parse().ok()).map(Do::Review)),
                     };
                     what.map(Cmd::Guandan)
+                }
+                // `gdload:<game.json>[;seat=N]` opens a game kept or written by `guandan_probe` in a conversation made for
+                // it, the person in seat N (to review a hand they did not play).
+                "gdload" => {
+                    let mut parts = arg.split(';');
+                    let path = parts.next().unwrap_or("");
+                    let seat = parts.find_map(|part| part.strip_prefix("seat=")).and_then(|n| n.parse::<usize>().ok());
+                    let read = std::fs::read_to_string(path).map_err(|err| err.to_string()).and_then(|body| {
+                        use wisp_core::guandan::{BOT, Game, Played};
+                        serde_json::from_str::<Played>(&body).ok().filter(|played| !played.id.is_empty()).map(Ok)
+                            .unwrap_or_else(|| serde_json::from_str::<Game>(&body).map(|game| Played { id: "G-loaded".into(), game, models: vec![BOT.into(); 4], titles: vec![crate::i18n::t("代码").into(); 4], ..Default::default() }).map_err(|err| err.to_string()))
+                    });
+                    match read {
+                        Ok(mut played) => match libraries::create_draft(&self.root, crate::i18n::t("掼蛋")) {
+                            Ok(info) => {
+                                if seat.is_some() { played.person = seat }
+                                let saved = wisp_core::store::Store::open(&info.dir).and_then(|mut store| store.save_guandan(&played));
+                                if let Err(err) = saved { eprintln!("gdload: {err:#}") }
+                                self.libraries = libraries::list(&self.root);
+                                self.open_library(&info.id, window, cx);
+                            }
+                            Err(err) => eprintln!("gdload: {err:#}"),
+                        },
+                        Err(err) => eprintln!("gdload: {err}"),
+                    }
+                    None
+                }
+                "gdjoin" => {
+                    let (address, code) = arg.split_once(';').unwrap_or((arg, ""));
+                    if let Some(table) = self.lib.as_ref().and_then(|lib| lib.guandan.as_ref()) {
+                        let (field, code_field) = (table.address.clone(), table.code.clone());
+                        field.update(cx, |input, cx| input.set_text(address.trim(), cx));
+                        code_field.update(cx, |input, cx| input.set_text(code.trim(), cx));
+                    }
+                    Some(Cmd::Guandan(crate::guandan::Do::Join))
                 }
                 "gdpick" => {
                     for at in arg.split(',').filter_map(|n| n.trim().parse().ok()) { self.run_guandan(crate::guandan::Do::Toggle(at), cx) }
@@ -484,7 +537,6 @@ impl Workspace {
                         "conclude" => Some(Do::Conclude),
                         "pause" => Some(Do::Pace(Pace::Pause)),
                         "auto" => Some(Do::Pace(Pace::Auto)),
-                        "skip" => Some(Do::Skip),
                         "hand" => Some(Do::Hand),
                         "copy" => Some(Do::Copy),
                         "close" => Some(Do::Beside(false)),
@@ -2517,9 +2569,10 @@ impl Workspace {
                 // `pet` is a click on the researcher on the box of the library's conversation, `pet:paper` / `pet:write` on a paper's /
                 // the one that writes: it says its next line now.
                 "pet" => Some(Cmd::Pet(match arg { "paper" => Talk::Paper, "write" => Talk::Write, _ => Talk::Library })),
-                // `games` is the menu of a double click on the researcher; `play:trail` / `play:leap` / `play:pairs` opens that
-                // game (`play:` alone, one at random); `playstep:<n>` steps it n times as its clock would, even in a window not in
-                // front, and Leap jumps over what comes; `playflip:<n>` turns the n-th card of Pairs.
+                // `games` is the menu of a double click on the researcher; `play:trail` / `play:leap` / `play:pairs` /
+                // `play:catch` / `play:typos` / `play:shelf` opens that game (`play:` alone, one at random); `playstep:<n>` steps it
+                // n times as its clock would, even in a window not in front, Leap jumping over what comes and the catcher going under
+                // the lowest paper; `playflip:<n>` clicks the n-th card of Pairs, page of Typos, book of Shelf.
                 "games" => {
                     self.open_menu(MenuKind::Games, point(px(40.), px(700.)), cx);
                     None

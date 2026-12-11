@@ -3743,6 +3743,326 @@
         }
       }
     },
+    "%@ %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld"
+          }
+        }
+      }
+    },
+    "%@（助手的建议）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (the assistant’s suggestion)"
+          }
+        }
+      }
+    },
+    "· 这次判断了 %lld 篇": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· %lld decided this time"
+          }
+        }
+      }
+    },
+    "与你的判断不同": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Differs from your decision"
+          }
+        }
+      }
+    },
+    "你判断过「%@」，助手按现在的目标看法不同。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You decided “%@”; against the goal as it is now, the assistant sees it otherwise."
+          }
+        }
+      }
+    },
+    "助手还没有判断这一篇。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The assistant has not judged this one yet."
+          }
+        }
+      }
+    },
+    "只看一部分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show one part"
+          }
+        }
+      }
+    },
+    "建议不确定": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggested: unsure"
+          }
+        }
+      }
+    },
+    "建议排除": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggested: exclude"
+          }
+        }
+      }
+    },
+    "建议纳入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggested: include"
+          }
+        }
+      }
+    },
+    "打开文献和 PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the paper and its PDF"
+          }
+        }
+      }
+    },
+    "打开这篇文献": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open this paper"
+          }
+        }
+      }
+    },
+    "把握 %lld%%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld%% sure"
+          }
+        }
+      }
+    },
+    "按旧目标的建议": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggested for an earlier goal"
+          }
+        }
+      }
+    },
+    "撤销上一个判断": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo the last decision"
+          }
+        }
+      }
+    },
+    "没有摘要。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No abstract."
+          }
+        }
+      }
+    },
+    "现在没有等你判断的文献。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No papers are waiting for your decision."
+          }
+        }
+      }
+    },
+    "目标：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goal: %@"
+          }
+        }
+      }
+    },
+    "看其余 %lld 篇": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the other %lld"
+          }
+        }
+      }
+    },
+    "筛选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screening"
+          }
+        }
+      }
+    },
+    "筛选 · %lld 篇等你判断": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screening · %lld waiting for you"
+          }
+        }
+      }
+    },
+    "读了全文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "read the full text"
+          }
+        }
+      }
+    },
+    "读了摘要": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "read the abstract"
+          }
+        }
+      }
+    },
+    "还剩 %lld 篇": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld left"
+          }
+        }
+      }
+    },
+    "还没有建议": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No suggestion yet"
+          }
+        }
+      }
+    },
+    "这一篇之后在电脑上又改过判断，保持现在的样子。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This paper was decided otherwise on the computer since; it stays as it is."
+          }
+        }
+      }
+    },
+    "这一部分判断完了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This part is done"
+          }
+        }
+      }
+    },
+    "这台电脑上的 Wisp Study 还不能从手机筛选：请把它升级到最新版本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wisp Study on this computer cannot screen from the phone yet: update it to the latest version."
+          }
+        }
+      }
+    },
+    "这条建议是按以前的筛选目标给的。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This suggestion was made against an earlier screening goal."
+          }
+        }
+      }
+    },
+    "这次判断了 %lld 篇：纳入 %lld，不确定 %lld，排除 %lld。在电脑的「筛选记录」里也能撤销。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You decided %1$lld this time: %2$lld included, %3$lld unsure, %4$lld excluded. They can also be undone in the computer’s Screening record."
+          }
+        }
+      }
+    },
+    "这部分还剩 %lld 篇，共 %lld 篇": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld left in this part, %2$lld in all"
+          }
+        }
+      }
+    },
+    "都判断完了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All decided"
+          }
+        }
+      }
+    },
     "整篇文章也收进来": {
       "localizations": {
         "en": {

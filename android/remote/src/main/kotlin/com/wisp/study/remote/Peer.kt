@@ -55,6 +55,16 @@ interface Peer {
      */
     fun podcast(library: String, paper: String): Flow<PodcastEvent> = flowOf(PodcastEvent.Failed(PeerError(PeerError.Code.REFUSED)))
 
+    /**
+     * `screen` (筛选): the person's decision on a paper (`included`, `uncertain` or `irrelevant`), written by the
+     * computer as one made on its 筛选 page, onto [write] while that stands (docs/dev/mobile.md, "筛选 on the phone").
+     * The answer names the write it went into. A computer of an earlier build answers `refused` with its sentence.
+     */
+    suspend fun screen(library: String, paper: String, status: String, write: Int?): Screened = throw PeerError(PeerError.Code.CANNOT_SCREEN)
+
+    /** `unscreen`: the last decision of [write] taken back; [Screened.paper] is null when the write has nothing left. */
+    suspend fun unscreen(library: String, write: Int): Screened = throw PeerError(PeerError.Code.CANNOT_SCREEN)
+
     /** Whether the computer is there, as it changes; the first value is the present state. Watched while collected. */
     fun presence(): Flow<Presence>
 
@@ -267,6 +277,25 @@ data class Added(
     }
 }
 
+/**
+ * What a decision of 筛选 or its taking back did: the write of 筛选记录 it went into, the paper and what it is now,
+ * what it was, and how many papers wait in the queue after it.
+ */
+data class Screened(
+    val write: Int?,
+    /** The paper decided or taken back; null when an `unscreen` found nothing left in the write. */
+    val paper: String?,
+    val screening: String,
+    val was: String,
+    /** Taken back: whether the paper went back to what it was (it was not decided otherwise since). */
+    val back: Boolean,
+    val left: Int?,
+) {
+    companion object {
+        fun of(ok: JsonElement) = Screened(ok.at("write").int, ok.at("paper").str, ok.at("screening").text, ok.at("was").text, ok.at("back").bool ?: true, ok.at("left").int)
+    }
+}
+
 /** An event of a `podcast` being made on the computer. */
 sealed class PodcastEvent {
     /** Taken; [again] when this paper's podcast was already being made and the request joined it. */
@@ -290,9 +319,9 @@ sealed class PodcastEvent {
     }
 }
 
-/** The tools a phone may call, as `remote::ALLOWED` lists them: each reads, none writes. */
+/** The tools a phone may call, as `remote::ALLOWED` lists them: each reads, none writes (a decision of 筛选 is `screen`). */
 val ALLOWED = setOf(
-    "list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes",
+    "list_libraries", "library_status", "list_papers", "screening_queue", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes",
     "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations", "read_pdf_translation",
     "read_layout",
 )
@@ -332,7 +361,9 @@ class PeerError(val code: Code, val said: String? = null, val localOnly: Boolean
         /** The relay did not take the request. */
         NOT_TAKEN(null),
         /** The demo has nothing for this. */
-        NOT_IN_DEMO(null);
+        NOT_IN_DEMO(null),
+        /** A peer that has no `screen` (筛选 from the phone). */
+        CANNOT_SCREEN(null);
 
         companion object {
             fun of(wire: String) = entries.firstOrNull { it.wire == wire } ?: FAILED

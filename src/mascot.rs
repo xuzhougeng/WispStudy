@@ -1487,6 +1487,8 @@ pub(crate) enum Look {
     Air,
     /// Fallen over: eyes shut, in grey.
     Down,
+    /// Standing, looking up at what comes down.
+    Up,
 }
 
 /// The face of `look` with its top left corner at `origin`, `cell` a whole number of the screen's pixels.
@@ -1495,6 +1497,7 @@ pub(crate) fn paint_face(origin: Point<Pixels>, cell: f32, look: Look, window: &
         Look::Run(left) => (Pose { eyes: Eyes::At(2, false), feet: [left, !left], ..STANDING }, b'*'),
         Look::Air => (Pose { eyes: Eyes::Glad, ..STANDING }, b'*'),
         Look::Down => (Pose { eyes: Eyes::Shut, ..STANDING }, b'+'),
+        Look::Up => (Pose { eyes: Eyes::At(1, true), ..STANDING }, b'*'),
     };
     paint_grid(origin, cell, &frame_of(pose, body), face_color, window);
 }

@@ -4,6 +4,7 @@
 //! network, what else a tool is lent that core cannot do by itself: a PDF's
 //! pages as pictures (`pages`) and the system's own reading of them (`sight`).
 
+pub mod lan;
 pub mod mcp;
 pub mod mcp_serve;
 pub mod notes;

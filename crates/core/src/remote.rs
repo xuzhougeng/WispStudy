@@ -106,7 +106,7 @@ pub const FAILED: &str = "failed";
 
 /// The tools a phone may call: they read and show, none writes and none waits for a yes (`ToolDef::writes`,
 /// `ToolDef::confirm`; held against both by a test).
-pub const ALLOWED: [&str; 19] = ["list_libraries", "library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes", "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations", "read_pdf_translation", "read_layout"];
+pub const ALLOWED: [&str; 20] = ["list_libraries", "library_status", "list_papers", "screening_queue", "get_paper", "search_fulltext", "read_fulltext", "list_pdf_annotations", "list_notes", "list_podcasts", "read_podcast", "list_figures", "view_figure", "view_page", "list_references", "list_note_sources", "read_conversation", "search_conversations", "read_pdf_translation", "read_layout"];
 
 /// What may go with a question (`ask`) besides its words: passages quoted from a PDF and pieces of its pages cut out as
 /// pictures. `hello` says the bounds (`takes`), so a phone knows before it sends; a computer of an earlier build says
@@ -558,6 +558,10 @@ pub enum Request {
     /// A part of a file the phone sends to `library` (待发箱: a PDF or a file of references shared to the phone), the
     /// upload named by `upload`, the bytes in `body` (`request_of`).
     Put(Put),
+    /// The person's decision on a paper of 筛选, tapped on the phone (`screen`), onto the phone's write while it stands.
+    Screen { id: String, library: String, paper: String, status: String, write: Option<i64> },
+    /// The last decision of that write taken back (`unscreen`).
+    Unscreen { id: String, library: String, write: i64 },
 }
 
 /// One part of a file a phone sends (`Request::Put`), as a `file` part is described.
@@ -580,7 +584,7 @@ pub struct Put {
 impl Request {
     pub fn id(&self) -> &str {
         match self {
-            Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } | Request::Add { id, .. } | Request::Podcast { id, .. } => id,
+            Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } | Request::Add { id, .. } | Request::Podcast { id, .. } | Request::Screen { id, .. } | Request::Unscreen { id, .. } => id,
             Request::Ask(ask) => &ask.id,
             Request::Put(put) => &put.id,
         }
@@ -609,6 +613,8 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
         "stop" => Request::Stop { ask: words("ask"), id },
         "add" => Request::Add { library: words("library"), text: words("text"), article: article_of(&head["article"]), whole: head["whole"].as_bool().unwrap_or(false), tag: crate::model::clean_tag(&words("tag")).chars().take(TAG_CHARS_MOST).collect(), id },
         "podcast" => Request::Podcast { library: words("library"), paper: words("paper"), id },
+        "screen" => Request::Screen { library: words("library"), paper: words("paper"), status: words("status"), write: head["write"].as_i64(), id },
+        "unscreen" => Request::Unscreen { library: words("library"), write: head["write"].as_i64().unwrap_or(0), id },
         "put" => {
             let part = &head["part"];
             Request::Put(Put { upload: words("upload"), library: words("library"), name: words("name"), from: part["from"].as_u64().unwrap_or(0), size: part["size"].as_u64().unwrap_or(0), total: part["total"].as_u64().unwrap_or(0), sha256: part["sha256"].as_str().unwrap_or_default().to_ascii_lowercase(), body: vec![], id })
@@ -818,7 +824,63 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
             });
             None
         }
+        Request::Screen { id, library, paper, status, write } => {
+            send(match screen(desk.root, library, paper, status, *write) {
+                Ok(row) => ok(id, row),
+                Err((code, sentence)) => error(id, code, &sentence),
+            });
+            None
+        }
+        Request::Unscreen { id, library, write } => {
+            send(match unscreen(desk.root, library, *write) {
+                Ok(row) => ok(id, row),
+                Err((code, sentence)) => error(id, code, &sentence),
+            });
+            None
+        }
     }
+}
+
+// ---- 筛选 on the phone
+
+/// A library a phone screens in: not a draft, its store open.
+fn screening_in(root: &Path, library: &str) -> Result<(crate::libraries::LibraryInfo, Store), (&'static str, String)> {
+    let info = tools::find_library(root, library).map_err(|sentence| (NOT_FOUND, sentence))?;
+    if info.draft { return Err((NOT_FOUND, "电脑上没有这个文献库：它可能已经被移除了。".into())) }
+    let store = Store::open(&info.dir).map_err(|e| (FAILED, format!("{e:#}")))?;
+    Ok((info, store))
+}
+
+/// How many papers wait in 筛选's queue now.
+fn left_in_queue(store: &Store, info: &crate::libraries::LibraryInfo) -> usize {
+    let (Ok(papers), Ok(inbox), Ok(suggestions)) = (store.list_papers(), store.inbox(), store.list_suggestions()) else { return 0 };
+    let suggestions: HashMap<String, crate::store::Suggestion> = suggestions.into_iter().map(|s| (s.paper_id.clone(), s)).collect();
+    crate::screening::queue(papers.iter().chain(&inbox), &suggestions, &info.criteria, "").len()
+}
+
+/// The person's decision on a paper, tapped on a phone: written as the window writes one made on 筛选, with its
+/// record (`screening_record`, a write of the face 手机), so 筛选记录 lists it and it can be taken back there or from
+/// the phone. The reason kept is the assistant's when the person took its suggestion (`screening::reason_for`). It
+/// goes onto `write` while that write stands, else into a new one; the answer names the write it went into.
+pub fn screen(root: &Path, library: &str, paper: &str, status: &str, write: Option<i64>) -> Result<Value, (&'static str, String)> {
+    if !crate::screening::DECISIONS.iter().any(|(key, _, _)| *key == status) { return Err((REFUSED, format!("不支持的判断：{status}"))) }
+    let (info, mut store) = screening_in(root, library)?;
+    let found = store.get_paper(paper).map_err(|_| (NOT_FOUND, "电脑上的文献库里没有这篇文献：它可能已经被删掉了。".to_string()))?;
+    let suggestion = store.suggestion(&found.id).map_err(|e| (FAILED, format!("{e:#}")))?.filter(|s| s.made_for(&info.criteria));
+    let reason = crate::screening::reason_for(&found, suggestion.as_ref(), status);
+    let decision = crate::screening_record::Decision { before: crate::screening::Before::of(&found), status: status.to_string(), reason, reviewed_at: crate::time::now_iso() };
+    let written = store.record_screenings(write, "phone", &info.criteria, &[decision]).map_err(|e| (FAILED, format!("{e:#}")))?;
+    Ok(json!({"write": written, "paper": found.id, "screening": status, "was": found.screening, "left": left_in_queue(&store, &info)}))
+}
+
+/// The last decision of a phone's write taken back (`Store::take_back_screening`): its paper gets what it was before,
+/// if it is still as the decision left it (`back`). `paper` is null when the write has nothing left to take back.
+pub fn unscreen(root: &Path, library: &str, write: i64) -> Result<Value, (&'static str, String)> {
+    let (info, mut store) = screening_in(root, library)?;
+    let taken = store.take_back_screening(write).map_err(|e| (FAILED, format!("{e:#}")))?;
+    let Some((decision, back)) = taken else { return Ok(json!({"paper": null, "left": left_in_queue(&store, &info)})) };
+    let now = store.get_paper(decision.paper_id()).map(|p| p.screening).unwrap_or_default();
+    Ok(json!({"paper": decision.paper_id(), "back": back, "screening": now, "was": decision.status, "left": left_in_queue(&store, &info)}))
 }
 
 /// What a phone's 添加文献 names: a paper by its number, or the address of its page (or of its PDF).
@@ -1658,6 +1720,52 @@ mod tests {
         let info = crate::libraries::create(&root, "收集", "", "blue").unwrap();
         let download = move |url: &str| pages.iter().find(|(address, _)| *address == url).map(|(_, page)| page.as_bytes().to_vec()).ok_or_else(|| "连不上".to_string());
         (root, info.id, download)
+    }
+
+    #[test]
+    fn a_phone_screens_the_queue_and_takes_a_decision_back() {
+        let (root, library, download) = desk_with(vec![]);
+        let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
+        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let info = tools::find_library(&root, &library).unwrap();
+        let ids: Vec<String> = {
+            let mut store = Store::open(&info.dir).unwrap();
+            let ids: Vec<String> = ["Unsure", "Roots", "Leaves"].iter().map(|title| store.add_paper(crate::model::Paper { title: title.to_string(), screening: "pending".into(), ..Default::default() }).unwrap().id).collect();
+            for (id, verdict, sure) in [(&ids[1], "included", 0.9), (&ids[2], "irrelevant", 0.8)] {
+                store.save_suggestion(&mut crate::store::Suggestion { paper_id: id.clone(), verdict: verdict.into(), reason: format!("{verdict} by the goal"), confidence: Some(sure), ..Default::default() }).unwrap();
+            }
+            ids
+        };
+        // The queue as 筛选 has it: the suggested ones first, those without a suggestion last.
+        let queue = tools::call(&root, "screening_queue", &json!({"library": library}), &fetch, &download).unwrap();
+        let titles: Vec<&str> = queue["papers"].as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect();
+        assert_eq!((titles, queue["total"].as_u64(), queue["counts"].clone()), (vec!["Roots", "Leaves", "Unsure"], Some(3), json!({"included": 1, "irrelevant": 1, "none": 1})));
+        assert_eq!(queue["papers"][0]["suggestion"]["verdict"], "included");
+        let only = tools::call(&root, "screening_queue", &json!({"library": library, "group": "none", "limit": 1}), &fetch, &download).unwrap();
+        assert_eq!((only["papers"][0]["title"].as_str(), only["matching"].as_u64()), (Some("Unsure"), Some(1)));
+        let answer = |request: Request| { let mut said = None; answer(&request, &desk, &mut |frame: Frame| { said = Some(frame.head); true }); said.unwrap() };
+        let head = |head: Value| request(&head).unwrap();
+        // Taken as suggested: the reason is the assistant's. A second decision goes onto the same write.
+        let first = answer(head(json!({"v": 1, "id": "s1", "do": "screen", "library": library, "paper": ids[1], "status": "included"})));
+        let write = first["ok"]["write"].as_i64().unwrap();
+        assert_eq!((first["ok"]["screening"].as_str(), first["ok"]["was"].as_str(), first["ok"]["left"].as_u64()), (Some("included"), Some("pending"), Some(2)));
+        let second = answer(head(json!({"v": 1, "id": "s2", "do": "screen", "library": library, "paper": ids[0], "status": "uncertain", "write": write})));
+        assert_eq!((second["ok"]["write"].as_i64(), second["ok"]["left"].as_u64()), (Some(write), Some(1)));
+        let store = Store::open(&info.dir).unwrap();
+        assert_eq!(store.get_paper(&ids[1]).unwrap().screening_reason, "included by the goal");
+        let writes = store.screening_writes().unwrap();
+        assert_eq!((writes.len(), writes[0].kind.as_str(), writes[0].papers()), (1, "phone", 2));
+        // Taken back, the last first; then the one before; then nothing is left.
+        let back = answer(head(json!({"v": 1, "id": "u1", "do": "unscreen", "library": library, "write": write})));
+        assert_eq!((back["ok"]["paper"].as_str(), back["ok"]["back"].as_bool(), back["ok"]["screening"].as_str(), back["ok"]["left"].as_u64()), (Some(ids[0].as_str()), Some(true), Some("pending"), Some(2)));
+        answer(head(json!({"v": 1, "id": "u2", "do": "unscreen", "library": library, "write": write})));
+        assert_eq!(answer(head(json!({"v": 1, "id": "u3", "do": "unscreen", "library": library, "write": write})))["ok"]["paper"], Value::Null);
+        assert_eq!(Store::open(&info.dir).unwrap().get_paper(&ids[1]).unwrap().screening, "pending");
+        // Not a decision, a paper not there, a library not there.
+        assert_eq!(answer(head(json!({"v": 1, "id": "x1", "do": "screen", "library": library, "paper": ids[1], "status": "pending"})))["code"], REFUSED);
+        assert_eq!(answer(head(json!({"v": 1, "id": "x2", "do": "screen", "library": library, "paper": "P-none", "status": "included"})))["code"], NOT_FOUND);
+        assert_eq!(answer(head(json!({"v": 1, "id": "x3", "do": "screen", "library": "none", "paper": ids[1], "status": "included"})))["code"], NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -1,42 +1,48 @@
 {
- "id": "P-1796864730716-3e87b2b9c9ea871d",
- "title": "Attention Is All You Need",
- "doi": "10.48550/arxiv.1706.03762",
- "pmid": "",
- "authors": "Vaswani, Ashish; Shazeer, Noam; Parmar, Niki; Uszkoreit, Jakob; Jones, Llion; Gomez, Aidan N.; Kaiser, Lukasz; Polosukhin, Illia",
+ "id": "P-1796978584954-0f2c700021c10647",
+ "title": "A single-cell RNA-seq atlas of root hair cells, sample 20",
+ "doi": "",
+ "pmid": "30000019",
+ "authors": "Wang JW; Zhang TQ; Xu ZG",
  "year": 2017,
- "journal": "Advances in Neural Information Processing Systems",
+ "journal": "The Plant Cell",
  "volume": "",
  "issue": "",
  "pages": "",
- "publicationStatus": "preprint",
+ "publicationStatus": "unknown",
  "url": "",
- "abstract": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.",
- "notes": "编码器和解码器都只用注意力，训练可以并行。\n位置编码用的是正弦函数。",
- "tags": [
-  "注意力",
-  "架构"
- ],
+ "abstract": "We profiled 7603 cells from root hair cells by single-cell RNA sequencing and reconstructed developmental trajectories of each cell type. scRNA-seq resolves cell identities along the root.",
+ "notes": "",
+ "tags": [],
  "screening": "included",
- "screeningReason": "奠基性工作",
- "reviewedAt": "2026-12-10T01:05:30.716Z",
- "reading": "read",
- "starred": true,
- "source": "示例数据",
- "fields": {
-  "方法": [
-   "Transformer"
-  ],
-  "重要程度": [
-   "必读"
-  ]
- },
+ "screeningReason": "",
+ "reviewedAt": "2026-12-11T08:43:04.965Z",
+ "reading": "unread",
+ "starred": false,
+ "source": "手动添加",
+ "fields": {},
  "fulltext": "linked",
- "addedAt": "2026-11-10T08:00:00.000Z",
- "updatedAt": "2026-12-10T01:05:30.716Z",
+ "addedAt": "2026-12-11T08:43:04.952Z",
+ "updatedAt": "2026-12-11T08:43:04.965Z",
  "fieldProposals": [],
- "link": "https://doi.org/10.48550/arxiv.1706.03762",
- "journalMetrics": null,
+ "link": "https://pubmed.ncbi.nlm.nih.gov/30000019/",
+ "journalMetrics": {
+  "names": [
+   "PLANT CELL"
+  ],
+  "issn": "1040-4651",
+  "eissn": "1532-298X",
+  "impact": 13.5,
+  "quartile": "Q1",
+  "quartileCategory": "BIOCHEMISTRY & MOLECULAR BIOLOGY",
+  "cas": 1,
+  "casTop": true,
+  "casCategory": "生物学",
+  "xr": 1,
+  "xrTop": true,
+  "xrCategory": "生物学",
+  "warning": ""
+ },
  "suggestion": null,
  "files": [],
  "pdfAnnotationCount": 0

@@ -1,0 +1,104 @@
+{
+ "total": 4,
+ "offset": 0,
+ "annotations": [
+  {
+   "id": "A-1796978688260-ee7e6fc59e3b1be2",
+   "paperId": "P-1796978688248-48118481c264913b",
+   "resourceId": "R-1796978688249-f501f3a3c2d0f7a1",
+   "page": 1,
+   "kind": "highlight",
+   "quote": "We profiled 8,412 cells from root tips and grouped them into nine cell types",
+   "boxes": [
+    [
+     301.4103088378906,
+     227.75,
+     542.615234375,
+     238.77499389648438
+    ],
+    [
+     72.0,
+     241.90000915527344,
+     152.28089904785156,
+     252.9250030517578
+    ]
+   ],
+   "note": "细胞数和表 1 的合计对得上。",
+   "color": "yellow",
+   "createdAt": "2026-12-11T08:44:48.260Z",
+   "updatedAt": "2026-12-11T08:44:48.260Z"
+  },
+  {
+   "id": "A-1796978688261-518164d47a858482",
+   "paperId": "P-1796978688248-48118481c264913b",
+   "resourceId": "R-1796978688249-f501f3a3c2d0f7a1",
+   "page": 2,
+   "kind": "underline",
+   "quote": "Root tips were digested in cellulase and macerozyme for 90 minutes at 22 °C",
+   "boxes": [
+    [
+     428.4140930175781,
+     127.5999984741211,
+     542.6057739257812,
+     138.625
+    ],
+    [
+     72.0,
+     141.75,
+     284.4832458496094,
+     152.77499389648438
+    ]
+   ],
+   "note": "",
+   "color": "",
+   "createdAt": "2026-12-11T08:44:48.261Z",
+   "updatedAt": "2026-12-11T08:44:48.261Z"
+  },
+  {
+   "id": "A-1796978688261-38f823a82458152a",
+   "paperId": "P-1796978688248-48118481c264913b",
+   "resourceId": "R-1796978688249-f501f3a3c2d0f7a1",
+   "page": 3,
+   "kind": "note",
+   "quote": "",
+   "boxes": [
+    [
+     430.0,
+     300.0,
+     430.0,
+     300.0
+    ]
+   ],
+   "note": "根冠的细胞最多，和图 1 一致",
+   "color": "",
+   "createdAt": "2026-12-11T08:44:48.261Z",
+   "updatedAt": "2026-12-11T08:44:48.261Z"
+  },
+  {
+   "id": "A-1796978688261-6c39ef68eb440368",
+   "paperId": "P-1796978688248-48118481c264913b",
+   "resourceId": "R-1796978688249-f501f3a3c2d0f7a1",
+   "page": 4,
+   "kind": "highlight",
+   "quote": "Re-clustering the stem-cell niche separated these cells from their neighbouring initials",
+   "boxes": [
+    [
+     398.0439147949219,
+     110.75,
+     542.6036987304688,
+     121.7750015258789
+    ],
+    [
+     72.0,
+     124.9000015258789,
+     292.42230224609375,
+     135.9250030517578
+    ]
+   ],
+   "note": "静止中心要单独再聚一次类。",
+   "color": "yellow",
+   "createdAt": "2026-12-11T08:44:48.261Z",
+   "updatedAt": "2026-12-11T08:44:48.261Z"
+  }
+ ]
+}

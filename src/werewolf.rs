@@ -1,5 +1,5 @@
 //! 狼人杀 in the window: a game of `wisp_core::werewolf` as a column beside a conversation, with 圆桌's stage over it
-//! (`stage.rs`). The slash command `/werewolf` (or `/狼人杀` typed in full, `ai::WEREWOLF`) opens it, on
+//! (`stage.rs`). A hidden command opens it (`ai::WEREWOLF`, `/werewolf` or `/狼人杀` typed in full, never offered or listed), on
 //! the home page in a conversation made for it (`werewolf_begin`), in a conversation already open beside it
 //! (`werewolf_open`). The column first asks how the game is played (`Setup`: how many players, 屠边 or 屠城, whether
 //! the person takes a seat); dealing it spreads the seats over the person's model services as 圆桌 spreads its guests.
@@ -16,6 +16,67 @@
 //! everything otherwise (上帝视角), what each seat thought among it unless the person hides it. The speeches are said
 //! on the stage one after another as they come (`Table::turns`), as 圆桌's are. A player chosen on the stage or in
 //! the strip of seats (`Table::spot`) stands in a light, and the record keeps to what concerns it (`concerns`).
+//!
+//! In more detail (this mode is hidden, so what a maintainer needs is kept here and not in `docs/dev/`):
+//!
+//! - `Table` is the game as the window holds it (`Library::werewolf`): the `Played` record, the seats being asked,
+//!   stopped, the error. `werewolf_pump` asks every seat a model plays that the game waits for (`Game::pending`) and is
+//!   not asked already, each in the background through `play::decide`; `werewolf_back` writes a decision into the game
+//!   only while it still waits for that one, and pumps again. A seat whose service does not answer (a dropped
+//!   connection, a service down) is asked again after `AGAIN`; failing twice, the model of another of the person's
+//!   services takes the seat for the rest of the game (the first of `werewolf_round` with another provider):
+//!   `Played::models` and `titles` are changed, so the strip shows it, and a notice says which seat changed to what.
+//!   Only with no other service, or when that one fails too, the game stops with the reason; 继续 asks again. Every
+//!   decision is kept (`Store::save_werewolf`); a conversation opened again has its last game (`werewolf_take_up`)
+//!   waiting for 继续, so opening one asks nothing of a model.
+//! - 入座 gives the person a seat by lot. The record and the seats' strip then show only that seat's `view` (its role,
+//!   its pack if a wolf) until the game is over, and its decision waits at the column's foot (`werewolf_foot`): what is
+//!   asked, a button for each seat it may pick, one to pass in the act's own word (空刀, 弃票, 不开枪), the antidote's, and
+//!   the field for a speech, last words or a word to the pack. 旁观 shows everything (上帝视角), with each seat's thought in
+//!   italics under its own line unless the eye in the head hides them.
+//! - A speech is said on the stage as 圆桌's are (`Table::turns`, the first sentence as its line), one after another as
+//!   they come; 跳过发言 cuts the queue. A seat out of the game is grey; seats being asked have the dots.
+//! - A player clicked on the stage or in the strip of seats (`Do::Spot`; clicked again, or the bar's 看全部, to leave it)
+//!   stands in the stage's light, and the record keeps to its history (`concerns`): what it said and thought, its words
+//!   to the pack, its own vote out of each count, what it did at night, how it left, under a heading for each night and
+//!   day with something in it. What the viewer may not see stays out as before, so a seated person reads another
+//!   player's speeches and votes only.
+//! - A speech is acted out by what it marked (`Stand`, `turn_of`): a wolf reported is shouted at the one reported (查杀！,
+//!   the stage's `Turn::cry`), as is a role claimed that another seat claimed first (对跳！ at that seat, `rival`: only
+//!   the first time this seat claims it, and only a role there is one of); a seat cleared (金水) or named (点名) is written
+//!   over the line before its name (`Turn::tag`), unshouted. The strip of seats says what the speeches told of each
+//!   (`claims`): the role it last claimed when that is news to the viewer, and the checks reported on it, by whom; a
+//!   speech's card in the record has its marks beside its label (`marks`). The person's speech, last words included,
+//!   has them read out of its words wherever it goes into the game (`werewolf_answer`, `play::stand_in`), so the
+//!   person's 查杀 is shouted as a model's is.
+//! - Scripted: `wwspot:<seat>` (0 for everyone); 局域网: `wwdo:host|unhost|leave`, `wwjoin:<address>;<code>` (a debug
+//!   build's room takes the code of `WISP_STUDY_LAN_CODE`, as 掼蛋's does).
+//! - The seats waiting have the dots on the stage only where the viewer may know of them (`Game::waits_for`): by day
+//!   the speaker and the voters, at night nobody but the viewer's own seat and its pack biting, so a seated person no
+//!   longer learns who the guard, the seer and the witch are from who is asked at night.
+//!
+//! 局域网 (`werewolf/lan.rs`, over `crate::lan_table`, `wisp_core::lan` and `wisp_net::lan`, as 掼蛋's): 开放给局域网
+//! in the setup opens the game to Wisp Study on the other computers of the network, which join from their own setup
+//! with the address and the room code and sit at 2, 3, … as they come; the person sits at 1 while the room is open,
+//! and the seats nobody took are the models'. The game stays this window's: a guest's seat (`Played::models` `LAN`)
+//! waits for the guest while it is there and is played by the conversation's model while it is away (`lan::GONE`
+//! without a word from it), and a guest is sent only what its seat may see (`werewolf::lan::sight`: its own role and
+//! its pack's, its own night, no vote before the count, no lot; everything once the game is over), with what it is
+//! asked and whom the game waits for beside it. A guest's column holds that, never runs the game and keeps nothing in
+//! its library; its decisions go to the host, whose rules take them or say why not, and what its speech marks (查杀,
+//! 金水, 跳…) is read out of its words there. A guest whose app started again takes its seat back with the same code.
+//! Tried on one Mac with two windows of their own data folders; not between two computers, nor through a firewall's
+//! prompt on Windows.
+//! - Scripted: `werewolf`, `wwload:<game.json>[;seat=N][;from=E]` (a `werewolf_probe` record or a kept one; `from` has
+//!   the stage say its speeches from event E on, to see a shout of a record), `wwdo:…`, `wwpick:…`, `wwsay:…`
+//!   (`src/dev.rs`).
+//!
+//! Left out: on the network, a time limit for a guest's decision (one who walks away holds the table up until the
+//! host closes the room), watching as a guest, and finding a room without typing its address; a game shared with
+//! 圆桌's queue of steps (the two pumps stay apart until a third feature wants one), choosing each seat's model by
+//! hand, and saying more than one sentence of a speech on the stage.
+
+mod lan;
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::i18n::t;
@@ -29,6 +90,7 @@ use std::time::{Duration, Instant};
 use wisp_core::ai;
 use wisp_core::roundtable::Retort;
 use wisp_core::settings::Task;
+use wisp_core::werewolf::lan::LAN;
 use wisp_core::werewolf::{self, play, Act, Answer, Ask, Event, Game, How, Played, Role, Rules, Seen, Stage, What, Win};
 
 /// How wide the record is read at most.
@@ -78,6 +140,14 @@ pub enum Do {
     Beside(bool),
     /// The speeches waiting to be said on the stage, cut short.
     Skip,
+    /// The game opened to the other computers of the network, or closed to them.
+    Host(bool),
+    /// Sit at the game another computer opened, at the address and with the code typed.
+    Join,
+    /// Get up from the game of another computer.
+    Leave,
+    /// The room's address and code onto the clipboard.
+    CopyRoom,
 }
 
 /// A library's game as the window holds it.
@@ -103,17 +173,29 @@ pub(crate) struct Table {
     /// How many events the record had when last drawn: one more scrolls it to its foot.
     heard: usize,
     _heard: Vec<Subscription>,
+    /// The room this window opened, or the seat it took at another computer's, and what it was told there.
+    host: Option<lan::Hosting>,
+    guest: Option<lan::Seated>,
+    told: lan::Told,
+    /// Where that game is and its code, as typed.
+    pub(crate) address: Entity<TextInput>,
+    pub(crate) code: Entity<TextInput>,
 }
 
 impl Table {
     fn new(played: Option<Played>, cx: &mut Context<Workspace>) -> Table {
         let say = cx.new(|cx| TextInput::new(t("你要说的话"), cx));
-        let heard = vec![cx.subscribe(&say, |this, _, event: &InputEvent, cx| if let InputEvent::Submit = event { this.run_werewolf(Do::Say, cx) })];
+        let address = cx.new(|cx| TextInput::new(t("房主的地址，例如 192.168.1.5"), cx));
+        let code = cx.new(|cx| TextInput::new(t("房间码"), cx));
+        let heard = vec![
+            cx.subscribe(&say, |this, _, event: &InputEvent, cx| if let InputEvent::Submit = event { this.run_werewolf(Do::Say, cx) }),
+            cx.subscribe(&code, |this, _, event: &InputEvent, cx| if let InputEvent::Submit = event { this.run_werewolf(Do::Join, cx) }),
+        ];
         // Read back, it waits for the person: opening a conversation asks nothing of a model.
         let stopped = played.as_ref().is_some_and(|played| !played.game.over());
         let said = played.as_ref().map_or(0, |played| played.game.log.len());
         let setup = played.as_ref().map_or_else(Setup::default, |played| Setup { players: played.game.seats.len(), win: played.game.rules.win, sit: played.person.is_some() });
-        Table { played, setup, out: HashSet::new(), stopped, error: String::new(), away: false, thoughts: true, spot: None, say, scroll: ScrollHandle::new(), said, turns: VecDeque::new(), floor: None, heard: said, _heard: heard }
+        Table { played, setup, out: HashSet::new(), stopped, error: String::new(), away: false, thoughts: true, spot: None, say, scroll: ScrollHandle::new(), said, turns: VecDeque::new(), floor: None, heard: said, _heard: heard, host: None, guest: None, told: lan::Told::default(), address, code }
     }
 
     /// The stage says the speeches of the log from event `from` on again (a debug step's, `wwload`).
@@ -129,14 +211,24 @@ impl Table {
         self.played.as_ref().filter(|played| !played.game.over()).and_then(|played| played.person)
     }
 
-    /// The decision waiting for the person, if any.
+    /// The decision waiting for the person, if any: at another computer's table, what the seat was told it is asked,
+    /// while no decision is on its way.
     fn yours(&self) -> Option<Ask> {
+        if let Some(seated) = self.guest.as_ref() { return self.told.ask.clone().filter(|_| !seated.sending && !seated.closed) }
         let played = self.played.as_ref()?;
         let person = played.person?;
         played.game.pending().into_iter().find(|ask| ask.seat == person)
     }
 
+    /// The seats the game waits for that the viewer may know of (`Game::waits_for`): at another computer's table, as
+    /// it was told.
+    fn waiting(&self) -> Vec<usize> {
+        if self.guest.is_some() { return self.told.waiting.clone() }
+        self.played.as_ref().map(|played| played.game.waits_for(self.viewer())).unwrap_or_default()
+    }
+
     pub fn busy(&self) -> bool {
+        if self.guest.is_some() { return self.played.as_ref().is_some_and(|played| !played.game.over()) && self.yours().is_none() && !self.told.paused }
         !self.out.is_empty() || (!self.stopped && self.error.is_empty() && self.played.as_ref().is_some_and(|played| !played.game.over() && self.yours().is_none()))
     }
 
@@ -385,11 +477,22 @@ impl Workspace {
         let (models, titles) = self.werewolf_models(setup.players);
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64);
         let game = Game::new(Rules { win: setup.win, ..Rules::standard(setup.players) }, seed);
-        let person = setup.sit.then(|| (seed.rotate_left(17) % game.seats.len() as u64) as usize + 1);
-        let played = Played { id: format!("W-{seed:x}"), created_at: wisp_core::time::now_iso(), game, models, titles, person };
-        let table = Table::new(Some(played), cx);
-        let Some(lib) = self.lib.as_mut() else { return };
-        lib.werewolf = Some(Table { stopped: false, said: 0, heard: 0, ..table });
+        let guests = self.werewolf_guests();
+        let Some(table) = self.lib.as_mut().and_then(|lib| lib.werewolf.as_mut()) else { return };
+        if table.guest.is_some() { return }
+        // At a table open to the network the person sits at 1 and the guests where they sat down.
+        let person = if table.host.is_some() { Some(1) } else { setup.sit.then(|| (seed.rotate_left(17) % game.seats.len() as u64) as usize + 1) };
+        let (mut models, mut titles) = (models, titles);
+        for (seat, name) in guests.into_iter().filter(|(seat, _)| *seat <= game.seats.len()) {
+            models[seat - 1] = LAN.into();
+            titles[seat - 1] = name;
+        }
+        table.played = Some(Played { id: format!("W-{seed:x}"), created_at: wisp_core::time::now_iso(), game, models, titles, person });
+        table.out.clear();
+        table.error.clear();
+        table.stopped = false;
+        table.spot = None;
+        (table.said, table.heard, table.turns, table.floor) = (0, 0, VecDeque::new(), None);
         self.werewolf_pump(cx);
     }
 
@@ -401,9 +504,14 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let library = lib.info.id.clone();
         let Some(table) = lib.werewolf.as_mut() else { return };
-        let Some(played) = table.played.as_ref() else { return };
+        // At another computer's table the game is run there.
+        if table.guest.is_some() { return cx.notify() }
+        let Some(played) = table.played.as_ref() else { return self.werewolf_keep(cx) };
         if table.stopped || !table.error.is_empty() || played.game.over() { return self.werewolf_keep(cx) }
-        let asks: Vec<Ask> = played.game.pending().into_iter().filter(|ask| Some(ask.seat) != played.person && !table.out.contains(&ask.seat)).collect();
+        // A seat a guest has waits for the guest while it is there; the conversation's model has it while it is away.
+        let now = Instant::now();
+        let there = |seat: usize| played.models.get(seat - 1).is_some_and(|model| model == LAN) && table.host.as_ref().is_some_and(|host| host.present(seat, now));
+        let asks: Vec<Ask> = played.game.pending().into_iter().filter(|ask| Some(ask.seat) != played.person && !there(ask.seat) && !table.out.contains(&ask.seat)).collect();
         for ask in asks {
             table.out.insert(ask.seat);
             let model = played.models.get(ask.seat - 1).cloned().unwrap_or_default();
@@ -441,7 +549,7 @@ impl Workspace {
         match decided {
             Ok((decided, swap)) => {
                 // The seat's own model failed twice: the one that answered keeps the seat.
-                if let Some((model, title)) = swap {
+                if let Some((model, title)) = swap.filter(|_| played.models.get(ask.seat - 1).is_none_or(|model| model != LAN)) {
                     let was = played.titles.get(ask.seat - 1).cloned().unwrap_or_default();
                     if let Some(had) = played.models.get_mut(ask.seat - 1) { *had = model }
                     if let Some(had) = played.titles.get_mut(ask.seat - 1) { *had = title.clone() }
@@ -461,8 +569,10 @@ impl Workspace {
 
     /// Keep the game in the library as it stands.
     fn werewolf_keep(&mut self, cx: &mut Context<Self>) {
+        self.werewolf_show_guests();
         let Some(lib) = self.lib.as_mut() else { return };
-        let Some(played) = lib.werewolf.as_ref().and_then(|table| table.played.as_ref()) else { return cx.notify() };
+        // A game of another computer's is kept there.
+        let Some(played) = lib.werewolf.as_ref().filter(|table| table.guest.is_none()).and_then(|table| table.played.as_ref()) else { return cx.notify() };
         if let Err(err) = lib.store.save_werewolf(played) { self.fail(format!("{err:#}"), cx) }
         cx.notify();
     }
@@ -471,6 +581,7 @@ impl Workspace {
     fn werewolf_answer(&mut self, mut answer: Answer, cx: &mut Context<Self>) {
         let Some(table) = self.lib.as_mut().and_then(|lib| lib.werewolf.as_mut()) else { return };
         let Some(ask) = table.yours() else { return };
+        if table.guest.is_some() { return self.werewolf_send(answer, cx) }
         let Some(played) = table.played.as_mut() else { return };
         // A speech: what the person's words claim, report and go after, read out of them as a model marks its own.
         if matches!(ask.act, Act::Talk { .. } | Act::Words) { answer.stand = play::stand_in(&played.game, ask.seat, &answer.words) }
@@ -487,8 +598,10 @@ impl Workspace {
 
     pub(crate) fn run_werewolf(&mut self, what: Do, cx: &mut Context<Self>) {
         let Some(table) = self.lib.as_mut().and_then(|lib| lib.werewolf.as_mut()) else { return };
+        let guest = table.guest.is_some();
         match what {
-            Do::Players(players) => table.setup.players = players.clamp(werewolf::LEAST_PLAYERS, werewolf::MOST_PLAYERS),
+            Do::Players(_) | Do::Win(_) | Do::Sit(_) | Do::Deal | Do::Again | Do::Stop | Do::Go if guest => return,
+            Do::Players(players) => return self.werewolf_players(players, cx),
             Do::Win(win) => table.setup.win = win,
             Do::Sit(sit) => table.setup.sit = sit,
             Do::Deal => return self.werewolf_deal(cx),
@@ -496,6 +609,7 @@ impl Workspace {
                 table.played = None;
                 table.out.clear();
                 table.error.clear();
+                return self.werewolf_keep(cx);
             }
             Do::Pick(pick) => {
                 let words = table.say.read(cx).text().trim().to_string();
@@ -507,7 +621,10 @@ impl Workspace {
                 if words.is_empty() || table.yours().is_none_or(|ask| !matches!(ask.act, Act::Talk { .. } | Act::Words)) { return }
                 return self.werewolf_answer(Answer::say(&words), cx);
             }
-            Do::Stop => table.stopped = true,
+            Do::Stop => {
+                table.stopped = true;
+                return self.werewolf_keep(cx);
+            }
             Do::Go => {
                 table.stopped = false;
                 table.error.clear();
@@ -520,6 +637,13 @@ impl Workspace {
             }
             Do::Beside(on) => table.away = !on,
             Do::Skip => (table.turns, table.floor) = (VecDeque::new(), None),
+            Do::Host(on) => return self.werewolf_host(on, cx),
+            Do::Join => return self.werewolf_join(cx),
+            Do::Leave => return self.werewolf_leave(cx),
+            Do::CopyRoom => {
+                if let Some(words) = table.host.as_ref().map(|host| host.invitation(t("狼人杀"))) { cx.write_to_clipboard(ClipboardItem::new_string(words)) }
+                return self.say(t("已复制地址和房间码").to_string(), cx);
+            }
         }
         cx.notify();
     }
@@ -538,7 +662,8 @@ impl Workspace {
         let game = &played.game;
         let turn = table.turns.front().filter(|_| table.floor.is_some()).and_then(|(at, _)| turn_of(game, *at));
         let queued: Vec<usize> = table.turns.iter().skip(1).filter_map(|(at, _)| match &game.log[*at].what { What::Said { seat, .. } => Some(*seat), _ => None }).collect();
-        let pending: Vec<usize> = game.pending().iter().map(|ask| ask.seat).collect();
+        // Only those the viewer may know the game waits for: at night, not who guards, checks or brews.
+        let pending = table.waiting();
         let figures = (1..=game.seats.len()).map(|seat| {
             let doing = if !game.alive(seat) && !pending.contains(&seat) { Doing::Failed } else if pending.contains(&seat) && turn.is_none() { Doing::Speaking } else { Doing::Sitting };
             let name = if played.person == Some(seat) { tf!("{} 号（你）", "Seat {} (you)", seat) } else { seat_name(seat) };
@@ -576,26 +701,35 @@ impl Workspace {
         table.heard = count;
         let Some(table) = self.lib.as_ref().and_then(|lib| lib.werewolf.as_ref()) else { return div() };
         let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Werewolf(cmd), cx));
-        let state = match table.played.as_ref() {
+        let state = match (table.played.as_ref(), table.guest.as_ref()) {
+            (_, Some(seated)) if seated.closed => t("房主关掉了牌桌").to_string(),
+            (_, Some(seated)) if !seated.trouble.is_empty() => t("连不上房主").to_string(),
+            (None, Some(seated)) => tf!("{} 的牌桌 · 你坐 {} 号 · 等房主发牌", "{}’s table · you sit at {} · waiting for the deal", seated.host, seated.seat),
+            (Some(played), Some(_)) if table.told.paused && !played.game.over() => t("房主停下了").into(),
+            (played, _) => match played {
             None => t("还没发牌").to_string(),
             Some(played) if played.game.over() => played.game.winner().map_or_else(|| t("没有胜者").to_string(), |winner| tf!("{}获胜 · {} 天", "Won by {} · {} days", t(winner.label()), played.game.day)),
             Some(_) if !table.error.is_empty() => t("停下了").into(),
             Some(_) if table.yours().is_some() => t("等你决定").into(),
             Some(played) => tf!("{} 人 · 第 {} 天 · 活着 {} 人", "{} players · day {} · {} alive", played.game.seats.len(), played.game.day, played.game.living().len()),
+            },
         };
         let yours = table.yours().is_some();
         let over = table.played.as_ref().is_some_and(|played| played.game.over());
         let watching = table.viewer().is_none() && table.played.is_some();
         let busy = table.busy();
+        let guest = table.guest.is_some();
         let head = ui::column_head()
             .child(ui::icon("users", 15., Theme::text_secondary()))
             .child(div().flex_1().min_w_0().flex().flex_col().pl(px(4.))
                 .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("狼人杀")))
                 .child(div().truncate().text_size(text_px(11.)).text_color(if yours { Theme::warning() } else { Theme::text_tertiary() }).child(state)))
-            .when(table.played.is_some() && !over && busy && !table.stopped, |d| d.child(act("ww-stop", "pause", t("停下：正在问的问完，不再问下一个").into(), Do::Stop, self, cx)))
-            .when(table.played.is_some() && !over && (table.stopped || !table.error.is_empty()), |d| d.child(act("ww-go", "play", t("继续").into(), Do::Go, self, cx)))
+            .when(table.host.is_some(), |d| d.child(div().id("ww-hosting").flex_none().px(px(6.)).py(px(1.)).rounded(px(4.)).bg(Theme::accent_soft()).text_size(text_px(11.)).text_color(Theme::accent()).child(t("局域网")).tooltip(ui::tip(t("其他电脑上的 Wisp Study 可以加入这局").to_string()))))
+            .when(!guest && table.played.is_some() && !over && busy && !table.stopped, |d| d.child(act("ww-stop", "pause", t("停下：正在问的问完，不再问下一个").into(), Do::Stop, self, cx)))
+            .when(!guest && table.played.is_some() && !over && (table.stopped || !table.error.is_empty()), |d| d.child(act("ww-go", "play", t("继续").into(), Do::Go, self, cx)))
             .when(watching, |d| d.child(act("ww-thoughts", if table.thoughts { "eye" } else { "eye-off" }, if table.thoughts { t("藏起每个人的心声").into() } else { t("显示每个人的心声").into() }, Do::Thoughts(!table.thoughts), self, cx)))
-            .when(over, |d| d.child(act("ww-again", "refresh-cw", t("再来一局").into(), Do::Again, self, cx)))
+            .when(over && !guest, |d| d.child(act("ww-again", "refresh-cw", t("再来一局").into(), Do::Again, self, cx)))
+            .when(guest, |d| d.child(act("ww-leave", "arrow-left", t("离开这张牌桌").into(), Do::Leave, self, cx)))
             .child(act("ww-close", "x", t("收起牌桌，只留对话").into(), Do::Beside(false), self, cx));
         let skip = (table.turns.len() > 1).then(|| t("跳过发言"));
         let stage = scene.map(|scene| {
@@ -612,9 +746,10 @@ impl Workspace {
         });
         let read = (width - 40.).clamp(120., READ_W);
         let column = |inner: Div| div().flex().justify_center().child(inner.flex_none().w(px(read)));
-        let rows = match table.played.as_ref() {
-            None => vec![self.werewolf_setup(cx)],
-            Some(played) => self.werewolf_rows(played, table),
+        let rows = match (table.played.as_ref(), table.guest.as_ref()) {
+            (None, Some(seated)) => vec![self.werewolf_lobby(seated, table, read)],
+            (None, None) => vec![self.werewolf_setup(read, window, cx)],
+            (Some(played), _) => self.werewolf_rows(played, table),
         };
         let record = div().id("ww-record").size_full().overflow_y_scroll().track_scroll(&table.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(8.))
             .children(rows.into_iter().map(|row| column(div().flex().flex_col().child(row))));
@@ -640,29 +775,51 @@ impl Workspace {
             .children(foot)
     }
 
-    /// Before the deal: how many play, how the wolves win, whether the person sits, and which models play.
-    fn werewolf_setup(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(setup) = self.lib.as_ref().and_then(|lib| lib.werewolf.as_ref()).map(|table| table.setup) else { return div().into_any_element() };
+    /// Sitting at another computer's game before it is dealt: where, and who else sits there.
+    fn werewolf_lobby(&self, seated: &lan::Seated, table: &Table, read: f32) -> AnyElement {
+        let seats = seated.seats.iter().enumerate().map(|(at, name)| if at + 1 == seated.seat { tf!("{} 你", "{} you", seat_name(at + 1)) } else { format!("{} {}", seat_name(at + 1), t(name)) }).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
+        let said = if seated.closed {
+            t("房主关掉了这张牌桌。点左上的箭头离开。").to_string()
+        } else {
+            tf!("已经坐在 {} 的牌桌（{}），你是 {} 号。等房主发牌，发牌后你会拿到一个身份。", "Seated at {}’s table ({}) as seat {}. Waiting for the host to deal; you are dealt a role then.", seated.host, seated.address(), seated.seat)
+        };
+        div().flex().flex_col().gap(px(8.)).p(px(14.)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken())
+            .child(div().text_size(text_px(14.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("局域网牌桌")))
+            .child(div().w(px(read - 30.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(said))
+            .child(div().w(px(read - 30.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(seats))
+            .when(!seated.trouble.is_empty(), |d| d.child(ui::error_line(&seated.trouble)))
+            .when(!table.error.is_empty(), |d| d.child(ui::error_line(&table.error)))
+            .into_any_element()
+    }
+
+    /// Before the deal: how many play, how the wolves win, whether the person sits, which models play, and the game
+    /// opened to the network or another's joined.
+    fn werewolf_setup(&self, read: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(table) = self.lib.as_ref().and_then(|lib| lib.werewolf.as_ref()) else { return div().into_any_element() };
+        let setup = table.setup;
         let choice = |id: SharedString, words: String, on: bool, cmd: Do, this: &Self, cx: &mut Context<Self>| {
             let button = if on { ui::primary_button(id, words) } else { ui::secondary_button(id, words) };
             button.h(text_px(26.)).text_size(text_px(12.)).on_click(this.on(Cmd::Werewolf(cmd), cx)).into_any_element()
         };
-        let row = |label: &'static str, items: Vec<AnyElement>| div().flex().flex_wrap().items_center().gap(px(6.)).child(div().w(px(64.)).flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t(label))).children(items);
+        // What wraps is given its width in pixels, or it is measured narrower than it is drawn.
+        let row = |label: &'static str, items: Vec<AnyElement>| div().w(px(read - 30.)).flex().flex_wrap().items_center().gap(px(6.)).child(div().w(px(64.)).flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t(label))).children(items);
         let players = (werewolf::LEAST_PLAYERS..=werewolf::MOST_PLAYERS).map(|n| choice(format!("ww-players-{n}").into(), n.to_string(), setup.players == n, Do::Players(n), self, cx)).collect();
         let wins = vec![
             choice("ww-edge".into(), t("屠边").into(), setup.win == Win::Edge, Do::Win(Win::Edge), self, cx),
             choice("ww-city".into(), t("屠城").into(), setup.win == Win::City, Do::Win(Win::City), self, cx),
         ];
-        let sits = vec![
-            choice("ww-watch".into(), t("旁观").into(), !setup.sit, Do::Sit(false), self, cx),
-            choice("ww-sit".into(), t("入座").into(), setup.sit, Do::Sit(true), self, cx),
-        ];
+        let mut sits = vec![choice("ww-sit".into(), t("入座").into(), setup.sit, Do::Sit(true), self, cx)];
+        // While the game is open to the network the person sits: the guests take the other seats.
+        if table.host.is_none() { sits.insert(0, choice("ww-watch".into(), t("旁观").into(), !setup.sit, Do::Sit(false), self, cx)) }
         let roles = Rules::standard(setup.players).roles;
         let makeup = [Role::Wolf, Role::Seer, Role::Witch, Role::Hunter, Role::Guard, Role::Villager].iter().filter_map(|&role| {
             let count = roles.iter().filter(|had| **had == role).count();
             (count > 0).then(|| tf!("{} {}", "{1} ×{0}", count, role_name(role)))
         }).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
-        let (_, titles) = self.werewolf_models(setup.players);
+        let (_, mut titles) = self.werewolf_models(setup.players);
+        let guests = self.werewolf_guests();
+        // The seats guests took, and the person's at a table open to the network, are no model's.
+        if table.host.is_some() { titles.truncate(setup.players.saturating_sub(guests.len() + 1)) }
         let mut kinds: Vec<(String, usize)> = vec![];
         for title in titles {
             match kinds.iter_mut().find(|(had, _)| *had == title) {
@@ -675,7 +832,29 @@ impl Workspace {
             Win::Edge => t("屠边：狼人杀光所有村民，或杀光所有神职，就赢。"),
             Win::City => t("屠城：狼人要杀光所有好人才赢。"),
         };
-        let sit_words = if setup.sit { t("入座：你随机拿到一个座位和身份，只看得见这个座位知道的事；轮到你时，在底部选人或发言。") } else { t("旁观：每个座位都由模型来玩，你看得见所有人的身份、夜里的动作和每个人的心声。") };
+        let sit_words = if table.host.is_some() { t("入座：你坐 1 号，身份随机；其他座位给加入的人，没人坐的由模型来玩。") } else if setup.sit { t("入座：你随机拿到一个座位和身份，只看得见这个座位知道的事；轮到你时，在底部选人或发言。") } else { t("旁观：每个座位都由模型来玩，你看得见所有人的身份、夜里的动作和每个人的心声。") };
+        let joined = |items: Vec<String>| items.join(if crate::i18n::is_english() { ", " } else { "、" });
+        let small = |button: Stateful<Div>| button.h(text_px(26.)).text_size(text_px(12.)).into_any_element();
+        let note = |words: String| div().w(px(read - 30.)).pl(px(70.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(words);
+        let (network, network_words): (Vec<AnyElement>, Vec<String>) = match table.host.as_ref() {
+            Some(host) => {
+                let sat = if guests.is_empty() { t("还没有人加入。").to_string() } else { tf!("已加入：{}", "Joined: {}", joined(guests.iter().map(|(seat, name)| format!("{} {name}", seat_name(*seat))).collect())) };
+                (vec![
+                    div().id("ww-room").flex_none().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(tf!("房间码 {}", "Room code {}", host.code)).into_any_element(),
+                    small(ui::ghost_button("ww-copy-room", Some("copy"), Some(t("复制").into())).on_click(self.on(Cmd::Werewolf(Do::CopyRoom), cx))),
+                    small(ui::secondary_button("ww-unhost", t("关闭牌桌")).on_click(self.on(Cmd::Werewolf(Do::Host(false)), cx))),
+                ], vec![
+                    tf!("其他电脑在狼人杀里填地址 {} 和这个房间码就能加入，按来的先后坐 2 号、3 号……", "Another computer joins from its Werewolf with the address {} and this code, sitting at 2, 3, … in the order they come.", joined(host.addresses.clone())),
+                    sat,
+                ])
+            }
+            None => (vec![small(ui::secondary_button("ww-host", t("开放给局域网")).on_click(self.on(Cmd::Werewolf(Do::Host(true)), cx)))], vec![t("让同一个网络里其他电脑上的 Wisp Study 来坐其他座位。系统可能会问是否允许 Wisp Study 接受传入的网络连接。").to_string()]),
+        };
+        let join = vec![
+            div().w(px(170.)).flex_none().child(ui::field(&table.address, window, cx)).into_any_element(),
+            div().w(px(80.)).flex_none().child(ui::field(&table.code, window, cx)).into_any_element(),
+            small(ui::secondary_button("ww-join", t("加入")).on_click(self.on(Cmd::Werewolf(Do::Join), cx))),
+        ];
         div().flex().flex_col().gap(px(12.)).p(px(14.)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken())
             .child(div().text_size(text_px(14.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("开一局狼人杀")))
             .child(row("人数", players))
@@ -686,6 +865,10 @@ impl Workspace {
             .child(div().pl(px(70.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(sit_words))
             .child(div().flex().gap(px(6.)).child(div().w(px(64.)).flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t("模型"))).child(div().flex_1().min_w_0().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(models)))
             .child(div().pl(px(70.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("座位按你配置的模型服务轮流分配，每个服务用它的第一个模型。")))
+            .child(row("局域网", network))
+            .children(network_words.into_iter().map(note))
+            .when(table.host.is_none(), |d| d.child(row("加入", join)).child(note(t("加入同一个网络里另一台电脑开放的牌局：填那边显示的地址和房间码。").into())))
+            .when(!table.error.is_empty(), |d| d.child(ui::error_line(&table.error)))
             .child(div().flex().justify_end().child(ui::primary_button("ww-deal", t("发牌开始")).on_click(self.on(Cmd::Werewolf(Do::Deal), cx))))
             .into_any_element()
     }
@@ -711,6 +894,8 @@ impl Workspace {
             let role = known(seat).then(|| role_name(game.role(seat)));
             let colour = if alive { Theme::text_secondary() } else { Theme::text_tertiary() };
             let chosen = table.spot == Some(seat);
+            // A guest away from this window's room: the model plays for it until it is back.
+            let away = table.guest.is_none() && played.person != Some(seat) && played.models.get(seat - 1).is_some_and(|model| model == LAN) && table.host.as_ref().is_none_or(|host| host.away.contains(&seat));
             let tip = match played.titles.get(seat - 1).filter(|title| !title.is_empty() && played.person != Some(seat)) {
                 Some(title) => tf!("{}\n看这个人的发言和投票", "{}\nRead this player's speeches and votes", title),
                 None => t("看这个人的发言和投票").to_string(),
@@ -726,6 +911,7 @@ impl Workspace {
                 .children(role.map(|role| div().text_size(text_px(11.)).text_color(if game.role(seat) == Role::Wolf { Theme::danger() } else { Theme::accent() }).child(role)))
                 .children(told.map(|(said, colour)| div().flex_none().px(px(4.)).rounded(px(4.)).border_1().border_color(colour.opacity(0.5)).text_size(text_px(10.5)).text_color(colour).child(said)))
                 .child(div().max_w(px(110.)).truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(title))
+                .when(away, |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::warning()).child(t("掉线"))))
         }))
     }
 
@@ -815,18 +1001,23 @@ impl Workspace {
         }
         if let Some(waiting) = self.werewolf_waiting(played, table) { rows.push(div().pt(px(4.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(waiting).into_any_element()) }
         if !table.error.is_empty() { rows.push(ui::error_line(&table.error).into_any_element()) }
+        if let Some(seated) = table.guest.as_ref() {
+            if seated.closed { rows.push(ui::error_line(t("房主关掉了这张牌桌。")).into_any_element()) } else if !seated.trouble.is_empty() { rows.push(ui::error_line(&seated.trouble).into_any_element()) }
+            else if table.told.paused && !played.game.over() { rows.push(div().pt(px(4.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("房主停下了游戏，等房主点继续。")).into_any_element()) }
+        }
         rows
     }
 
-    /// Who is being waited for, in words, while the game goes on.
+    /// Who is being waited for, in words, while the game goes on: only those the viewer may know of.
     fn werewolf_waiting(&self, played: &Played, table: &Table) -> Option<String> {
-        if played.game.over() || table.yours().is_some() || table.out.is_empty() { return None }
-        let mut seats: Vec<usize> = table.out.iter().copied().collect();
+        if played.game.over() || table.yours().is_some() || table.stopped || !table.error.is_empty() || table.told.paused { return None }
+        if table.guest.as_ref().is_some_and(|seated| seated.sending) { return Some(t("送出了，等房主那边接下…").into()) }
+        let viewer = table.viewer();
+        if matches!(played.game.stage, Stage::Night) && viewer.is_some() { return Some(t("夜里，其他人在行动…").into()) }
+        let mut seats: Vec<usize> = table.waiting().into_iter().filter(|seat| Some(*seat) != viewer).collect();
+        if seats.is_empty() { return None }
         seats.sort();
-        Some(match (&played.game.stage, table.viewer()) {
-            (Stage::Night, Some(_)) => t("夜里，其他人在行动…").into(),
-            _ => tf!("在等 {} …", "Waiting for {}…", seats_words(&seats)),
-        })
+        Some(tf!("在等 {} …", "Waiting for {}…", seats_words(&seats)))
     }
 
     /// The person's decision, when the game waits for it: what is asked, the seats to pick, the field for words.

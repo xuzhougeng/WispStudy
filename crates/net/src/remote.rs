@@ -573,7 +573,7 @@ impl Pairing {
         match (arrived, &request) {
             // An outbox sends a paper again under its own id when it missed the answer: the answer it had, or, while it
             // is being added, the answer on its way. One that ended `failed` kept nothing, and is added anew.
-            (Arrived::Again | Arrived::Moved, Request::Add { .. }) => {
+            (Arrived::Again | Arrived::Moved, Request::Add { .. } | Request::Screen { .. } | Request::Unscreen { .. }) => {
                 if let Some(last) = self.finished(request.id()) {
                     self.push(via, last, false);
                     return;
@@ -644,15 +644,18 @@ impl Pairing {
         let added = match &request {
             Request::Add { id, library, .. } => Some((id.clone(), library.clone())),
             Request::Put(part) => Some((part.upload.clone(), part.library.clone())),
+            // A decision of 筛选 is written once: the same id come again gets the answer it had.
+            Request::Screen { id, library, .. } | Request::Unscreen { id, library, .. } => Some((id.clone(), library.clone())),
             _ => None,
         };
+        let screening = matches!(request, Request::Screen { .. } | Request::Unscreen { .. });
         let mut changed = false;
         if let Some((id, _)) = &added { self.adding.lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone()); }
         let mut send = |frame: Frame| match &added {
             // A part of a file that is not the last is answered where it came from, and not kept.
             Some(_) if frame.head["ok"].get("have").is_some() => self.push(via, frame, true),
             Some((id, _)) => {
-                changed |= frame.head["ok"]["outcome"] == "added";
+                changed |= frame.head["ok"]["outcome"] == "added" || screening && frame.head.get("ok").is_some();
                 // What may pass is not kept: the same id or upload sent again is tried anew (an upload from its start,
                 // its bytes gone).
                 let passing = frame.head["code"] == remote::FAILED || frame.head["code"] == remote::BUSY || frame.head["ok"]["outcome"] == "failed";

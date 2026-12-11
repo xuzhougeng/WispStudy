@@ -258,7 +258,7 @@ final class PodcastTests: XCTestCase {
     func testTheDemoWithoutPodcastsHasNone() async throws {
         let demo = DemoPeer(pace: 0)
         let library = try XCTUnwrap(DemoFixtures.bundled.libraries.first?["id"].text)
-        let kept = DemoFixtures.bundled.answer("list_podcasts", ["library": .string(library)]) != nil
+        let kept = DemoFixtures.bundled.answer("list_podcasts", ["library": .string(library)])?["podcasts"].array.isEmpty == false
         let total = await Podcast.count(peer: demo, libraries: [library])
         if kept {
             XCTAssertGreaterThan(total, 0)

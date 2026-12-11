@@ -30,9 +30,67 @@
 //!   (抗贡). The one who paid the higher tribute leads; when none was paid, the first out.
 //!
 //! Left out: three failed tries at A sending a team back to 2, and talk between partners beyond a line in the open.
+//!
+//! In more detail (this mode is hidden, so what a maintainer needs is kept here and not in `docs/dev/`):
+//!
+//! - Two packs, 27 cards a seat, partners across (1 and 3, 2 and 4). A `Card` is a rank (2–14, 15 and 16 the jokers)
+//!   and a suit; `Card::read` takes a card as people and models write it (「♠10」「红桃A」「H10」「7♦」「小王」「BJ」), serde writes it
+//!   as its name. Each team has a level; a hand is played at the level of the team that won the last one, its rank
+//!   between the ace and the jokers (`power`), its two hearts wild (逢人配: any card but a joker).
+//! - `readings(cards, level)` is every way a set of cards is one play (`Combo`: kind, rank to compare by, `face` to
+//!   name it by), the strongest first, the wild cards filling what is missing. A run's ranks are in their own order,
+//!   the ace high or low; bombs go by `Combo::class` (4 < 5 < straight flush < 6 … < 10 < four jokers), then rank.
+//!   `plays(hand, level)` is every play a hand holds, each once by kind, size and rank, its cards chosen plainly (the
+//!   rank's own cards first, wild ones only for what is missing; a plain straight not all of one suit, `mixed`, or it
+//!   would only be offered as a flush); `beating` those that beat a play. `match_cards` matches what a player wrote to
+//!   the hand: the card, else one of its rank that is not wild, else a wild one.
+//! - `Game::pending()` is what the game waits for (`Ask`: a seat and `Act::Lead`, `Follow { top, by }` or `Return { to
+//!   }`), `answer(seat, Answer)` takes it: the cards (none to pass), the kind when they read more than one way (two
+//!   wild cards and two pairs in a row are a tube or a plate), a line said at the table and a thought for the seat
+//!   alone. A trick is won by the last play all the others passed on; one who went out on it hands the lead to the
+//!   partner (接风, `What::Wind`). `Game::trick` is where the trick on the table began in the log.
+//! - A hand ends when a team is out or three are (`hand_done`); the first out's team goes up 3, 2 or 1 by the partner's
+//!   place, and wins the game (`Goal::To`) in a hand played at the goal at its own level with the partner not last;
+//!   `Goal::One` is one hand. Before every hand but the first the losers pay tribute (`deal`): the last out, or both
+//!   losers after 双下, give their highest card but a wild one, the higher to the first out; the receiver gives back one
+//!   of 10 or lower (`Stage::Return`); losers holding both big jokers pay none (抗贡). The one who paid the higher
+//!   tribute leads, the first out when none was paid. `MOST_HANDS` ends a game that goes on by the levels reached.
+//!
+//! The code player (`guandan/bot.rs`): `choose` leads the play that costs the hand least (`cost`: its rank, less two
+//! for each card it sheds, more for each group it breaks, a bomb's most, and each wild heart or joker it spends), goes
+//! out when the whole hand is one play, lets a partner's play stand, beats an opponent with the cheapest play that does
+//! unless that play is dear (it breaks a bomb, spends a wild heart or a joker, or is the level's rank or above) while
+//! the opponent is far from the end and the play is below the ace, and bombs only when the opponent has 10 cards or
+//! fewer or its own hand 8, or to stop a play above the ace while its hand is half gone. A bomb is never bombed for its
+//! own sake: the first build did, and one trick burned eight bombs in a row
+//! (`it_keeps_its_level_cards_and_bombs_while_the_opponent_is_far_from_the_end`). It gives back the lowest lone card of
+//! 10 or lower. It plays the seats a window gives it, is 提示 for the person, and decides for a model whose answers did
+//! not hold. A game of four code players to 6 ends for every seed tried (`a_game_of_code_players_ends`).
+//!
+//! Models at the table (`guandan/play.rs`), as 狼人杀's: `system` is the seat, its partner and the rules, the same all
+//! game; `prompt` is what the seat saw of this hand in order (earlier hands in a line each), then the cards each seat
+//! has left, its hand grouped by rank from the highest (the wild hearts and the level's rank named), then the question:
+//! following a play, every play of its hand that beats it, the lowest first (`OFFERED`), bombs apart; leading, the
+//! lowest few of each kind it holds. A model reads its hand well enough and finds what beats a play badly, so it
+//! chooses among what the rules found. `read` takes the cards as a list or a string, 「不出」 or `[]` for a pass; `decide`
+//! holds the answer against the rules on a copy of the game, asks once more with the reason, and then has the code
+//! player decide (`Decided::fell_back`). Within a hand a seat's request only grows at its end
+//! (`what_a_seat_is_asked_grows_at_its_end_within_a_hand`).
+//!
+//! Measured with `guandan_probe` (`crates/net/examples`) in December 2026: `deepseek/deepseek-flash` in seats 1 and 3
+//! against the code player in 2 and 4, two games of one hand (seeds 11, 12). 85 decisions by the model, every one held
+//! the first time; 73% of its input read from the cache; 16 s a request, 6 to 7 minutes a hand. Its thoughts were the
+//! game's (it let its partner's plays stand, kept its bombs for when an opponent was near the end, took the lead back
+//! with the level's pair when an opponent had four cards left), and the code player still won both hands, the second a
+//! 双下 after a run of bombs in which each of the model's (four 3s, 5s, 7s) was beaten by a bigger one.
+//!
+//! Left out: three failed tries at A sending a team back to 2, partners signalling beyond a line said in the open,
+//! choosing each seat's model by hand.
 
 pub mod bot;
+pub mod lan;
 pub mod play;
+pub mod review;
 
 use serde::{Deserialize, Serialize};
 

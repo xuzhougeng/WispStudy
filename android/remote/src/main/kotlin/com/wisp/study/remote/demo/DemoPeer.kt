@@ -11,6 +11,7 @@ import com.wisp.study.remote.PeerError
 import com.wisp.study.remote.PodcastEvent
 import com.wisp.study.remote.Presence
 import com.wisp.study.remote.Question
+import com.wisp.study.remote.Screened
 import com.wisp.study.remote.Takes
 import com.wisp.study.remote.at
 import com.wisp.study.remote.int
@@ -47,6 +48,14 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
     private val asked = Collections.synchronizedList(mutableListOf<DemoConversation>())
     private val stopped = Collections.synchronizedSet(mutableSetOf<String>())
 
+    /**
+     * 筛选 in the demo: the decisions made here, by paper, and each write's papers in the order decided. Kept while the
+     * app runs, never written: the demo's queue comes back with the app. Guarded by [screenLock].
+     */
+    private val decided = mutableMapOf<String, String>()
+    private val writes = mutableListOf<MutableList<String>>()
+    private val screenLock = Any()
+
     private suspend fun pause(seconds: Double) { if (pace > 0) delay((seconds * 1000 * pace).toLong()) }
 
     override suspend fun hello(): Hello {
@@ -70,6 +79,7 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
             "search_conversations" -> return CallAnswer(searchConversations(given))
             "search_fulltext" -> return CallAnswer(fixtures.searchFulltext(given))
             "list_podcasts" -> return CallAnswer(fixtures.podcasts(given))
+            "screening_queue" -> return CallAnswer(fixtures.screeningQueue(given, synchronized(screenLock) { decided.toMap() }))
             // The demo's computer has translated nothing: the reader says so when 对照译文 is tapped.
             "read_pdf_translation" -> return CallAnswer(fixtures.answer(tool, given) ?: jsonOf("paragraphs" to 0, "translated" to 0, "passages" to emptyList<Any>()))
             "read_podcast" -> return CallAnswer(fixtures.answer(tool, given) ?: throw PeerError(PeerError.Code.NOT_FOUND, "这篇文献还没有播客。"))
@@ -136,6 +146,31 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
         pause(0.4)
         throw PeerError(PeerError.Code.NOT_IN_DEMO)
     }
+
+    /** A decision of 筛选, kept in memory as the computer would write it. */
+    override suspend fun screen(library: String, paper: String, status: String, write: Int?): Screened {
+        pause(0.3)
+        val id = fixtures.libraryId(library) ?: library
+        return synchronized(screenLock) {
+            val was = decided[paper] ?: "pending"
+            decided[paper] = status
+            val into = write?.takeIf { it in writes.indices } ?: run { writes += mutableListOf<String>(); writes.size - 1 }
+            writes[into] += paper
+            Screened(into, paper, status, was, true, left(id))
+        }
+    }
+
+    override suspend fun unscreen(library: String, write: Int): Screened {
+        pause(0.3)
+        val id = fixtures.libraryId(library) ?: library
+        return synchronized(screenLock) {
+            val paper = writes.getOrNull(write)?.removeLastOrNull() ?: return@synchronized Screened(write, null, "", "", true, left(id))
+            val was = decided.remove(paper) ?: "pending"
+            Screened(write, paper, "pending", was, true, left(id))
+        }
+    }
+
+    private fun left(library: String): Int = fixtures.screeningQueue(mapOf("library" to JsonPrimitive(library)), decided).at("total").int ?: 0
 
     override fun podcast(library: String, paper: String): Flow<PodcastEvent> = flow {
         pause(0.4)

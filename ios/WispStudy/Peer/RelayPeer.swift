@@ -173,6 +173,18 @@ final class RelayPeer: Peer, @unchecked Sendable {
         return try Self.putAnswer(frame.head["ok"])
     }
 
+    /// A decision of 筛选: one answer, as a `call`'s; the computer keeps it by its id, so one sent again on another relay
+    /// is not written twice. Not through the offline shelf: a decision is never answered from what was kept.
+    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened {
+        var head: [String: JSON] = ["do": "screen", "library": .string(library), "paper": .string(paper), "status": .string(status)]
+        if let write { head["write"] = .number(Double(write)) }
+        return Screened(try await link.request(.object(head)).json)
+    }
+
+    func unscreen(library: String, write: Int) async throws -> Screened {
+        Screened(try await link.request(["do": "unscreen", "library": .string(library), "write": .number(Double(write))]).json)
+    }
+
     /// A `put`'s `ok`: a row with an `outcome` is what became of the file; else the bytes held.
     static func putAnswer(_ ok: JSON) throws -> PutAnswer {
         if !ok["outcome"].isNull { return .taken(Added(ok)) }
