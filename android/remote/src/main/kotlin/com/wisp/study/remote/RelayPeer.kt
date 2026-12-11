@@ -245,12 +245,16 @@ class RelayPeer(
     }
 
     /**
-     * A decision of 筛选: one answer, as a `call`'s; the computer keeps it by its id, so one sent again on another relay
-     * is not written twice. Not through the offline shelf: a decision is never answered from what was kept.
+     * Decisions of 筛选: one answer, as a `call`'s; the computer keeps it by its id, so the same sent again (on another
+     * relay, or by [Screening] after no answer came) is not written twice. One decision goes as `paper` and `status`,
+     * which every computer reads; several as `decisions`. Not through the offline shelf: a decision is never answered
+     * from what was kept.
      */
-    override suspend fun screen(library: String, paper: String, status: String, write: Int?): Screened {
-        val head = mapOf("do" to "screen", "library" to library, "paper" to paper, "status" to status) + (write?.let { mapOf("write" to it) } ?: emptyMap())
-        return Screened.of(request(head).json)
+    override suspend fun screen(library: String, decisions: List<Choice>, write: Int?, id: String): Screened {
+        val made = decisions.singleOrNull()?.let { mapOf("paper" to it.paper, "status" to it.status) }
+            ?: mapOf("decisions" to decisions.map { mapOf("paper" to it.paper, "status" to it.status) })
+        val head = mapOf("do" to "screen", "library" to library) + made + (write?.let { mapOf("write" to it) } ?: emptyMap())
+        return Screened.of(request(head, id = id).json)
     }
 
     override suspend fun unscreen(library: String, write: Int): Screened =

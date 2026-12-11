@@ -121,7 +121,10 @@ class DemoFixtures(private val read: (String) -> ByteArray?) {
         val counts = queue.groupingBy { it.at("group").text }.eachCount()
         val offset = (args["offset"].int ?: 0).coerceAtLeast(0)
         val limit = (args["limit"].int ?: 20).coerceAtLeast(0)
-        return kept.with("total", queue.size).with("matching", matching.size).with("offset", offset).with("counts", counts).with("papers", matching.drop(offset).take(limit))
+        // `skip`: what the phone holds is left out before the page, as the computer does.
+        val skip = args["skip"].list.mapNotNull { it.str }.toSet()
+        val rest = matching.filter { it.at("id").text !in skip }
+        return kept.with("total", queue.size).with("matching", matching.size).with("skipped", matching.size - rest.size).with("offset", offset).with("counts", counts).with("papers", rest.drop(offset).take(limit))
     }
 
     class DemoPaper(val library: String, val paper: String, val file: String, val title: String)

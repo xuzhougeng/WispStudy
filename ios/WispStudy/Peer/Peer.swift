@@ -43,9 +43,11 @@ protocol Peer: AnyObject, Sendable {
     func notices() -> AsyncStream<Notice>
     /// Looks once for what waits on the relay (a background refresh): the notices among it go to `notices()`.
     func lookOnce() async
-    /// `screen` (筛选): the person's decision on a paper (`included`, `uncertain` or `irrelevant`), written by the
-    /// computer as one made on its 筛选 page, onto `write` while that stands. The answer names the write it went into.
-    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened
+    /// `screen` (筛选): the person's decisions on papers (`included`, `uncertain` or `irrelevant`), in the order made,
+    /// written by the computer as those made on its 筛选 page, onto `write` while that stands. The answer names the
+    /// write they went into. As many as `Screened.most` said a computer takes (one, until a `screen` answered); `id` is
+    /// the request's: sent again under the same one, the decisions are not written twice.
+    func screen(library: String, decisions: [Choice], write: Int?, id: String) async throws -> Screened
     /// `unscreen`: the last decision of `write` taken back. `paper` is nil when the write has nothing left.
     func unscreen(library: String, write: Int) async throws -> Screened
 }
@@ -56,7 +58,11 @@ extension Peer {
     func reach() -> AsyncStream<Reach> { AsyncStream { $0.finish() } }
     func notices() -> AsyncStream<Notice> { AsyncStream { $0.finish() } }
     func lookOnce() async {}
-    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened { throw PeerError.cannotScreen() }
+    func screen(library: String, decisions: [Choice], write: Int?, id: String) async throws -> Screened { throw PeerError.cannotScreen() }
+    /// One decision, under an id of its own.
+    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened {
+        try await screen(library: library, decisions: [Choice(paper: paper, status: status)], write: write, id: randomHex())
+    }
     func unscreen(library: String, write: Int) async throws -> Screened { throw PeerError.cannotScreen() }
 }
 
@@ -69,6 +75,10 @@ struct Screened: Sendable, Equatable {
     /// Taken back: whether the paper went back to what it was (it was not decided otherwise since).
     var back: Bool
     var left: Int?
+    /// Of several decisions, those no longer in the library on the computer, passed over.
+    var missing: [String]
+    /// How many decisions one `screen` may carry: 1 from a computer of an earlier build, which does not say.
+    var most: Int
 
     init(_ ok: JSON) {
         write = ok["write"].int
@@ -76,7 +86,15 @@ struct Screened: Sendable, Equatable {
         screening = ok["screening"].text
         back = ok["back"].bool ?? true
         left = ok["left"].int
+        missing = ok["missing"].array.compactMap(\.string)
+        most = max(ok["most"].int ?? 1, 1)
     }
+}
+
+/// A decision of 筛选 as `screen` sends it: the paper and what it became (`included`, `uncertain`, `irrelevant`).
+struct Choice: Sendable, Equatable {
+    var paper: String
+    var status: String
 }
 
 /// Something that ended on the computer while nobody was at it: an answer, a run through a library, a conversation

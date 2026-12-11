@@ -2,6 +2,7 @@ package com.wisp.study.remote
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -10,13 +11,25 @@ import kotlinx.serialization.json.JsonElement
 /**
  * 筛选 on the phone (docs/dev/mobile.md, "筛选 on the phone"), the iPhone's `Screening`: the computer's queue
  * (`screening_queue`), one paper at a time. A decision shows the next paper at once and goes to the computer behind
- * it, in order; one that does not arrive brings its paper back, with every later one, and the reason. The decisions of
- * a visit are one write of 筛选记录 on the computer, so 撤销 takes the last back, here or in the window.
+ * it, in order, those made while others were on their way together in one request. On a weak network nothing waits for
+ * the network: the next page is asked for while decisions are still on their way, and a decision that gets no answer
+ * is sent again under the same id, which the computer writes once, until [patienceMs] has passed. Only then, or when the
+ * computer refuses it, does a decision bring its paper back, with every later one, and the reason. The decisions of a
+ * visit are one write of 筛选记录 on the computer, so 撤销 takes the last back, here or in the window; one not yet sent
+ * is taken back here alone.
  *
  * Driven from one thread (the screen's, and [scope] runs there): its state is read and changed without locks.
  * [scope] outlives the screen, so decisions made just before leaving still go.
  */
-class Screening(val library: String, private val peer: Peer, private val scope: CoroutineScope) {
+class Screening(
+    val library: String,
+    private val peer: Peer,
+    private val scope: CoroutineScope,
+    /** How long decisions are sent again when no answer comes before they come back to be decided again. */
+    private val patienceMs: Long = 10 * 60_000L,
+    /** The waits between two tries: the first, doubling up to the last. */
+    private val retryMs: LongRange = 2_000L..30_000L,
+) {
     /** A decision made here: the paper as it was shown, and what it became. */
     data class Decided(val paper: JsonElement, val status: String) {
         val id: String get() = paper.at("id").text
@@ -43,8 +56,14 @@ class Screening(val library: String, private val peer: Peer, private val scope: 
         val failure: PeerError? = null,
         /** Taken back, the paper had been decided otherwise on the computer since: it stays as it is now. */
         val changedSince: Boolean = false,
-        /** A decision or its taking back is on its way: 撤销 waits for it. */
+        /** A decision or its taking back is on its way. */
         val sending: Boolean = false,
+        /** How many decisions of this visit have not reached the computer yet. */
+        val unsent: Int = 0,
+        /** Why the decisions on their way got no answer yet: they are being sent again. */
+        val retrying: PeerError? = null,
+        /** 撤销 can be done now: the last decision is not yet sent, or nothing is on its way. */
+        val canUndo: Boolean = false,
         /** The computer may hold papers of the part shown that the phone does not yet: an empty queue waits for them. */
         val more: Boolean = true,
     ) {
@@ -58,15 +77,29 @@ class Screening(val library: String, private val peer: Peer, private val scope: 
     private val now: State get() = flow.value
 
     private var write: Int? = null
-    /** Decisions still to send, in the order made. */
+    /** Decisions not yet sent, in the order made. */
     private val waiting = ArrayDeque<Decided>()
+    /** Decisions sent and not yet answered, under the id they are sent again with. */
+    private class Batch(val id: String, val decisions: List<Decided>, val since: Long)
+    private var batch: Batch? = null
+    /** The decisions are being sent: one loop at a time. */
+    private var sendingNow = false
+    /** An `unscreen` is on its way. */
     private var inFlight = false
+    /** How many decisions one `screen` carries: one until the computer said more (`most`). */
+    private var most = 1
+    /** The computer reads `skip`: the next page may be asked for while decisions are on their way. */
+    private var skips = false
     /** The computer has no more papers than the phone holds. */
     private var exhausted = false
     private var fetching = false
 
     private fun set(change: (State) -> State) {
-        flow.value = change(flow.value).copy(sending = inFlight || waiting.isNotEmpty(), more = !exhausted)
+        val next = change(flow.value)
+        val onTheirWay = (batch?.decisions?.size ?: 0) + waiting.size
+        val sending = inFlight || onTheirWay > 0
+        val canUndo = next.decided.isNotEmpty() && !inFlight && (waiting.isNotEmpty() || batch == null)
+        flow.value = next.copy(sending = sending, unsent = onTheirWay, canUndo = canUndo, retrying = if (batch == null) null else next.retrying, more = !exhausted)
     }
 
     /** The first page of the queue, of the part chosen. A paper decided and not yet arrived is passed over. */
@@ -80,9 +113,10 @@ class Screening(val library: String, private val peer: Peer, private val scope: 
             set { it.copy(loading = false, error = e as? PeerError ?: PeerError(PeerError.Code.FAILED, e.message)) }
             return
         }
-        val unsent = waiting.map { it.id }.toSet()
+        val unsent = (waiting + (batch?.decisions ?: emptyList())).map { it.id }.toSet()
         val papers = answer.at("papers").list
         exhausted = papers.size >= (answer.at("matching").int ?: 0)
+        skips = !answer.at("skipped").isNull
         set {
             it.copy(
                 loading = false, error = null, queue = papers.filter { p -> p.at("id").text !in unsent },
@@ -91,6 +125,8 @@ class Screening(val library: String, private val peer: Peer, private val scope: 
                 counts = answer.at("counts").fields.mapNotNull { (k, v) -> v.int?.let { k to it } }.toMap(),
             )
         }
+        // The page was short of the decisions still on their way.
+        if (now.queue.size < LOW) scope.launch { more() }
     }
 
     /** The first page read again, after it did not come. */
@@ -120,13 +156,28 @@ class Screening(val library: String, private val peer: Peer, private val scope: 
             )
         }
         scope.launch { send() }
+        if (now.queue.size < LOW) scope.launch { more() }
     }
 
-    /** 撤销: the last decision of this visit taken back on the computer, its paper on show again. */
+    /**
+     * 撤销: the last decision of this visit taken back, its paper on show again: here alone when it was not sent yet,
+     * else on the computer once nothing is on its way.
+     */
     suspend fun undo() {
+        val last = now.decided.lastOrNull() ?: return
+        if (waiting.lastOrNull() === last) {
+            waiting.removeLast()
+            val part = last.paper.at("group").str
+            set { s ->
+                s.copy(
+                    decided = s.decided.dropLast(1), queue = listOf(last.paper) + s.queue, total = s.total + 1,
+                    counts = if (part != null) s.counts + (part to (s.counts[part] ?: 0) + 1) else s.counts, failure = null, changedSince = false,
+                )
+            }
+            return
+        }
         val write = write
-        val last = now.decided.lastOrNull()
-        if (now.sending || write == null || last == null) return
+        if (now.sending || write == null) return
         inFlight = true
         set { it }
         try {
@@ -158,75 +209,132 @@ class Screening(val library: String, private val peer: Peer, private val scope: 
         }
     }
 
-    /** The decisions made, sent one at a time in the order made: each names the write the first went into. */
+    /**
+     * The decisions made, sent in the order made: as many together as the computer takes, each request naming the write
+     * the first went into. One that gets no answer is sent again under its id until [patienceMs] has passed; the
+     * decisions made meanwhile wait behind it.
+     */
     private suspend fun send() {
-        if (inFlight) return
-        inFlight = true
-        set { it }
+        if (sendingNow) return
+        sendingNow = true
+        var tries = 0
         try {
             while (true) {
-                val next = waiting.firstOrNull() ?: break
+                val sent = batch ?: run {
+                    if (waiting.isEmpty()) return
+                    val taken = waiting.take(most)
+                    repeat(taken.size) { waiting.removeFirst() }
+                    Batch(randomHex(), taken, System.currentTimeMillis()).also { batch = it }
+                }
+                set { it }
                 try {
-                    val screened = peer.screen(library, next.id, next.status, write)
+                    val screened = peer.screen(library, sent.decisions.map { Choice(it.id, it.status) }, write, sent.id)
                     write = screened.write ?: write
-                    waiting.removeFirst()
-                    set { s -> screened.left?.let { s.copy(total = (it - waiting.size).coerceAtLeast(0)) } ?: s }
-                    if (waiting.isEmpty() && now.queue.size < 6) scope.launch { more() }
+                    most = screened.most.coerceIn(1, SCREEN_MOST)
+                    batch = null
+                    tries = 0
+                    val gone = screened.missing.toSet()
+                    set { s ->
+                        val left = screened.left?.let { (it - waiting.size).coerceAtLeast(0) } ?: s.total
+                        if (gone.isEmpty()) s.copy(total = left, retrying = null)
+                        // Taken out of the library on the computer since: nothing to decide there any more.
+                        else s.copy(total = left, retrying = null, decided = s.decided.filter { it.id !in gone }, failure = PeerError(PeerError.Code.NOT_FOUND, GONE))
+                    }
+                    if (now.queue.size < LOW) scope.launch { more() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // What did not arrive comes back, in the order it was decided, with the reason.
-                    val unsent = waiting.toList()
-                    waiting.clear()
-                    val ids = unsent.map { it.id }.toSet()
-                    set { s ->
-                        var counts = s.counts
-                        for (made in unsent) made.paper.at("group").str?.let { part -> counts = counts + (part to (counts[part] ?: 0) + 1) }
-                        s.copy(
-                            decided = s.decided.filter { it.id !in ids },
-                            queue = unsent.map { it.paper } + s.queue.filter { it.at("id").text !in ids },
-                            total = s.total + unsent.size, counts = counts,
-                            failure = e as? PeerError ?: PeerError(PeerError.Code.AWAY), changedSince = false,
-                        )
+                    val error = e as? PeerError ?: PeerError(PeerError.Code.FAILED, e.message)
+                    if (passes(error) && System.currentTimeMillis() - sent.since < patienceMs) {
+                        set { it.copy(retrying = error) }
+                        delay((retryMs.first shl tries.coerceAtMost(10)).coerceAtMost(retryMs.last))
+                        tries++
+                        continue
                     }
+                    comeBack(error)
                     return
                 }
             }
         } finally {
-            inFlight = false
+            sendingNow = false
             set { it }
         }
     }
 
+    /** What did not arrive comes back, in the order it was decided, with the reason. */
+    private fun comeBack(error: PeerError) {
+        val unsent = (batch?.decisions ?: emptyList()) + waiting
+        batch = null
+        waiting.clear()
+        val ids = unsent.map { it.id }.toSet()
+        set { s ->
+            var counts = s.counts
+            for (made in unsent) made.paper.at("group").str?.let { part -> counts = counts + (part to (counts[part] ?: 0) + 1) }
+            s.copy(
+                decided = s.decided.filter { it.id !in ids },
+                queue = unsent.map { it.paper } + s.queue.filter { it.at("id").text !in ids },
+                total = s.total + unsent.size, counts = counts,
+                failure = error, changedSince = false, retrying = null,
+            )
+        }
+    }
+
     /**
-     * The next page, when the phone holds few and every decision has arrived: the computer's queue then begins with
-     * the papers the phone holds. It starts a few papers early, for decisions that arrive while it is on its way (each
-     * takes one out of the computer's queue); what comes twice is passed over by its id.
+     * The next page, when the phone holds few. A computer that reads `skip` is told every paper the phone holds or
+     * decided this visit, and its page begins after them, whether those decisions arrived or not: it is asked for at
+     * once. One of an earlier build is asked only when every decision has arrived, when its queue begins with the
+     * papers the phone holds, a few papers early for decisions that arrive while the page is on its way. What comes
+     * twice is passed over by its id.
      */
     private suspend fun more() {
-        if (exhausted || fetching || waiting.isNotEmpty() || now.loading || now.error != null) return
+        if (exhausted || fetching || now.loading || now.error != null) return
+        if (!skips && (batch != null || waiting.isNotEmpty())) return
         fetching = true
+        var fresh = 0
+        val group = now.group
         try {
-            val answer = try { page(offset = (now.queue.size - 3).coerceAtLeast(0)) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+            val answer = try {
+                if (skips) page(offset = 0, skip = now.queue.map { it.at("id").text } + now.decided.map { it.id })
+                else page(offset = (now.queue.size - 3).coerceAtLeast(0))
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+            // Another part was chosen meanwhile: its own first page is what counts.
+            if (now.group != group || now.loading) return
             val papers = answer.at("papers").list
             if (papers.size < PAGE) exhausted = true
             set { s ->
                 val held = (s.queue.map { it.at("id").text } + s.decided.map { it.id }).toSet()
-                s.copy(queue = s.queue + papers.filter { it.at("id").text !in held })
+                val new = papers.filter { it.at("id").text !in held }
+                fresh = new.size
+                s.copy(queue = s.queue + new)
             }
         } finally {
             fetching = false
         }
+        // Decided through while the page was on its way: the one after it.
+        if (fresh > 0 && now.queue.size < LOW) more()
     }
 
-    private suspend fun page(offset: Int): JsonElement {
+    private suspend fun page(offset: Int, skip: List<String>? = null): JsonElement {
         val group = now.group
-        val args = jsonOf("library" to library, "offset" to offset, "limit" to PAGE, *(if (group.isEmpty()) emptyArray() else arrayOf("group" to group)))
+        val args = jsonOf(
+            "library" to library, "offset" to offset, "limit" to PAGE,
+            *(if (group.isEmpty()) emptyArray() else arrayOf("group" to group)), *(if (skip == null) emptyArray() else arrayOf("skip" to skip)),
+        )
         return peer.call("screening_queue", args).json
     }
 
     companion object {
         const val PAGE = 20
+        /** A decision whose paper was taken out of the library on the computer, in the computer's words for it. */
+        const val GONE = "电脑上的文献库里没有这篇文献：它可能已经被删掉了。"
+
+        /** Fewer papers held than this, the next page is asked for. */
+        const val LOW = 10
+        /** As `remote::SCREEN_MOST`: the most decisions one `screen` carries, whatever a computer says. */
+        const val SCREEN_MOST = 50
+
+        /** Whether a decision that got this is sent again: no answer, or no relay. What the computer refused stays so. */
+        fun passes(error: PeerError) = error.code in setOf(PeerError.Code.AWAY, PeerError.Code.OFFLINE, PeerError.Code.BUSY, PeerError.Code.BROKEN, PeerError.Code.NOT_TAKEN)
 
         /** The parts of the queue a menu offers, in the window's order; empty is all of it. */
         val GROUPS = listOf("", "included", "uncertain", "irrelevant", "differs", "stale", "none")

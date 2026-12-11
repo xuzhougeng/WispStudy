@@ -4178,6 +4178,60 @@
           }
         }
       }
+    },
+    "网络不好：%lld 个判断还没送到电脑，正在重发。可以接着判断。": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A weak network: %lld decision has not reached the computer yet and is being sent again. You can go on deciding."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A weak network: %lld decisions have not reached the computer yet and are being sent again. You can go on deciding."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "还有 %lld 个判断正在送往电脑。": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decision is still on its way to the computer."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decisions are still on their way to the computer."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "电脑上的文献库里没有这篇文献：它可能已经被删掉了。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The library on the computer no longer has this paper: it may have been deleted."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
