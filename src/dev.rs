@@ -302,6 +302,70 @@ impl Workspace {
                 // takes it up, `refereeown:<who>` asks for a referee, `refereegoto:<comment>` goes to a comment's sentence and
                 // marks its card, `refereedetail:<comment>` unfolds a comment's detail or folds it again, and
                 // `refereedo:stop|go|hand|digest|copy|close|show` are the head's and the foot's.
+                // 狼人杀 (`werewolf.rs`). `werewolf` opens its column in a conversation made for it, as `/狼人杀` in the home
+                // box does; `wwload:<game.json>[;seat=N]` opens a conversation holding a game (`werewolf_probe`'s record, or
+                // one the window kept), played on from where it stands once `wwdo:go`, with the person at seat N;
+                // `wwdo:players=N|edge|city|sit|watch|deal|stop|go|again|skip|thoughts|nothoughts|close|show` are the
+                // setup's and the head's buttons, `wwpick:<seat>|none|rescue` the person's seat's choice, `wwsay:<words>`
+                // what it says.
+                "werewolf" => {
+                    self.werewolf_begin(window, cx);
+                    None
+                }
+                "wwload" => {
+                    let mut parts = arg.split(';');
+                    let path = parts.next().unwrap_or("");
+                    let seat = parts.find_map(|part| part.strip_prefix("seat=")).and_then(|n| n.parse::<usize>().ok());
+                    let read = std::fs::read_to_string(path).map_err(|err| err.to_string()).and_then(|body| {
+                        serde_json::from_str::<wisp_core::werewolf::Played>(&body).ok().filter(|played| !played.id.is_empty())
+                            .map(Ok)
+                            .unwrap_or_else(|| serde_json::from_str::<wisp_core::werewolf::Game>(&body).map(|game| wisp_core::werewolf::Played { id: "W-loaded".into(), game, ..Default::default() }).map_err(|err| err.to_string()))
+                    });
+                    match read {
+                        Ok(mut played) => match libraries::create_draft(&self.root, crate::i18n::t("狼人杀")) {
+                            Ok(info) => {
+                                if seat.is_some() { played.person = seat }
+                                let saved = wisp_core::store::Store::open(&info.dir).and_then(|mut store| store.save_werewolf(&played));
+                                if let Err(err) = saved { eprintln!("wwload: {err:#}") }
+                                self.libraries = libraries::list(&self.root);
+                                self.open_library(&info.id, window, cx);
+                            }
+                            Err(err) => eprintln!("wwload: {err:#}"),
+                        },
+                        Err(err) => eprintln!("wwload: {path}: {err}"),
+                    }
+                    None
+                }
+                "wwdo" => {
+                    use crate::werewolf::Do;
+                    use wisp_core::werewolf::Win;
+                    let what = match arg {
+                        "edge" => Some(Do::Win(Win::Edge)),
+                        "city" => Some(Do::Win(Win::City)),
+                        "sit" => Some(Do::Sit(true)),
+                        "watch" => Some(Do::Sit(false)),
+                        "deal" => Some(Do::Deal),
+                        "stop" => Some(Do::Stop),
+                        "go" => Some(Do::Go),
+                        "again" => Some(Do::Again),
+                        "skip" => Some(Do::Skip),
+                        "thoughts" => Some(Do::Thoughts(true)),
+                        "nothoughts" => Some(Do::Thoughts(false)),
+                        "close" => Some(Do::Beside(false)),
+                        "show" => Some(Do::Beside(true)),
+                        other => other.strip_prefix("players=").and_then(|n| n.parse().ok()).map(Do::Players),
+                    };
+                    what.map(Cmd::Werewolf)
+                }
+                "wwpick" => Some(Cmd::Werewolf(match arg {
+                    "none" => crate::werewolf::Do::Pick(None),
+                    "rescue" => crate::werewolf::Do::Rescue,
+                    seat => crate::werewolf::Do::Pick(seat.parse().ok()),
+                })),
+                "wwsay" => {
+                    self.werewolf_field(arg, cx);
+                    Some(Cmd::Werewolf(crate::werewolf::Do::Say))
+                }
                 // 圆桌 (`roundtable.rs`). `roundtable:<question>[;auto][;seats=N]` sets one going as the home box's 开一场圆桌
                 // does (it asks the model); `roundtableload:<record.json>` opens a conversation holding a record, with
                 // nothing asked; `rtshow:overview|transcript|report` chooses the part read, `rtfilter:<guest>` the guest

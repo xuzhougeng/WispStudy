@@ -1866,6 +1866,10 @@ pub const COMPACT: &str = "compact";
 /// own by that name comes before it.
 pub const AUDIT: &str = "ria";
 
+/// The commands that open 狼人杀's column (`werewolf`), taken as `AUDIT` is: never offered, listed or named, and only
+/// typed in full with nothing after it.
+pub const WEREWOLF: [&str; 2] = ["狼人杀", "werewolf"];
+
 /// A command the person wrote: a name and the request it stands for, kept
 /// in `Settings::commands`. It is a prompt template and nothing more: it
 /// runs nothing and reaches nothing a typed question could not.
@@ -1917,6 +1921,8 @@ pub enum Input {
     Compact,
     /// `AUDIT`: 核查's column beside the conversation.
     Audit,
+    /// `WEREWOLF`: a game of 狼人杀 beside a conversation made for it.
+    Werewolf,
     /// A connector's tool called by its name, run without the model: `tool` the name the model knows it by, `args`
     /// made of what follows the name (`connector::direct_args`).
     Direct { tool: String, args: Value },
@@ -1936,6 +1942,7 @@ pub fn read_input(input: &str, custom: &[Command], skills: &[Skill], tools: &[cr
         if let Some(command) = custom.iter().find(|command| command.name == name) { return command.expand(argument.trim()).map(Input::Ask) }
         if let Some(skill) = callable(custom, skills).find(|skill| skill.name.to_lowercase() == name.to_lowercase()) { return skill::request(skill, argument.trim()).map(Input::Ask) }
         if name == AUDIT && argument.trim().is_empty() { return Ok(Input::Audit) }
+        if WEREWOLF.contains(&name) && argument.trim().is_empty() { return Ok(Input::Werewolf) }
         if let Some(tool) = crate::connector::called(tools, name) { return crate::connector::direct_args(tool, argument.trim()).map(|args| Input::Direct { tool: tool.name.clone(), args }) }
         let known = SLASH.iter().map(|command| (command.name, command.about)).chain(custom.iter().map(|command| (command.name.as_str(), command.about.as_str()))).chain(callable(custom, skills).map(|skill| (skill.name.as_str(), ""))).chain(direct(custom, skills, tools).map(|tool| (tool.name.as_str(), "")));
         return Err(format!("没有 /{name} 这个命令。可用：{}", known.map(|(name, about)| if about.is_empty() { format!("/{name}") } else { format!("/{name}（{about}）") }).collect::<Vec<_>>().join("、")));
@@ -2013,7 +2020,7 @@ pub fn slash_matches(input: &str, custom: &[Command], skills: &[Skill], tools: &
     // A skill's name may have capitals; a command's has none.
     let (mut found, rest): (Vec<Offer>, Vec<Offer>) = all.into_iter().partition(|offer| offer.name.to_lowercase().starts_with(&typed));
     // `AUDIT` typed in full is that command: one that only has the letters in its description (a skill about bacteria) does not take its Enter.
-    if !typed.is_empty() && typed != AUDIT { found.extend(rest.into_iter().filter(|offer| offer.about.to_lowercase().contains(&typed))) }
+    if !typed.is_empty() && typed != AUDIT && !WEREWOLF.contains(&typed.as_str()) { found.extend(rest.into_iter().filter(|offer| offer.about.to_lowercase().contains(&typed))) }
     found
 }
 
@@ -3619,6 +3626,8 @@ mod tests {
         assert!(read_input("/ria x", &[], &[], &[]).unwrap_err().starts_with("没有 /ria 这个命令") && !read_input("/nope", &[], &[], &[]).unwrap_err().contains("ria"));
         assert_eq!(read_input("/ria", &[Command { name: "ria".into(), about: String::new(), template: "mine".into() }], &[], &[]).unwrap(), Input::Ask("mine".into()));
         assert!(slash_matches("/r", &[], &[], &[]).iter().all(|offer| offer.name != AUDIT) && SLASH.iter().all(|command| command.name != AUDIT));
+        assert_eq!((read_input("/狼人杀", &[], &[], &[]).unwrap(), read_input("/werewolf", &[], &[], &[]).unwrap()), (Input::Werewolf, Input::Werewolf));
+        assert!(slash_matches("/w", &[], &[], &[]).iter().all(|offer| !WEREWOLF.contains(&offer.name.as_str())) && !read_input("/nope", &[], &[], &[]).unwrap_err().contains("狼人杀"));
         // Letters of it in the description of a command or a skill do not put that one in the way of it.
         let bacteria = [Command { name: "strains".into(), about: "Compare bacteria".into(), template: "{}".into() }];
         assert!(slash_matches("/ria", &bacteria, &[], &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[], &[]).len() == 1);

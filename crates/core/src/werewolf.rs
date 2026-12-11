@@ -401,6 +401,27 @@ pub struct Game {
     lot: u64,
 }
 
+/// A game as a library keeps it: the game, and who plays each seat.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Played {
+    pub id: String,
+    pub created_at: String,
+    pub game: Game,
+    /// The model of each seat, seat 1 first: a profile's id, empty for the conversation's.
+    pub models: Vec<String>,
+    /// What each seat's model was called when the game was dealt.
+    pub titles: Vec<String>,
+    /// The person's seat, when the person plays.
+    pub person: Option<usize>,
+}
+
+impl Default for Game {
+    fn default() -> Self {
+        Game::empty(Rules::default(), 0)
+    }
+}
+
 impl Game {
     /// The roles of `rules` dealt by lot.
     pub fn new(rules: Rules, seed: u64) -> Game {
