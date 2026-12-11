@@ -9,7 +9,8 @@
 //!
 //! What a guest cannot work out from that, it is told beside it: the decision its seat is asked (`Sight::ask`, from
 //! the real game's `pending`), and whom the game waits for that the seat may know it waits for (`Game::waits_for`):
-//! the speaker, the voters, the pack biting when the seat is a wolf, never the guard, the seer or the witch at night.
+//! the speaker, the voters, the pack biting when the seat is a wolf, never the guard, the seer or the witch at night;
+//! and at a table with a time limit, how long it has left to decide (`Sight::left`).
 
 use super::{Act, Ask, Due, Game, Night, Played, Role, Seat, Stage};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,9 @@ pub struct Sight {
     pub waiting: Vec<usize>,
     /// The host stopped the game, or it stopped on an error: nothing goes on until the host says 继续.
     pub paused: bool,
+    /// How many seconds the seat had left for its decision when this was sent, at a table with a time limit; once it
+    /// is up the host's model decides for the seat, and the guest's decision is still taken if it comes first.
+    pub left: Option<u64>,
 }
 
 impl Game {
@@ -84,7 +88,7 @@ impl Game {
 /// What the guest of `seat` is shown of `played` (none before the deal): the game by its eyes, who plays each seat by
 /// kind only (a person, a model) and by the names in `seats`, the seat as its own, what it is asked and whom the game
 /// waits for.
-pub fn sight(played: Option<&Played>, seat: usize, seats: Vec<String>, paused: bool) -> Sight {
+pub fn sight(played: Option<&Played>, seat: usize, seats: Vec<String>, paused: bool, left: Option<u64>) -> Sight {
     let Some(played) = played else { return Sight { seat, seats, paused, ..Sight::default() } };
     let game = &played.game;
     let over = game.over();
@@ -99,7 +103,8 @@ pub fn sight(played: Option<&Played>, seat: usize, seats: Vec<String>, paused: b
         titles: seats.clone(),
         person: Some(seat),
     };
-    Sight { seat, seats, played: Some(shown), ask, waiting, paused }
+    let left = left.filter(|_| ask.is_some() && !paused);
+    Sight { seat, seats, played: Some(shown), ask, waiting, paused, left }
 }
 
 #[cfg(test)]
@@ -185,19 +190,22 @@ mod tests {
         play_until(&mut game, |game| game.pending().iter().any(|ask| ask.seat == 4));
         let played = Played { id: "W-1".into(), game: game.clone(), models: vec!["P-secret".into(), LAN.into(), String::new(), LAN.into(), String::new(), String::new(), String::new(), String::new(), String::new(), String::new()], titles: vec!["m".into(); 10], person: Some(1), ..Played::default() };
         let names: Vec<String> = (1..=10).map(|seat| format!("{seat}")).collect();
-        let shown = sight(Some(&played), 4, names.clone(), false);
+        let shown = sight(Some(&played), 4, names.clone(), false, Some(30));
         assert_eq!(shown.ask.as_ref().map(|ask| &ask.act), Some(&Act::Check));
         assert_eq!(shown.waiting, vec![4]);
+        assert_eq!(shown.left, Some(30));
+        assert_eq!(sight(Some(&played), 4, names.clone(), true, Some(30)).left, None);
         let mine = shown.played.unwrap();
         assert_eq!(mine.person, Some(4));
         assert_eq!(mine.models[..4], ["lan", "lan", "model", "lan"]);
         // Sent and read back, the decision is the same.
-        let back: Sight = serde_json::from_str(&serde_json::to_string(&sight(Some(&played), 4, names.clone(), false)).unwrap()).unwrap();
+        let back: Sight = serde_json::from_str(&serde_json::to_string(&sight(Some(&played), 4, names.clone(), false, Some(30))).unwrap()).unwrap();
         assert_eq!(back.ask, shown.ask);
         play_until(&mut game, |_| false);
         let over = Played { game: game.clone(), ..played };
-        let end = sight(Some(&over), 4, names, false);
-        assert!(end.ask.is_none());
+        let end = sight(Some(&over), 4, names, false, Some(30));
+        // Nothing asked, no time left to tell.
+        assert!(end.ask.is_none() && end.left.is_none());
         assert_eq!(end.played.unwrap().game.log.len(), game.log.len());
         assert!(game.log.iter().any(|event| event.seen == Seen::Nobody));
     }

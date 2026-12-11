@@ -129,6 +129,17 @@ pub struct Room {
 }
 
 /// `count` random bytes as hex, from the system's source.
+/// A seed for a game's deal that nothing sent to a guest gives away: drawn from the system's randomness, not the
+/// clock a guest could guess within a second. A game's id is drawn apart from it (`game_id`), never made of it.
+pub fn seed() -> u64 {
+    u64::from_str_radix(&random_hex(8), 16).unwrap_or(0)
+}
+
+/// A game's id, `prefix` and random hex: a guest is sent it, so it says nothing of the deal.
+pub fn game_id(prefix: &str) -> String {
+    format!("{prefix}-{}", random_hex(8))
+}
+
 fn random_hex(count: usize) -> String {
     let mut bytes = vec![0u8; count];
     if getrandom::fill(&mut bytes).is_err() {
@@ -337,6 +348,16 @@ mod tests {
 
     fn room() -> Room {
         Room::with_code("guandan", "主机", vec![3, 2, 4], "4821")
+    }
+
+    #[test]
+    fn a_games_id_and_its_seed_are_drawn_apart() {
+        let (one, two) = (seed(), seed());
+        assert_ne!(one, two);
+        let id = game_id("W");
+        assert!(id.starts_with("W-") && id.len() == 18);
+        assert!(!id.contains(&format!("{one:x}")) && !id.contains(&format!("{two:x}")));
+        assert_ne!(game_id("W"), id);
     }
 
     fn join(code: &str, name: &str) -> Join {

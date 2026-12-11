@@ -65,14 +65,19 @@
 //! asked and whom the game waits for beside it. A guest's column holds that, never runs the game and keeps nothing in
 //! its library; its decisions go to the host, whose rules take them or say why not, and what its speech marks (查杀,
 //! 金水, 跳…) is read out of its words there. A guest whose app started again takes its seat back with the same code.
+//! A guest's decision has the setup's time (限时: 1 to 3 minutes, 2 unless chosen, or none), counted on the host from
+//! when the seat is first asked (`Table::deadlines`, looked at every second by `werewolf_clock`,
+//! cleared while the game stands and begun again by 继续); when it is up the conversation's model
+//! decides for the seat as for one away, and the guest's own decision is still taken if it comes first. The guest is
+//! sent how long it has left (`Sight::left`) and counts it down at its foot, drawn every second while it runs.
 //! Tried on one Mac with two windows of their own data folders; not between two computers, nor through a firewall's
 //! prompt on Windows.
 //! - Scripted: `werewolf`, `wwload:<game.json>[;seat=N][;from=E]` (a `werewolf_probe` record or a kept one; `from` has
 //!   the stage say its speeches from event E on, to see a shout of a record), `wwdo:…`, `wwpick:…`, `wwsay:…`
 //!   (`src/dev.rs`).
 //!
-//! Left out: on the network, a time limit for a guest's decision (one who walks away holds the table up until the
-//! host closes the room), watching as a guest, and finding a room without typing its address; a game shared with
+//! Left out: on the network, a time limit for the host's own seat, watching as a guest, and finding a room without
+//! typing its address; a game shared with
 //! 圆桌's queue of steps (the two pumps stay apart until a third feature wants one), choosing each seat's model by
 //! hand, and saying more than one sentence of a speech on the stage.
 
@@ -99,6 +104,10 @@ const READ_W: f32 = 720.;
 const AGAIN: Duration = Duration::from_secs(4);
 /// How long a speech's line on the stage is at most.
 const GIST: usize = 26;
+/// How many seconds a guest has for a decision unless the setup says otherwise.
+const LIMIT: u64 = 120;
+/// The limits the setup offers, in seconds.
+const LIMITS: [u64; 3] = [60, 120, 180];
 
 /// How a game is to be played, before it is dealt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,11 +116,13 @@ pub struct Setup {
     pub win: Win,
     /// The person takes a seat (one drawn by lot) rather than watching.
     pub sit: bool,
+    /// How many seconds a guest has for a decision at a table open to the network, none for no limit.
+    pub limit: Option<u64>,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Setup { players: 9, win: Win::Edge, sit: false }
+        Setup { players: 9, win: Win::Edge, sit: false, limit: Some(LIMIT) }
     }
 }
 
@@ -148,6 +159,8 @@ pub enum Do {
     Leave,
     /// The room's address and code onto the clipboard.
     CopyRoom,
+    /// How many seconds a guest has for a decision, none for no limit.
+    Limit(Option<u64>),
 }
 
 /// A library's game as the window holds it.
@@ -175,6 +188,11 @@ pub(crate) struct Table {
     _heard: Vec<Subscription>,
     /// The room this window opened, or the seat it took at another computer's, and what it was told there.
     host: Option<lan::Hosting>,
+    /// When each decision a guest is asked at this window's table is up, counted from when it was first asked:
+    /// the model decides for the seat then.
+    deadlines: Vec<(Ask, Instant)>,
+    /// A clock is running: the column is drawn anew every second while a guest's time counts down, on either side.
+    clock: bool,
     guest: Option<lan::Seated>,
     told: lan::Told,
     /// Where that game is and its code, as typed.
@@ -194,8 +212,8 @@ impl Table {
         // Read back, it waits for the person: opening a conversation asks nothing of a model.
         let stopped = played.as_ref().is_some_and(|played| !played.game.over());
         let said = played.as_ref().map_or(0, |played| played.game.log.len());
-        let setup = played.as_ref().map_or_else(Setup::default, |played| Setup { players: played.game.seats.len(), win: played.game.rules.win, sit: played.person.is_some() });
-        Table { played, setup, out: HashSet::new(), stopped, error: String::new(), away: false, thoughts: true, spot: None, say, scroll: ScrollHandle::new(), said, turns: VecDeque::new(), floor: None, heard: said, _heard: heard, host: None, guest: None, told: lan::Told::default(), address, code }
+        let setup = played.as_ref().map_or_else(Setup::default, |played| Setup { players: played.game.seats.len(), win: played.game.rules.win, sit: played.person.is_some(), ..Setup::default() });
+        Table { played, setup, out: HashSet::new(), stopped, error: String::new(), away: false, thoughts: true, spot: None, say, scroll: ScrollHandle::new(), said, turns: VecDeque::new(), floor: None, heard: said, _heard: heard, host: None, deadlines: Vec::new(), clock: false, guest: None, told: lan::Told::default(), address, code }
     }
 
     /// The stage says the speeches of the log from event `from` on again (a debug step's, `wwload`).
@@ -327,6 +345,11 @@ fn concerns(event: &Event, seat: usize) -> bool {
 /// A role's name as the window shows it.
 fn role_name(role: Role) -> &'static str {
     t(role.label())
+}
+
+/// A time limit in words: whole minutes as minutes, anything else as seconds.
+fn limit_words(seconds: u64) -> String {
+    if seconds >= 60 && seconds.is_multiple_of(60) { tf!("{} 分钟", "{} min", seconds / 60) } else { tf!("{} 秒", "{} s", seconds) }
 }
 
 fn seat_name(seat: usize) -> String {
@@ -475,7 +498,8 @@ impl Workspace {
         }
         let Some(setup) = self.lib.as_ref().and_then(|lib| lib.werewolf.as_ref()).map(|table| table.setup) else { return };
         let (models, titles) = self.werewolf_models(setup.players);
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64);
+        // Neither the seed nor anything made of it goes to a guest at a table open to the network: the id is drawn apart.
+        let seed = wisp_core::lan::seed();
         let game = Game::new(Rules { win: setup.win, ..Rules::standard(setup.players) }, seed);
         let guests = self.werewolf_guests();
         let Some(table) = self.lib.as_mut().and_then(|lib| lib.werewolf.as_mut()) else { return };
@@ -487,9 +511,10 @@ impl Workspace {
             models[seat - 1] = LAN.into();
             titles[seat - 1] = name;
         }
-        table.played = Some(Played { id: format!("W-{seed:x}"), created_at: wisp_core::time::now_iso(), game, models, titles, person });
+        table.played = Some(Played { id: wisp_core::lan::game_id("W"), created_at: wisp_core::time::now_iso(), game, models, titles, person });
         table.out.clear();
         table.error.clear();
+        table.deadlines.clear();
         table.stopped = false;
         table.spot = None;
         (table.said, table.heard, table.turns, table.floor) = (0, 0, VecDeque::new(), None);
@@ -506,12 +531,25 @@ impl Workspace {
         let Some(table) = lib.werewolf.as_mut() else { return };
         // At another computer's table the game is run there.
         if table.guest.is_some() { return cx.notify() }
-        let Some(played) = table.played.as_ref() else { return self.werewolf_keep(cx) };
-        if table.stopped || !table.error.is_empty() || played.game.over() { return self.werewolf_keep(cx) }
+        // A game not going on has no guest's time running: it begins again when the game does.
+        let Some(played) = table.played.as_ref().filter(|played| !table.stopped && table.error.is_empty() && !played.game.over()) else {
+            table.deadlines.clear();
+            return self.werewolf_keep(cx);
+        };
         // A seat a guest has waits for the guest while it is there; the conversation's model has it while it is away.
+        // Its decision has the setup's time: once that is up the model decides for it, as for one away.
         let now = Instant::now();
+        let pending = played.game.pending();
         let there = |seat: usize| played.models.get(seat - 1).is_some_and(|model| model == LAN) && table.host.as_ref().is_some_and(|host| host.present(seat, now));
-        let asks: Vec<Ask> = played.game.pending().into_iter().filter(|ask| Some(ask.seat) != played.person && !there(ask.seat) && !table.out.contains(&ask.seat)).collect();
+        table.deadlines.retain(|(ask, _)| pending.contains(ask));
+        if let Some(limit) = table.setup.limit.filter(|_| table.host.is_some()) {
+            for ask in pending.iter().filter(|ask| there(ask.seat)) {
+                if !table.deadlines.iter().any(|(had, _)| had == ask) { table.deadlines.push((ask.clone(), now + Duration::from_secs(limit))) }
+            }
+        }
+        let late = |seat: usize| table.deadlines.iter().any(|(ask, at)| ask.seat == seat && *at <= now);
+        let asks: Vec<Ask> = pending.into_iter().filter(|ask| Some(ask.seat) != played.person && (!there(ask.seat) || late(ask.seat)) && !table.out.contains(&ask.seat)).collect();
+        let counting = !table.deadlines.is_empty() && !table.clock;
         for ask in asks {
             table.out.insert(ask.seat);
             let model = played.models.get(ask.seat - 1).cloned().unwrap_or_default();
@@ -537,6 +575,7 @@ impl Workspace {
                 let _ = this.update(cx, |this, cx| this.in_library(&at, cx, |this, cx| this.werewolf_back(&id, ask, decided, cx)));
             }).detach();
         }
+        if counting { self.werewolf_clock(cx) }
         self.werewolf_keep(cx);
     }
 
@@ -600,7 +639,8 @@ impl Workspace {
         let Some(table) = self.lib.as_mut().and_then(|lib| lib.werewolf.as_mut()) else { return };
         let guest = table.guest.is_some();
         match what {
-            Do::Players(_) | Do::Win(_) | Do::Sit(_) | Do::Deal | Do::Again | Do::Stop | Do::Go if guest => return,
+            Do::Players(_) | Do::Win(_) | Do::Sit(_) | Do::Limit(_) | Do::Deal | Do::Again | Do::Stop | Do::Go if guest => return,
+            Do::Limit(limit) => table.setup.limit = limit,
             Do::Players(players) => return self.werewolf_players(players, cx),
             Do::Win(win) => table.setup.win = win,
             Do::Sit(sit) => table.setup.sit = sit,
@@ -609,6 +649,7 @@ impl Workspace {
                 table.played = None;
                 table.out.clear();
                 table.error.clear();
+                table.deadlines.clear();
                 return self.werewolf_keep(cx);
             }
             Do::Pick(pick) => {
@@ -628,6 +669,8 @@ impl Workspace {
             Do::Go => {
                 table.stopped = false;
                 table.error.clear();
+                // A guest's time begins again: it did not run while the game stood.
+                table.deadlines.clear();
                 return self.werewolf_pump(cx);
             }
             Do::Thoughts(on) => table.thoughts = on,
@@ -867,6 +910,15 @@ impl Workspace {
             .child(div().pl(px(70.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("座位按你配置的模型服务轮流分配，每个服务用它的第一个模型。")))
             .child(row("局域网", network))
             .children(network_words.into_iter().map(note))
+            .when(table.host.is_some(), |d| {
+                let mut limits = vec![choice("ww-limit-none".into(), t("不限").into(), setup.limit.is_none(), Do::Limit(None), self, cx)];
+                limits.extend(LIMITS.iter().map(|&limit| choice(format!("ww-limit-{limit}").into(), limit_words(limit), setup.limit == Some(limit), Do::Limit(Some(limit)), self, cx)));
+                let words = match setup.limit {
+                    Some(limit) => tf!("加入的人每次决定（发言、投票、夜里的行动）有 {}；时间到了由模型替这个座位决定。", "Those who joined have {} for each decision (a speech, a vote, a move at night); when it is up, a model decides for the seat.", limit_words(limit)),
+                    None => t("加入的人想多久都行；有人走开了，牌局就停在那里，直到你关闭牌桌。").to_string(),
+                };
+                d.child(row("限时", limits)).child(note(words))
+            })
             .when(table.host.is_none(), |d| d.child(row("加入", join)).child(note(t("加入同一个网络里另一台电脑开放的牌局：填那边显示的地址和房间码。").into())))
             .when(!table.error.is_empty(), |d| d.child(ui::error_line(&table.error)))
             .child(div().flex().justify_end().child(ui::primary_button("ww-deal", t("发牌开始")).on_click(self.on(Cmd::Werewolf(Do::Deal), cx))))
@@ -1017,7 +1069,13 @@ impl Workspace {
         let mut seats: Vec<usize> = table.waiting().into_iter().filter(|seat| Some(*seat) != viewer).collect();
         if seats.is_empty() { return None }
         seats.sort();
-        Some(tf!("在等 {} …", "Waiting for {}…", seats_words(&seats)))
+        // A guest's time, at this window's table: the first to run out.
+        let now = Instant::now();
+        let clock = table.deadlines.iter().filter(|(ask, _)| seats.contains(&ask.seat) && !table.out.contains(&ask.seat)).map(|(ask, at)| (at.saturating_duration_since(now).as_secs(), ask.seat)).min();
+        Some(match clock {
+            Some((left, seat)) => tf!("在等 {}，{} 号还剩 {} 秒，到时由模型替它决定。", "Waiting for {}; seat {} has {} s left, then a model decides for it.", seats_words(&seats), seat, left),
+            None => tf!("在等 {} …", "Waiting for {}…", seats_words(&seats)),
+        })
     }
 
     /// The person's decision, when the game waits for it: what is asked, the seats to pick, the field for words.
@@ -1040,9 +1098,16 @@ impl Workspace {
         let field = speaks.then(|| div().flex().items_end().gap(px(6.))
             .child(div().flex_1().min_w_0().child(ui::field_up_to("ww-say", 120., &table.say, window, cx)))
             .when(!matches!(ask.act, Act::Bite), |d| d.child(ui::primary_button("ww-send", t("说出")).h(text_px(28.)).on_click(self.on(Cmd::Werewolf(Do::Say), cx)))));
+        // At another computer's table with a time limit: how long is left, or that a model decides now.
+        let clock = table.told.until.map(|until| match until.checked_duration_since(Instant::now()) {
+            Some(left) => (tf!("还剩 {} 秒", "{} s left", left.as_secs()), Theme::text_tertiary()),
+            None => (t("时间到了，模型正在替你决定；在它之前决定还算你的。").to_string(), Theme::danger()),
+        });
         Some(div().flex_none().px(px(20.)).py(px(10.)).border_t_1().border_color(Theme::line()).bg(Theme::bg_sunken()).flex().justify_center()
             .child(div().flex_none().w(px(read)).flex().flex_col().gap(px(8.))
                 .child(div().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::warning()).child(asked(&ask, &played.game)))
+                // On a line of its own, so it wraps in a narrow column rather than pushing the question out.
+                .children(clock.map(|(words, colour)| div().text_size(text_px(12.)).text_color(colour).child(words)))
                 .when(!buttons.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(buttons)))
                 .children(field)))
     }

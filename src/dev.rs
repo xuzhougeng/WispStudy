@@ -308,7 +308,7 @@ impl Workspace {
                 // stage saying the speeches from event E on;
                 // `wwdo:players=N|edge|city|sit|watch|deal|stop|go|again|skip|thoughts|nothoughts|close|show` are the
                 // setup's and the head's buttons, `wwpick:<seat>|none|rescue` the person's seat's choice, `wwsay:<words>`
-                // what it says, `wwspot:<seat>` a player's history (0 for everyone). 局域网 as 掼蛋's: `wwdo:host|unhost|leave`,
+                // what it says, `wwspot:<seat>` a player's history (0 for everyone). 局域网 as 掼蛋's: `wwdo:host|unhost|leave|limit=<seconds>` (0 for none),
                 // `wwjoin:<address>;<code>`.
                 "werewolf" => {
                     self.werewolf_begin(window, cx);
@@ -360,7 +360,10 @@ impl Workspace {
                         "host" => Some(Do::Host(true)),
                         "unhost" => Some(Do::Host(false)),
                         "leave" => Some(Do::Leave),
-                        other => other.strip_prefix("players=").and_then(|n| n.parse().ok()).map(Do::Players),
+                        other => match other.strip_prefix("limit=") {
+                            Some(seconds) => seconds.parse::<u64>().ok().map(|seconds| Do::Limit((seconds > 0).then_some(seconds))),
+                            None => other.strip_prefix("players=").and_then(|n| n.parse().ok()).map(Do::Players),
+                        },
                     };
                     what.map(Cmd::Werewolf)
                 }
