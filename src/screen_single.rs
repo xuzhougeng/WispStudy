@@ -180,6 +180,8 @@ impl Workspace {
     /// star, the translation, the assistant asked, the last decision taken
     /// back. It is about the round's paper, or the one open in the queue.
     pub fn screen_key(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        // A game open: the key is the game's (`play_key`), heard only once an action lets it go on.
+        if self.game_open() { return cx.propagate() }
         if self.modal.is_some() || self.menu.is_some() || self.settings_view.is_some() { return }
         // So does the column beside the conversation (`audit_desk.rs`), for which X is another key than the space bar.
         if self.audit_has_page() { return self.audit_key(key, window, cx) }
