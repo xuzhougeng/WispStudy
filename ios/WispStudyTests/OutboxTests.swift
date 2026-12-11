@@ -415,6 +415,32 @@ final class OutboxTests: XCTestCase {
         withExtendedLifetime(peer) {}
     }
 
+    @MainActor
+    func testAnArticleKeptWholeAndATagGoWithTheAddAndAreKeptWithTheItem() async throws {
+        let peer = try peer()
+        let outbox = outbox()
+        let page = try XCTUnwrap(outbox.add(text: "https://blog.example.org/roots", library: roots, keeping: Keeping(whole: true, tag: " 知识库 ")))
+        let plain = try XCTUnwrap(outbox.add(text: "10.1000/plain", library: roots, keeping: Keeping()))
+        XCTAssertEqual(OutboxStore(room: "room-a", root: root).item(page.id)?.keeping, Keeping(whole: true, tag: "知识库"), "kept with the item, trimmed")
+        XCTAssertNil(outbox.item(plain.id)?.keeping, "a choice of nothing is not kept")
+        desk.adds = [["ok": ["outcome": "added", "paperId": "P-A", "title": "讲根的文章", "kind": "article", "whole": true, "tag": "知识库",
+                             "papers": [["outcome": "added", "paperId": "P-1", "title": "Roots"]], "article": ["title": "讲根的文章", "site": "博客"]]]]
+        await outbox.deliverNow(peer: peer)
+        let heads = relay.heads.filter { $0["do"].text == "add" }
+        XCTAssertEqual(heads.first?["whole"].bool, true)
+        XCTAssertEqual(heads.first?["tag"].text, "知识库")
+        XCTAssertTrue(heads.last?["whole"].isNull == true && heads.last?["tag"].isNull == true, "an add that asks for neither carries neither")
+        let added = try XCTUnwrap(outbox.item(page.id)?.added)
+        XCTAssertTrue(added.whole)
+        XCTAssertFalse(added.fromArticle, "the row is the article's, not its first paper's")
+        XCTAssertEqual(added.tag, "知识库")
+        XCTAssertEqual(added.papers.map(\.paper), ["P-1"])
+        XCTAssertTrue(KeepingFields.holdsPage("看看 https://blog.example.org/roots"))
+        XCTAssertFalse(KeepingFields.holdsPage("https://doi.org/10.1000/x"), "a DOI's link names a paper")
+        XCTAssertFalse(KeepingFields.holdsPage("10.1000/x"))
+        withExtendedLifetime(peer) {}
+    }
+
     func testWeChatAddressesAreFoundInWhatWasShared() {
         XCTAssertEqual(WeChat.address(in: "https://mp.weixin.qq.com/s/abc")?.absoluteString, "https://mp.weixin.qq.com/s/abc")
         XCTAssertEqual(WeChat.address(in: "【文章】看看这个：https://mp.weixin.qq.com/s?__biz=MzA&mid=1。")?.absoluteString, "https://mp.weixin.qq.com/s?__biz=MzA&mid=1")

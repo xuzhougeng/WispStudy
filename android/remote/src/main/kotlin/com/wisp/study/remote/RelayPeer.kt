@@ -224,8 +224,9 @@ class RelayPeer(
      * Waited for as a stream is (the computer looks the paper up and then its PDF, up to two minutes), and kept with
      * the requests not answered, so that a change of relay sends it again; the computer does not add it twice.
      */
-    override suspend fun add(library: String, text: String, id: String, article: ArticleRead?): Added {
-        val head = mapOf("do" to "add", "library" to library, "text" to text) + (article?.let { mapOf("article" to it.json()) } ?: emptyMap())
+    override suspend fun add(library: String, text: String, id: String, article: ArticleRead?, keeping: Keeping?): Added {
+        val head = mapOf("do" to "add", "library" to library, "text" to text) + (article?.let { mapOf("article" to it.json()) } ?: emptyMap()) +
+            (if (keeping?.whole == true) mapOf("whole" to true) else emptyMap()) + (keeping?.tag?.takeIf { it.isNotBlank() }?.let { mapOf("tag" to it) } ?: emptyMap())
         return Added.of(request(head, silenceMs = timing.streamWaitMs, id = id).json)
     }
 

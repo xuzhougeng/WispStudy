@@ -192,6 +192,7 @@ struct OutboxRow: View {
 enum OutboxWords {
     /// One line: 已加入, 已在库里, 存了这篇文章, 认出 N 篇.
     static func done(_ added: Added) -> Text {
+        if added.whole { return added.outcome == .held ? Text("文章已在库里，认出 \(added.papers.count) 篇") : Text("存了这篇文章，认出 \(added.papers.count) 篇") }
         if added.fromArticle { return Text("认出 \(added.papers.count) 篇") }
         switch added.kind {
         case .references:
@@ -230,6 +231,10 @@ struct AddedLines: View {
     private var headline: Text {
         switch added.outcome {
         case .added, .held:
+            if added.whole {
+                let article = added.articleTitle.isEmpty ? title : added.articleTitle
+                return added.outcome == .held ? Text("库里已经有这篇文章：\(article)") : Text("存了这篇文章：\(article)")
+            }
             if added.fromArticle { return Text("从文章《\(added.articleTitle)》里认出 \(added.papers.count) 篇") }
             switch added.kind {
             case .references:
@@ -249,6 +254,11 @@ struct AddedLines: View {
 
     private var details: [Text] {
         guard added.taken else { return [] }
+        return lines + (added.tag.isEmpty ? [] : [Text("标签：\(added.tag)")])
+    }
+
+    private var lines: [Text] {
+        if added.whole { return [Text("文中提到的 \(added.papers.count) 篇：")] + paperLines }
         if added.fromArticle { return paperLines }
         switch added.kind {
         case .references:

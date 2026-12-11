@@ -119,7 +119,7 @@ final class DemoPeer: Peer, @unchecked Sendable {
     }
 
     /// The demo's libraries are what the fixtures kept: nothing is added to them.
-    func add(library: String, text: String, id: String, article: ReadArticle?) async throws -> Added {
+    func add(library: String, text: String, id: String, article: ReadArticle?, keeping: Keeping?) async throws -> Added {
         try await pause(0.6)
         throw PeerError(code: .refused, message: String(localized: "演示里不能往文献库里添加文献。"))
     }

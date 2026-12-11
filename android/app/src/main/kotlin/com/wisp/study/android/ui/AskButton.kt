@@ -81,6 +81,13 @@ object LastLibrary {
     fun set(context: Context, id: String) { if (get(context) != id) prefs(context).edit().putString("lastLibrary", id).apply() }
 }
 
+/** 整篇收进来 as last left in the add sheet; off at first. */
+object LastWhole {
+    private fun prefs(context: Context) = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    fun get(context: Context): Boolean = prefs(context).getBoolean("lastWhole", false)
+    fun set(context: Context, whole: Boolean) { if (get(context) != whole) prefs(context).edit().putBoolean("lastWhole", whole).apply() }
+}
+
 /** The room a list leaves under its last row so the button does not cover it. */
 val ASK_ROOM = 88.dp
 

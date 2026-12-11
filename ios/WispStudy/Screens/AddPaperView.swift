@@ -25,6 +25,11 @@ struct AddPaperSheet: View {
     @State private var phase = Phase.editing
     @State private var picking = false
     @State private var problem: String?
+    /// 整篇收进来 and the tag (`Keeping`); the switch starts as it was last left.
+    @State private var whole = false
+    @State private var tag = ""
+    /// The chosen library's tags, as the computer said them (or as kept for the extension).
+    @State private var tags: [String] = []
     @FocusState private var focused: Bool
 
     enum Phase: Equatable {
@@ -49,6 +54,10 @@ struct AddPaperSheet: View {
             Form {
                 librarySection
                 inputSection
+                if file == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    KeepingFields(whole: $whole, tag: $tag, tags: tags, page: KeepingFields.holdsPage(text))
+                        .disabled(!editable)
+                }
                 progress
             }
             .navigationTitle(Text("添加文献"))
@@ -75,6 +84,8 @@ struct AddPaperSheet: View {
                 }
             }
             .onChange(of: model.outbox.items) { follow() }
+            .onChange(of: whole) { model.lastWhole = whole }
+            .task(id: chosen) { await readTags() }
             .onChange(of: model.presence) { follow() }
             .fileImporter(isPresented: $picking, allowedContentTypes: Self.fileTypes) { result in
                 if case .success(let url) = result { take(url) }
@@ -84,6 +95,7 @@ struct AddPaperSheet: View {
             text = initialText
             if let initialFile { file = initialFile }
             chosen = library?.id ?? pickedFirst
+            whole = model.lastWhole
             if file == nil, initialText.isEmpty { focused = true }
         }
     }
@@ -336,7 +348,7 @@ struct AddPaperSheet: View {
                 return
             }
         } else {
-            item = model.outbox.add(text: text, library: target)
+            item = model.outbox.add(text: text, library: target, keeping: Keeping(whole: whole && KeepingFields.holdsPage(text), tag: tag))
         }
         guard let item else { return }
         model.lastAdded = target.id
@@ -345,6 +357,17 @@ struct AddPaperSheet: View {
         phase = .following(item.id, sent: false)
         model.deliverOutbox()
         follow()
+    }
+
+    /// The chosen library's tags: those kept for it first, then the computer's (`library_status`), kept for the extension.
+    private func readTags() async {
+        guard !chosen.isEmpty else { tags = []; return }
+        tags = OutboxStore.readShare()?.tags?[chosen] ?? []
+        guard !peer.isDemo, let status = try? await peer.call("library_status", ["library": .string(chosen)]).json else { return }
+        let read = status["tags"].array.map { $0["tag"].text }.filter { !$0.isEmpty }
+        guard !Task.isCancelled else { return }
+        tags = read
+        model.keepTags(read, of: chosen)
     }
 
     /// The item followed against the presence: kept and closed when the computer cannot be reached.

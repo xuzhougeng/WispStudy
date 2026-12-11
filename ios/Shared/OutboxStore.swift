@@ -56,6 +56,9 @@ struct OutboxItem: Codable, Identifiable, Equatable, Sendable {
     /// so the computer cannot read it itself.
     var article: ReadArticle?
 
+    /// 整篇收进来 and the tag chosen with a text, sent with its `add`; nil for neither (and in an item of an earlier build).
+    var keeping: Keeping?
+
     /// The `add`'s request id, the `put`'s upload.
     var sendId: String { attempt ?? id }
 
@@ -76,6 +79,17 @@ struct OutboxItem: Codable, Identifiable, Equatable, Sendable {
 
     /// Not taken by the computer yet, so that deleting it loses nothing sent.
     var unsent: Bool { state == .waiting || state == .failed || state == .refused }
+}
+
+/// What an `add` asks besides the paper (docs/dev/mobile.md, "整篇收进来 and a tag"): `whole`, an article kept as a
+/// record of its own (its words its full text) even when it names papers, beside them; `tag`, put on what came in.
+struct Keeping: Codable, Equatable, Sendable {
+    var whole = false
+    var tag = ""
+
+    var isEmpty: Bool { !whole && tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Itself, or nil when it asks for nothing.
+    var asked: Keeping? { isEmpty ? nil : Keeping(whole: whole, tag: tag.trimmingCharacters(in: .whitespacesAndNewlines)) }
 }
 
 /// An article as a page read in a browser gives it: its title, the 公众号 (or site), the date (`YYYY-MM-DD`), its words
@@ -115,6 +129,10 @@ struct ShareState: Codable, Equatable, Sendable {
     var libraries: [Library]
     /// The library last added to, chosen first.
     var last: String?
+    /// 整篇收进来 as it was last chosen, by the app's sheet or the extension's.
+    var whole: Bool? = nil
+    /// The tags of each library as the computer last said them (`library_status`), offered with a text to add.
+    var tags: [String: [String]]? = nil
 }
 
 /// The outbox of one pairing: an item a file (`<id>.json`), its copied file in a folder of the same id.
@@ -183,8 +201,9 @@ final class OutboxStore: @unchecked Sendable {
     }
 
     @discardableResult
-    func add(text: String, library: ShareState.Library, at: Date = Date()) -> OutboxItem {
-        let item = OutboxItem(id: Self.newId(), library: library.id, libraryName: library.name, text: text, at: at)
+    func add(text: String, library: ShareState.Library, keeping: Keeping? = nil, at: Date = Date()) -> OutboxItem {
+        var item = OutboxItem(id: Self.newId(), library: library.id, libraryName: library.name, text: text, at: at)
+        item.keeping = keeping?.asked
         save(item)
         return item
     }
