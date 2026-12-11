@@ -27,13 +27,14 @@ use crate::model::{FULLTEXTS, Paper, PaperFile, READINGS, SCREENINGS, label, one
 use crate::openaccess;
 use crate::organise;
 use crate::pdftext;
+use crate::screening;
 use crate::sources::{self, Download, Fetch};
 use crate::websearch;
 use crate::store::{SavedSearch, Store, Suggestion};
 use crate::structure;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 #[derive(Clone)]
@@ -598,6 +599,17 @@ pub fn catalog() -> Vec<ToolDef> {
             &["url"],
         ),
         scoped(
+            "screening_queue",
+            "筛选队列",
+            "按筛选页的顺序列出等用户判断的文献：待判断的，以及按当前目标重新判断后助手看法与用户不同、用户还没再看的。每篇带记录、摘要和助手的建议（verdict、reason、excerpt、confidence）。只读：判断由用户本人在筛选页（或手机上）做出。",
+            json!({
+                "group": {"type": "string", "enum": ["included", "uncertain", "irrelevant", "differs", "stale", "none"], "description": "只列这一部分：助手建议纳入、不确定、排除的，与用户判断不同的（differs），按旧目标建议的（stale），还没有建议的（none）。不填列出全部。"},
+                "offset": {"type": "integer", "description": "从第几篇起（0 起），默认 0。"},
+                "limit": {"type": "integer", "description": "最多返回几篇，默认 20，最多 50。"},
+            }),
+            &[],
+        ),
+        scoped(
             "suggest_screening",
             "提出收录建议",
             "为一篇文献提出收录判断的建议，供用户在筛选页确认。这不会改变文献的收录判断：判断只由用户本人做出。同一篇文献的新建议会替换旧的。按文献库的筛选目标判断（library_status 的 screeningGoal；为空时按主题 topic）。建议前先读这篇文献的记录（get_paper），有全文时读全文（read_fulltext）。",
@@ -1112,13 +1124,14 @@ pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 /// contract with extensions (`OUTSIDE`).
 pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 
-/// The tools that hand a front end a list a person reads as a page of its own: 笔记 (`list_notes`) and 播客
+/// The tools that hand a front end a list a person reads as a page of its own: 筛选's queue (`screening_queue`, which a
+/// phone decides on), 笔记 (`list_notes`) and 播客
 /// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows, a PDF's
 /// translation as the reader lays it over the page (`read_pdf_translation`), and the columns, figures and citations of a
 /// PDF its reader follows (`read_layout`). An assistant reads the same through `get_paper`,
 /// `list_pdf_annotations` and `view_figure`, so neither assistant of the
 /// window is given them and its requests stay as they were.
-pub const PAGES: [&str; 5] = ["list_notes", "list_podcasts", "read_podcast", "read_pdf_translation", "read_layout"];
+pub const PAGES: [&str; 6] = ["screening_queue", "list_notes", "list_podcasts", "read_podcast", "read_pdf_translation", "read_layout"];
 
 /// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
 /// outside draws. MCP does not list them (`mcp::handle`).
@@ -1754,6 +1767,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "search_online" => search_online(store, args, fetch),
         "check_search" => check_search(store, args, fetch),
         "screening_signals" => screening_signals(store),
+        "screening_queue" => screening_queue(store, info, args),
         "check_retractions" => check_retractions(store, args, fetch),
         // With how each database wants its queries written, for whoever composes the next one.
         "list_searches" => Ok(json!({"searches": store.list_searches()?, "syntax": sources::KINDS.iter().map(|(key, _)| (key.to_string(), json!(sources::syntax(key)))).collect::<Map<String, Value>>()})),
@@ -2928,6 +2942,28 @@ fn check_search(store: &mut Store, args: &Value, fetch: Fetch) -> Result<Value> 
     let mut out = crate::learn::check(&pool, &probe).json(&pool);
     (out["source"], out["query"]) = (json!(kind), json!(query));
     Ok(out)
+}
+
+/// 筛选's queue as the window has it (`screening::queue`), a page of it, each paper with its suggestion: what a phone
+/// shows to decide on. The counts are of the whole queue, by its parts (`screening::group`).
+fn screening_queue(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Value> {
+    const GROUPS: [&str; 6] = ["included", "uncertain", "irrelevant", "differs", "stale", "none"];
+    let only = text(args, "group")?;
+    if !only.is_empty() && !GROUPS.contains(&only) { bail!("参数 group 应为 {} 之一。", GROUPS.join("、")) }
+    let (offset, limit) = (number(args, "offset", 0, usize::MAX)?, number(args, "limit", 20, 50)?);
+    let (papers, inbox) = (store.list_papers()?, store.inbox()?);
+    let suggestions: HashMap<String, Suggestion> = store.list_suggestions()?.into_iter().map(|s| (s.paper_id.clone(), s)).collect();
+    let queue = screening::queue(papers.iter().chain(&inbox), &suggestions, &info.criteria, &info.screen_order);
+    let group_of = |p: &Paper| screening::group(p, suggestions.get(&p.id), &info.criteria);
+    let counts: Map<String, Value> = GROUPS.iter().map(|g| (g.to_string(), json!(queue.iter().filter(|p| group_of(p) == *g).count()))).filter(|(_, n)| n != &json!(0)).collect();
+    let shown: Vec<&Paper> = queue.iter().copied().filter(|p| only.is_empty() || group_of(p) == only).collect();
+    let rows: Vec<Value> = shown.iter().skip(offset).take(limit).map(|p| {
+        let mut row = json!({"id": p.id, "title": p.title, "authors": p.authors, "year": p.year, "journal": p.journal, "doi": p.doi, "pmid": p.pmid, "abstract": p.abstract_text, "screening": p.screening, "fulltext": p.fulltext, "group": group_of(p)});
+        if let Some(s) = suggestions.get(&p.id) { row["suggestion"] = json!(s) }
+        row
+    }).collect();
+    let decided = screening::tally(papers.iter().chain(&inbox).map(|p| p.screening.as_str()));
+    Ok(json!({"goal": info.criteria, "topic": info.topic, "total": queue.len(), "matching": shown.len(), "offset": offset, "counts": counts, "decided": {"included": decided[1], "uncertain": decided[2], "irrelevant": decided[3]}, "papers": rows}))
 }
 
 /// What the decisions made so far tell about the papers still waiting (`learn::learn`).

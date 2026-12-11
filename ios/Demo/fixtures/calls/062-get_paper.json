@@ -1,0 +1,43 @@
+{
+ "id": "P-1796978584879-d64904b9b429edf6",
+ "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+ "doi": "10.18653/v1/n19-1423",
+ "pmid": "",
+ "authors": "Devlin, Jacob; Chang, Ming-Wei; Lee, Kenton; Toutanova, Kristina",
+ "year": 2019,
+ "journal": "NAACL-HLT",
+ "volume": "",
+ "issue": "",
+ "pages": "",
+ "publicationStatus": "published",
+ "url": "",
+ "abstract": "We introduce a new language representation model called BERT, which stands for Bidirectional Encoder Representations from Transformers.",
+ "notes": "",
+ "tags": [
+  "预训练"
+ ],
+ "screening": "pending",
+ "screeningReason": "",
+ "reviewedAt": "",
+ "reading": "skimmed",
+ "starred": false,
+ "source": "示例数据",
+ "fields": {
+  "方法": [
+   "Transformer",
+   "预训练"
+  ],
+  "重要程度": [
+   "必读"
+  ]
+ },
+ "fulltext": "linked",
+ "addedAt": "2026-11-09T08:00:00.000Z",
+ "updatedAt": "2026-12-11T08:43:04.879Z",
+ "fieldProposals": [],
+ "link": "https://doi.org/10.18653/v1/n19-1423",
+ "journalMetrics": null,
+ "suggestion": null,
+ "files": [],
+ "pdfAnnotationCount": 0
+}

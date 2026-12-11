@@ -6,7 +6,7 @@
 
 use crate::model::{Paper, SCREENINGS};
 use crate::store::{ScreeningRound, Suggestion};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The three decisions in the order their buttons stand: the status, its letter, its digit.
 pub const DECISIONS: [(&str, &str, &str); 3] = [("included", "y", "1"), ("uncertain", "u", "2"), ("irrelevant", "n", "3")];
@@ -60,6 +60,43 @@ pub fn in_order<'a>(mut queue: Vec<&'a Paper>, order: &str) -> Vec<&'a Paper> {
         _ => {}
     }
     queue
+}
+
+/// Which part of 筛选's queue a paper belongs to: its suggested verdict, `differs` for a decided paper the assistant
+/// now sees otherwise, `stale` for a suggestion made against an earlier goal, or `none`.
+pub fn group<'a>(paper: &Paper, suggestion: Option<&'a Suggestion>, goal: &str) -> &'a str {
+    let Some(s) = suggestion else { return "none" };
+    if !s.made_for(goal) { return "stale" }
+    if paper.screening != "pending" { return "differs" }
+    s.verdict.as_str()
+}
+
+/// Whether a decided paper is back for another look: asked again against the goal as it is now, the assistant
+/// suggested otherwise, and the person has not looked at it since.
+pub fn rechecking(paper: &Paper, suggestion: Option<&Suggestion>, goal: &str) -> bool {
+    paper.screening != "pending" && suggestion.is_some_and(|s| s.made_for(goal) && s.verdict != paper.screening && s.created_at > paper.reviewed_at)
+}
+
+/// The papers waiting for a decision, and the decided ones back for another look: the suggested ones first, by
+/// verdict and then by how sure the assistant was, then those it disagreed with the person on, those suggested for an
+/// earlier goal, and the ones without a suggestion. That is the queue as it is made; the person may have it by year
+/// instead (`order`, `LibraryInfo::screen_order`). Every face of 筛选 follows it, and so does a phone's
+/// (`tools::screening_queue`). `papers` is what 筛选 decides on: the library's and those waiting in the inbox.
+pub fn queue<'a>(papers: impl Iterator<Item = &'a Paper>, suggestions: &HashMap<String, Suggestion>, goal: &str, order: &str) -> Vec<&'a Paper> {
+    let rank = |p: &Paper| {
+        let suggestion = suggestions.get(&p.id);
+        let sure = -suggestion.and_then(|s| s.confidence).unwrap_or(0.);
+        match group(p, suggestion, goal) {
+            "differs" => (20, sure),
+            "stale" => (50, 0.),
+            "none" => (99, 0.),
+            verdict => (SCREENINGS.iter().position(|(key, _)| *key == verdict).unwrap_or(9), sure),
+        }
+    };
+    let mut queue: Vec<&Paper> = papers.filter(|p| p.screening == "pending" || rechecking(p, suggestions.get(&p.id), goal)).collect();
+    // Stable: within a group the library's own order holds.
+    queue.sort_by(|a, b| rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal));
+    in_order(queue, order)
 }
 
 /// What a paper was before a decision, so the decision can be taken back (`screening_record`).

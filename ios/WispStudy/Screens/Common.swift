@@ -36,6 +36,8 @@ enum Route: Hashable {
     case podcast(Podcast)
     /// 待发箱.
     case outbox
+    /// 筛选: a library's queue, a paper at a time.
+    case screening(library: String, title: String)
 }
 
 extension Route {
@@ -43,7 +45,7 @@ extension Route {
     /// everything opened from it); the shelf, a library, 笔记, 历史 and 播客 are lists, on the left.
     var opened: Bool {
         switch self {
-        case .paper, .pdf, .assistant, .conversation, .figure, .podcast: true
+        case .paper, .pdf, .assistant, .conversation, .figure, .podcast, .screening: true
         case .library, .history, .notes, .podcasts, .outbox: false
         }
     }

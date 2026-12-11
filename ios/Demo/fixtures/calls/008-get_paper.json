@@ -1,101 +1,49 @@
 {
- "id": "P-1796864832682-4dde4ca5116f1630",
- "title": "Cell Identity Along a Model Root Tip: A Sample Single-Cell Atlas",
+ "id": "P-1796978584953-51a4bd4155710b6a",
+ "title": "A single-cell RNA-seq atlas of root hair cells, sample 4",
  "doi": "",
- "pmid": "",
- "authors": "Wisp Study Demo Team",
- "year": 2026,
- "journal": "Wisp Study Demo",
+ "pmid": "30000003",
+ "authors": "Wang JW; Zhang TQ; Xu ZG",
+ "year": 2019,
+ "journal": "The Plant Cell",
  "volume": "",
  "issue": "",
  "pages": "",
  "publicationStatus": "unknown",
  "url": "",
- "abstract": "Roots grow from a small group of stem cells at their tip. In this sample article we describe how an atlas of cell identities can be read from single-cell transcriptomes. We profiled 8,412 cells from root tips and grouped them into nine cell types. Each type was recognised by a short list of marker genes. The quiescent centre formed the smallest cluster, with 96 cells.",
- "notes": "演示用的示例文章：数字是虚构的，只用来展示应用。\n表 1 的九类细胞可以和 Zhang 2019 的图谱对照。",
- "tags": [
-  "单细胞",
-  "示例"
- ],
- "screening": "pending",
+ "abstract": "We profiled 5411 cells from root hair cells by single-cell RNA sequencing and reconstructed developmental trajectories of each cell type. scRNA-seq resolves cell identities along the root.",
+ "notes": "",
+ "tags": [],
+ "screening": "included",
  "screeningReason": "",
- "reviewedAt": "",
- "reading": "skimmed",
- "starred": true,
- "source": "示例数据",
+ "reviewedAt": "2026-12-11T08:43:04.961Z",
+ "reading": "unread",
+ "starred": false,
+ "source": "手动添加",
  "fields": {},
- "fulltext": "stored",
- "addedAt": "2026-11-12T08:00:00.000Z",
- "updatedAt": "2026-12-10T01:07:12.682Z",
+ "fulltext": "linked",
+ "addedAt": "2026-12-11T08:43:04.952Z",
+ "updatedAt": "2026-12-11T08:43:04.961Z",
  "fieldProposals": [],
- "sections": [
-  {
-   "section": "introduction",
-   "firstPage": 1,
-   "lastPage": 1,
-   "paragraphs": 3,
-   "chars": 863
-  },
-  {
-   "section": "methods",
-   "firstPage": 2,
-   "lastPage": 2,
-   "paragraphs": 7,
-   "chars": 1212
-  },
-  {
-   "section": "results",
-   "firstPage": 3,
-   "lastPage": 4,
-   "paragraphs": 7,
-   "chars": 771
-  },
-  {
-   "section": "discussion",
-   "firstPage": 4,
-   "lastPage": 4,
-   "paragraphs": 2,
-   "chars": 534
-  },
-  {
-   "section": "legends",
-   "firstPage": 3,
-   "lastPage": 3,
-   "paragraphs": 2,
-   "chars": 185
-  }
- ],
- "link": "",
- "journalMetrics": null,
+ "link": "https://pubmed.ncbi.nlm.nih.gov/30000003/",
+ "journalMetrics": {
+  "names": [
+   "PLANT CELL"
+  ],
+  "issn": "1040-4651",
+  "eissn": "1532-298X",
+  "impact": 13.5,
+  "quartile": "Q1",
+  "quartileCategory": "BIOCHEMISTRY & MOLECULAR BIOLOGY",
+  "cas": 1,
+  "casTop": true,
+  "casCategory": "生物学",
+  "xr": 1,
+  "xrTop": true,
+  "xrCategory": "生物学",
+  "warning": ""
+ },
  "suggestion": null,
- "files": [
-  {
-   "id": "R-1796864832682-691e7d4e7ffcdcca",
-   "kind": "fulltext",
-   "title": "demo-article.pdf",
-   "format": "pdf",
-   "sizeBytes": 114051,
-   "path": "/tmp/wisp-study-demo/L-1796864730718-a25aee6afa593dab/papers/R-1796864832682-691e7d4e7ffcdcca.pdf",
-   "textPages": 4
-  },
-  {
-   "id": "R-1796864833395-b8699492b5444fa1",
-   "kind": "other",
-   "title": "播客 - Cell Identity Along a Model Root Tip A Sample Single-Cell Atlas.md",
-   "format": "md",
-   "sizeBytes": 2405,
-   "path": "/tmp/wisp-study-demo/L-1796864730718-a25aee6afa593dab/papers/R-1796864833395-b8699492b5444fa1.md",
-   "textPages": null
-  },
-  {
-   "id": "R-1796864833395-00b2bf60a5138b80",
-   "kind": "other",
-   "title": "播客 - Cell Identity Along a Model Root Tip A Sample Single-Cell Atlas.wav",
-   "format": "wav",
-   "sizeBytes": 6899084,
-   "path": "/tmp/wisp-study-demo/L-1796864730718-a25aee6afa593dab/papers/R-1796864833395-00b2bf60a5138b80.wav",
-   "textPages": null
-  }
- ],
- "pdfAnnotationCount": 4
+ "files": [],
+ "pdfAnnotationCount": 0
 }

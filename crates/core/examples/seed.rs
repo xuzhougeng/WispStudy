@@ -178,7 +178,7 @@ fn seed_conversation(store: &mut Store, about: &str, said: &[(&str, &str)]) -> a
 /// A third library halfway through its screening (`--screening`), for 筛选's 归纳 and a search set beside the
 /// decisions: a saved search whose run brought seventy records into the inbox, of which ten were taken in (one
 /// group's single-cell work on the root), sixteen judged irrelevant (reviews and work on other organs), four left
-/// as 不确定, and forty still wait, some of each sort among them.
+/// as 不确定, and forty still wait, some of each sort among them, most with the assistant's suggestion.
 fn seed_screening(root: &std::path::Path) -> anyhow::Result<()> {
     let info = libraries::create(root, "根的单细胞图谱", "拟南芥等植物根的单细胞转录组研究。", "green")?;
     let mut store = Store::open(&info.dir)?;
@@ -225,6 +225,18 @@ fn seed_screening(root: &std::path::Path) -> anyhow::Result<()> {
             _ => paper.decide("irrelevant", "不是根，也不是单细胞"),
         }
         store.save_paper(&mut paper)?;
+    }
+    // The assistant was asked about most of those still waiting, as a run of 让助手判断 leaves them: what each said,
+    // its reason, a sentence of the abstract and how sure it was; the last few it was not asked about.
+    for (n, paper) in result.added.iter().enumerate().skip(30).take(32) {
+        let (verdict, reason, excerpt, sure) = match n % 7 {
+            0 | 3 | 5 if n % 5 == 0 => ("uncertain", "是根的单细胞转录组，但摘要没说取样的发育时期，和目标是否相符要看全文。", "scRNA-seq resolves cell identities along the root.", 0.55),
+            0 | 3 | 5 => ("included", "根组织的单细胞 RNA 测序，重建了各细胞类型的发育轨迹，正是这个文献库要收的。", "scRNA-seq resolves cell identities along the root.", 0.9),
+            1 | 4 => ("irrelevant", "综述，没有新的单细胞数据。", "This review summarises recent advances in auxin and cytokinin signalling during root development", 0.8),
+            _ => ("irrelevant", "整个器官的转录组，研究的也不是根。", "RNA-seq of whole organs under drought stress identified differentially expressed genes", 0.95),
+        };
+        let mut suggestion = wisp_core::store::Suggestion { paper_id: paper.id.clone(), verdict: verdict.into(), reason: reason.into(), excerpt: excerpt.into(), basis: "abstract".into(), confidence: Some(sure), author: "demo".into(), ..Default::default() };
+        store.save_suggestion(&mut suggestion)?;
     }
     Ok(())
 }

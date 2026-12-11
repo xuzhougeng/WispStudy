@@ -243,6 +243,18 @@ class RelayPeer(
         return Put.of(answer.json) ?: throw PeerError(PeerError.Code.BROKEN)
     }
 
+    /**
+     * A decision of 筛选: one answer, as a `call`'s; the computer keeps it by its id, so one sent again on another relay
+     * is not written twice. Not through the offline shelf: a decision is never answered from what was kept.
+     */
+    override suspend fun screen(library: String, paper: String, status: String, write: Int?): Screened {
+        val head = mapOf("do" to "screen", "library" to library, "paper" to paper, "status" to status) + (write?.let { mapOf("write" to it) } ?: emptyMap())
+        return Screened.of(request(head).json)
+    }
+
+    override suspend fun unscreen(library: String, write: Int): Screened =
+        Screened.of(request(mapOf("do" to "unscreen", "library" to library, "write" to write)).json)
+
     /** As an `ask`: sent again on a change of relay without being made twice, ending with `done` or `failed`. */
     override fun podcast(library: String, paper: String): Flow<PodcastEvent> =
         stream(mapOf("do" to "podcast", "library" to library, "paper" to paper)).transformWhile { frame ->
