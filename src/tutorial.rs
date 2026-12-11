@@ -475,7 +475,7 @@ impl Workspace {
                     move || div().size_full().flex().flex_col().items_center().justify_center().gap(px(6.)).p(px(24.)).text_center().text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(ui::icon("image", 20., Theme::text_tertiary())).child(alt.clone()).child(div().text_size(text_px(11.5)).child(t("截图在项目主页上，联网后可以看到"))).into_any_element()
                 };
                 let picture = match view.shots.get(&url) {
-                    Some(Shot::Ready(path)) => img(path.clone()).w(px(column)).h(px(h)).with_fallback(missing).into_any_element(),
+                    Some(Shot::Ready(path)) => img(crate::loaded::file(path.clone())).w(px(column)).h(px(h)).with_fallback(missing).into_any_element(),
                     Some(Shot::Fetching) => div().size_full().flex().items_center().justify_center().child(ui::spinner(SharedString::from(format!("{key}-spin")), 18., Theme::text_tertiary())).into_any_element(),
                     _ => missing(),
                 };

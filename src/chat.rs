@@ -302,7 +302,7 @@ fn thumbnail(id: SharedString, picture: &ChatImage, size: f32, this: &Workspace,
         .hover(|s| s.opacity(0.9))
         .tooltip(ui::tip(t("点击查看大图")))
         .on_click(this.on(Cmd::PreviewImage(picture.image.clone()), cx))
-        .child(img(picture.image.clone()).size_full().object_fit(ObjectFit::Cover))
+        .child(img(crate::loaded::encoded(&picture.image)).size_full().object_fit(ObjectFit::Cover))
 }
 
 /// A picture a tool's run drew, shown whole in a box of its own under the call, and clickable to view full size.
@@ -322,7 +322,7 @@ fn figure(id: SharedString, picture: &ChatImage, this: &Workspace, cx: &mut Cont
         .hover(|s| s.border_color(Theme::text_tertiary()))
         .tooltip(ui::tip(t("点击查看大图")))
         .on_click(this.on(Cmd::PreviewImage(picture.image.clone()), cx))
-        .child(img(picture.image.clone()).size_full().object_fit(ObjectFit::Contain))
+        .child(img(crate::loaded::encoded(&picture.image)).size_full().object_fit(ObjectFit::Contain))
 }
 
 /// How long an answer has been awaited: `8s`, `1m 05s`.

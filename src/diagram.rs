@@ -202,39 +202,6 @@ pub fn png(source: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// What the picture of a diagram is loaded by: the drawing's key stands for its SVG.
-#[derive(Clone)]
-struct Sheet {
-    key: u64,
-    svg: Arc<str>,
-    ground: [u8; 3],
-}
-
-impl Hash for Sheet {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key.hash(state);
-    }
-}
-
-/// The pixels of a diagram, made off the main thread and kept by the window like any picture it loads.
-struct Picture;
-
-impl Asset for Picture {
-    type Source = Sheet;
-    type Output = Result<Arc<RenderImage>, ImageCacheError>;
-
-    // Not an `async fn`: its future would hold on to `_cx`, and the trait wants one that outlives the call.
-    #[allow(clippy::manual_async_fn)]
-    fn load(source: Self::Source, _cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        async move {
-            let mut picture = pixels(&source.svg, SCREEN_SCALE, source.ground, false).map_err(|err| ImageCacheError::Other(Arc::new(anyhow::anyhow!(err))))?;
-            // The window draws BGRA.
-            for pixel in picture.pixels_mut() { pixel.0.swap(0, 2) }
-            Ok(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
-        }
-    }
-}
-
 /// The buttons that come with a diagram, at its top right while the pointer is over it (`group`): the switch
 /// between picture and source, lit while the source shows; beside the picture the copy, and for one that may
 /// have been made smaller (`own_size` says whether it is at its own size now) the way to its own size and back.
@@ -285,8 +252,14 @@ fn actions(id: &str, group: &SharedString, source: &str, showing_source: bool, o
 /// that or the diagram taller than an answer has room for; at its own size when asked, scrolling sideways.
 pub fn picture(id: &str, source: &str, drawn: &Rc<Drawn>) -> AnyElement {
     let group = SharedString::from(format!("{id}-group"));
-    let sheet = Sheet { key: drawn.key, svg: drawn.svg.clone(), ground: drawn.ground };
-    let loaded = ImageSource::Custom(Arc::new(move |window, cx| window.use_asset::<Picture>(&sheet, cx)));
+    // Kept while drawn, as a picture of the window is (`loaded`).
+    let (svg, ground) = (drawn.svg.clone(), drawn.ground);
+    let loaded = crate::loaded::source(("diagram", drawn.key), move || {
+        let mut picture = pixels(&svg, SCREEN_SCALE, ground, false)?;
+        // The window draws BGRA.
+        for pixel in picture.pixels_mut() { pixel.0.swap(0, 2) }
+        Ok(crate::loaded::render(picture))
+    });
     let picture = img(loaded).object_fit(ObjectFit::Contain).with_fallback(|| div().text_size(theme::text_px(12.5)).text_color(Theme::text_tertiary()).child(t("这张图没画出来")).into_any_element());
     let ratio = drawn.width / drawn.height;
     let may_be_fitted = drawn.width > MAY_BE_FITTED || drawn.height > FITTED_HEIGHT;

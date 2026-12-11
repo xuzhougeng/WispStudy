@@ -406,6 +406,12 @@ pub(crate) fn text_pdf(pages: &[&str]) -> Vec<u8> {
         objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
     }
     objects[1] = format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), kids.len());
+    pdf_of(&objects)
+}
+
+/// A PDF made by hand for tests of `objects`, numbered from 1, the first the catalog.
+#[cfg(test)]
+pub(crate) fn pdf_of(objects: &[String]) -> Vec<u8> {
     let mut out = String::from("%PDF-1.4\n");
     let mut offsets = vec![];
     for (n, object) in objects.iter().enumerate() {
@@ -444,6 +450,42 @@ mod tests {
         let pages = pdf_pages(&text_pdf(&["Root atlas\nAbstract", "Supp. Figure 1. Quality (A)"])).unwrap();
         assert_eq!(pages, ["Root atlas\nAbstract", "Supp. Figure 1. Quality (A)"]);
         assert_eq!(failure_kind(&pdf_pages(b"%PDF-1.4 not really a pdf").unwrap_err()), "parser");
+    }
+
+    /// The second reader (pdf-extract, lopdf under it) is called within the first's thread, where a stack overflow aborts
+    /// the app: files made to take it deep end as a reading that failed, or found nothing (`vendor/PATCHES.md`).
+    #[test]
+    fn files_nested_deep_do_not_overflow_the_stack() {
+        let deep = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let stream = |dict: &str, content: &str| format!("<< {dict} /Length {} >>\nstream\n{content}\nendstream", content.len());
+        // One page showing `content`, with `resources`, the page tree's own entries `tree` and the page's `page`,
+        // `more` objects after them (from 5; the font is 4).
+        let file = |content: &str, resources: &str, tree: &str, page: &str, more: &[String]| {
+            let mut objects = vec![
+                "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+                format!("<< /Type /Pages /Kids [3 0 R] /Count 1 {tree} >>"),
+                format!("<< /Type /Page /Parent 2 0 R {page} /Resources << /Font << /F1 4 0 R >> {resources} >> /Contents 5 0 R >>"),
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+                stream("", content),
+            ];
+            objects.extend(more.iter().cloned());
+            pdf_of(&objects)
+        };
+        let letter = "/MediaBox [0 0 612 792]";
+        // Arrays some thousands deep, on a page with no text, which the second reader is asked for.
+        assert!(pdf_pages(&file("", "", &format!("/Deep {}", deep(20_000)), letter, &[])).is_err());
+        // As deep as files are, the object is read as before.
+        let doc = lopdf::Document::load_mem(&file("", "", &format!("/Deep {}", deep(48)), letter, &[])).unwrap();
+        assert!(doc.get_dictionary((2, 0)).unwrap().has(b"Deep"));
+        // A form that draws itself (object 6), with an operand nested deep in it too.
+        let form = |content: &str| stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /XObject << /Me 6 0 R >> /Font << /F1 4 0 R >> >>", content);
+        let me = "/XObject << /Me 6 0 R >>";
+        let _ = pdf_pages(&file("/Me Do", me, "", letter, &[form(&format!("{} pop BT /F1 11 Tf 72 720 Td (Itself) Tj ET /Me Do", deep(20_000)))]));
+        // One that only draws itself: its text is read once.
+        let itself = file("/Me Do", me, "", letter, &[form("BT /F1 11 Tf 72 720 Td (Itself) Tj ET /Me Do")]);
+        assert_eq!(pdf_extract::extract_text_from_mem_by_pages(&itself).unwrap().concat().matches("Itself").count(), 1);
+        // A page without a MediaBox of its own, whose page tree's parent is itself.
+        let _ = pdf_pages(&file("", "", "/Parent 2 0 R", "", &[]));
     }
 
     #[test]

@@ -97,7 +97,7 @@ impl Workspace {
                                 .child(ui::ghost_button("image-preview-close", Some("x"), None).h(text_px(26.)).min_w(px(26.)).tooltip(ui::tip(crate::i18n::tc("dialog.close", "关闭"))).on_click(self.on(Cmd::CloseModal, cx))),
                         ),
                 )
-                .child(div().flex().items_center().justify_center().p(px(12.)).child(img(image).w(px(fit_w)).h(px(fit_h)).rounded(px(8.)).object_fit(ObjectFit::Contain)));
+                .child(div().flex().items_center().justify_center().p(px(12.)).child(img(crate::loaded::encoded(&image)).w(px(fit_w)).h(px(fit_h)).rounded(px(8.)).object_fit(ObjectFit::Contain)));
             return Some(
                 div()
                     .id("image-preview-scrim")

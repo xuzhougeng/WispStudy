@@ -1,6 +1,6 @@
 # vendor 补丁
 
-`vendor/gpui` 是 crates.io 的 gpui 0.2.2，`vendor/taffy` 是 taffy 0.9.0，`vendor/xattr` 是 xattr 0.2.3，`vendor/lopdf` 是 lopdf 0.36.0，`vendor/hayro-interpret` 是 hayro-interpret 0.9.0，`vendor/hayagriva` 是 hayagriva 0.10.1，都打了本地补丁。项目通过 `Cargo.toml` 的 `[patch.crates-io]` 使用这些目录。多数补丁处带 `quiet.md:` 注释，但不是每一处都有；完整列表以下表和 diff 为准。
+`vendor/gpui` 是 crates.io 的 gpui 0.2.2，`vendor/taffy` 是 taffy 0.9.0，`vendor/xattr` 是 xattr 0.2.3，`vendor/lopdf` 是 lopdf 0.36.0，`vendor/hayro-interpret` 是 hayro-interpret 0.9.0，`vendor/hayagriva` 是 hayagriva 0.10.1，`vendor/pdf-extract` 是 pdf-extract 0.9.0，都打了本地补丁。项目通过 `Cargo.toml` 的 `[patch.crates-io]` 使用这些目录。多数补丁处带 `quiet.md:` 注释，但不是每一处都有；完整列表以下表和 diff 为准。
 
 和上游对比：
 
@@ -12,6 +12,7 @@ diff -ru $R/xattr-0.2.3/src vendor/xattr/src
 diff -ru $R/lopdf-0.36.0/src vendor/lopdf/src
 diff -ru $R/hayro-interpret-0.9.0/src vendor/hayro-interpret/src
 diff -ru $R/hayagriva-0.10.1/src vendor/hayagriva/src
+diff -ru $R/pdf-extract-0.9.0/src vendor/pdf-extract/src
 ```
 
 升级上游时，按下表逐条重新打补丁，并在补丁处保留注释。
@@ -86,6 +87,17 @@ diff -ru $R/hayagriva-0.10.1/src vendor/hayagriva/src
 |---|---|---|
 | `src/parser/mod.rs` | `indirect_object`：从对象所在的位置新建一个 `ParserInput`，不再从整个文件的那一个 `take_from(offset)` | `nom_locate` 每取一段都要数这一段之前有多少行，于是每读一个对象就从文件开头数一遍，而这里没有地方用到行号。带标签的 49 MB 论文（10.7 万个对象）读一遍要四十多秒，「压缩 PDF」读两遍，共 94 秒；改后约 2 秒，写出的字节不变 |
 | `Cargo.toml` | 去掉示例、测试、基准和它们的依赖（文件没有放进仓库）；`[lints.rust]` 关掉上游代码自己的三种警告 | 仓库里的 crate 会显示警告，从 crates.io 来的不会 |
+| `src/parser/mod.rs` | `array`、`dictionary`：读到开头的 `[`、`<<` 之后占一层（线程局部的 `NESTING`，`Nested` 被丢掉时还回去），超过 `MAX_NESTING`（64）层就是解析错误（`nom::Err::Failure`） | 数组和字典是递归读的，每层在栈上约 2 KB（release）、20 KB（debug）。几 KB 的文件嵌套几百层就让 macOS 系统线程池 512 KB 的栈溢出，进程直接退出，`catch_unwind` 拦不住；全文读不出字时退到 pdf-extract，就会读到这样的文件（`fulltext::pdf_text`），而打开文献库时没读过的文件都要读一遍。测试：`fulltext::tests::files_nested_deep_do_not_overflow_the_stack` |
+
+## pdf-extract 0.9.0
+
+| 文件 | 改动 | 用途 |
+|---|---|---|
+| `src/lib.rs` | `Processor` 记着正在画的表单（`drawing`）和一共画了几个（`drawn`）；`Do` 不画正在画的表单，表单套表单超过 `FORMS_DEEP`（16）层、一共超过 `FORMS_MOST`（10 000）个的也不画 | 表单是在画它的那次调用里再调用一次画的：画自己的表单一直画到栈溢出，进程退出。每层表单在栈上约 4–8 KB（release），16 层加上最里面 lopdf 最深的嵌套，放得进 512 KB。`FORMS_MOST` 挡住每个表单把下一个画两次的文件 |
+| `src/lib.rs` | `get_inherited` 一步步往上找 `Parent`，最多 256 步，不再递归调用自己 | 页面自己没有 `MediaBox` 或 `Resources`、`Parent` 又绕回来时，原来一直调用到栈溢出 |
+| `Cargo.toml` | 去掉开发依赖和 `[profile.release]`；`[lints.rust]` 关掉上游代码自己的五种警告 | 测试没有放进仓库；`profile` 在非根包里不起作用；仓库里的 crate 会显示警告，从 crates.io 来的不会 |
+
+`src/glyphlist-export.py`、`src/glyphlist-extended.txt`（生成 `glyphnames.rs` 用的脚本和数据）没有放进来。
 
 ## hayro-interpret 0.9.0
 
