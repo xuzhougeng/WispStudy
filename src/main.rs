@@ -74,6 +74,8 @@ mod explore_detail;
 mod explore_library;
 mod referee;
 mod roundtable;
+mod roundtable_ledger;
+mod roundtable_report;
 mod stage;
 mod references;
 mod audit;
