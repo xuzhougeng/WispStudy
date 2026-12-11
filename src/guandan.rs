@@ -356,9 +356,10 @@ impl Workspace {
             return self.fail(tf!("让模型来打需要一个模型服务（{}）。在设置 › AI 里配置，或者让代码来打。", "Models at the table need a model service ({}). Set one up in Settings › AI, or let the code play.", t(missing)), cx);
         }
         let (models, titles) = self.guandan_players(setup);
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64);
+        // Neither the seed nor anything made of it goes to a guest at a table open to the network: the id is drawn apart.
+        let seed = wisp_core::lan::seed();
         let game = Game::new(guandan::Rules { goal: setup.goal }, seed);
-        let played = Played { id: format!("G-{seed:x}"), created_at: wisp_core::time::now_iso(), game, models, titles, person: setup.sit.then_some(1) };
+        let played = Played { id: wisp_core::lan::game_id("G"), created_at: wisp_core::time::now_iso(), game, models, titles, person: setup.sit.then_some(1) };
         let Some(table) = self.lib.as_mut().and_then(|lib| lib.guandan.as_mut()) else { return };
         // The table stays, with the room it may have open: only the game is new.
         table.played = Some(played);

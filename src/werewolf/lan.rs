@@ -20,6 +20,7 @@ use crate::i18n::t;
 use crate::lan_table::Saw;
 use gpui::*;
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 use wisp_core::lan::Heard;
 use wisp_core::werewolf::lan::{sight, Sight, GAME, LAN};
 use wisp_core::werewolf::{play, Act, Answer, Ask};
@@ -31,6 +32,8 @@ pub(super) struct Told {
     pub waiting: Vec<usize>,
     /// The host stopped the game.
     pub paused: bool,
+    /// When the seat's time for its decision is up, at a table with a time limit.
+    pub until: Option<Instant>,
 }
 
 /// The seats a guest takes, in order: every seat but the person's, for a table of `players`.
@@ -134,7 +137,10 @@ impl Workspace {
             }
         }).collect();
         let paused = table.stopped || !table.error.is_empty();
-        let sights: Vec<(usize, serde_json::Value)> = guests.iter().map(|(seat, _)| (*seat, serde_json::to_value(sight(played, *seat, seats.clone(), paused)).unwrap_or_default())).collect();
+        let now = Instant::now();
+        // Rounded up, so a guest is never told its time is up before it is here.
+        let left = |seat: usize| table.deadlines.iter().find(|(ask, _)| ask.seat == seat).map(|(_, at)| (at.saturating_duration_since(now).as_millis().div_ceil(1000)) as u64);
+        let sights: Vec<(usize, serde_json::Value)> = guests.iter().map(|(seat, _)| (*seat, serde_json::to_value(sight(played, *seat, seats.clone(), paused, left(*seat))).unwrap_or_default())).collect();
         host.show(played.is_some(), sights);
     }
 
@@ -200,7 +206,9 @@ impl Workspace {
         };
         let Ok(sight) = serde_json::from_value::<Sight>(sight) else { return true };
         seated.seats = sight.seats;
-        table.told = Told { ask: sight.ask, waiting: sight.waiting, paused: sight.paused };
+        let until = sight.left.map(|left| Instant::now() + Duration::from_secs(left));
+        let ticking = table.clock;
+        table.told = Told { ask: sight.ask, waiting: sight.waiting, paused: sight.paused, until };
         let before = table.played.as_ref().map(|played| (played.id.clone(), played.game.over()));
         match (sight.played, before) {
             // The same game: the stage says what is new. Once over it comes whole, so what was said is not said again.
@@ -219,7 +227,31 @@ impl Workspace {
             }
             (None, _) => table.played = None,
         }
+        if until.is_some() && !ticking { self.werewolf_clock(cx) }
         true
+    }
+
+    /// A guest's time counting down, drawn anew every second while it runs, on either side: at the host's table, a
+    /// time just up has the model decide for the seat then; at a guest's, the clock goes on a little past the end for
+    /// the words that it is up. One clock at a time (`Table::clock`), however often a table is joined or left.
+    pub(super) fn werewolf_clock(&mut self, cx: &mut Context<Self>) {
+        let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
+        let Some(table) = self.ww_table() else { return };
+        if table.clock { return }
+        table.clock = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let going = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(table) = this.ww_table() else { return false };
+                let now = Instant::now();
+                let late = table.deadlines.iter().any(|(ask, at)| *at <= now && !table.out.contains(&ask.seat));
+                let running = !table.deadlines.is_empty() || (table.guest.is_some() && table.told.ask.is_some() && table.told.until.is_some_and(|until| until + Duration::from_secs(2) > now));
+                if !running { table.clock = false }
+                if late { this.werewolf_pump(cx) } else { cx.notify() }
+                running
+            }).unwrap_or(false)).unwrap_or(false);
+            if !going { break }
+        }).detach();
     }
 
     /// The seat's decision sent to the host, which holds it against the rules.
