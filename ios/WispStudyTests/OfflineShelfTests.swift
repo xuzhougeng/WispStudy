@@ -122,6 +122,19 @@ final class OfflineShelfTests: XCTestCase {
         XCTAssertEqual(shelf.kept("hello", [:])?.json["name"].text, "改了名的 Mac")
     }
 
+    func testTheKeptAnswerIsGivenWithoutWaitingForARequestThatDoesNotStop() async throws {
+        let shelf = OfflineShelf(room: "6666666666666666ffffffffffffffff", root: root)
+        shelf.keep("list_papers", ["library": "L-1", "limit": 200], ["papers": [["id": "P-1"]]])
+        let start = ContinuousClock.now
+        // A request held where cancelling it does not reach (the link busy elsewhere): the kept answer is given anyway.
+        let answer = try await shelf.answer("list_papers", ["library": "L-1", "limit": 200], presence: { .offline }) {
+            await Task.detached { try? await Task.sleep(for: .seconds(30)) }.value
+            throw PeerError.offline()
+        }
+        XCTAssertEqual(answer.json["papers"][0]["id"].text, "P-1")
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+    }
+
     // MARK: through the relay
 
     func testARelayPeerGivesWhatItLastSawWhenTheRelayIsDown() async throws {

@@ -285,6 +285,30 @@ final class NearRelayTests: XCTestCase {
         XCTAssertEqual(kept.value, [farURL])
     }
 
+    /// The computer's relays gone, and back: the requests and the poll that find them gone, and the network changing,
+    /// choose the relay again all at once. Each waits for the choice before it, and none holds the link while it waits
+    /// (one spun on a choice already made, and every request and the presence stood still until the app was opened
+    /// again); the presence is seen to come back by itself, and a request is answered.
+    func testTheComputerGoneAndBackIsSeenAgainAfterChoicesThatOverlap() async throws {
+        let peer = try peer(near: nearURL)
+        let states = Box<[Presence]>([])
+        let stream = peer.presence()
+        Task { for await state in stream { states.change { $0.append(state) } } }
+        _ = try await peer.call("before", [:])
+        near.down = true
+        far.down = true
+        for n in 0..<6 { Task { _ = try? await peer.call("away-\(n)", [:]) } }
+        for _ in 0..<24 { Task { await peer.network(local: true) } }
+        try await eventually { states.value.last == .offline }
+        try await Task.sleep(for: .seconds(3))
+        near.down = false
+        far.down = false
+        try await eventually(seconds: 25) { states.value.last == .here }
+        let answered = Box(false)
+        Task { if (try? await peer.call("after", [:])) != nil { answered.value = true } }
+        try await eventually { answered.value }
+    }
+
     private func eventually(seconds: Double = 10, _ condition: @escaping () -> Bool) async throws {
         let end = Date().addingTimeInterval(seconds)
         while !condition() {
