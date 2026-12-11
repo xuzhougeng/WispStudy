@@ -52,7 +52,7 @@
 //!   局域网: `gddo:host|unhost|leave`, `gdjoin:<address>;<code>`; a debug build's room takes the code of
 //!   `WISP_STUDY_LAN_CODE`, so a second window (its own `WISP_STUDY_HOME`) joins at `127.0.0.1` with it.
 //!
-//! 局域网 (`guandan/lan.rs`, over `wisp_core::lan` and `wisp_net::lan`): 开放给局域网 in the setup opens the game to
+//! 局域网 (`guandan/lan.rs`, over `crate::lan_table`, `wisp_core::lan` and `wisp_net::lan`): 开放给局域网 in the setup opens the game to
 //! Wisp Study on the other computers of the network, which join from their own setup with the address and the room
 //! code it shows and take seat 3, then 2 and 4; the person sits at 1 while the room is open. The game stays this
 //! window's: a guest's seat (`Played::models` `LAN`) waits for the guest while it is there and is played by the code
@@ -64,7 +64,7 @@
 //!
 //! Left out: dragging to pick a run of cards, sorting the hand another way, the tribute's cards shown moving between
 //! seats, and a review of a hand only watched or played as a guest (the guest holds no other hand); on the network,
-//! finding a room without typing its address, a guest choosing its seat, watching as a guest, and 狼人杀.
+//! finding a room without typing its address, a guest choosing its seat, and watching as a guest.
 
 mod lan;
 
@@ -544,7 +544,7 @@ impl Workspace {
             Do::Join => return self.guandan_join(cx),
             Do::Leave => return self.guandan_leave(cx),
             Do::CopyRoom => {
-                if let Some(words) = table.host.as_ref().map(lan::Hosting::invitation) { cx.write_to_clipboard(ClipboardItem::new_string(words)) }
+                if let Some(words) = table.host.as_ref().map(|host| host.invitation(t("掼蛋"))) { cx.write_to_clipboard(ClipboardItem::new_string(words)) }
                 return self.say(t("已复制地址和房间码").to_string(), cx);
             }
             Do::Beside(on) => table.away = !on,
