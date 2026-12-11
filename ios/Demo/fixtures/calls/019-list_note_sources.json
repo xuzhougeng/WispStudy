@@ -1,57 +1,5 @@
 {
- "paperId": "",
- "conversations": [
-  {
-   "id": "C-1796864730718-ad771de2fdb3e043",
-   "title": "Transformer 为什么能取代 RNN？",
-   "questions": [
-    {
-     "number": 1,
-     "text": "Transformer 为什么能取代 RNN？",
-     "images": 0
-    },
-    {
-     "number": 2,
-     "text": "自注意力的计算量怎么算？",
-     "images": 0
-    },
-    {
-     "number": 3,
-     "text": "没有循环，它怎么知道词的先后？",
-     "images": 0
-    },
-    {
-     "number": 4,
-     "text": "预训练语言模型是怎么接上去的？",
-     "images": 0
-    },
-    {
-     "number": 5,
-     "text": "评测方法有哪些要注意的？",
-     "images": 0
-    },
-    {
-     "number": 6,
-     "text": "长上下文建模现在有哪些路线？",
-     "images": 0
-    },
-    {
-     "number": 7,
-     "text": "这些路线各自的短处是什么？",
-     "images": 0
-    },
-    {
-     "number": 8,
-     "text": "帮我列一个阅读顺序。",
-     "images": 0
-    },
-    {
-     "number": 9,
-     "text": "LSTM 那篇还有必要读吗？",
-     "images": 0
-    }
-   ]
-  }
- ],
+ "paperId": "P-1796978584953-7422e8cbb770ad9f",
+ "conversations": [],
  "saved": []
 }

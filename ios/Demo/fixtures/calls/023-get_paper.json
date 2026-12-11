@@ -1,42 +1,48 @@
 {
- "id": "P-1796864730717-dcd1eeb1d1bc0321",
- "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
- "doi": "10.18653/v1/n19-1423",
- "pmid": "",
- "authors": "Devlin, Jacob; Chang, Ming-Wei; Lee, Kenton; Toutanova, Kristina",
- "year": 2019,
- "journal": "NAACL-HLT",
+ "id": "P-1796978584954-37cae96818d545aa",
+ "title": "A single-cell RNA-seq atlas of the root endodermis, sample 15",
+ "doi": "",
+ "pmid": "30000014",
+ "authors": "Ohler U; Benfey PN; Shahan R",
+ "year": 2021,
+ "journal": "Developmental Cell",
  "volume": "",
  "issue": "",
  "pages": "",
- "publicationStatus": "published",
+ "publicationStatus": "unknown",
  "url": "",
- "abstract": "We introduce a new language representation model called BERT, which stands for Bidirectional Encoder Representations from Transformers.",
+ "abstract": "We profiled 6918 cells from the root endodermis by single-cell RNA sequencing and reconstructed developmental trajectories of each cell type. scRNA-seq resolves cell identities along the root.",
  "notes": "",
- "tags": [
-  "预训练"
- ],
- "screening": "pending",
+ "tags": [],
+ "screening": "included",
  "screeningReason": "",
- "reviewedAt": "",
- "reading": "skimmed",
+ "reviewedAt": "2026-12-11T08:43:04.964Z",
+ "reading": "unread",
  "starred": false,
- "source": "示例数据",
- "fields": {
-  "方法": [
-   "Transformer",
-   "预训练"
-  ],
-  "重要程度": [
-   "必读"
-  ]
- },
+ "source": "手动添加",
+ "fields": {},
  "fulltext": "linked",
- "addedAt": "2026-11-09T08:00:00.000Z",
- "updatedAt": "2026-12-10T01:05:30.717Z",
+ "addedAt": "2026-12-11T08:43:04.952Z",
+ "updatedAt": "2026-12-11T08:43:04.964Z",
  "fieldProposals": [],
- "link": "https://doi.org/10.18653/v1/n19-1423",
- "journalMetrics": null,
+ "link": "https://pubmed.ncbi.nlm.nih.gov/30000014/",
+ "journalMetrics": {
+  "names": [
+   "DEVELOPMENTAL CELL"
+  ],
+  "issn": "1534-5807",
+  "eissn": "1878-1551",
+  "impact": 9.2,
+  "quartile": "Q1",
+  "quartileCategory": "CELL BIOLOGY",
+  "cas": 1,
+  "casTop": true,
+  "casCategory": "生物学",
+  "xr": 1,
+  "xrTop": true,
+  "xrCategory": "生物学",
+  "warning": ""
+ },
  "suggestion": null,
  "files": [],
  "pdfAnnotationCount": 0

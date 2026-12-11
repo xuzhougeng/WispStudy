@@ -1,22 +1,5 @@
 {
- "paperId": "P-1796864730716-3e87b2b9c9ea871d",
- "conversations": [
-  {
-   "id": "C-1796864730718-4cbbc25fef68348d",
-   "title": "这篇文献的主要贡献是什么？",
-   "questions": [
-    {
-     "number": 1,
-     "text": "这篇文献的主要贡献是什么？",
-     "images": 0
-    },
-    {
-     "number": 2,
-     "text": "多头注意力有什么用？",
-     "images": 0
-    }
-   ]
-  }
- ],
+ "paperId": "P-1796978584954-0f2c700021c10647",
+ "conversations": [],
  "saved": []
 }

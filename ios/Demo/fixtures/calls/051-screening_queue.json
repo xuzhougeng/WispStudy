@@ -1,0 +1,43 @@
+{
+ "goal": "",
+ "topic": "根尖分生组织的单细胞转录组研究：细胞类型图谱、发育轨迹和干细胞微环境。",
+ "total": 2,
+ "matching": 2,
+ "offset": 0,
+ "counts": {
+  "none": 2
+ },
+ "decided": {
+  "included": 0,
+  "uncertain": 0,
+  "irrelevant": 0
+ },
+ "papers": [
+  {
+   "id": "P-1796978584903-adcab84abeb4aa32",
+   "title": "A single-cell RNA sequencing profiles the developmental landscape of Arabidopsis root",
+   "authors": "Zhang, Tian-Qi; Xu, Zhou-Geng; Shang, Guan-Dong; Wang, Jia-Wei",
+   "year": 2019,
+   "journal": "Molecular Plant",
+   "doi": "10.1016/j.molp.2019.04.004",
+   "pmid": "",
+   "abstract": "",
+   "screening": "pending",
+   "fulltext": "linked",
+   "group": "none"
+  },
+  {
+   "id": "P-1796978688248-48118481c264913b",
+   "title": "Cell Identity Along a Model Root Tip: A Sample Single-Cell Atlas",
+   "authors": "Wisp Study Demo Team",
+   "year": 2026,
+   "journal": "Wisp Study Demo",
+   "doi": "",
+   "pmid": "",
+   "abstract": "Roots grow from a small group of stem cells at their tip. In this sample article we describe how an atlas of cell identities can be read from single-cell transcriptomes. We profiled 8,412 cells from root tips and grouped them into nine cell types. Each type was recognised by a short list of marker genes. The quiescent centre formed the smallest cluster, with 96 cells.",
+   "screening": "pending",
+   "fulltext": "stored",
+   "group": "none"
+  }
+ ]
+}

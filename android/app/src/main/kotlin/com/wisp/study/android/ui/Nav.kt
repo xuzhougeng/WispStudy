@@ -26,12 +26,14 @@ sealed class Route {
     data object Settings : Route()
     /** 待发箱: what was added on the phone, on its way to the computer. */
     data object Outbox : Route()
+    /** 筛选: a library's queue, a paper at a time; [title] is the library's name. */
+    data class Screening(val library: String, val title: String) : Route()
 
     /**
      * What a list leads to: on a large screen it stands in the pane on the right of the list (and so does everything
-     * opened from it), the shelf, a library, 笔记, 播客, 历史 and 设置 on the left.
+     * opened from it, 筛选 among them), the shelf, a library, 笔记, 播客, 历史 and 设置 on the left.
      */
-    val opened: Boolean get() = this is Paper || this is Pdf || this is Assistant || this is Conversation || this is Figure || this is Podcast
+    val opened: Boolean get() = this is Paper || this is Pdf || this is Assistant || this is Conversation || this is Figure || this is Podcast || this is Screening
 
     /** A conversation a PDF or a figure can stand beside. */
     val talk: Boolean get() = this is Assistant || this is Conversation

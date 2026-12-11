@@ -17,6 +17,9 @@ struct LibraryView: View {
     @AppStorage("lastLibrary") private var lastLibrary = ""
     /// How many podcasts the library holds: 播客 is in the toolbar when there is one.
     @State private var podcasts = 0
+    /// How many papers wait in 筛选: a row over the list opens it when there are some. A computer of an earlier build
+    /// refuses `screening_queue`, which reads as none.
+    @State private var waiting = 0
 
     var body: some View {
         Loaded(load: load, retry: reload) { answer in
@@ -29,6 +32,14 @@ struct LibraryView: View {
                 }
             } else {
                 List {
+                    if waiting > 0, query.isEmpty {
+                        Section {
+                            RouteLink(Route.screening(library: library, title: name)) {
+                                Label { Text("筛选 · \(waiting) 篇等你判断") } icon: { Image(systemName: "checklist") }
+                            }
+                            .accessibilityIdentifier("screening")
+                        }
+                    }
                     Section {
                         ForEach(papers, id: \.self) { paper in
                             RouteLink(Route.paper(library: library, paper: paper["id"].text, title: paper["title"].text)) {
@@ -56,6 +67,8 @@ struct LibraryView: View {
         .overlay(alignment: .bottomTrailing) { AskButton(target: AskTarget(library: library, title: name)) }
         .onAppear { lastLibrary = library }
         .task { podcasts = await Podcast.count(peer: peer, libraries: [library]) }
+        // Counted again each time the library comes back on screen: papers were decided in 筛选 meanwhile.
+        .onAppear { Task { waiting = (try? await peer.call("screening_queue", ["library": .string(library), "limit": 0]).json["total"].int) ?? 0 } }
         .navigationTitle(Text(verbatim: name))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

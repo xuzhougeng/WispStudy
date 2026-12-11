@@ -106,40 +106,18 @@ impl Library {
         self.suggestions.get(paper_id).filter(|s| s.made_for(&self.info.criteria))
     }
 
-    /// Whether a decided paper is back for another look: asked again
-    /// against the goal as it is now, the assistant suggested otherwise,
-    /// and the person has not looked at it since.
-    fn rechecking(&self, paper: &Paper) -> bool {
-        paper.screening != "pending" && self.current_suggestion(&paper.id).is_some_and(|s| s.verdict != paper.screening && s.created_at > paper.reviewed_at)
-    }
-
-    /// The papers waiting for a decision, and the decided ones back for
-    /// another look: the suggested ones first, by verdict and then by how
-    /// sure the assistant was, then those it disagreed with the person on,
-    /// those suggested for an earlier goal, and the ones without a suggestion.
-    /// That is the queue as it is made; the person may have it by year instead
-    /// (`LibraryInfo::screen_order`), and every face of 筛选 follows.
+    /// The papers waiting for a decision, and the decided ones back for another look, in the order the person keeps
+    /// (`wisp_core::screening::queue`): every face of 筛选 follows it.
     pub fn screen_queue(&self) -> Vec<&Paper> {
-        let rank = |p: &Paper| match self.screen_group(&p.id) {
-            "differs" => (20, -self.suggestions[&p.id].confidence.unwrap_or(0.)),
-            "stale" => (50, 0.),
-            "none" => (99, 0.),
-            verdict => (SCREENINGS.iter().position(|(key, _)| *key == verdict).unwrap_or(9), -self.suggestions[&p.id].confidence.unwrap_or(0.)),
-        };
-        let mut queue: Vec<&Paper> = self.screenable().filter(|p| p.screening == "pending" || self.rechecking(p)).collect();
-        // Stable: within a group the library's own order holds.
-        queue.sort_by(|a, b| rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal));
-        wisp_core::screening::in_order(queue, &self.info.screen_order)
+        wisp_core::screening::queue(self.screenable(), &self.suggestions, &self.info.criteria, &self.info.screen_order)
     }
 
-    /// Which part of the queue a paper belongs to: its suggested verdict,
-    /// `differs` for a decided paper the assistant now sees otherwise,
-    /// `stale` for a suggestion made against an earlier goal, or `none`.
+    /// Which part of the queue a paper belongs to (`wisp_core::screening::group`).
     pub fn screen_group(&self, paper_id: &str) -> &str {
-        let Some(s) = self.suggestions.get(paper_id) else { return "none" };
-        if !s.made_for(&self.info.criteria) { return "stale" }
-        if self.paper(paper_id).is_some_and(|p| p.screening != "pending") { return "differs" }
-        s.verdict.as_str()
+        match self.paper(paper_id) {
+            Some(paper) => wisp_core::screening::group(paper, self.suggestions.get(paper_id), &self.info.criteria),
+            None => self.suggestions.get(paper_id).map_or("none", |s| if s.made_for(&self.info.criteria) { s.verdict.as_str() } else { "stale" }),
+        }
     }
 
     /// The papers the assistant is still to be asked about against the

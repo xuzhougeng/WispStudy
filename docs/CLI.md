@@ -129,6 +129,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `run_search` | 运行一个保存的检索式并导入，已有的文献跳过，返回批次号（会改动文献库）。新文献先放在「筛选」里等用户判断（结果里的 `inbox` 是篇数），判断之前不在文献列表里：`list_papers` 只在 `--screening pending`（或 `uncertain`：判为不确定、留到下一轮的）时列出它们（带 `inbox: true`），`library_status` 的 `inbox` 是这样的篇数。还没建成文献库的首页对话里，收进来的文献直接是对话的文献 |
 | `list_imports` / `undo_import` | 导入记录；整批撤销一次导入：处理过的文献保留，没动过的移出文献库（不进回收站，以后的检索还能再导入），它们的记录另存为文献库文件夹里的 `removed/undone-import-<批次号>.bib`，路径在结果的 `setAside` 里（撤销会改动文献库） |
 | `sync_searches` | 运行到期的检索式（所有开启了自动更新的文献库，或指定的一个），新文献同样先进入「筛选」。「自动更新」关着的文献库不会运行，用 `-l` 指定它也一样，结果里 `runs` 为空；`--force` 不看间隔，也不看这个开关，运行所有已启用的检索式（会改动文献库）。开启了自动更新的文献库还会到 Crossref 核对撤稿，每篇文献一个月一次，新发现的列在 `retractions` 里（没有就没有这一项） |
+| `screening_queue` | 按筛选页的顺序列出等用户判断的文献（待判断的，和按当前目标重新判断后助手看法与用户不同的），每篇带记录、摘要和助手的建议；`group` 只列一部分（`included`、`uncertain`、`irrelevant`、`differs`、`stale`、`none`），`offset` / `limit` 分页，`counts` 是各部分的篇数。只读：手机的筛选读的就是它 |
 | `suggest_screening` | 为一篇文献提出收录建议（结论、理由、逐字引文、把握）；结论只有三种：`included`（确定该纳入）、`irrelevant`（确定不该纳入）、`uncertain`（现在定不了，留给用户下一轮）。不改变收录判断，由用户在筛选页确认 |
 | `suggest_field` | 为一篇文献的一个自定义词条提出取值（附逐字引文）；不改动词条，由用户在提取页确认。单选词条只接受它的选项 |
 | `organise_papers` | 整理已有的文献：`changes` 是一个 JSON 数组，每项给出文献 `id` 和要改的方面（`addTags`、`removeTags`、`starred`、`reading`、`note`）；全部写入或全部不写。标签按文献库已有的写法写入：开头的 `#` 不算名字，和已有标签只差大小写或全角半角的写成已有的那一个。不能改收录判断和自定义词条 |

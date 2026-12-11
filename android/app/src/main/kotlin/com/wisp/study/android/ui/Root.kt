@@ -239,6 +239,7 @@ private fun Pane(state: AppState, peer: Peer, nav: Nav, entry: Entry, modifier: 
                     is Route.Podcast -> PodcastScreen(ctx, route)
                     Route.Settings -> SettingsScreen(ctx)
                     Route.Outbox -> OutboxScreen(ctx)
+                    is Route.Screening -> ScreeningScreen(ctx, route)
                 }
             }
         }

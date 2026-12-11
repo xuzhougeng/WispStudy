@@ -195,6 +195,7 @@ struct ShellView: View {
         case .podcasts(let library, let title): PodcastsView(library: library, title: title)
         case .podcast(let podcast): PodcastScreen(podcast: podcast)
         case .outbox: OutboxView()
+        case .screening(let library, let title): ScreeningView(library: library, title: title)
         }
     }
 }
