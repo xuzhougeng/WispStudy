@@ -28,21 +28,44 @@ const ROOM_FOR_COMMENTS: f32 = 1120.;
 /// A page narrower than this puts the manuscript over the conversation.
 const STACK_UNDER: f32 = 640.;
 
-/// The quiet starts under the box: an icon, the words on the line, and what they put in the box. The second and
-/// the fourth pick a Word file first: a manuscript is what they are about.
-const STARTS: [(&str, &str, &str, bool); 8] = [
-    ("search", "调研一个想法", "帮我调研一下这个想法：", false),
-    ("file-text", "审一份稿件", "帮我审一下这份稿件：逻辑、论据和表述，意见作为批注留在稿件上。", true),
-    ("library", "找几篇文献", "帮我找几篇文献：", false),
-    ("list", "从 Word 建文献库", "把这份 Word 文件参考文献表里的文献都收进来，建成一个文献库。", true),
-    ("library", "问我的文献库", "在我的文献库里查一查：", false),
-    ("pen-line", "写一篇稿件", "", false),
-    ("git-branch", "探索一个方向", "", false),
-    ("users", "开一场圆桌", "", false),
+/// A quiet start under the box: its icon, the short name on the line, what hovering over it says it does (the
+/// name in full first, which is all a start says when the line has room for icons only), what it puts in the box,
+/// and whether it picks a Word file first (a manuscript is what it is about).
+struct Start {
+    icon: &'static str,
+    label: &'static str,
+    tip: &'static str,
+    words: &'static str,
+    pick: bool,
+}
+
+const STARTS: [Start; 8] = [
+    Start { icon: "compass", label: "调研想法", tip: "调研一个想法：在框里写下这个想法，助手查文献、整理成一份调研", words: "帮我调研一下这个想法：", pick: false },
+    Start { icon: "scan-text", label: "审稿件", tip: "审一份稿件：先选一份 PDF 或 Word 稿件，审稿意见写在它旁边", words: "帮我审一下这份稿件：逻辑、论据和表述，意见作为批注留在稿件上。", pick: true },
+    Start { icon: "search", label: "找文献", tip: "找几篇文献：在框里写要找什么，助手去文献数据库里检索", words: "帮我找几篇文献：", pick: false },
+    Start { icon: "book-plus", label: "Word 建库", tip: "从 Word 建文献库：先选一份 Word 文件，它参考文献表里的文献收成一个文献库", words: "把这份 Word 文件参考文献表里的文献都收进来，建成一个文献库。", pick: true },
+    Start { icon: "library", label: "问文献库", tip: "问我的文献库：在框里写问题，助手在你的文献库里查，只读不改", words: "在我的文献库里查一查：", pick: false },
+    Start { icon: "pen-line", label: "写稿件", tip: "写一篇稿件：新建一份稿件，不必先有文献库", words: "", pick: false },
+    Start { icon: "git-branch", label: "探索方向", tip: "探索一个方向：给一个关键词，画布上一步步长出思路和它们的文献，由你取舍", words: "", pick: false },
+    Start { icon: "users", label: "开圆桌", tip: "开一场圆桌：几位嘉宾各持一种观点，围着你的问题讨论，最后写成报告", words: "", pick: false },
 ];
-/// The starts in the order they are shown, by where one is in the work: no idea yet, an idea, a manuscript, papers.
-/// Their places in `STARTS` stay as they were, which scripted steps name (`homestart`).
-const SHOWN: [usize; 8] = [EXPLORE, ROUNDTABLE, 0, 1, 2, 3, 4, 5];
+/// A start's name on the line: under a context key of its own where the name in another language is shorter than
+/// where the same words stand elsewhere (写稿件 is "Write manuscript" in a menu, "Write" here).
+fn start_label(start: &Start) -> &'static str {
+    crate::i18n::tc(&format!("start.{}", start.label), start.label)
+}
+
+/// The starts in the order they are shown, in two groups told apart by what a click does: those that begin a piece
+/// of work with a page of its own (a canvas, a table, a review, a manuscript), and after them those that only put
+/// the opening words of a question into the box. In each group, by where one is in the work: no idea yet, an idea,
+/// a manuscript, papers. Their places in `STARTS` stay as they were, which scripted steps name (`homestart`).
+const SHOWN: [usize; 8] = [EXPLORE, ROUNDTABLE, REVIEW, WRITE, 0, 2, ACROSS, COLLECT];
+/// How many of `SHOWN` are the first group: after them stands the rule between the two.
+const OWN_PAGE: usize = 4;
+/// A start's padding at each side, the gap between two, and the room at each side of the rule between the groups.
+const START_PAD: f32 = 8.;
+const START_GAP: f32 = 2.;
+const START_RULE: f32 = 8.;
 /// The start that explores a direction (`explore.rs`): what the box holds is then the keyword, and sending it opens
 /// a conversation with its canvas instead of asking the assistant.
 const EXPLORE: usize = 6;
@@ -317,7 +340,7 @@ impl Workspace {
                 self.home.refereeing = on.then(|| self.home.refereeing.unwrap_or_default());
                 if on { (self.home.exploring, self.home.roundtable, self.home.collect) = (None, None, false) }
                 // The opening words a dropped file left in the box are a question's, not what the referees are to mind.
-                if on && STARTS.iter().map(|start| start.2).chain(OPENINGS).any(|words| !words.is_empty() && self.home.input.read(cx).text().trim() == t(words)) { self.home.input.update(cx, |input, cx| input.set_text("", cx)) }
+                if on && STARTS.iter().map(|start| start.words).chain(OPENINGS).any(|words| !words.is_empty() && self.home.input.read(cx).text().trim() == t(words)) { self.home.input.update(cx, |input, cx| input.set_text("", cx)) }
                 if on && !self.home.files.iter().any(|path| reviewed(path)) { return self.draft_pick(None, cx) }
                 self.home.input.read(cx).focus(window);
             }
@@ -326,7 +349,7 @@ impl Workspace {
             Do::RefereeAs(angle) => if let Some(setup) = self.home.refereeing.as_mut() { setup.angle = angle },
             Do::RefereeBy(mode) => if let Some(setup) = self.home.refereeing.as_mut() { setup.mode = mode },
             Do::Start(n) => {
-                let Some((_, _, words, pick)) = STARTS.get(n) else { return };
+                let Some(Start { words, pick, .. }) = STARTS.get(n) else { return };
                 self.home.collect = n == COLLECT;
                 if *pick && !self.home.files.iter().any(|path| crate::comments::is_word(path)) { return self.draft_pick(Some(words), cx) }
                 self.home.input.update(cx, |input, cx| input.set_text(t(words), cx));
@@ -420,7 +443,7 @@ impl Workspace {
                 if !self.home.files.contains(&path) { self.home.files.push(path) }
             }
             if self.home.input.read(cx).text().trim().is_empty() && self.home.refereeing.is_none() {
-                let words = if word { STARTS[1].2 } else if deck && paper { OPENINGS[0] } else if deck { OPENINGS[1] } else { OPENINGS[2] };
+                let words = if word { STARTS[REVIEW].words } else if deck && paper { OPENINGS[0] } else if deck { OPENINGS[1] } else { OPENINGS[2] };
                 self.home.input.update(cx, |input, cx| input.set_text(t(words), cx));
             }
         }
@@ -648,7 +671,7 @@ impl Workspace {
     // ---- the assistant's page, before anything is said
 
     /// The whole window, one level under the home page: 「← 首页」 at the top left, and in the reading column the box of
-    /// the first question, the three quiet starts and 最近对话.
+    /// the first question, the quiet starts and 最近对话.
     pub(crate) fn render_start_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let composer = self.render_home_assistant(window, cx);
         let rows = self.render_talks(cx);
@@ -778,9 +801,7 @@ impl Workspace {
         let model_button = self.model_button("home-model".into(), &model, cx);
         let effort_button = self.effort_button("home-effort".into(), crate::mention::Place::Home, &profile.effort, cx);
         let shelved = self.libraries.iter().any(|info| !info.draft);
-        let starts = SHOWN.iter().map(|n| (*n, &STARTS[*n])).filter(|(n, _)| *n != ACROSS || shelved).map(|(n, (icon, label, ..))| {
-            div().id(("home-start", n)).flex().flex_none().items_center().gap(px(6.)).h(text_px(28.)).px(px(8.)).rounded(px(6.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).cursor_pointer().hover(|s| s.bg(Theme::hover()).text_color(Theme::text())).active(|s| s.bg(Theme::pressed())).on_click(self.on(Cmd::Draft(Do::Start(n)), cx)).child(ui::icon(icon, 13., Theme::text_tertiary())).child(t(label))
-        });
+        let starts = self.render_starts(shelved, window, cx);
         div()
             .relative()
             .flex()
@@ -790,7 +811,27 @@ impl Workspace {
             .child(div().relative().child(card).children(listed))
             .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if let Some(setup) = self.home.exploring { explore_line(setup) } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else if let Some(setup) = self.home.roundtable { crate::roundtable::setup_line(setup) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
             // The starts stand where the box's text begins, not at the card's rounded edge.
-            .child(div().flex().flex_wrap().items_center().gap(px(2.)).ml(px(-8.)).children(starts))
+            .child(div().flex().items_center().gap(px(START_GAP)).ml(px(-8.)).overflow_hidden().children(starts))
+    }
+
+    /// The starts under the box, on one line: with their names where the column has room for all of them, else all
+    /// as icons with the names in their tooltips (design.md, 17 and 63), never a part of them, never a second line.
+    fn render_starts(&self, shelved: bool, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shown: Vec<usize> = SHOWN.iter().copied().filter(|n| *n != ACROSS || shelved).collect();
+        // The column the box stands in (`render_start_page`: the reading column in a page padded 16px each side),
+        // and the 8px the line reaches left of it.
+        let room = (f32::from(window.viewport_size().width) - 32.).min(f32::from(text_px(1.)) * f32::from(theme::manuscript_width())) + 8.;
+        let size = text_px(12.);
+        let named: f32 = shown.iter().map(|n| 2. * START_PAD + 13. + 6. + ui::text_width(start_label(&STARTS[*n]), size, window)).sum::<f32>() + START_GAP * (shown.len() + 1) as f32 + 1. + 2. * START_RULE;
+        let names = named <= room;
+        let mut row: Vec<AnyElement> = Vec::new();
+        for (at, n) in shown.into_iter().enumerate() {
+            let start = &STARTS[n];
+            if at == OWN_PAGE { row.push(div().flex_none().w(px(1.)).h(text_px(14.)).mx(px(START_RULE)).bg(Theme::line()).into_any_element()) }
+            let item = div().id(("home-start", n)).flex().flex_none().items_center().justify_center().h(text_px(28.)).rounded(px(6.)).text_size(size).text_color(Theme::text_secondary()).cursor_pointer().hover(|s| s.bg(Theme::hover()).text_color(Theme::text())).active(|s| s.bg(Theme::pressed())).tooltip(ui::tip(t(start.tip))).on_click(self.on(Cmd::Draft(Do::Start(n)), cx));
+            row.push(if names { item.gap(px(6.)).px(px(START_PAD)).child(ui::icon(start.icon, 13., Theme::text_tertiary())).child(start_label(start)) } else { item.min_w(text_px(28.)).child(ui::icon(start.icon, 14., Theme::text_tertiary())) }.into_any_element());
+        }
+        row
     }
 
     /// 回答中 with a spinner, or 等你同意: said of a conversation at work that is not on show.
