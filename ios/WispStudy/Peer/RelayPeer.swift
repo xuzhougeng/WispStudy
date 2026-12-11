@@ -374,12 +374,18 @@ extension RelayPeer {
         /// `GET /` there answers within 1.5 s, otherwise the far one. A choice under way is waited for, then made again.
         /// `anew`: the far relay is another one now, so choosing it again is a move as well.
         func choose(anew: Bool = false) async {
-            while let choice { await choice.value }
+            // A choice made is cleared by whoever comes back to it first. Cleared only by the one who started it, a
+            // waiter that came back before it awaited the finished choice again and again, which never gives the
+            // actor up: the link stood still, every request and the presence with it, until the app was opened again.
+            while let running = choice {
+                await running.value
+                if choice == running { choice = nil }
+            }
             guard !closed else { return }
             let task = Task { await self.decide(anew: anew) }
             choice = task
             await task.value
-            choice = nil
+            if choice == task { choice = nil }
         }
 
         /// Chooses once, for the first request; later ones wait for that choice.
@@ -834,7 +840,11 @@ extension RelayPeer {
 
         private func set(_ presence: Presence) {
             guard presence != state, state != .unpaired else { return }
+            let was = state
             state = presence
+            // The relay reached again: a poll waiting in the backoff (up to a minute) goes on at once, so that what
+            // the computer answers (待发箱's items among it) comes now.
+            if was == .offline, presence == .here || presence == .away { Task { await backoff.wake() } }
             for (_, watcher) in watchers { watcher.yield(presence) }
         }
 

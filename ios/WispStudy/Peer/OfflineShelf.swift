@@ -124,42 +124,84 @@ final class OfflineShelf: @unchecked Sendable {
 
     /// An answer for a screen: the computer's when it comes, and kept; the kept one when there is one and the computer
     /// cannot answer: it is away or the relay out of reach (`presence`, as the link knows it now, settles that before
-    /// the request's own wait runs out), or the request failed so. Any other failure is the screen's to show.
+    /// the request's own wait runs out), or the request failed so. Any other failure is the screen's to show. Once the
+    /// kept answer is given, the request is cancelled and not waited for: a request held where its cancelling does
+    /// not reach (the link busy with something else) never keeps a screen from what the phone has.
     func answer(_ tool: String, _ args: [String: JSON], presence: @escaping @Sendable () async -> Presence, live: @escaping @Sendable () async throws -> CallAnswer) async throws -> CallAnswer {
         guard Self.keeps(tool), let kept = kept(tool, args) else {
             let fresh = try await live()
             if fresh.image == nil { keep(tool, args, fresh.json) }
             return fresh
         }
-        enum Outcome: Sendable { case fresh(CallAnswer), kept }
-        let outcome: Outcome = try await withThrowingTaskGroup(of: Outcome.self) { group in
-            group.addTask {
-                do {
-                    return .fresh(try await live())
-                } catch let error as PeerError where error.code == .away || error.code == .offline {
-                    return .kept
-                }
+        let first = First<Outcome>()
+        let request = Task {
+            do {
+                let fresh = try await live()
+                if fresh.image == nil { keep(tool, args, fresh.json) }
+                first.say(.fresh(fresh))
+            } catch let error as PeerError where error.code == .away || error.code == .offline {
+                first.say(.kept)
+            } catch {
+                first.say(.failed(error))
             }
-            group.addTask {
-                while true {
-                    let now = await presence()
-                    if now == .away || now == .offline {
-                        try await Task.sleep(for: Self.grace)
-                        return .kept
-                    }
-                    try await Task.sleep(for: .milliseconds(250))
-                }
-            }
-            defer { group.cancelAll() }
-            return try await group.next() ?? .kept
         }
+        let watch = Task {
+            while !Task.isCancelled {
+                let now = await presence()
+                if now == .away || now == .offline {
+                    try await Task.sleep(for: Self.grace)
+                    first.say(.kept)
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        let outcome = await withTaskCancellationHandler { await first.value() } onCancel: { first.say(.failed(CancellationError())) }
+        request.cancel()
+        watch.cancel()
         switch outcome {
         case .fresh(let answer):
-            if answer.image == nil { keep(tool, args, answer.json) }
             return answer
+        case .failed(let error):
+            throw error
         case .kept:
             DispatchQueue.main.async { NotificationCenter.default.post(name: Self.served, object: self) }
             return CallAnswer(json: kept.json)
+        }
+    }
+
+    /// How `answer` ended: the computer's answer, the kept one, or the request's failure.
+    private enum Outcome: Sendable {
+        case fresh(CallAnswer)
+        case kept
+        case failed(Error)
+    }
+}
+
+/// The first of the values said, given to the one who waits for it; those said after it are passed over.
+private final class First<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var said: Value?
+    private var waiter: CheckedContinuation<Value, Never>?
+
+    func say(_ value: Value) {
+        let waiter: CheckedContinuation<Value, Never>? = lock.withLock {
+            guard said == nil else { return nil }
+            said = value
+            defer { self.waiter = nil }
+            return self.waiter
+        }
+        waiter?.resume(returning: value)
+    }
+
+    func value() async -> Value {
+        await withCheckedContinuation { continuation in
+            let ready: Value? = lock.withLock {
+                if let said { return said }
+                waiter = continuation
+                return nil
+            }
+            if let ready { continuation.resume(returning: ready) }
         }
     }
 }
