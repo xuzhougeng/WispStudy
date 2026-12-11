@@ -9,7 +9,7 @@ final class DemoTests: XCTestCase {
 
     func testTheFixturesAreThere() throws {
         XCTAssertGreaterThan(fixtures.calls.count, 20)
-        XCTAssertEqual(fixtures.libraries.count, 2)
+        XCTAssertEqual(fixtures.libraries.count, 3)
         let paper = try XCTUnwrap(fixtures.demoPaper, "the demo's paper with its PDF")
         XCTAssertTrue(paper.title.hasPrefix("Cell Identity"))
         XCTAssertNotNil(fixtures.file(paper.file))
@@ -61,7 +61,7 @@ final class DemoTests: XCTestCase {
     func testTheDemoPeerAnswersLikeTheComputer() async throws {
         let peer = DemoPeer(pace: 0)
         let hello = try await peer.hello()
-        XCTAssertEqual(hello.libraries.array.count, 2)
+        XCTAssertEqual(hello.libraries.array.count, 3)
         let paper = try XCTUnwrap(fixtures.demoPaper)
         let papers = try await peer.call("list_papers", ["library": .string(paper.library), "query": "root tip"]).json
         XCTAssertEqual(papers["papers"].array.map { $0["id"].text }, [paper.paper])

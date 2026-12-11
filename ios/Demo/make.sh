@@ -4,7 +4,8 @@
 #     ios/Demo/make.sh
 #
 # 1. typesets the sample article (article/typeset.swift) into fixtures/demo-article.pdf;
-# 2. runs the `seed` example into a scratch WISP_STUDY_HOME, and adds the demo's paper with
+# 2. runs the `seed` example into a scratch WISP_STUDY_HOME (with the library halfway through its
+#    screening, for 筛选), and adds the demo's paper with
 #    that PDF, its reading marks and a conversation (paper/, a helper outside the workspace);
 # 3. gives that paper the demo's podcast: its sound and script, kept in fixtures/ as
 #    「播客 - …」 (made once with DeepSeek's two voices from the article, as the desktop's 播客
@@ -27,7 +28,7 @@ xcrun swift "$demo/article/typeset.swift" "$out/demo-article.pdf"
 
 cargo +stable build -p wisp_cli
 cargo +stable build -p wisp_core --example seed
-"$root/target/debug/examples/seed" "$home"
+"$root/target/debug/examples/seed" "$home" --screening
 # The helper uses the workspace's lock, so it builds what the workspace builds.
 cp "$root/Cargo.lock" "$demo/paper/Cargo.lock"
 added=$(CARGO_TARGET_DIR="$root/target/demo-paper" cargo +stable run --release --manifest-path "$demo/paper/Cargo.toml" -- "$home" 植物根尖单细胞 "$out/demo-article.pdf")
@@ -76,6 +77,8 @@ for library in libraries:
         if any(f.get("format") == "pdf" for f in record.get("files", [])):
             call("list_references", {"library": lib, "paperId": paper["id"], "limit": 200})
             call("read_fulltext", {"library": lib, "paperId": paper["id"], "page": 1, "pages": 8})
+    # 筛选's queue, whole: the demo works out its parts and pages from it, and keeps the decisions made in memory.
+    call("screening_queue", {"library": lib, "limit": 50})
     for podcast in call("list_podcasts", {"library": lib})["podcasts"]:
         call("read_podcast", {"library": lib, "paperId": podcast["paperId"]})
     for conversation in conversations:

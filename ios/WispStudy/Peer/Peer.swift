@@ -41,6 +41,11 @@ protocol Peer: AnyObject, Sendable {
     func notices() -> AsyncStream<Notice>
     /// Looks once for what waits on the relay (a background refresh): the notices among it go to `notices()`.
     func lookOnce() async
+    /// `screen` (筛选): the person's decision on a paper (`included`, `uncertain` or `irrelevant`), written by the
+    /// computer as one made on its 筛选 page, onto `write` while that stands. The answer names the write it went into.
+    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened
+    /// `unscreen`: the last decision of `write` taken back. `paper` is nil when the write has nothing left.
+    func unscreen(library: String, write: Int) async throws -> Screened
 }
 
 extension Peer {
@@ -49,6 +54,27 @@ extension Peer {
     func reach() -> AsyncStream<Reach> { AsyncStream { $0.finish() } }
     func notices() -> AsyncStream<Notice> { AsyncStream { $0.finish() } }
     func lookOnce() async {}
+    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened { throw PeerError.cannotScreen() }
+    func unscreen(library: String, write: Int) async throws -> Screened { throw PeerError.cannotScreen() }
+}
+
+/// What a decision of 筛选 or its taking back did (docs/dev/mobile.md, "筛选 on the phone"): the write it went into,
+/// the paper and what it is now, and how many papers wait in the queue after it.
+struct Screened: Sendable, Equatable {
+    var write: Int?
+    var paper: String?
+    var screening: String
+    /// Taken back: whether the paper went back to what it was (it was not decided otherwise since).
+    var back: Bool
+    var left: Int?
+
+    init(_ ok: JSON) {
+        write = ok["write"].int
+        paper = ok["paper"].string
+        screening = ok["screening"].text
+        back = ok["back"].bool ?? true
+        left = ok["left"].int
+    }
 }
 
 /// Something that ended on the computer while nobody was at it: an answer, a run through a library, a conversation
@@ -343,6 +369,7 @@ struct PeerError: Error, Sendable, Equatable, LocalizedError {
     static func offlineNear() -> PeerError { PeerError(code: .offline, message: String(localized: "连不上电脑：这次配对只走电脑所在的本机网络，手机要和电脑连着同一个网络，并且允许 Wisp Study 访问本地网络（iPhone 的 设置 › Wisp Study › 本地网络）。要在别的网络里也能用，在电脑的 设置 › 手机 里填上中转服务器，手机回到这个网络里连上一次就会记住它。")) }
     static func unpaired() -> PeerError { PeerError(code: .unpaired, message: String(localized: "和电脑的配对已经取消。")) }
     static func appTooOld() -> PeerError { PeerError(code: .appTooOld, message: String(localized: "电脑上的 Wisp Study 比这个应用新，请更新应用。")) }
+    static func cannotScreen() -> PeerError { PeerError(code: .refused, message: String(localized: "这台电脑上的 Wisp Study 还不能从手机筛选：请把它升级到最新版本。")) }
     static func broken() -> PeerError { PeerError(code: .broken, message: String(localized: "收到的内容读不出来。")) }
 }
 

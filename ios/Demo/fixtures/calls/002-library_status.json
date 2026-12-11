@@ -1,42 +1,33 @@
 {
- "id": "L-1796864730718-a25aee6afa593dab",
- "name": "植物根尖单细胞",
- "topic": "根尖分生组织的单细胞转录组研究：细胞类型图谱、发育轨迹和干细胞微环境。",
+ "id": "L-1796978584933-b882fd5f45408991",
+ "name": "根的单细胞图谱",
+ "topic": "拟南芥等植物根的单细胞转录组研究。",
  "draft": false,
  "note": "",
  "screeningGoal": "",
- "folder": "/tmp/wisp-study-demo/L-1796864730718-a25aee6afa593dab",
- "papers": 2,
- "inbox": 0,
+ "folder": "/tmp/wisp-study-demo/L-1796978584933-b882fd5f45408991",
+ "papers": 26,
+ "inbox": 44,
  "inTrash": 0,
  "screening": {
-  "pending": 2,
-  "included": 0,
+  "pending": 0,
+  "included": 11,
   "uncertain": 0,
-  "irrelevant": 0
+  "irrelevant": 15
  },
  "reading": {
-  "unread": 1,
-  "skimmed": 1,
+  "unread": 26,
+  "skimmed": 0,
   "read": 0
  },
  "fulltext": {
   "missing": 0,
-  "linked": 1,
-  "stored": 1,
+  "linked": 26,
+  "stored": 0,
   "textless": 0
  },
  "fields": [],
- "tags": [
-  {
-   "tag": "单细胞",
-   "papers": 1
-  },
-  {
-   "tag": "示例",
-   "papers": 1
-  }
- ],
+ "tags": [],
  "labels": {
   "screening": {
    "pending": "待判断",

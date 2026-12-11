@@ -1,0 +1,41 @@
+{
+ "id": "P-1796978584880-7948c40c912610fd",
+ "title": "Language Models are Few-Shot Learners",
+ "doi": "",
+ "pmid": "",
+ "authors": "Brown, Tom B.; Mann, Benjamin; Ryder, Nick; Subbiah, Melanie",
+ "year": 2020,
+ "journal": "Advances in Neural Information Processing Systems",
+ "volume": "",
+ "issue": "",
+ "pages": "",
+ "publicationStatus": "published",
+ "url": "",
+ "abstract": "We show that scaling up language models greatly improves task-agnostic, few-shot performance.",
+ "notes": "",
+ "tags": [
+  "预训练",
+  "评测"
+ ],
+ "screening": "pending",
+ "screeningReason": "",
+ "reviewedAt": "",
+ "reading": "unread",
+ "starred": false,
+ "source": "示例数据",
+ "fields": {
+  "方法": [
+   "Transformer",
+   "预训练"
+  ]
+ },
+ "fulltext": "missing",
+ "addedAt": "2026-11-07T08:00:00.000Z",
+ "updatedAt": "2026-12-11T08:43:04.880Z",
+ "fieldProposals": [],
+ "link": "",
+ "journalMetrics": null,
+ "suggestion": null,
+ "files": [],
+ "pdfAnnotationCount": 0
+}

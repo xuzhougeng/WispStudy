@@ -1,22 +1,5 @@
 {
- "paperId": "P-1796864832682-4dde4ca5116f1630",
- "conversations": [
-  {
-   "id": "C-1796864832693-5ed38a87f5df04e2",
-   "title": "这篇文章用的是什么测序方法？",
-   "questions": [
-    {
-     "number": 1,
-     "text": "这篇文章用的是什么测序方法？",
-     "images": 0
-    },
-    {
-     "number": 2,
-     "text": "原生质体的酶解时间为什么要控制？",
-     "images": 0
-    }
-   ]
-  }
- ],
+ "paperId": "P-1796978584953-51a4bd4155710b6a",
+ "conversations": [],
  "saved": []
 }

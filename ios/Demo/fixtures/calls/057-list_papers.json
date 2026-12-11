@@ -4,7 +4,7 @@
  "offset": 0,
  "papers": [
   {
-   "id": "P-1796864730716-3e87b2b9c9ea871d",
+   "id": "P-1796978584879-11385ed40f7aa888",
    "title": "Attention Is All You Need",
    "authors": "Vaswani, Ashish 等",
    "year": 2017,
@@ -22,7 +22,7 @@
    "suggested": null
   },
   {
-   "id": "P-1796864730717-dcd1eeb1d1bc0321",
+   "id": "P-1796978584879-d64904b9b429edf6",
    "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
    "authors": "Devlin, Jacob 等",
    "year": 2019,
@@ -39,7 +39,7 @@
    "suggested": null
   },
   {
-   "id": "P-1796864730717-c3434ffa015bfed6",
+   "id": "P-1796978584880-988b27559b34c186",
    "title": "Long Short-Term Memory",
    "authors": "Hochreiter, Sepp; Schmidhuber, Jürgen",
    "year": 1997,
@@ -56,7 +56,7 @@
    "suggested": null
   },
   {
-   "id": "P-1796864730718-9fa094448b90ab36",
+   "id": "P-1796978584880-7948c40c912610fd",
    "title": "Language Models are Few-Shot Learners",
    "authors": "Brown, Tom B. 等",
    "year": 2020,
@@ -74,7 +74,7 @@
    "suggested": null
   },
   {
-   "id": "P-1796864730718-f844bcaf7110be14",
+   "id": "P-1796978584880-22a53dcbffce4ac7",
    "title": "一篇只有题目的条目：等待补全信息",
    "authors": "",
    "year": null,

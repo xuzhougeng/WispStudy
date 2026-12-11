@@ -1,15 +1,15 @@
 {
- "id": "C-1796864730718-ad771de2fdb3e043",
+ "id": "C-1796978584881-d03060b264368656",
  "title": "Transformer 为什么能取代 RNN？",
  "library": {
-  "id": "L-1796864730696-086d511170f6120b",
+  "id": "L-1796978584842-04c35ff06a3b69ac",
   "name": "大语言模型"
  },
  "about": {
   "kind": "library"
  },
- "createdAt": "2026-12-10T01:05:30.718Z",
- "updatedAt": "2026-12-10T01:05:30.718Z",
+ "createdAt": "2026-12-11T08:43:04.881Z",
+ "updatedAt": "2026-12-11T08:43:04.881Z",
  "questions": 9,
  "messages": [
   {

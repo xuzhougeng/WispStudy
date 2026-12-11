@@ -23,8 +23,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Headphones
@@ -40,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.R
 import com.wisp.study.remote.Podcasts
+import com.wisp.study.remote.Screening
 import com.wisp.study.remote.at
 import com.wisp.study.remote.bool
 import com.wisp.study.remote.int
@@ -65,7 +69,7 @@ import com.wisp.study.remote.text
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 
-/** A library's papers, with search; 添加文献 ([AddPaperSheet]), 笔记 and 历史 in the bar, the library's assistant at the bottom right ([AskButton]); a long press on a paper offers
+/** A library's papers, with search and the way into 筛选 over them; 添加文献 ([AddPaperSheet]), 笔记 and 历史 in the bar, the library's assistant at the bottom right ([AskButton]); a long press on a paper offers
  * quick questions and the ways to its PDF, notes and conversations ([PaperActions]). */
 @Composable
 fun LibraryScreen(s: Screen, route: Route.Library) {
@@ -90,6 +94,29 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
     // 播客 is offered only when the library has one.
     val podcasts = s.keep("podcasts") { Held(0) }
     LaunchedEffect(route.id) { podcasts.value = Podcasts.count(s.peer, listOf(route.id)) }
+    // 筛选: a row over the list when papers wait to be decided, counted again whenever 筛选 opens or closes (papers
+    // were decided there) and when the library comes back on screen. A computer of an earlier build reads as none.
+    val waiting = s.keep("waiting") { Held(0) }
+    val screeningOpen = s.nav.stack.any { (it.route as? Route.Screening)?.library == route.id }
+    LaunchedEffect(route.id, screeningOpen) { waiting.value = Screening.waitingIn(s.peer, route.id) }
+    // On a large screen 筛选 stands beside the list: the row follows what it counts as papers are decided there. Its
+    // model is made when its screen is first drawn, after this one, so it is looked for until it is there.
+    val beside = s.keep("beside") { Held<Screening?>(null) }
+    LaunchedEffect(screeningOpen) {
+        beside.value = null
+        if (!screeningOpen) return@LaunchedEffect
+        repeat(40) {
+            s.nav.stack.firstNotNullOfOrNull { e -> (e.route as? Route.Screening)?.takeIf { it.library == route.id }?.let { e.kept["screening"] as? Screening } }
+                ?.let { beside.value = it; return@LaunchedEffect }
+            delay(50)
+        }
+    }
+    val live = beside.value?.state?.collectAsState()?.value?.takeIf { !it.loading && it.error == null }?.total
+    val shownWaiting = live ?: waiting.value
+    val screeningRow: @Composable () -> Unit = {
+        ScreeningRow(shownWaiting) { s.open(Route.Screening(route.id, route.name)) }
+        HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
+    }
     // 添加文献: the sheet, and the list read again once a paper was added here from the phone.
     val adding = s.keep("adding") { Held(false) }
     val added = s.keep("added") { Held(s.state.added[route.id] ?: 0) }
@@ -115,11 +142,14 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
         SearchField(query.value, { query.value = it }, stringResource(R.string.search_papers), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         Loaded(load.value, retry = { retry.value++ }) { answer ->
             val papers = answer.at("papers").list
+            val offerScreening = shownWaiting > 0 && query.value.isBlank()
             if (papers.isEmpty()) {
+                if (offerScreening) screeningRow()
                 if (query.value.isBlank()) Empty(Icons.Outlined.Description, stringResource(R.string.library_empty), stringResource(R.string.library_empty_why))
                 else Empty(Icons.Outlined.SearchOff, stringResource(R.string.search_nothing, query.value), null)
             } else {
                 LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = ASK_ROOM)) {
+                    if (offerScreening) item(key = "screening") { screeningRow() }
                     val total = answer.at("total").int
                     if (total != null && total > papers.size) item {
                         Text(stringResource(R.string.papers_shown, total, papers.size), style = MaterialTheme.typography.bodySmall, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -136,6 +166,17 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
     }
     held.value?.let { paper -> PaperActions(s, route.id, paper) { held.value = null } }
     if (adding.value) AddPaperSheet(s.state, s.peer, library = route.id, libraryName = route.name, open = s::open) { adding.value = false }
+}
+
+/** 筛选 · N 篇等你判断: the way into the library's screening queue. */
+@Composable
+private fun ScreeningRow(waiting: Int, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = open).padding(horizontal = 16.dp, vertical = 12.dp).testTag("screening"), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Checklist, contentDescription = null, tint = wisp.accent, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(12.dp))
+        Text(stringResource(R.string.screening_waiting, waiting), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = wisp.muted, modifier = Modifier.size(20.dp))
+    }
 }
 
 /** A field to search in: a grey pill with the magnifier, cleared by its ×. */

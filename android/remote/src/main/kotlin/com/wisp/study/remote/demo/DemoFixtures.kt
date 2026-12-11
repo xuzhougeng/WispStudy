@@ -108,6 +108,22 @@ class DemoFixtures(private val read: (String) -> ByteArray?) {
         return jsonOf("total" to rows.size, "offset" to offset, "podcasts" to rows.drop(offset).take(limit))
     }
 
+    /**
+     * `screening_queue` over the kept queue of a library (`make.sh` keeps all of it): the papers [decided] in this demo
+     * leave it, and its part (`group`), counts and page are worked out here as the computer works them out.
+     */
+    fun screeningQueue(args: Map<String, JsonElement>, decided: Map<String, String>): JsonElement {
+        val kept = answer("screening_queue", mapOf("library" to (args["library"] ?: JsonNull))) as? JsonObject
+            ?: return jsonOf("goal" to "", "total" to 0, "matching" to 0, "offset" to 0, "counts" to emptyMap<String, Int>(), "papers" to emptyList<Any>())
+        val queue = kept.at("papers").list.filter { it.at("id").text !in decided }
+        val group = args["group"].str ?: ""
+        val matching = if (group.isEmpty()) queue else queue.filter { it.at("group").text == group }
+        val counts = queue.groupingBy { it.at("group").text }.eachCount()
+        val offset = (args["offset"].int ?: 0).coerceAtLeast(0)
+        val limit = (args["limit"].int ?: 20).coerceAtLeast(0)
+        return kept.with("total", queue.size).with("matching", matching.size).with("offset", offset).with("counts", counts).with("papers", matching.drop(offset).take(limit))
+    }
+
     class DemoPaper(val library: String, val paper: String, val file: String, val title: String)
 
     /** The demo's own paper: the one whose PDF is in the app. */
