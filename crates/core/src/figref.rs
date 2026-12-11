@@ -272,21 +272,23 @@ pub fn taken_apart(marks: &[Mark], drawings: &[Drawing], page: (f32, f32), frame
     let rects: Vec<[f32; 4]> = spans.iter().map(|(start, end, _)| lines[*start..*end].iter().map(line_box).reduce(union).unwrap_or_default()).collect();
     let keys: Vec<Option<Key>> = spans.iter().map(|(.., caption)| key_of(&caption.label)).collect();
     let legends: Vec<Legend> = rects.iter().zip(&keys).map(|(rect, key)| Legend { rect: *rect, table: key.is_some_and(|key| key.kind == Kind::Table) }).collect();
-    let mut layers = figfind::layers(marks, drawings, page, &legends, frame);
-    // A number with nothing after it that stands within the piece it would take is a label in that
-    // figure ("Fig. 5g" over the panel another figure shows larger), not its caption: a caption stands by
-    // its figure, not in it. The page is taken apart again without it, so the figure is one that no
-    // caption of the page takes and goes to the legend on the page next to it.
+    // A number that says nothing after it (no two words: a panel's letter at most) and stands within the
+    // piece it would take is a label in that figure ("Fig. 5g" over the panel another figure shows
+    // larger), not its caption: a caption stands by its figure, not in it. The page is taken apart again
+    // without it, and again while another label takes the figure in its place, so the figure is one that
+    // no caption of the page takes and goes to the legend on the page next to it.
     let within = |rect: [f32; 4], piece: [f32; 4]| rect[0] >= piece[0] && rect[1] >= piece[1] && rect[2] <= piece[2] && rect[3] <= piece[3];
-    let labels: Vec<bool> = (0..spans.len()).map(|at| spans[at].2.legend.is_empty() && layers.found.captioned[at].is_some_and(|piece| within(rects[at], piece))).collect();
-    if labels.contains(&true) {
-        let kept: Vec<usize> = (0..spans.len()).filter(|at| !labels[*at]).collect();
-        let mut again = figfind::layers(marks, drawings, page, &kept.iter().map(|at| legends[*at]).collect::<Vec<_>>(), frame);
+    let mute = |legend: &str| legend.split_whitespace().filter(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 2).count() < 2;
+    let mut kept: Vec<usize> = (0..spans.len()).collect();
+    let layers = loop {
+        let mut layers = figfind::layers(marks, drawings, page, &kept.iter().map(|at| legends[*at]).collect::<Vec<_>>(), frame);
         let mut captioned = vec![None; spans.len()];
-        for (piece, at) in again.found.captioned.into_iter().zip(&kept) { captioned[*at] = piece }
-        again.found.captioned = captioned;
-        layers = again;
-    }
+        for (piece, at) in layers.found.captioned.iter().zip(&kept) { captioned[*at] = *piece }
+        layers.found.captioned = captioned;
+        let labels: Vec<usize> = kept.iter().copied().filter(|at| mute(&spans[*at].2.legend) && layers.found.captioned[*at].is_some_and(|piece| within(rects[*at], piece))).collect();
+        if labels.is_empty() { break layers }
+        kept.retain(|at| !labels.contains(at));
+    };
     let found = &layers.found;
     let mut out = vec![];
     for (at, (start, _, caption)) in spans.iter().enumerate() {
@@ -861,9 +863,11 @@ mod tests {
         // one panel of it "Fig. 5g" says where that panel is shown larger.
         let mut marks = glyphs(60., 60., &["cells of seedling hypocotyls were confirmed by the spatial data in most stages."]);
         marks.extend(glyphs(420., 372., &["Fig. 5g"]));
+        // Nature Metabolism has two over its Fig. 1, one with a panel's letter under it.
+        marks.extend(glyphs(600., 100., &["Fig. 1c", "i"]));
         let shapes = drawn(&[[60., 110., 300., 400.], [310., 110., 540., 400.], [60., 410., 540., 740.]]);
         let (shown, loose) = seen(&marks, &shapes, PAGE, None);
-        assert_eq!(shown.iter().map(|shown| (shown.label.as_str(), shown.figure)).collect::<Vec<_>>(), vec![("Fig. 5g", None)]);
+        assert_eq!(shown.iter().map(|shown| (shown.label.as_str(), shown.figure)).collect::<Vec<_>>(), vec![("Fig. 5g", None), ("Fig. 1c", None)]);
         assert_eq!(loose.len(), 1);
         let [x0, y0, x1, y1] = loose[0];
         assert!(x0 <= 60. && y0 <= 110. && x1 >= 540. && y1 >= 740., "{loose:?}");
