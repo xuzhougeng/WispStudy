@@ -350,7 +350,7 @@ fn turn_of(run: &Roundtable, round: &Round, speech: &Speech) -> stage::Turn {
         let to = reply.to.trim();
         run.seated().find(|guest| guest.id != speech.guest && !guest.name.is_empty() && !to.is_empty() && (to.contains(guest.name.as_str()) || guest.name.contains(to))).map(|guest| (guest.id, reply.kind))
     });
-    stage::Turn { key: format!("{}-{}", round.n, speech.guest).into(), speaker: speech.guest, to: answered.map(|(id, _)| id), retort: answered.map_or(Retort::Answer, |(_, kind)| kind), gist: speech.gist.clone().into(), shifts: speech.stance == Stance::Shifts }
+    stage::Turn { key: format!("{}-{}", round.n, speech.guest).into(), speaker: speech.guest, to: answered.map(|(id, _)| id), retort: answered.map_or(Retort::Answer, |(_, kind)| kind), gist: speech.gist.clone().into(), shifts: speech.stance == Stance::Shifts, cry: None, tag: None }
 }
 
 /// What is being done for a step, in a few words.

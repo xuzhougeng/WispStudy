@@ -202,7 +202,14 @@ pub enum What {
     /// The dead of the night, said at daybreak without how.
     Dawn { dead: Vec<usize> },
     Died { seat: usize, role: Role, cause: Cause },
-    Said { seat: usize, words: String, how: How },
+    /// A speech, and what it says it stands on (`Stand`), as the speaker marked it.
+    Said {
+        seat: usize,
+        words: String,
+        how: How,
+        #[serde(default, skip_serializing_if = "Stand::is_empty")]
+        stand: Stand,
+    },
     /// Every vote at once, voter and whom (none: abstained), by the voter's seat.
     Votes { votes: Vec<(usize, Option<usize>)>, pk: bool },
     Tied { seats: Vec<usize> },
@@ -250,7 +257,7 @@ impl Event {
             What::Checked { target, wolf } => format!("你查验了 {target} 号：{}。", if *wolf { "狼人" } else { "好人" }),
             What::Dawn { dead } => if dead.is_empty() { "天亮了，昨晚是平安夜。".into() } else { format!("天亮了，昨晚 {} 死亡。", seats_in_words(dead)) },
             What::Died { seat, role, cause } => format!("{seat} 号（{}）{}。", role.label(), cause.label()),
-            What::Said { seat, words, how } => format!("{seat} 号{}：{}", how.label(), words.trim()),
+            What::Said { seat, words, how, .. } => format!("{seat} 号{}：{}", how.label(), words.trim()),
             What::Votes { votes, pk } => {
                 let votes = votes.iter().map(|(voter, target)| target.map_or(format!("{voter} 号弃票"), |target| format!("{voter} 号→{target} 号"))).collect::<Vec<_>>();
                 format!("{}：{}。", if *pk { "PK 投票" } else { "投票" }, votes.join("，"))
@@ -317,6 +324,34 @@ pub struct Answer {
     pub save: bool,
     /// What the player thinks and does not say: only that seat sees it.
     pub thought: String,
+    /// What a speech or last words say they stand on; read only for those.
+    #[serde(flatten)]
+    pub stand: Stand,
+}
+
+/// What a speech says it stands on, as the speaker marks it beside its words: the role it claims, a check it reports,
+/// the one seat it goes after. Nothing of it is held against the truth (a wolf claims the seer and reports a false
+/// check as the words do), only against the table: the seats named are other seats in the game. It is the shape of the
+/// speech for whoever shows the game (查杀, 对跳, 点名), never something a player is told: the others read the words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stand {
+    pub claim: Option<Role>,
+    pub check: Option<Check>,
+    pub aim: Option<usize>,
+}
+
+/// A check a speech reports: whom, and whether as a wolf (查杀) or good (金水).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub seat: usize,
+    pub wolf: bool,
+}
+
+impl Stand {
+    pub fn is_empty(&self) -> bool {
+        *self == Stand::default()
+    }
 }
 
 impl Answer {
@@ -570,6 +605,11 @@ impl Game {
                 _ => {}
             }
         }
+        // A speech names other seats of the table, or none.
+        let stand = if matches!(ask.act, Act::Talk { .. } | Act::Words) { answer.stand.clone() } else { Stand::default() };
+        for named in stand.check.map(|check| check.seat).into_iter().chain(stand.aim) {
+            if named == seat || !(1..=self.seats.len()).contains(&named) { return Err(format!("check 和 aim 只能写别人的座位号（1 到 {}，不含你自己的 {seat} 号），没有就写 null。", self.seats.len())) }
+        }
         if !answer.thought.trim().is_empty() { self.tell(Seen::Seats(vec![seat]), What::Thought { seat, words: answer.thought.trim().into() }) }
         let words = answer.words.trim().to_string();
         match ask.act {
@@ -598,11 +638,11 @@ impl Game {
             }
             Act::Shoot => self.shoot(seat, answer.pick),
             Act::Words => {
-                self.tell(Seen::All, What::Said { seat, words, how: How::Words });
+                self.tell(Seen::All, What::Said { seat, words, how: How::Words, stand });
                 if let Stage::Due { queue, .. } = &mut self.stage { queue.pop_front(); }
             }
             Act::Talk { pk } => {
-                self.tell(Seen::All, What::Said { seat, words, how: if pk { How::Pk } else { How::Talk } });
+                self.tell(Seen::All, What::Said { seat, words, how: if pk { How::Pk } else { How::Talk }, stand });
                 if let Stage::Talk { at, .. } = &mut self.stage { *at += 1 }
             }
             Act::Vote { .. } => if let Stage::Vote { votes, .. } = &mut self.stage { votes.push((seat, answer.pick)) },
@@ -1025,7 +1065,7 @@ mod tests {
                 assert!(ask.options.iter().all(|&seat| game.alive(seat)));
                 let pick = if ask.options.is_empty() || (ask.may_pass && draw(5) == 0) { None } else { Some(ask.options[draw(ask.options.len())]) };
                 let save = matches!(ask.act, Act::Brew { antidote: true, .. }) && pick.is_none() && draw(2) == 0;
-                game.answer(ask.seat, Answer { pick, save, words: "……".into(), thought: String::new() }).unwrap_or_else(|error| panic!("seed {seed}: {error} {ask:?}"));
+                game.answer(ask.seat, Answer { pick, save, words: "……".into(), ..Answer::default() }).unwrap_or_else(|error| panic!("seed {seed}: {error} {ask:?}"));
                 if steps == 25 { assert_eq!(serde_json::from_str::<Game>(&serde_json::to_string(&game).unwrap()).unwrap(), game) }
                 steps += 1;
                 assert!(steps < 5_000, "seed {seed} does not end");

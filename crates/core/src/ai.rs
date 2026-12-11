@@ -1786,7 +1786,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 11] = [
+pub const SLASH: [Slash; 13] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1850,6 +1850,8 @@ pub const SLASH: [Slash; 11] = [
         template: "把这份稿件里手打的引用换成文献库的引用：{}\n\n稿件里的引用有两种。[@Key] 是文献库的引用：导出时按用户选的引用格式重新编号、排出参考文献表。手打的引用只是文字：[1]、[2, 4–6]、^61–63^ 这样的上标编号、(Zhang et al., 2024)、张三等（2020），导出时原样不动。这次只做一件事：把后一种换成前一种，别的文字一字不改。\n\n1. 调用 link_citations（manuscript 填这份稿件），不必先读全稿。它按稿件所出自的 Word 文件的参考文献表，把所引的每一条都确定是文献库里某篇文献的引用一次换完，结果里说留下了什么、为什么。\n2. 结果的 notInLibrary 有条目时：用 import_docx_references（path 填结果里的 file）把参考文献表收进文献库，它的 unresolved 里你读得懂的条目用 entries 补上；然后再调用一次 link_citations。\n3. 结果的 left 里还有引用时：只有从上下文和参考文献表能确定指的是哪一篇，才用 read_manuscript 读那一节、用 edit_section 把它改成 [@文献ID]（上标连同 ^ 整个换掉，紧贴前面的词时前面加一个空格；范围展开成每一篇）；拿不准的不要猜，保持原样。\n4. link_citations 说这份稿件不是从 Word 文件导入的时：用 read_manuscript 读全稿，按稿件里的参考文献表逐条用 list_papers 找到文献，库里没有的列给用户；再用 edit_section 逐节改，规则同上。\n\n完成后用几句话告诉用户：换了多少处、涉及多少篇文献、其中新收进文献库多少篇；参考文献表共几条，正文引用的条目有几条已经换成了文献库的引用；还没有换的引用和条目，用条目号和原因说清楚；只按文字读出、没有联网核对过的条目请他核对。不要列逐条的对应表，不要在回答里写工具名和字段名。最后提醒：每节改动前的文字留作了版本，可以恢复；手打的参考文献表那一节还在稿件里，导出时文末会另有一份按引用格式排出的参考文献表，确认无误后可以在大纲里删掉那一节。",
         alone: "写作页上正在写的这份稿件",
     },
+    Slash { name: ROUNDTABLE, about: "开一场圆桌：几位嘉宾各持一种观点讨论你的问题，最后写成报告", hint: "", template: "", alone: "" },
+    Slash { name: WEREWOLF, about: "开一局狼人杀：几个模型围坐一桌玩，你旁观或入座", hint: "", template: "", alone: "" },
     Slash { name: COMPACT, about: "把较早的对话压缩成摘要，腾出模型的上下文", hint: "", template: "", alone: "" },
     Slash { name: "new", about: "开始一次新对话", hint: "", template: "", alone: "" },
 ];
@@ -1866,9 +1868,14 @@ pub const COMPACT: &str = "compact";
 /// own by that name comes before it.
 pub const AUDIT: &str = "ria";
 
-/// The commands that open 狼人杀's column (`werewolf`), taken as `AUDIT` is: never offered, listed or named, and only
-/// typed in full with nothing after it.
-pub const WEREWOLF: [&str; 2] = ["狼人杀", "werewolf"];
+/// The command that sets a question at the round table (`roundtable`), in a conversation made for it: the home
+/// page's box carries it out, as its start 开圆桌.
+pub const ROUNDTABLE: &str = "roundtable";
+
+/// The command that opens 狼人杀's column (`werewolf`); like `/new`, the window carries it out. `WEREWOLF_TOO` is the
+/// same command typed in Chinese, taken when typed in full and not listed.
+pub const WEREWOLF: &str = "werewolf";
+pub const WEREWOLF_TOO: &str = "狼人杀";
 
 /// A command the person wrote: a name and the request it stands for, kept
 /// in `Settings::commands`. It is a prompt template and nothing more: it
@@ -1923,6 +1930,8 @@ pub enum Input {
     Audit,
     /// `WEREWOLF`: a game of 狼人杀 beside a conversation made for it.
     Werewolf,
+    /// `ROUNDTABLE`: a round table on the question that follows, or on one still to be written when none does.
+    Roundtable(String),
     /// A connector's tool called by its name, run without the model: `tool` the name the model knows it by, `args`
     /// made of what follows the name (`connector::direct_args`).
     Direct { tool: String, args: Value },
@@ -1942,12 +1951,12 @@ pub fn read_input(input: &str, custom: &[Command], skills: &[Skill], tools: &[cr
         if let Some(command) = custom.iter().find(|command| command.name == name) { return command.expand(argument.trim()).map(Input::Ask) }
         if let Some(skill) = callable(custom, skills).find(|skill| skill.name.to_lowercase() == name.to_lowercase()) { return skill::request(skill, argument.trim()).map(Input::Ask) }
         if name == AUDIT && argument.trim().is_empty() { return Ok(Input::Audit) }
-        if WEREWOLF.contains(&name) && argument.trim().is_empty() { return Ok(Input::Werewolf) }
+        if name == WEREWOLF_TOO { return Ok(Input::Werewolf) }
         if let Some(tool) = crate::connector::called(tools, name) { return crate::connector::direct_args(tool, argument.trim()).map(|args| Input::Direct { tool: tool.name.clone(), args }) }
         let known = SLASH.iter().map(|command| (command.name, command.about)).chain(custom.iter().map(|command| (command.name.as_str(), command.about.as_str()))).chain(callable(custom, skills).map(|skill| (skill.name.as_str(), ""))).chain(direct(custom, skills, tools).map(|tool| (tool.name.as_str(), "")));
         return Err(format!("没有 /{name} 这个命令。可用：{}", known.map(|(name, about)| if about.is_empty() { format!("/{name}") } else { format!("/{name}（{about}）") }).collect::<Vec<_>>().join("、")));
     };
-    if command.template.is_empty() { return Ok(if command.name == COMPACT { Input::Compact } else { Input::NewChat }) }
+    if command.template.is_empty() { return Ok(match command.name { COMPACT => Input::Compact, WEREWOLF => Input::Werewolf, ROUNDTABLE => Input::Roundtable(argument.trim().to_string()), _ => Input::NewChat }) }
     let argument = if argument.trim().is_empty() { command.alone } else { argument.trim() };
     if argument.is_empty() { return Err(format!("/{name} 后面写上内容：{}。", command.about)) }
     Ok(Input::Ask(command.template.replace("{}", argument)))
@@ -2020,7 +2029,7 @@ pub fn slash_matches(input: &str, custom: &[Command], skills: &[Skill], tools: &
     // A skill's name may have capitals; a command's has none.
     let (mut found, rest): (Vec<Offer>, Vec<Offer>) = all.into_iter().partition(|offer| offer.name.to_lowercase().starts_with(&typed));
     // `AUDIT` typed in full is that command: one that only has the letters in its description (a skill about bacteria) does not take its Enter.
-    if !typed.is_empty() && typed != AUDIT && !WEREWOLF.contains(&typed.as_str()) { found.extend(rest.into_iter().filter(|offer| offer.about.to_lowercase().contains(&typed))) }
+    if !typed.is_empty() && typed != AUDIT { found.extend(rest.into_iter().filter(|offer| offer.about.to_lowercase().contains(&typed))) }
     found
 }
 
@@ -3626,8 +3635,13 @@ mod tests {
         assert!(read_input("/ria x", &[], &[], &[]).unwrap_err().starts_with("没有 /ria 这个命令") && !read_input("/nope", &[], &[], &[]).unwrap_err().contains("ria"));
         assert_eq!(read_input("/ria", &[Command { name: "ria".into(), about: String::new(), template: "mine".into() }], &[], &[]).unwrap(), Input::Ask("mine".into()));
         assert!(slash_matches("/r", &[], &[], &[]).iter().all(|offer| offer.name != AUDIT) && SLASH.iter().all(|command| command.name != AUDIT));
+        // 狼人杀 is offered, under its English name and by the words of its description, and runs as `/new` does.
         assert_eq!((read_input("/狼人杀", &[], &[], &[]).unwrap(), read_input("/werewolf", &[], &[], &[]).unwrap()), (Input::Werewolf, Input::Werewolf));
-        assert!(slash_matches("/w", &[], &[], &[]).iter().all(|offer| !WEREWOLF.contains(&offer.name.as_str())) && !read_input("/nope", &[], &[], &[]).unwrap_err().contains("狼人杀"));
+        for typed in ["/w", "/狼人"] { assert!(slash_matches(typed, &[], &[], &[]).iter().any(|offer| offer.name == WEREWOLF && offer.runs), "{typed}") }
+        // So is the round table, with its question after it or none.
+        assert_eq!(read_input("/roundtable 禁食的长期益处被高估了吗？", &[], &[], &[]).unwrap(), Input::Roundtable("禁食的长期益处被高估了吗？".into()));
+        assert_eq!(read_input("/roundtable", &[], &[], &[]).unwrap(), Input::Roundtable(String::new()));
+        assert!(slash_matches("/圆桌", &[], &[], &[]).iter().any(|offer| offer.name == ROUNDTABLE));
         // Letters of it in the description of a command or a skill do not put that one in the way of it.
         let bacteria = [Command { name: "strains".into(), about: "Compare bacteria".into(), template: "{}".into() }];
         assert!(slash_matches("/ria", &bacteria, &[], &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[], &[]).len() == 1);
@@ -3672,12 +3686,12 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "compact", "new", "style-check", "润色", "empty"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "werewolf", "compact", "new", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
         let offers = slash_matches("/", &own, &[], &[]);
-        assert!(offers.iter().all(|offer| offer.custom == !SLASH.iter().any(|command| command.name == offer.name) && offer.runs == matches!(offer.name.as_str(), "new" | "compact")));
+        assert!(offers.iter().all(|offer| offer.custom == !SLASH.iter().any(|command| command.name == offer.name) && offer.runs == matches!(offer.name.as_str(), "new" | "compact" | "roundtable" | "werewolf")));
 
         let problem = |name: &str| command_name_problem(name, own.iter().map(|command| command.name.as_str()));
         for good in ["methods-check", "检查方法", "a_1"] { assert_eq!(problem(good), None, "{good}") }
@@ -3744,7 +3758,7 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "compact", "new"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "werewolf", "compact", "new"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[], &[]).is_err());

@@ -963,7 +963,7 @@ impl Workspace {
         let (offered, picked) = (self.home_slash(cx).len(), self.home.slash);
         match event {
             // As in a conversation's box (`chat_input`): Enter on a command in the list takes it; otherwise the question goes.
-            InputEvent::Submit | InputEvent::Tab if offered > 0 => return self.pick_slash(Place::Home, picked, cx),
+            InputEvent::Submit | InputEvent::Tab if offered > 0 => return self.pick_slash(Place::Home, picked, Some(window), cx),
             InputEvent::Submit => return self.draft_send(window, cx),
             InputEvent::Images => {
                 let pictures = self.home.input.update(cx, |input, _| input.take_images()).into_iter().map(|image| crate::chat_state::Picture::Bytes(image.bytes)).collect();

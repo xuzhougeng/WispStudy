@@ -11,6 +11,8 @@
 //! roles. Decisions that do not wait on each other are asked at once (a night's guard, seer and wolf, a day's votes).
 //! At the end, by model: decisions asked, how many held the first time, were asked again, or were decided for the
 //! seat: because what it answered did not hold (`fell`) or because its service did not answer (`down`); the tokens the service counted, how many of them it read from its cache; and the games its side won.
+//! And of its speeches and last words, how many marked a claimed role, a reported check, a seat they go after (`Stand`,
+//! what the window's stage acts out); the replay writes the marks beside the words, 〔跳预言家·查杀 5·→5〕.
 //! `--quiet` prints only the end of each game and the table.
 
 use std::collections::BTreeMap;
@@ -18,7 +20,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use wisp_core::ai::{self, ChatEvent, Profile, Protocol};
 use wisp_core::usage::Usage;
-use wisp_core::werewolf::{Event, Game, Rules, Seen, What, Win, play};
+use wisp_core::werewolf::{Act, Event, Game, Rules, Seen, Stand, What, Win, play};
 
 /// What one model did over the games.
 #[derive(Default)]
@@ -33,6 +35,10 @@ struct Tally {
     seconds: f32,
     played: usize,
     won: usize,
+    speeches: usize,
+    claims: usize,
+    checks: usize,
+    aims: usize,
 }
 
 fn main() {
@@ -88,6 +94,15 @@ fn main() {
                         (None, _) => tally.again += 1,
                     }
                 }
+                if matches!(ask.act, Act::Talk { .. } | Act::Words) {
+                    let stand = &decided.answer.stand;
+                    let mut tallies = tallies.lock().unwrap();
+                    let tally = tallies.entry(model_of(ask.seat)).or_default();
+                    tally.speeches += 1;
+                    tally.claims += stand.claim.is_some() as usize;
+                    tally.checks += stand.check.is_some() as usize;
+                    tally.aims += stand.aim.is_some() as usize;
+                }
                 if let Err(error) = game.answer(ask.seat, decided.answer) { println!("    !!! {} 号的回答没有被规则接受：{error}", ask.seat) }
             }
             if !quiet { for line in game.log[shown..].iter().map(|event| host_line(&game, event)).filter(|line| !line.is_empty()) { println!("{line}") } }
@@ -113,12 +128,12 @@ fn main() {
         }
     }
     println!("\n{}", endings.join("\n"));
-    println!("\n{:<28} {:>5} {:>5} {:>5} {:>5} {:>5} {:>6} {:>9} {:>9} {:>7} {:>8} {:>6} {:>5}", "model", "asked", "first", "again", "fell", "down", "reqs", "input", "cached", "cache%", "output", "s/req", "won");
+    println!("\n{:<28} {:>5} {:>5} {:>5} {:>5} {:>5} {:>6} {:>9} {:>9} {:>7} {:>8} {:>6} {:>5} {:>6} {:>5} {:>5} {:>5}", "model", "asked", "first", "again", "fell", "down", "reqs", "input", "cached", "cache%", "output", "s/req", "won", "speech", "claim", "check", "aim");
     for (at, tally) in tallies.lock().unwrap().iter() {
         let cached = tally.usage.cached.unwrap_or(0);
         println!(
-            "{:<28} {:>5} {:>5} {:>5} {:>5} {:>5} {:>6} {:>9} {:>9} {:>6.0}% {:>8} {:>6.1} {:>2}/{}",
-            models[*at], tally.asked, tally.first, tally.again, tally.fell, tally.down, tally.requests, tally.usage.input, cached, 100. * cached as f32 / tally.usage.input.max(1) as f32, tally.usage.output, tally.seconds / tally.requests.max(1) as f32, tally.won, tally.played
+            "{:<28} {:>5} {:>5} {:>5} {:>5} {:>5} {:>6} {:>9} {:>9} {:>6.0}% {:>8} {:>6.1} {:>2}/{} {:>6} {:>5} {:>5} {:>5}",
+            models[*at], tally.asked, tally.first, tally.again, tally.fell, tally.down, tally.requests, tally.usage.input, cached, 100. * cached as f32 / tally.usage.input.max(1) as f32, tally.usage.output, tally.seconds / tally.requests.max(1) as f32, tally.won, tally.played, tally.speeches, tally.claims, tally.checks, tally.aims
         );
     }
 }
@@ -169,9 +184,18 @@ fn host_line(game: &Game, event: &Event) -> String {
         (_, Seen::Seats(seats)) if seats.len() == 1 => format!("  🔒 {}：{}", who(seats[0]), event.line()),
         (_, Seen::Seats(_)) => format!("  🐺 {}", event.line()),
         (_, Seen::Nobody) => format!("  · {}", event.line()),
-        (What::Said { seat, words, how }, Seen::All) => format!("{}{}：{words}", who(*seat), how.label()),
+        (What::Said { seat, words, how, stand }, Seen::All) => format!("{}{}{}：{words}", who(*seat), how.label(), marks(stand)),
         (What::Votes { .. } | What::Exiled { .. } | What::Tied { .. }, Seen::All) => format!("🗳  {}", event.line()),
         (_, Seen::All) => event.line(),
     }
     .lines().filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// What a speech marked beside its words, as the replay shows it: 〔跳预言家·查杀 5·→5〕, nothing when it marked nothing.
+fn marks(stand: &Stand) -> String {
+    let mut marks = Vec::new();
+    if let Some(role) = stand.claim { marks.push(format!("跳{}", role.label())) }
+    if let Some(check) = stand.check { marks.push(format!("{} {}", if check.wolf { "查杀" } else { "金水" }, check.seat)) }
+    if let Some(aim) = stand.aim { marks.push(format!("→{aim}")) }
+    if marks.is_empty() { String::new() } else { format!("〔{}〕", marks.join("·")) }
 }

@@ -111,11 +111,17 @@ pub(crate) struct Turn {
     pub gist: SharedString,
     /// It changed its mind.
     pub shifts: bool,
+    /// What it shouts at `to` before its line, when its caller says (狼人杀's 查杀！); else as `retort` has it.
+    pub cry: Option<&'static str>,
+    /// The word over its line before the name of `to`, when its caller says (点名); else `retort`'s.
+    pub tag: Option<&'static str>,
 }
 
-/// What a speech shouts before its line: an objection or a pressing question, aimed at a guest at the table.
+/// What a speech shouts before its line: an objection or a pressing question, aimed at a guest at the table, or the
+/// cry its caller gave it.
 pub(crate) fn shout(turn: &Turn) -> Option<String> {
     turn.to?;
+    if let Some(cry) = turn.cry { return Some(crate::i18n::t(cry).to_string()) }
     match turn.retort {
         Retort::Object => Some(crate::i18n::t("异议！").to_string()),
         Retort::Press => Some(crate::i18n::t("且慢！").to_string()),
@@ -174,9 +180,9 @@ struct Bubble {
     bottom: f32,
     width: f32,
     text: SharedString,
-    /// Whom the line answers, in its colour, and how.
+    /// Whom the line answers, in its colour, and how (a key of `i18n`).
     to: Option<(SharedString, Hsla)>,
-    retort: Retort,
+    tag: &'static str,
 }
 
 /// A shout in one beat: over whom, in its colour, its word, and how big it is.
@@ -280,7 +286,7 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
     });
     // While a guest has the floor the host listens.
     let host_line = match calling { Some(call) => call, None if turn.is_some() => None, None => scene.host_line.clone() };
-    if let Some(line) = host_line { frame.bubbles.push(Bubble { x: places[0], bottom: FIGURE_TOP - 6., width: bubble_width(scene, scene.figures.is_empty()), text: line, to: None, retort: Retort::Answer }) }
+    if let Some(line) = host_line { frame.bubbles.push(Bubble { x: places[0], bottom: FIGURE_TOP - 6., width: bubble_width(scene, scene.figures.is_empty()), text: line, to: None, tag: "" }) }
     // Who walks in at this beat of the entrance, for those seated to look at.
     let walker = entering.and_then(|beat| times.iter().position(|(start, arrive)| beat >= *start && beat < *arrive + JUMP.len()).map(|n| n + scene.entering));
     for (n, figure) in scene.figures.iter().enumerate() {
@@ -305,7 +311,7 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
                 }
                 // Its line, from its hop until the next one has walked in and hopped.
                 let next = times.get(n - scene.entering + 1).map_or(usize::MAX, |(_, arrive)| arrive + 2);
-                if beat >= arrive + 2 && beat < next && !figure.intro.is_empty() { frame.bubbles.push(Bubble { x: seat, bottom: head, width: bubble_width(scene, true), text: figure.intro.clone(), to: None, retort: Retort::Answer }) }
+                if beat >= arrive + 2 && beat < next && !figure.intro.is_empty() { frame.bubbles.push(Bubble { x: seat, bottom: head, width: bubble_width(scene, true), text: figure.intro.clone(), to: None, tag: "" }) }
             } else if let Some(walker) = walker {
                 sprite.gaze = if places[walker + 1] > seat || walker >= n { Gaze::Right } else { Gaze::Left };
             }
@@ -336,7 +342,7 @@ fn frame(scene: &Scene, entering: Option<usize>, beat: usize) -> Frame {
             }
             if typed > 0 {
                 let to = to.map(|to| (scene.figures[to].name.clone(), colour(scene.figures[to].look, false)));
-                frame.bubbles.push(Bubble { x: seat, bottom: head - CELL, width: bubble_width(scene, true), text: turn.gist.chars().take(typed).collect::<String>().into(), to, retort: turn.retort });
+                frame.bubbles.push(Bubble { x: seat, bottom: head - CELL, width: bubble_width(scene, true), text: turn.gist.chars().take(typed).collect::<String>().into(), to, tag: turn.tag.unwrap_or(turn.retort.label()) });
             }
             frame.sprites.push(sprite);
             continue;
@@ -545,7 +551,7 @@ fn drawn(scene: &Rc<Scene>, frame: Frame, nested: Vec<AnyElement>) -> AnyElement
         let lit = figure.doing == Doing::Speaking || scene.spot == Some(figure.id) || scene.turn.as_ref().is_some_and(|turn| turn.speaker == figure.id);
         if seated { names.push(card(places[n + 1], figure.name.clone(), lit)) }
     }
-    let bubbles = frame.bubbles.iter().map(|bubble| line_over(scene.width, bubble.x, bubble.bottom, bubble.width, bubble.text.clone(), bubble.to.clone(), bubble.retort).into_any_element());
+    let bubbles = frame.bubbles.iter().map(|bubble| line_over(scene.width, bubble.x, bubble.bottom, bubble.width, bubble.text.clone(), bubble.to.clone(), bubble.tag).into_any_element());
     // A shout's word, in the middle of its burst.
     let shouted = frame.burst.as_ref().map(|burst| {
         let (left, top, w, h) = burst_place(scene.width, burst);
@@ -569,9 +575,9 @@ fn drawn(scene: &Rc<Scene>, frame: Frame, nested: Vec<AnyElement>) -> AnyElement
 
 /// A line over a figure whose middle is `x`, its foot `bottom` down the stage; whom it answers over it, and how.
 #[allow(clippy::too_many_arguments)]
-fn line_over(width: f32, x: f32, bottom: f32, wide: f32, text: SharedString, to: Option<(SharedString, Hsla)>, retort: Retort) -> Div {
+fn line_over(width: f32, x: f32, bottom: f32, wide: f32, text: SharedString, to: Option<(SharedString, Hsla)>, tag: &'static str) -> Div {
     let left = (x - wide / 2.).clamp(6., (width - wide - 6.).max(6.));
-    let to = to.map(|(name, colour)| div().truncate().text_size(text_px(10.5)).line_height(text_px(14.)).font_weight(FontWeight::MEDIUM).text_color(colour).child(tf!("{}「{}」", "{} “{}”", crate::i18n::t(retort.label()), name)));
+    let to = to.map(|(name, colour)| div().truncate().text_size(text_px(10.5)).line_height(text_px(14.)).font_weight(FontWeight::MEDIUM).text_color(colour).child(tf!("{}「{}」", "{} “{}”", crate::i18n::t(tag), name)));
     div().absolute().left(px(left)).bottom(px(STAGE_H - bottom)).w(px(wide)).flex().justify_center()
         .child(div().max_w_full().flex().flex_col().px(px(8.)).py(px(4.)).rounded(px(8.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_body())
             .children(to)
@@ -691,7 +697,7 @@ mod tests {
         let mut scene = scene_at_rest();
         scene.host_line = Some("第二轮".into());
         scene.figures[3].queued = true;
-        scene.turn = Some(Turn { key: "2-2".into(), speaker: 2, to: Some(4), retort: Retort::Answer, gist: "对照组呢".into(), shifts: true });
+        scene.turn = Some(Turn { key: "2-2".into(), speaker: 2, to: Some(4), retort: Retort::Answer, gist: "对照组呢".into(), shifts: true, cry: None, tag: None });
         let turn = scene.turn.clone().unwrap();
         let at = |beat: usize| frame(&scene, None, beat);
         // Getting up: no line yet, and the host keeps quiet while a guest has the floor.
@@ -713,7 +719,7 @@ mod tests {
     #[test]
     fn an_objection_is_shouted_before_its_line_and_shakes_the_stage() {
         let mut scene = scene_at_rest();
-        let mut turn = Turn { key: "2-1".into(), speaker: 1, to: Some(3), retort: Retort::Object, gist: "数据不够".into(), shifts: false };
+        let mut turn = Turn { key: "2-1".into(), speaker: 1, to: Some(3), retort: Retort::Object, gist: "数据不够".into(), shifts: false, cry: None, tag: None };
         scene.turn = Some(turn.clone());
         let at = |beat: usize| frame(&scene, None, beat);
         // The burst comes first, small, then past its size; the stage shakes and the one aimed at startles; no line yet.
@@ -725,7 +731,7 @@ mod tests {
         // Then the turn as any other, typed after its hop, named as an objection.
         let typing = at(SHOUT + JUMP.len() + 2);
         assert!(typing.burst.is_none());
-        assert_eq!((typing.bubbles[0].text.as_ref(), typing.bubbles[0].retort), ("数据", Retort::Object));
+        assert_eq!((typing.bubbles[0].text.as_ref(), typing.bubbles[0].tag), ("数据", "反驳"));
         let shouted = turn_beats(&turn);
         // An answer, or an objection to nobody at the table, is not shouted.
         turn.retort = Retort::Answer;
@@ -733,6 +739,13 @@ mod tests {
         turn.retort = Retort::Object;
         turn.to = None;
         assert!(super::shout(&turn).is_none());
+        // A cry of the caller's own is shouted whatever the retort, and only at someone; its word goes over the line.
+        turn.to = Some(3);
+        turn.retort = Retort::Answer;
+        (turn.cry, turn.tag) = (Some("查杀！"), Some("查杀"));
+        scene.turn = Some(turn.clone());
+        assert!(frame(&scene, None, 0).burst.as_ref().is_some_and(|burst| burst.words == "查杀！"));
+        assert_eq!(frame(&scene, None, SHOUT + JUMP.len() + 2).bubbles[0].tag, "查杀");
         // The burst is spiked: its middle is in it, its corners are not, and its edge comes in and out round it.
         assert!(in_burst(30, 10, 60, 20, 0.) && !in_burst(0, 0, 60, 20, 0.) && !in_burst(59, 19, 60, 20, 0.));
         let edge: Vec<bool> = (0..60).map(|col| in_burst(col, 1, 60, 20, 0.)).collect();
