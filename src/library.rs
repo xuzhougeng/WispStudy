@@ -572,6 +572,7 @@ impl Workspace {
             _ if self.in_draft() => self.render_draft(main_width, window, cx),
             Page::Papers => self.render_papers(main_width, window, cx),
             Page::Ask if self.werewolf_on_show() => self.render_with_werewolf(main_width, window, cx),
+            Page::Ask if self.guandan_on_show() => self.render_with_guandan(main_width, window, cx),
             Page::Ask if self.roundtable_on_show() => self.render_with_roundtable(main_width, window, cx),
             Page::Ask if self.referee_on_show() => self.render_with_referee(main_width, window, cx),
             Page::Ask if self.audit_on_show() => self.render_with_audit(main_width, window, cx),

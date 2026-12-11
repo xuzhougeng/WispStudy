@@ -239,6 +239,14 @@ CREATE TABLE IF NOT EXISTS werewolves (
     updated_at TEXT NOT NULL
 );
 
+-- A game of 掼蛋 (`guandan::Played` as JSON): the game and who plays each seat.
+-- Kept whole after every decision.
+CREATE TABLE IF NOT EXISTS guandans (
+    id TEXT PRIMARY KEY NOT NULL,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- A check of a paper's data (`audit::Auditing` as JSON): the files read, the
 -- leads and how each was read. Kept whole after every step, as a review is.
 CREATE TABLE IF NOT EXISTS auditings (
@@ -1859,6 +1867,20 @@ impl Store {
         let mut rows = self.db.prepare("SELECT body FROM werewolves ORDER BY updated_at DESC, rowid DESC")?;
         let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         bodies.iter().map(|body| serde_json::from_str::<crate::werewolf::Played>(body).context("一局狼人杀的记录读不出来")).collect()
+    }
+
+    /// Keep a game of 掼蛋 as it stands, in place of what was kept of it.
+    pub fn save_guandan(&mut self, played: &crate::guandan::Played) -> Result<()> {
+        if played.id.trim().is_empty() { bail!("这局掼蛋没有编号，无法保存。") }
+        self.db.execute("INSERT INTO guandans(id, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at", params![played.id, serde_json::to_string(played)?, now_iso()])?;
+        Ok(())
+    }
+
+    /// The games of 掼蛋 kept here, the one last played first.
+    pub fn guandans(&self) -> Result<Vec<crate::guandan::Played>> {
+        let mut rows = self.db.prepare("SELECT body FROM guandans ORDER BY updated_at DESC, rowid DESC")?;
+        let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        bodies.iter().map(|body| serde_json::from_str::<crate::guandan::Played>(body).context("一局掼蛋的记录读不出来")).collect()
     }
 
     /// Keep a check of a paper's data as it stands, in place of what was kept of it.

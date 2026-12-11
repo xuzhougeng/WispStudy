@@ -1,0 +1,810 @@
+//! 掼蛋 in the window: a game of `wisp_core::guandan` as a column beside a conversation, with 圆桌's stage over it
+//! (`stage.rs`), opened as 狼人杀's is: `/掼蛋` or `/guandan` typed in full (`ai::GUANDAN`), on the home page in a
+//! conversation made for it (`guandan_begin`), in a conversation already open beside it (`guandan_open`). The column
+//! first asks how the game is played (`Setup`: whether the person takes a seat, who plays the others, how far).
+//!
+//! The game runs as the engine says what it waits for (`Game::pending`). A seat the code player has is answered by
+//! `bot::choose` after a pause, so the person sees each play; a seat a model has is asked in the background
+//! (`play::decide`); either is written into the game only if it still waits for it (`guandan_back`). The person's
+//! seat waits at the column's foot (`guandan_foot`): the hand in columns by rank, the cards picked by a click, 出牌,
+//! 不出, 提示 (the code player's choice, then the other plays that would do). The game is kept after every decision
+//! (`Store::save_guandan`), so it is there again when the conversation is opened, waiting for 继续.
+//!
+//! What the viewer sees: the person's seat's `view` and hand while the person plays and the game is on, every hand
+//! and what each model thought otherwise (上帝视角). What a model says at the table is said on the stage.
+
+use crate::app::{Cmd, Talk, Workspace};
+use crate::i18n::t;
+use crate::input::{InputEvent, TextInput};
+use crate::stage::{self, Doing, Figure, Host, Scene};
+use crate::theme::{text_px, Theme};
+use crate::ui;
+use gpui::{prelude::FluentBuilder, *};
+use std::collections::{HashSet, VecDeque};
+use std::time::{Duration, Instant};
+use wisp_core::ai;
+use wisp_core::guandan::{self, bot, play, Act, Answer, Ask, Card, Combo, Event, Game, Goal, Kind, Played, Seen, What, ACE, BOT};
+use wisp_core::roundtable::Retort;
+use wisp_core::settings::Task;
+
+/// How wide the record is read at most.
+const READ_W: f32 = 720.;
+/// How long a line on the stage is at most.
+const GIST: usize = 26;
+/// How long the code player takes over a play, so it is seen; and at the start of a hand.
+const BOT_PAUSE: Duration = Duration::from_millis(900);
+const HAND_PAUSE: Duration = Duration::from_millis(2600);
+/// A card in the hand: its size, and how much of the one under it shows in a column of one rank.
+const CARD_W: f32 = 34.;
+const CARD_H: f32 = 46.;
+const CARD_STEP: f32 = 18.;
+
+/// How a game is to be played, before it is dealt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setup {
+    /// The person takes seat 1 rather than watching.
+    pub sit: bool,
+    /// The other seats are models rather than the code player.
+    pub models: bool,
+    pub goal: Goal,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Setup { sit: true, models: false, goal: Goal::To { level: ACE } }
+    }
+}
+
+/// What the person can do with a game.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    Sit(bool),
+    Models(bool),
+    Goal(Goal),
+    /// Deal the game set up, or set up a new one.
+    Deal,
+    Again,
+    /// A card of the person's hand picked or put back, by its place in the hand.
+    Toggle(usize),
+    Clear,
+    /// The cards picked are played, read as the kind named when they can be read more ways; given back after the
+    /// tribute when that is asked.
+    Play(Option<Kind>),
+    Pass,
+    /// The next play that would do, picked.
+    Hint,
+    Stop,
+    Go,
+    /// The models' thoughts in the record, or not.
+    Thoughts(bool),
+    /// The column beside the conversation, or closed so the conversation has the page.
+    Beside(bool),
+    Skip,
+}
+
+/// A library's game as the window holds it.
+pub(crate) struct Table {
+    pub played: Option<Played>,
+    pub setup: Setup,
+    /// The seats whose decision is being made, by a model or after the code player's pause.
+    out: HashSet<usize>,
+    pub stopped: bool,
+    pub error: String,
+    pub away: bool,
+    thoughts: bool,
+    /// The person's cards picked, by their place in the hand, and the hint last shown.
+    picked: Vec<usize>,
+    hint: usize,
+    say: Entity<TextInput>,
+    scroll: ScrollHandle,
+    /// The stage's queue of what is said, as 狼人杀's.
+    said: usize,
+    turns: VecDeque<(usize, Duration)>,
+    floor: Option<Instant>,
+    heard: usize,
+    _heard: Vec<Subscription>,
+}
+
+impl Table {
+    fn new(played: Option<Played>, cx: &mut Context<Workspace>) -> Table {
+        let say = cx.new(|cx| TextInput::new(t("说一句（可以不说）"), cx));
+        let heard = vec![cx.subscribe(&say, |this, _, event: &InputEvent, cx| if let InputEvent::Submit = event { this.run_guandan(Do::Play(None), cx) })];
+        let stopped = played.as_ref().is_some_and(|played| !played.game.over());
+        let said = played.as_ref().map_or(0, |played| played.game.log.len());
+        let setup = played.as_ref().map_or_else(Setup::default, |played| Setup { sit: played.person.is_some(), models: played.models.iter().any(|model| model != BOT), goal: played.game.rules.goal });
+        Table { played, setup, out: HashSet::new(), stopped, error: String::new(), away: false, thoughts: true, picked: Vec::new(), hint: 0, say, scroll: ScrollHandle::new(), said, turns: VecDeque::new(), floor: None, heard: said, _heard: heard }
+    }
+
+    /// The seat whose eyes the game is seen through: the person's while the game is on; none is everything.
+    fn viewer(&self) -> Option<usize> {
+        self.played.as_ref().filter(|played| !played.game.over()).and_then(|played| played.person)
+    }
+
+    /// The decision waiting for the person, if any.
+    fn yours(&self) -> Option<Ask> {
+        let played = self.played.as_ref()?;
+        let person = played.person?;
+        played.game.pending().into_iter().find(|ask| ask.seat == person)
+    }
+
+    pub fn busy(&self) -> bool {
+        !self.out.is_empty() || (!self.stopped && self.error.is_empty() && self.played.as_ref().is_some_and(|played| !played.game.over() && self.yours().is_none()))
+    }
+
+    /// The person's cards picked, in the hand's order.
+    fn chosen(&self) -> Vec<Card> {
+        let Some(played) = self.played.as_ref() else { return Vec::new() };
+        let Some(person) = played.person else { return Vec::new() };
+        let hand = played.game.holds(person);
+        let mut picked = self.picked.clone();
+        picked.sort();
+        picked.into_iter().filter_map(|at| hand.get(at).copied()).collect()
+    }
+
+    fn take_turns(&mut self, now: Instant) {
+        let Some(played) = self.played.as_ref() else { return };
+        let animated = crate::theme::work_animation();
+        for (at, event) in played.game.log.iter().enumerate().skip(self.said) {
+            if !animated { continue }
+            if let Some(turn) = turn_of(at, event) { self.turns.push_back((at, stage::turn_length(&turn))) }
+        }
+        self.said = played.game.log.len();
+        while let Some(&(_, length)) = self.turns.front() {
+            match self.floor {
+                Some(began) if began + length <= now => {
+                    self.turns.pop_front();
+                    self.floor = None;
+                }
+                Some(_) => break,
+                None => {
+                    self.floor = Some(now);
+                    break;
+                }
+            }
+        }
+        if self.turns.is_empty() { self.floor = None }
+    }
+}
+
+/// What a seat says at the table, as the stage says it.
+fn turn_of(at: usize, event: &Event) -> Option<stage::Turn> {
+    let What::Said { seat, words } = &event.what else { return None };
+    let first = words.split(['。', '！', '？', '\n']).next().unwrap_or("").trim();
+    let mut gist: String = first.chars().take(GIST).collect();
+    if first.chars().count() > GIST { gist.push('…') }
+    Some(stage::Turn { key: format!("gd-{at}").into(), speaker: *seat, to: None, retort: Retort::Answer, gist: gist.into(), shifts: false })
+}
+
+fn seat_name(seat: usize) -> String {
+    tf!("{} 号", "Seat {}", seat)
+}
+
+fn joined(parts: Vec<String>) -> String {
+    parts.join(if crate::i18n::is_english() { ", " } else { "、" })
+}
+
+fn rank_words(rank: u8) -> String {
+    match rank {
+        guandan::SMALL_JOKER => t("小王").into(),
+        guandan::BIG_JOKER => t("大王").into(),
+        rank => guandan::rank_name(rank),
+    }
+}
+
+fn card_words(card: Card) -> String {
+    if card.joker() { rank_words(card.rank) } else { card.name() }
+}
+
+fn cards_words(cards: &[Card]) -> String {
+    cards.iter().map(|card| card_words(*card)).collect::<Vec<_>>().join(" ")
+}
+
+/// A play in words: its kind and its rank, 「三带二 7」「顺子 10–A」.
+fn combo_words(combo: &Combo) -> String {
+    let face = |from: u8| format!("{}–{}", rank_words(combo.face - from), rank_words(combo.face));
+    let high = match combo.kind {
+        Kind::Single | Kind::Pair | Kind::Trips | Kind::FullHouse => rank_words(combo.face),
+        Kind::Bomb => tf!("{} 张 {}", "×{} {}", combo.cards.len(), rank_words(combo.face)),
+        Kind::Straight | Kind::StraightFlush => face(4),
+        Kind::Tube => face(2),
+        Kind::Plate => face(1),
+        Kind::Jokers => String::new(),
+    };
+    format!("{} {high}", t(combo.kind.label())).trim().to_string()
+}
+
+fn place_words(place: usize) -> &'static str {
+    t(guandan::place_name(place))
+}
+
+fn team_words(team: usize) -> String {
+    if team == 0 { t("1、3 号").into() } else { t("2、4 号").into() }
+}
+
+/// An event in words, as the viewer is told it: `you` when it is the viewer's own.
+fn line(event: &Event, viewer: Option<usize>) -> String {
+    let who = |seat: usize| if viewer == Some(seat) { t("你").to_string() } else { seat_name(seat) };
+    match &event.what {
+        What::Hand { number, level, levels } => tf!("第 {} 把，打 {}：1、3 号打到 {}，2、4 号打到 {}。", "Hand {}, at {}: seats 1 and 3 are at {}, 2 and 4 at {}.", number, rank_words(*level), rank_words(levels[0]), rank_words(levels[1])),
+        What::Dealt { cards } => tf!("拿到 {} 张牌。", "Dealt {} cards.", cards.len()),
+        What::Tribute { from, to, card } => tf!("{}向{}进贡 {}。", "{} pays {} a tribute of {}.", who(*from), who(*to), card_words(*card)),
+        What::Resisted { seats } => tf!("{}有两张大王，抗贡。", "{} hold both big jokers: no tribute.", joined(seats.iter().map(|seat| who(*seat)).collect())),
+        What::Returned { from, to, card } => tf!("{}还给{} {}。", "{} gives {} back {}.", who(*from), who(*to), card_words(*card)),
+        What::Leads { seat } => tf!("{}先出。", "{} leads.", who(*seat)),
+        What::Played { seat, combo } => tf!("{}：{}　{}", "{}: {}  {}", who(*seat), combo_words(combo), cards_words(&combo.cards)),
+        What::Passed { seat } => tf!("{}：不出", "{}: pass", who(*seat)),
+        What::Out { seat, place } => tf!("{}出完了，{}。", "{} is out: {}.", who(*seat), place_words(*place)),
+        What::Wind { seat } => tf!("没人接，{}接风。", "Nobody followed: {} leads for the partner.", who(*seat)),
+        What::Said { seat, words } => tf!("{}：「{}」", "{}: “{}”", who(*seat), words.trim()),
+        What::Thought { words, .. } => words.trim().to_string(),
+        What::Ended { order, team, up, levels } => tf!("这把结束：{}。{}升 {} 级，1、3 号打到 {}，2、4 号打到 {}。", "Hand over: {}. {} go up {}; seats 1 and 3 are at {}, 2 and 4 at {}.", joined(order.iter().enumerate().map(|(at, seat)| format!("{} {}", place_words(at + 1), who(*seat))).collect()), team_words(*team), up, rank_words(levels[0]), rank_words(levels[1])),
+        What::Over { winner, .. } => winner.map_or_else(|| t("比赛结束，没有胜者。").to_string(), |team| tf!("比赛结束，{}获胜。", "Game over: {} won.", team_words(team))),
+    }
+}
+
+impl Workspace {
+    pub(crate) fn guandan_on_show(&self) -> bool {
+        self.lib.as_ref().is_some_and(|lib| lib.guandan.as_ref().is_some_and(|table| !table.away))
+    }
+
+    /// The game a conversation just opened was last left with.
+    pub(crate) fn guandan_take_up(&mut self, cx: &mut Context<Self>) {
+        let Some(played) = self.lib.as_ref().filter(|lib| lib.guandan.is_none()).and_then(|lib| lib.store.guandans().ok()).and_then(|games| games.into_iter().next()) else { return };
+        let table = Table::new(Some(played), cx);
+        if let Some(lib) = self.lib.as_mut() { lib.guandan = Some(table) }
+    }
+
+    /// From the home page's box: a conversation is made for the game, and its column asks how it is played.
+    pub(crate) fn guandan_begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let info = match wisp_core::libraries::create_draft(&self.root, t("掼蛋")) {
+            Ok(info) => info,
+            Err(err) => return self.fail(format!("{err:#}"), cx),
+        };
+        self.libraries = wisp_core::libraries::list(&self.root);
+        self.open_library(&info.id, window, cx);
+        self.guandan_open(cx);
+    }
+
+    /// The column beside the conversation on show: the game it has, or a new one to set up. 狼人杀's goes aside.
+    pub(crate) fn guandan_open(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if let Some(werewolf) = lib.werewolf.as_mut() { werewolf.away = true }
+        match lib.guandan.as_mut() {
+            Some(table) => table.away = false,
+            None => {
+                let table = Table::new(None, cx);
+                if let Some(lib) = self.lib.as_mut() { lib.guandan = Some(table) }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Who plays each seat: the person, the code player, or the person's model services in turn, the conversation's
+    /// first, then the first of each other service.
+    fn guandan_players(&self, setup: Setup) -> (Vec<String>, Vec<String>) {
+        let chat = self.settings.profile_for_or_default(Task::Chat);
+        let mut picked = vec![(String::new(), chat.title())];
+        let mut services = vec![chat.provider.clone()];
+        for profile in self.settings.profiles().into_iter().filter(|profile| profile.missing().is_none()) {
+            if services.contains(&profile.provider) { continue }
+            services.push(profile.provider.clone());
+            picked.push((profile.id.clone(), profile.title()));
+        }
+        let mut next = 0;
+        (1..=4).map(|seat| {
+            if setup.sit && seat == 1 { return (BOT.to_string(), t("你").to_string()) }
+            if !setup.models { return (BOT.to_string(), t("代码").to_string()) }
+            next += 1;
+            picked[(next - 1) % picked.len()].clone()
+        }).unzip()
+    }
+
+    fn guandan_deal(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.lib.as_ref().and_then(|lib| lib.guandan.as_ref()).map(|table| table.setup) else { return };
+        if setup.models && let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
+            return self.fail(tf!("让模型来打需要一个模型服务（{}）。在设置 › AI 里配置，或者让代码来打。", "Models at the table need a model service ({}). Set one up in Settings › AI, or let the code play.", t(missing)), cx);
+        }
+        let (models, titles) = self.guandan_players(setup);
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64);
+        let game = Game::new(guandan::Rules { goal: setup.goal }, seed);
+        let played = Played { id: format!("G-{seed:x}"), created_at: wisp_core::time::now_iso(), game, models, titles, person: setup.sit.then_some(1) };
+        let table = Table::new(Some(played), cx);
+        let Some(lib) = self.lib.as_mut() else { return };
+        lib.guandan = Some(Table { stopped: false, said: 0, heard: 0, setup, ..table });
+        self.guandan_pump(cx);
+    }
+
+    /// Have the seat the game waits for decide, unless the person has it or it is deciding already; and keep the game.
+    fn guandan_pump(&mut self, cx: &mut Context<Self>) {
+        let chat = self.settings.profile_for_or_default(Task::Chat);
+        let profiles = self.settings.profiles();
+        let Some(lib) = self.lib.as_mut() else { return };
+        let library = lib.info.id.clone();
+        let Some(table) = lib.guandan.as_mut() else { return };
+        let Some(played) = table.played.as_ref() else { return };
+        if table.stopped || !table.error.is_empty() || played.game.over() { return self.guandan_keep(cx) }
+        let asks: Vec<Ask> = played.game.pending().into_iter().filter(|ask| Some(ask.seat) != played.person && !table.out.contains(&ask.seat)).collect();
+        // A new hand begins after a pause, so its end is seen.
+        let fresh = played.game.log.iter().rev().take_while(|event| !matches!(event.what, What::Played { .. } | What::Passed { .. })).any(|event| matches!(event.what, What::Ended { .. }));
+        for ask in asks {
+            table.out.insert(ask.seat);
+            let model = played.models.get(ask.seat - 1).cloned().unwrap_or_default();
+            let (game, id, at) = (played.game.clone(), played.id.clone(), library.clone());
+            if model == BOT {
+                let pause = if fresh { HAND_PAUSE } else { BOT_PAUSE };
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(pause).await;
+                    let _ = this.update(cx, |this, cx| this.in_library(&at, cx, |this, cx| {
+                        let decided = play::Decided { answer: bot::choose(&game, &ask), tries: 1, fell_back: None };
+                        this.guandan_back(&id, ask, Ok(decided), cx)
+                    }));
+                }).detach();
+                continue;
+            }
+            let profile = profiles.iter().find(|profile| !model.is_empty() && profile.id == model && profile.missing().is_none()).cloned().unwrap_or_else(|| chat.clone());
+            let held = ask.clone();
+            let work = cx.background_executor().spawn(async move {
+                let model = |system: &str, turns: &[&str]| ai::talk_request(&profile, system, turns).and_then(|request| wisp_net::complete(request, profile.protocol));
+                play::decide(&game, &held, &model)
+            });
+            cx.spawn(async move |this, cx| {
+                let decided = work.await;
+                let _ = this.update(cx, |this, cx| this.in_library(&at, cx, |this, cx| this.guandan_back(&id, ask, decided, cx)));
+            }).detach();
+        }
+        self.guandan_keep(cx);
+    }
+
+    /// A seat's decision came: it goes into the game if the game still waits for it, and the next is asked.
+    fn guandan_back(&mut self, id: &str, ask: Ask, decided: Result<play::Decided, String>, cx: &mut Context<Self>) {
+        let Some(table) = self.lib.as_mut().and_then(|lib| lib.guandan.as_mut()) else { return };
+        let Some(played) = table.played.as_mut().filter(|played| played.id == id) else { return };
+        table.out.remove(&ask.seat);
+        match decided {
+            Ok(decided) if played.game.pending().contains(&ask) => if let Err(err) = played.game.answer(ask.seat, decided.answer) { table.error = err },
+            Ok(_) => {}
+            Err(err) => {
+                table.error = tf!("{} 号的模型没有回答：{}", "Seat {}'s model did not answer: {}", ask.seat, err);
+                table.stopped = true;
+            }
+        }
+        self.guandan_pump(cx);
+    }
+
+    fn guandan_keep(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let Some(played) = lib.guandan.as_ref().and_then(|table| table.played.as_ref()) else { return cx.notify() };
+        if let Err(err) = lib.store.save_guandan(played) { self.fail(format!("{err:#}"), cx) }
+        cx.notify();
+    }
+
+    /// The person's seat decides.
+    fn guandan_answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
+        let Some(table) = self.lib.as_mut().and_then(|lib| lib.guandan.as_mut()) else { return };
+        let Some(ask) = table.yours() else { return };
+        let Some(played) = table.played.as_mut() else { return };
+        match played.game.answer(ask.seat, answer) {
+            Ok(()) => {
+                table.error.clear();
+                table.picked.clear();
+                table.hint = 0;
+                table.say.update(cx, |input, cx| input.set_text("", cx));
+                table.scroll.scroll_to_bottom();
+            }
+            Err(err) => table.error = err,
+        }
+        self.guandan_pump(cx);
+    }
+
+    /// The plays the person is offered by 提示: the code player's first, then every other that would do, the lowest first.
+    fn guandan_hints(table: &Table) -> Vec<Vec<Card>> {
+        let (Some(played), Some(ask)) = (table.played.as_ref(), table.yours()) else { return Vec::new() };
+        let game = &played.game;
+        let hand = game.holds(ask.seat);
+        let first = bot::choose(game, &ask).cards;
+        let mut others: Vec<Combo> = match &ask.act {
+            Act::Follow { top, .. } => guandan::beating(hand, game.level, top),
+            Act::Lead => guandan::plays(hand, game.level).into_iter().filter(|combo| !combo.kind.bomb()).collect(),
+            Act::Return { .. } => hand.iter().filter(|card| card.rank <= 10).map(|card| Combo { kind: Kind::Single, rank: card.rank, face: card.rank, cards: vec![*card] }).collect(),
+        };
+        others.sort_by_key(|combo| (combo.class(), combo.rank, combo.cards.len()));
+        let mut hints: Vec<Vec<Card>> = if first.is_empty() { Vec::new() } else { vec![first] };
+        for combo in others { if !hints.contains(&combo.cards) { hints.push(combo.cards) } }
+        hints
+    }
+
+    pub(crate) fn run_guandan(&mut self, what: Do, cx: &mut Context<Self>) {
+        let Some(table) = self.lib.as_mut().and_then(|lib| lib.guandan.as_mut()) else { return };
+        match what {
+            Do::Sit(sit) => table.setup.sit = sit,
+            Do::Models(models) => table.setup.models = models,
+            Do::Goal(goal) => table.setup.goal = goal,
+            Do::Deal => return self.guandan_deal(cx),
+            Do::Again => {
+                table.played = None;
+                table.out.clear();
+                table.error.clear();
+                table.picked.clear();
+            }
+            Do::Toggle(at) => {
+                match table.picked.iter().position(|had| *had == at) {
+                    Some(place) => { table.picked.remove(place); }
+                    None => table.picked.push(at),
+                }
+                table.error.clear();
+            }
+            Do::Clear => table.picked.clear(),
+            Do::Play(kind) => {
+                if table.yours().is_none() { return }
+                let cards = table.chosen();
+                if cards.is_empty() { return }
+                let words = table.say.read(cx).text().trim().to_string();
+                return self.guandan_answer(Answer { cards, kind, words, ..Answer::default() }, cx);
+            }
+            Do::Pass => {
+                let words = table.say.read(cx).text().trim().to_string();
+                return self.guandan_answer(Answer { words, ..Answer::default() }, cx);
+            }
+            Do::Hint => {
+                let hints = Self::guandan_hints(table);
+                if hints.is_empty() {
+                    table.error = t("没有压得过的牌，只能不出。").into();
+                } else {
+                    let cards = hints[table.hint % hints.len()].clone();
+                    table.hint += 1;
+                    let hand = table.played.as_ref().and_then(|played| played.person.map(|seat| played.game.holds(seat).to_vec())).unwrap_or_default();
+                    let mut used = Vec::new();
+                    for card in cards {
+                        if let Some(at) = (0..hand.len()).find(|at| hand[*at] == card && !used.contains(at)) { used.push(at) }
+                    }
+                    table.picked = used;
+                    table.error.clear();
+                }
+            }
+            Do::Stop => table.stopped = true,
+            Do::Go => {
+                table.stopped = false;
+                table.error.clear();
+                return self.guandan_pump(cx);
+            }
+            Do::Thoughts(on) => table.thoughts = on,
+            Do::Beside(on) => table.away = !on,
+            Do::Skip => (table.turns, table.floor) = (VecDeque::new(), None),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn render_with_guandan(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let column = self.render_guandan(self.beside_width(width), window, cx);
+        self.render_beside_conversation(width, column, window, cx)
+    }
+
+    /// What the stage shows of the game as it stands: the seats round the table, the one to play with the dots.
+    fn guandan_scene(&mut self, width: f32) -> Option<Scene> {
+        let table = self.lib.as_mut()?.guandan.as_mut()?;
+        table.take_turns(Instant::now());
+        let played = table.played.as_ref()?;
+        let game = &played.game;
+        let turn = table.turns.front().filter(|_| table.floor.is_some()).and_then(|(at, _)| turn_of(*at, &game.log[*at]));
+        let queued: Vec<usize> = table.turns.iter().skip(1).filter_map(|(at, _)| match &game.log[*at].what { What::Said { seat, .. } => Some(*seat), _ => None }).collect();
+        let pending: Vec<usize> = game.pending().iter().map(|ask| ask.seat).collect();
+        let figures = (1..=4).map(|seat| {
+            let doing = if pending.contains(&seat) && turn.is_none() { Doing::Speaking } else { Doing::Sitting };
+            let mut name = if played.person == Some(seat) { tf!("{} 号（你）", "Seat {} (you)", seat) } else { seat_name(seat) };
+            if let Some(place) = game.out.iter().position(|out| *out == seat) { name = format!("{name} · {}", place_words(place + 1)) }
+            Figure { id: seat, name: name.into(), look: seat, doing, moved: false, intro: SharedString::default(), queued: queued.contains(&seat) }
+        }).collect();
+        let yours = table.yours().is_some();
+        let host = if game.over() { Host::Glad } else if yours { Host::Waiting } else { Host::Writing };
+        let viewer = table.viewer();
+        let host_line = if !table.error.is_empty() && !yours {
+            t("出了点问题，看下面。").to_string()
+        } else if game.over() {
+            game.log.last().map_or_else(String::new, |event| line(event, viewer))
+        } else if table.stopped {
+            t("先停一下，点继续接着打。").into()
+        } else if yours {
+            t("轮到你了。").into()
+        } else {
+            game.log[game.trick.min(game.log.len())..].iter().rev().find(|event| matches!(event.what, What::Played { .. } | What::Passed { .. })).or_else(|| game.log.last()).map_or_else(String::new, |event| line(event, viewer))
+        };
+        Some(Scene { id: played.id.clone(), width, seats: 4, host, host_line: Some(host_line.into()), entering: 4, figures, said: None, done: game.over(), turn, spot: None })
+    }
+
+    fn render_guandan(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let scene = self.guandan_scene(width);
+        let Some(table) = self.lib.as_mut().and_then(|lib| lib.guandan.as_mut()) else { return div() };
+        let count = table.played.as_ref().map_or(0, |played| played.game.log.len());
+        if count > table.heard { table.scroll.scroll_to_bottom() }
+        table.heard = count;
+        let Some(table) = self.lib.as_ref().and_then(|lib| lib.guandan.as_ref()) else { return div() };
+        let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Guandan(cmd), cx));
+        let state = match table.played.as_ref() {
+            None => t("还没发牌").to_string(),
+            Some(played) if played.game.over() => played.game.winner().map_or_else(|| t("没有胜者").to_string(), |team| tf!("{}获胜 · {} 把", "Won by {} · {} hands", team_words(team), played.game.hand)),
+            Some(_) if !table.error.is_empty() && table.yours().is_none() => t("停下了").into(),
+            Some(_) if table.yours().is_some() => t("等你出牌").into(),
+            Some(played) => {
+                let game = &played.game;
+                tf!("第 {} 把 · 打 {} · 1、3 号 {} / 2、4 号 {}", "Hand {} · at {} · seats 1–3 {} / 2–4 {}", game.hand, rank_words(game.level), rank_words(game.levels[0]), rank_words(game.levels[1]))
+            }
+        };
+        let yours = table.yours().is_some();
+        let over = table.played.as_ref().is_some_and(|played| played.game.over());
+        let watching = table.viewer().is_none() && table.played.as_ref().is_some_and(|played| played.models.iter().any(|model| model != BOT));
+        let busy = table.busy();
+        let head = ui::column_head()
+            .child(ui::icon("users", 15., Theme::text_secondary()))
+            .child(div().flex_1().min_w_0().flex().flex_col().pl(px(4.))
+                .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("掼蛋")))
+                .child(div().truncate().text_size(text_px(11.)).text_color(if yours { Theme::warning() } else { Theme::text_tertiary() }).child(state)))
+            .when(table.played.is_some() && !over && busy && !table.stopped, |d| d.child(act("gd-stop", "pause", t("停下：这一手出完，不再往下打").into(), Do::Stop, self, cx)))
+            .when(table.played.is_some() && !over && (table.stopped || (!table.error.is_empty() && !yours)), |d| d.child(act("gd-go", "play", t("继续").into(), Do::Go, self, cx)))
+            .when(watching, |d| d.child(act("gd-thoughts", if table.thoughts { "eye" } else { "eye-off" }, if table.thoughts { t("藏起模型的心思").into() } else { t("显示模型的心思").into() }, Do::Thoughts(!table.thoughts), self, cx)))
+            .when(over, |d| d.child(act("gd-again", "refresh-cw", t("再来一局").into(), Do::Again, self, cx)))
+            .child(act("gd-close", "x", t("收起牌桌，只留对话").into(), Do::Beside(false), self, cx));
+        let skip = (table.turns.len() > 1).then(|| t("跳过"));
+        let stage = scene.map(|scene| div().id("gd-stage").relative().flex_none().w(px(width)).h(px(stage::STAGE_H)).border_b_1().border_color(Theme::line()).bg(Theme::bg_body())
+            .child(stage::stage(scene))
+            .children(skip.map(|words| div().absolute().top(px(8.)).right(px(10.)).child(ui::ghost_button("gd-skip", Some("chevron-right"), Some(words.into())).h(text_px(22.)).text_size(text_px(11.)).on_click(self.on(Cmd::Guandan(Do::Skip), cx))))));
+        let read = (width - 40.).clamp(120., READ_W);
+        let column = |inner: Div| div().flex().justify_center().child(inner.flex_none().w(px(read)));
+        let rows = match table.played.as_ref() {
+            None => vec![self.guandan_setup(cx)],
+            Some(played) => self.guandan_rows(played, table),
+        };
+        let record = div().id("gd-record").size_full().overflow_y_scroll().track_scroll(&table.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(6.))
+            .children(rows.into_iter().map(|row| column(div().flex().flex_col().child(row))));
+        let foot = self.guandan_foot(read, window, cx);
+        div().flex().flex_col().size_full().bg(Theme::bg_body())
+            .child(head)
+            .children(stage)
+            .children(table.played.as_ref().map(|played| div().flex_none().px(px(20.)).py(px(8.)).border_b_1().border_color(Theme::line()).child(column(self.guandan_seats(played, table)))))
+            .child(div().flex_1().min_h_0().child(record))
+            .children(foot)
+    }
+
+    /// Before the deal: whether the person plays, who has the other seats, how far the game goes.
+    fn guandan_setup(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(setup) = self.lib.as_ref().and_then(|lib| lib.guandan.as_ref()).map(|table| table.setup) else { return div().into_any_element() };
+        let choice = |id: SharedString, words: String, on: bool, cmd: Do, this: &Self, cx: &mut Context<Self>| {
+            let button = if on { ui::primary_button(id, words) } else { ui::secondary_button(id, words) };
+            button.h(text_px(26.)).text_size(text_px(12.)).on_click(this.on(Cmd::Guandan(cmd), cx)).into_any_element()
+        };
+        let row = |label: &'static str, items: Vec<AnyElement>| div().flex().flex_wrap().items_center().gap(px(6.)).child(div().w(px(64.)).flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t(label))).children(items);
+        let note = |words: String| div().pl(px(70.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(words);
+        let sits = vec![
+            choice("gd-sit".into(), t("入座").into(), setup.sit, Do::Sit(true), self, cx),
+            choice("gd-watch".into(), t("旁观").into(), !setup.sit, Do::Sit(false), self, cx),
+        ];
+        let players = vec![
+            choice("gd-bots".into(), t("代码").into(), !setup.models, Do::Models(false), self, cx),
+            choice("gd-models".into(), t("模型").into(), setup.models, Do::Models(true), self, cx),
+        ];
+        let goals = [(Goal::One, t("一把").to_string()), (Goal::To { level: 6 }, tf!("打到 {}", "To {}", 6)), (Goal::To { level: 10 }, tf!("打到 {}", "To {}", 10)), (Goal::To { level: ACE }, tf!("打到 {}", "To {}", "A"))];
+        let goals = goals.into_iter().enumerate().map(|(at, (goal, words))| choice(format!("gd-goal-{at}").into(), words, setup.goal == goal, Do::Goal(goal), self, cx)).collect();
+        let sit_words = if setup.sit { t("入座：你坐 1 号，对家是 3 号；轮到你时，在底部点牌、出牌。") } else { t("旁观：四家都不用你出牌，你看得见每一家的手牌。") };
+        let (_, titles) = self.guandan_players(setup);
+        let seats = joined((1..=4).map(|seat| format!("{} {}", seat_name(seat), titles[seat - 1])).collect());
+        let player_words = if setup.models { tf!("其他座位按你配置的模型服务轮流分配，每个服务用它的第一个模型；模型每出一手都要等它回答，一把可能要十几分钟。{}", "The other seats go round your model services, each with its first model; every play waits for a model to answer, so a hand may take a quarter of an hour. {}", seats) } else { tf!("代码按规则和常见打法出牌，不用模型、不花钱，一把几分钟。{}", "The code plays by the rules and common sense: no model, no cost, a few minutes a hand. {}", seats) };
+        let goal_words = match setup.goal {
+            Goal::One => t("只打一把，从 2 打起，不进贡。").to_string(),
+            Goal::To { level } => tf!("两队从 2 打起，赢的一队按名次升级；在自己打 {} 的一把里拿头游、对家不是末游，就赢下比赛。从第二把起进贡、还贡。", "Both teams start at 2 and the winners go up by their places; a team wins the game by taking first place in a hand played at its own {}, its partner not last. Tribute is paid from the second hand.", rank_words(level)),
+        };
+        div().flex().flex_col().gap(px(12.)).p(px(14.)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken())
+            .child(div().text_size(text_px(14.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("开一局掼蛋")))
+            .child(row("你", sits))
+            .child(note(sit_words.into()))
+            .child(row("其他座位", players))
+            .child(note(player_words))
+            .child(row("打多久", goals))
+            .child(note(goal_words))
+            .child(div().flex().justify_end().child(ui::primary_button("gd-deal", t("发牌开始")).on_click(self.on(Cmd::Guandan(Do::Deal), cx))))
+            .into_any_element()
+    }
+
+    /// Who sits where: each seat's number, its side, its player, how many cards it has left or its place.
+    fn guandan_seats(&self, played: &Played, table: &Table) -> Div {
+        let game = &played.game;
+        let viewer = table.viewer();
+        div().flex().flex_wrap().gap(px(6.)).children((1..=4).map(|seat| {
+            let left = game.holds(seat).len();
+            let place = game.out.iter().position(|out| *out == seat);
+            let title = if played.person == Some(seat) { t("你").to_string() } else { played.titles.get(seat - 1).map_or_else(String::new, |title| title.rsplit('/').next().unwrap_or(title).to_string()) };
+            let side = match viewer {
+                Some(own) if own == seat => None,
+                Some(own) if guandan::team(own) == guandan::team(seat) => Some(t("对家")),
+                Some(_) => Some(t("对手")),
+                None => None,
+            };
+            let count = place.map_or_else(|| tf!("{} 张", "{} cards", left), |place| place_words(place + 1).to_string());
+            let turn = game.pending().iter().any(|ask| ask.seat == seat);
+            div().id(("gd-seat", seat)).flex().items_center().gap(px(4.)).px(px(6.)).py(px(2.)).rounded(px(6.)).border_1()
+                .border_color(if turn { Theme::accent() } else { Theme::line() })
+                .tooltip(ui::tip(played.titles.get(seat - 1).cloned().unwrap_or_default()))
+                .child(crate::roundtable::face(seat, false))
+                .child(div().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text_secondary()).child(seat_name(seat)))
+                .children(side.map(|side| div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(side)))
+                .child(div().text_size(text_px(11.)).text_color(if left <= 6 && place.is_none() { Theme::warning() } else { Theme::accent() }).child(count))
+                .child(div().max_w(px(110.)).truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(title))
+        }))
+    }
+
+    /// The game's record as the viewer may see it: a heading at each hand, the trick on the table set apart.
+    fn guandan_rows(&self, played: &Played, table: &Table) -> Vec<AnyElement> {
+        let game = &played.game;
+        let viewer = table.viewer();
+        let mut rows = vec![];
+        for (at, event) in game.log.iter().enumerate() {
+            if let Some(seat) = viewer && !event.seen_by(seat) { continue }
+            let private = matches!(event.seen, Seen::Seats(_));
+            match &event.what {
+                What::Dealt { .. } => continue,
+                What::Thought { .. } if !table.thoughts || viewer.is_some() => continue,
+                What::Hand { .. } => {
+                    rows.push(div().id(("gd-row", at)).flex().items_center().gap(px(8.)).pt(px(10.))
+                        .child(div().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(tf!("第 {} 把", "Hand {}", event.hand)))
+                        .child(div().flex_1().h(px(1.)).bg(Theme::line()))
+                        .into_any_element());
+                    rows.push(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(line(event, viewer)).into_any_element());
+                }
+                What::Played { seat, combo } => {
+                    let name = if viewer == Some(*seat) || played.person == Some(*seat) { tf!("{} 号（你）", "Seat {} (you)", seat) } else { seat_name(*seat) };
+                    let current = at >= game.trick;
+                    rows.push(div().id(("gd-row", at)).flex().items_center().gap(px(8.)).px(px(6.)).py(px(3.)).rounded(px(6.))
+                        .when(current, |d| d.bg(Theme::bg_sunken()))
+                        .child(crate::roundtable::face(*seat, false))
+                        .child(div().w(px(84.)).flex_none().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(crate::roundtable::guest_colour(*seat)).child(name))
+                        .child(div().w(px(96.)).flex_none().text_size(text_px(12.)).text_color(if combo.kind.bomb() { Theme::danger() } else { Theme::text_secondary() }).child(combo_words(combo)))
+                        .child(div().flex_1().min_w_0().flex().flex_wrap().gap(px(3.)).children(combo.cards.iter().map(|card| inline_card(*card, game.level))))
+                        .into_any_element());
+                }
+                What::Passed { seat } => rows.push(div().id(("gd-row", at)).pl(px(34.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(line(event, viewer.filter(|own| own == seat))).into_any_element()),
+                What::Said { seat, words } => {
+                    rows.push(div().id(("gd-row", at)).flex().gap(px(6.)).pl(px(34.)).text_size(text_px(12.))
+                        .child(div().flex_none().text_color(crate::roundtable::guest_colour(*seat)).child(seat_name(*seat)))
+                        .child(div().flex_1().min_w_0().text_color(Theme::text()).child(format!("「{}」", words.trim())))
+                        .into_any_element());
+                }
+                What::Thought { seat, .. } => {
+                    rows.push(div().id(("gd-row", at)).flex().gap(px(6.)).pl(px(34.)).text_size(text_px(11.)).text_color(Theme::text_tertiary())
+                        .child(div().flex_none().child(tf!("{} 号心想", "Seat {} thinks", seat)))
+                        .child(div().flex_1().min_w_0().italic().child(line(event, viewer)))
+                        .into_any_element());
+                }
+                What::Ended { team, .. } | What::Over { winner: Some(team), .. } => {
+                    let won = played.person.map(|seat| guandan::team(seat) == *team);
+                    let verdict = match (won, &event.what) { (Some(true), What::Over { .. }) => t("你们赢了！"), (Some(false), What::Over { .. }) => t("你们输了。"), (Some(true), _) => t("这把你们赢了。"), (Some(false), _) => t("这把输了。"), _ => "" };
+                    rows.push(div().id(("gd-row", at)).flex().flex_col().gap(px(4.)).mt(px(6.)).p(px(10.)).rounded(px(8.)).border_1().border_color(Theme::accent())
+                        .child(div().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(format!("{} {verdict}", line(event, viewer)).trim().to_string()))
+                        .into_any_element());
+                }
+                _ => {
+                    let important = matches!(event.what, What::Out { .. } | What::Wind { .. } | What::Tribute { .. } | What::Resisted { .. });
+                    rows.push(div().id(("gd-row", at)).flex().items_start().gap(px(6.)).text_size(text_px(12.))
+                        .text_color(if important { Theme::text() } else if private { Theme::text_tertiary() } else { Theme::text_secondary() })
+                        .when(private, |d| d.child(div().pt(px(2.)).child(ui::icon("lock", 11., Theme::text_tertiary()))))
+                        .child(div().flex_1().min_w_0().child(line(event, viewer)))
+                        .into_any_element());
+                }
+            }
+        }
+        // Watching, every hand is open.
+        if viewer.is_none() && !game.over() {
+            rows.push(div().mt(px(8.)).pt(px(8.)).border_t_1().border_color(Theme::line()).flex().flex_col().gap(px(4.))
+                .children((1..=4).filter(|seat| !game.holds(*seat).is_empty()).map(|seat| div().flex().items_start().gap(px(6.))
+                    .child(div().w(px(46.)).flex_none().text_size(text_px(11.)).text_color(crate::roundtable::guest_colour(seat)).child(seat_name(seat)))
+                    .child(div().flex_1().min_w_0().flex().flex_wrap().gap(px(3.)).children(game.holds(seat).iter().map(|card| inline_card(*card, game.level))))))
+                .into_any_element());
+        }
+        if let Some(waiting) = self.guandan_waiting(played, table) { rows.push(div().pt(px(4.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(waiting).into_any_element()) }
+        if !table.error.is_empty() && table.yours().is_none() { rows.push(ui::error_line(&table.error).into_any_element()) }
+        rows
+    }
+
+    fn guandan_waiting(&self, played: &Played, table: &Table) -> Option<String> {
+        if played.game.over() || table.yours().is_some() || table.out.is_empty() { return None }
+        let mut seats: Vec<usize> = table.out.iter().copied().filter(|seat| played.models.get(seat - 1).is_some_and(|model| model != BOT)).collect();
+        if seats.is_empty() { return None }
+        seats.sort();
+        Some(tf!("在等 {} 出牌…", "Waiting for {}…", joined(seats.into_iter().map(seat_name).collect())))
+    }
+
+    /// The person's hand and what to do with it, when the game waits for the person.
+    fn guandan_foot(&self, read: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let table = self.lib.as_ref()?.guandan.as_ref()?;
+        let played = table.played.as_ref()?;
+        let person = played.person?;
+        if played.game.over() { return None }
+        let game = &played.game;
+        let hand = game.holds(person);
+        let ask = table.yours();
+        let chosen = table.chosen();
+        // Columns by rank, the highest first; a wild heart in a column of its own.
+        let mut columns: Vec<(u8, Vec<usize>)> = Vec::new();
+        for (at, card) in hand.iter().enumerate() {
+            let key = if card.wild(game.level) { 0 } else { card.rank };
+            match columns.iter_mut().find(|(rank, _)| *rank == key) {
+                Some((_, cards)) => cards.push(at),
+                None => columns.push((key, vec![at])),
+            }
+        }
+        let cards = div().flex().flex_wrap().gap(px(4.)).children(columns.into_iter().map(|(_, places)| {
+            let tall = CARD_H + CARD_STEP * (places.len() - 1) as f32;
+            div().relative().w(px(CARD_W)).h(px(tall + 6.)).children(places.into_iter().enumerate().map(|(row, at)| {
+                let card = hand[at];
+                let picked = table.picked.contains(&at);
+                let top = CARD_STEP * row as f32 + if picked { 0. } else { 6. };
+                div().id(("gd-card", at)).absolute().top(px(top)).left_0().w(px(CARD_W)).h(px(CARD_H)).rounded(px(4.)).border_1()
+                    .border_color(if picked { Theme::accent() } else if card.wild(game.level) { Theme::warning() } else { Theme::line_strong() })
+                    .bg(if picked { Theme::accent_soft() } else { Theme::bg_body() })
+                    .cursor_pointer()
+                    .px(px(3.)).flex().flex_col().items_start()
+                    .text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(card_colour(card))
+                    .child(div().line_height(px(16.)).child(if card.joker() { if card.rank == guandan::BIG_JOKER { t("大") } else { t("小") }.to_string() } else { guandan::rank_name(card.rank) }))
+                    .child(div().line_height(px(13.)).text_size(text_px(11.)).child(if card.joker() { t("王").to_string() } else { card.suit.mark().to_string() }))
+                    .on_click(self.on(Cmd::Guandan(Do::Toggle(at)), cx))
+            }))
+        }));
+        let Some(ask) = ask else {
+            return Some(div().flex_none().px(px(20.)).py(px(10.)).border_t_1().border_color(Theme::line()).bg(Theme::bg_sunken()).flex().justify_center()
+                .child(div().flex_none().w(px(read)).flex().flex_col().gap(px(8.))
+                    .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("你的牌（{} 张）", "Your cards ({})", hand.len())))
+                    .child(cards)));
+        };
+        let asked = match &ask.act {
+            Act::Lead => t("轮到你先出：点选牌，再点出牌。").to_string(),
+            Act::Follow { top, by } => tf!("{}出了 {}：压过它，或者不出。", "{} played {}: beat it, or pass.", if guandan::team(*by) == guandan::team(person) { t("对家") } else { t("对手") }, combo_words(top)),
+            Act::Return { to } => tf!("{} 向你进贡了。选一张 10 或更小的牌还给他。", "{} paid you a tribute. Pick a card of 10 or lower to give back.", seat_name(*to)),
+        };
+        let mut buttons: Vec<AnyElement> = vec![];
+        let small = |button: Stateful<Div>| button.h(text_px(26.)).text_size(text_px(12.));
+        match &ask.act {
+            Act::Return { .. } => {
+                let ready = chosen.len() == 1;
+                buttons.push(small(if ready { ui::primary_button("gd-play", t("还给他")) } else { ui::secondary_button("gd-play", t("还给他")) }).on_click(self.on(Cmd::Guandan(Do::Play(None)), cx)).into_any_element());
+            }
+            _ => {
+                // One button for each kind the cards picked make that is allowed now.
+                let mut kinds: Vec<Combo> = Vec::new();
+                if !chosen.is_empty() {
+                    for combo in guandan::readings(&chosen, game.level) {
+                        if !kinds.iter().any(|had| had.kind == combo.kind) && game.reading(&chosen, Some(combo.kind)).is_ok() { kinds.push(combo) }
+                    }
+                }
+                match kinds.as_slice() {
+                    [] => buttons.push(small(ui::secondary_button("gd-play", t("出牌"))).opacity(0.6).into_any_element()),
+                    [one] => buttons.push(small(ui::primary_button("gd-play", tf!("出 {}", "Play {}", combo_words(&game.reading(&chosen, Some(one.kind)).unwrap_or_else(|_| one.clone()))))).on_click(self.on(Cmd::Guandan(Do::Play(Some(one.kind))), cx)).into_any_element()),
+                    many => for combo in many {
+                        buttons.push(small(ui::primary_button(("gd-as", combo.kind as usize), tf!("作{}出", "Play as {}", t(combo.kind.label())))).on_click(self.on(Cmd::Guandan(Do::Play(Some(combo.kind))), cx)).into_any_element());
+                    },
+                }
+                if matches!(ask.act, Act::Follow { .. }) { buttons.push(small(ui::secondary_button("gd-pass", t("不出"))).on_click(self.on(Cmd::Guandan(Do::Pass), cx)).into_any_element()) }
+            }
+        }
+        buttons.push(small(ui::ghost_button("gd-hint", Some("sparkle"), Some(t("提示").into()))).on_click(self.on(Cmd::Guandan(Do::Hint), cx)).into_any_element());
+        if !table.picked.is_empty() { buttons.push(small(ui::ghost_button("gd-clear", None, Some(t("清空").into()))).on_click(self.on(Cmd::Guandan(Do::Clear), cx)).into_any_element()) }
+        let field = (!matches!(ask.act, Act::Return { .. })).then(|| div().w(px(220.)).flex_none().child(ui::field_up_to("gd-say", 40., &table.say, window, cx)));
+        Some(div().flex_none().px(px(20.)).py(px(10.)).border_t_1().border_color(Theme::line()).bg(Theme::bg_sunken()).flex().justify_center()
+            .child(div().flex_none().w(px(read)).flex().flex_col().gap(px(8.))
+                .child(div().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::warning()).child(asked))
+                .child(cards)
+                .child(div().flex().flex_wrap().items_center().gap(px(6.)).children(buttons).children(field))
+                .when(!table.error.is_empty(), |d| d.child(ui::error_line(&table.error)))))
+    }
+
+    /// Whether a library's conversation can take `/掼蛋`: where it can take `/狼人杀`.
+    pub(crate) fn guandan_here(&self, talk: Talk) -> bool {
+        self.werewolf_here(talk)
+    }
+}
+
+fn card_colour(card: Card) -> Hsla {
+    if card.rank == guandan::BIG_JOKER || (!card.joker() && card.suit.red()) { Theme::danger() } else { Theme::text() }
+}
+
+/// A card in a line of the record: its suit and rank in its colour, the wild hearts marked.
+fn inline_card(card: Card, level: u8) -> Div {
+    div().px(px(3.)).rounded(px(3.)).border_1().border_color(if card.wild(level) { Theme::warning() } else { Theme::line() })
+        .text_size(text_px(12.)).text_color(card_colour(card)).child(card_words(card))
+}

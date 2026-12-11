@@ -112,7 +112,7 @@ fn greeting_after(last: Option<usize>, seed: u64) -> usize {
 /// Of the slash commands, those a conversation can begin with: not the ones the window carries out on one that is
 /// there, nor the one that works on the manuscript being written (`ai::LINK_CITES`), of which the home page has none.
 fn first_offers(mut offers: Vec<Offer>) -> Vec<Offer> {
-    offers.retain(|offer| (!offer.runs || offer.custom || [ai::WEREWOLF, ai::ROUNDTABLE].contains(&offer.name.as_str())) && (offer.custom || offer.name != ai::LINK_CITES));
+    offers.retain(|offer| (!offer.runs || offer.custom || [ai::WEREWOLF, ai::GUANDAN, ai::ROUNDTABLE].contains(&offer.name.as_str())) && (offer.custom || offer.name != ai::LINK_CITES));
     offers
 }
 
@@ -524,6 +524,11 @@ impl Workspace {
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             return self.werewolf_begin(window, cx);
         }
+        // And 掼蛋 (`guandan.rs`).
+        if !has_pastes && !has_images && files.is_empty() && matches!(read, Ok(ai::Input::Guandan)) {
+            self.home.input.update(cx, |input, cx| input.set_text("", cx));
+            return self.guandan_begin(window, cx);
+        }
         // 审一份稿件: the box's file is refereed, and its words are what the referees are asked to mind.
         if let Some(setup) = self.home.refereeing {
             let Some(file) = files.iter().find(|path| reviewed(path)).cloned() else { return self.fail(t("先附上要审的稿件：一份 PDF 或 Word 文件。"), cx) };
@@ -872,6 +877,7 @@ impl Workspace {
         // A canvas of ideas beside the conversation (`explore.rs`) has the page before a manuscript does.
         // So has the report of a review (`referee.rs`), and a talk at the round table before it (`roundtable.rs`).
         if self.werewolf_on_show() { return self.render_with_werewolf(width, window, cx) }
+        if self.guandan_on_show() { return self.render_with_guandan(width, window, cx) }
         if self.roundtable_on_show() { return self.render_with_roundtable(width, window, cx) }
         if self.referee_on_show() { return self.render_with_referee(width, window, cx) }
         // And 核查's column (`audit.rs`).
@@ -943,6 +949,10 @@ impl Workspace {
         if self.lib.as_ref().is_some_and(|lib| lib.werewolf.is_some()) {
             return ui::empty_state("users", t("狼人杀在右边"), t("模型们在右边玩。这里还是你和助手的对话：可以问某一步该怎么看、谁的发言站不住。")).into_any_element();
         }
+        // Beside a game of 掼蛋.
+        if self.lib.as_ref().is_some_and(|lib| lib.guandan.is_some()) {
+            return ui::empty_state("users", t("掼蛋在右边"), t("牌在右边打。这里还是你和助手的对话：可以问这手牌该怎么出、规则是怎么定的。")).into_any_element();
+        }
         // Beside a round table, where what was said is talked over.
         if self.lib.as_ref().is_some_and(|lib| lib.roundtable.is_some()) {
             return ui::empty_state("users", t("圆桌在右边"), t("嘉宾讨论的时候，这里还是你和助手的对话：把整场记录交给这里（引号按钮），可以问某个分歧该怎么看、让助手按报告列一个实验方案。想对嘉宾说话，用圆桌底部的插话框。")).into_any_element();
@@ -1001,14 +1011,15 @@ mod tests {
     #[test]
     fn the_home_box_offers_what_a_conversation_can_begin_with() {
         let names = |typed: &str| first_offers(ai::slash_matches(typed, &[], &[], &[])).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "roundtable", "werewolf"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "roundtable", "werewolf", "guandan"]);
         assert!(names("/new").is_empty() && names("/compact").is_empty() && names("/linkcites").is_empty());
-        // Each is written out for its words to follow, and stands for a request once it has them; the two that open a
+        // Each is written out for its words to follow, and stands for a request once it has them; those that open a
         // page of their own are carried out by the box.
         assert!(names("/").iter().all(|name| match ai::read_input(&format!("/{name} x"), &[], &[], &[]) {
             Ok(ai::Input::Ask(_)) => true,
             Ok(ai::Input::Roundtable(question)) => name == ai::ROUNDTABLE && question == "x",
             Ok(ai::Input::Werewolf) => name == ai::WEREWOLF,
+            Ok(ai::Input::Guandan) => name == ai::GUANDAN,
             _ => false,
         }));
     }
