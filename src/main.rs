@@ -89,6 +89,7 @@ mod audit_ground;
 mod audit_handed;
 mod audit_like;
 mod audit_pictures;
+mod audit_replot;
 mod audit_where;
 mod elsewhere;
 mod excerpts;

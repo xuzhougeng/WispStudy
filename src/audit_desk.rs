@@ -77,11 +77,13 @@ const STEPS_FROM: f32 = 640.;
 #[cfg(test)]
 pub(crate) const LABELS: [&str; 12] = ["图片", "数据", "读入", "选表", "筛查", "线索", "规则 + 模型", "只用规则", "选择文件…", "添加文件", "回到子图", "重新选表"];
 
-/// The column's two modules.
+/// The column's modules: the figures compared, the tables screened, and the figures held against their data, which
+/// takes what the other two hold (`audit_replot.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Module {
     Pictures,
     Tables,
+    Replot,
 }
 
 /// What the column holds beside the two records.
@@ -442,6 +444,8 @@ impl Workspace {
             }
             Do::Module(module) => {
                 if let Some(lib) = self.lib.as_mut() { (lib.audit_desk.module, lib.audit_desk.placed) = (module, false) }
+                // What the other two hold is paired anew each time the module is gone to, until a check is begun.
+                if module == Module::Replot { self.replot_pair() }
                 window.focus(&self.focus);
             }
             Do::Chat(show) => {
@@ -479,6 +483,7 @@ impl Workspace {
             Do::FoldFile(file) => if let Some(lib) = self.lib.as_mut() && !lib.audit_desk.folded_files.remove(&file) { lib.audit_desk.folded_files.insert(file); },
             Do::HandOut => self.audit_hand_out(None, cx),
             Do::Picture(act) => self.run_picture(act, window, cx),
+            Do::Replot(act) => self.run_replot(act, window, cx),
             what => return Some(what),
         }
         cx.notify();
@@ -553,6 +558,7 @@ impl Workspace {
             "undo" | "redo" => match module {
                 Module::Pictures => self.run_picture(if key == "undo" { crate::audit_pictures::Act::Undo } else { crate::audit_pictures::Act::Redo }, window, cx),
                 Module::Tables => self.audit_undo(key == "undo", cx),
+                Module::Replot => {}
             },
             _ => {}
         }
@@ -615,17 +621,21 @@ impl Workspace {
         let stuff = self.audit_stuff();
         let body_height = height - f32::from(ui::head_h()) - f32::from(text_px(ROW_H)) - f32::from(text_px(FOOT_H));
         // The module's own: what it says of itself, where its steps are, whether the way back stands in the row, the page and the foot.
-        let (state, steps, at, back, (body, foot)): (String, [&'static str; 4], usize, Option<(&'static str, &'static str, Cmd)>, (Div, Option<Foot>)) = match module {
+        let (state, steps, at, back, (body, foot)): (String, Vec<&'static str>, usize, Option<(&'static str, &'static str, Cmd)>, (Div, Option<Foot>)) = match module {
             Module::Pictures => {
-                let steps = ["找图", "定子图", "比对", "线索"];
+                let steps = vec!["找图", "定子图", "比对", "线索"];
                 let (leads, done) = (lib.picturing.as_ref().is_some_and(|lk| lk.on_leads()), self.picture_step() == 3);
                 let back = || Some(("回到子图", if done { "回去看或改参与比对的子图。没有改动的话，线索都还在" } else { "回去看参与比对的子图，已经找到的还在" }, Cmd::Audit(Do::Picture(crate::audit_pictures::Act::Back))));
                 if pictures { (self.picture_state(), steps, self.picture_step(), leads.then(back).flatten(), self.picture_page(width, body_height, cx)) } else { (t("还没有材料").into(), steps, 0, None, (self.audit_start_page(module, &stuff, width, cx), None)) }
             }
             Module::Tables => {
-                let steps = ["读入", "选表", "筛查", "线索"];
+                let steps = vec!["读入", "选表", "筛查", "线索"];
                 let back = || Some(("重新选表", "回去看或改选中的表。没有改动的话，线索都还在", Cmd::Audit(Do::Back)));
                 if tables { (self.audit_state(), steps, self.audit_step(), (self.audit_step() == 3).then(back).flatten(), if self.audit_choosing_tables() { self.audit_choosing(width, cx) } else { self.audit_record(width, cx) }) } else { (t("还没有材料").into(), steps, 0, None, (self.audit_start_page(module, &stuff, width, cx), None)) }
+            }
+            Module::Replot => {
+                let steps = vec!["配对", "对图", "结果"];
+                if lib.replotting.is_some() { (self.replot_state(), steps, self.replot_step(), None, self.replot_page(width, cx)) } else { (t("还没有材料").into(), steps, 0, None, (self.audit_start_page(module, &stuff, width, cx), None)) }
             }
         };
         let state = if !pictures && !tables { t("还没有材料").to_string() } else { state };
@@ -667,13 +677,16 @@ impl Workspace {
                 .when(!busy && unseen > 0, |d| d.child(div().flex().items_center().justify_center().min_w(text_px(16.)).h(text_px(16.)).px(px(4.)).rounded_full().bg(Theme::note()).text_color(Theme::warning()).text_size(text_px(10.5)).font_weight(FontWeight::MEDIUM).child(unseen.to_string())))
                 .on_click(this.on(Cmd::Audit(Do::Module(of)), cx))
         };
-        let unseen = (lib.picturing.as_ref().map_or(0, |lk| lk.unseen(module == Module::Pictures)), lib.auditing.as_ref().map_or(0, |ck| ck.unseen(module == Module::Tables)));
+        let unseen = (lib.picturing.as_ref().map_or(0, |lk| lk.unseen(module == Module::Pictures)), lib.auditing.as_ref().map_or(0, |ck| ck.unseen(module == Module::Tables)), lib.replotting.as_ref().map_or(0, |rp| rp.unseen(module == Module::Replot)));
+        let busy_replot = lib.replotting.as_ref().is_some_and(|rp| rp.working());
         let switch = div().flex().flex_none().gap(px(2.)).p(px(2.)).rounded(px(9.)).bg(Theme::groove()).text_size(text_px(12.5))
             .child(segment("audit-module-pictures", "图片", Module::Pictures, busy_pictures, unseen.0, self, cx))
-            .child(segment("audit-module-tables", "数据", Module::Tables, busy_tables, unseen.1, self, cx));
+            .child(segment("audit-module-tables", "数据", Module::Tables, busy_tables, unseen.1, self, cx))
+            .child(segment("audit-module-replot", "对图", Module::Replot, busy_replot, unseen.2, self, cx));
         let (hand, copy, some) = match module {
             Module::Pictures => (Do::Picture(crate::audit_pictures::Act::Hand(None)), Do::Picture(crate::audit_pictures::Act::Copy), lib.picturing.as_ref().is_some_and(|lk| !lk.run.leads.is_empty())),
             Module::Tables => (Do::Hand(None), Do::Copy, lib.auditing.as_ref().is_some_and(|ck| !ck.run.leads.is_empty())),
+            Module::Replot => (Do::Replot(crate::audit_replot::Act::Hand(None)), Do::Replot(crate::audit_replot::Act::Copy), lib.replotting.as_ref().is_some_and(|rp| rp.run.results.iter().any(|result| !result.answer.panels.is_empty()))),
         };
         let frames = module == Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| !lk.run.panels.is_empty());
         ui::column_head()
@@ -718,6 +731,7 @@ impl Workspace {
             (true, _) => (t("把论文的 PDF、图片、数据表拖到这里"), t("PDF · PNG / JPEG / TIFF · Excel / CSV，可以一起给")),
             (false, Module::Pictures) => (t("还没有图片：把论文的 PDF 或图片拖到这里"), "PDF · PNG / JPEG / TIFF"),
             (false, Module::Tables) => (t("还没有数据表：把数据表拖到这里"), "Excel / CSV"),
+            (false, Module::Replot) => (t("把论文的 PDF 和它的原始数据表拖到这里"), "PDF · Excel / CSV"),
         };
         let says = |name: &'static str, says: &'static str| div().flex_1().min_w(px(240.)).flex().items_start().gap(px(10.)).text_size(text_px(12.5)).line_height(text_px(20.))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t(name)))
@@ -730,7 +744,8 @@ impl Workspace {
                     .child(div().pt(px(6.)).child(ui::secondary_button("audit-start-files", t("选择文件…")).on_click(self.on(Cmd::Audit(Do::Files), cx)))))
                 .child(div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(10.))
                     .child(says("图片", "从 PDF 和图片里找出每张图和图里的照片，你确认哪些参与，再查重复使用和修改痕迹。"))
-                    .child(says("数据", "找出文件里的每张表，你勾选要查哪些，再按规则筛查数字。PDF 用来对照论文怎么交代数据。")))
+                    .child(says("数据", "找出文件里的每张表，你勾选要查哪些，再按规则筛查数字。PDF 用来对照论文怎么交代数据。"))
+                    .child(says("对图", "把每张图和它的原始数据配对，让模型用 Python 或 R 重算统计、重画图，再和图注、原图逐项对照。")))
                 .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t(wisp_core::audit::DISCLAIMER)))))
     }
 

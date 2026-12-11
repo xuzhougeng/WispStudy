@@ -702,6 +702,27 @@ impl Workspace {
                 // the panels as training data there without asking, `riahand:<file.wispstudy>` the whole check (dropped or given to `audit:` it is opened); a frame is drawn with the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
                 // `auditdo:chat|fold` the conversation beside it, `auditdrop:0` a file's ×, `auditdo:close|show` all of it. Its
                 // keys are `key:` steps, and files over it `filedrag:` and `filedrop:`.
+                // Of the figures against their data (`audit_replot.rs`): `auditdo:replot` goes to the module (and pairs),
+                // `riareplot:start|stop|go|pair|runs|copy|hand` its buttons, `riareplot:open:2` the third figure, `riareplot:cut:0;1;2`
+                // / `riareplot:cut:-0;1;2` strikes a check out (figure, panel, check) or takes it up, `riareplot:agreed:0;1` folds.
+                "riareplot" => {
+                    use crate::audit_replot::Act;
+                    let (what, rest) = arg.split_once(':').unwrap_or((arg, ""));
+                    let place = |rest: &str| { let n: Vec<usize> = rest.trim_start_matches('-').split(';').filter_map(|n| n.parse().ok()).collect(); (n.len() == 3).then(|| (n[0], n[1], n[2])) };
+                    match what {
+                        "start" => Some(Act::Start),
+                        "stop" => Some(Act::Stop),
+                        "go" => Some(Act::Go),
+                        "pair" => Some(Act::Pair),
+                        "runs" => Some(Act::Runs),
+                        "copy" => Some(Act::Copy),
+                        "hand" => Some(Act::Hand(place(rest))),
+                        "open" => rest.parse().ok().map(Act::Open),
+                        "cut" => place(rest).map(|at| Act::Cut(at, !rest.starts_with('-'))),
+                        "agreed" => rest.split_once(';').and_then(|(f, p)| Some(Act::Agreed(f.parse().ok()?, p.parse().ok()?))),
+                        _ => None,
+                    }.map(|act| Cmd::Audit(crate::audit::Do::Replot(act)))
+                }
                 "ria" => {
                     if self.lib.is_none() { self.audit_anew(vec![], window, cx) } else { self.audit_open(cx) }
                     None
@@ -845,6 +866,7 @@ impl Workspace {
                         "about" => Some(Do::About),
                         "pictures" => Some(Do::Module(crate::audit_desk::Module::Pictures)),
                         "tables" => Some(Do::Module(crate::audit_desk::Module::Tables)),
+                        "replot" => Some(Do::Module(crate::audit_desk::Module::Replot)),
                         "rules" => Some(Do::Review(false)),
                         "model" => Some(Do::Review(true)),
                         "confirm" => Some(Do::Confirm),
