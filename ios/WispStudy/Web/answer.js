@@ -252,7 +252,7 @@
       for (let i = 0; i + 1 < kids.length; i++) {
         if (kids[i].type !== 'link_open' || !(kids[i].attrGet('href') || '').startsWith('wisp-study://') || kids[i + 1].type !== 'text') continue;
         const text = kids[i + 1].content, quote = text.search(/[“"「]/);
-        const head = quote < 0 ? text : text.slice(0, quote);
+        const head = (quote < 0 ? text : text.slice(0, quote)).trimEnd();
         kids[i + 1].content = head.replace(/ /g, ' ') + text.slice(head.length);
       }
     }
