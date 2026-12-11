@@ -42,20 +42,21 @@ h1 { font-size: 1.25em; } h2 { font-size: 1.15em; } h3, h4 { font-size: 1em; }
 strong { font-weight: 600; }
 a { color: var(--cite); text-decoration: none; }
 a.cite {
-  display: inline-block;
   font-size: 0.8em;
   line-height: 1.35;
   padding: 0 0.45em;
   margin: 0 0.1em;
   border-radius: 0.5em;
   background: var(--cite-soft);
-  /* Kept whole on a line when it fits (an inline block moves to the next line as one), wrapped inside itself
-     when it is longer than the line: a quotation never runs off the edge or widens a table. */
-  white-space: normal;
-  max-width: 100%;
-  box-sizing: border-box;
+  /* Drawn inline, a piece of its rounded box on each line it takes: a quotation longer than the line wraps as the
+     words around it do, and what follows it in the sentence (its 「。」) stays on its last line. As an inline block it
+     was one box as wide as the line, which the 。 after it could not stand beside and went to a line of its own. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   vertical-align: 0.08em;
 }
+/* One that quotes nothing (`P3 p.5`) is short: kept whole on a line. */
+a.cite.whole { white-space: nowrap; }
 code { font: 0.88em ui-monospace, Menlo, monospace; background: var(--soft); padding: 0.05em 0.3em; border-radius: 4px; }
 pre { background: var(--soft); padding: 0.7em 0.8em; border-radius: 8px; overflow-x: auto; }
 pre code { background: none; padding: 0; font-size: 0.85em; }

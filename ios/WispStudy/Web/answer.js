@@ -52,7 +52,36 @@
     catch (e) { const s = document.createElement('span'); s.className = 'math-error'; s.textContent = content; return s.outerHTML; }
   }
 
+  // Whether a character is Chinese, Japanese or Korean: its letters, and its punctuation (。，「」（）…).
+  const CJK = /[ᄀ-ᇿ⺀-⿟⿰-〿぀-ヿ㄀-ㄯ㄰-㆏ㆠ-㇯ㇰ-ㇿ㈀-㋿㌀-㏿㐀-䶿一-鿿ꥠ-꥿가-퟿豈-﫿︐-︟︰-﹏＀-￯\u{20000}-\u{3134f}]/u;
+
+  // Where `**` and `*` may open and close, as CommonMark says (a delimiter run's flanking), but with Chinese read as
+  // Chinese is written: CommonMark lets `**结论。**然后` open and not close, as `。` is punctuation and `然` a letter,
+  // and the whole line showed its asterisks. Here a Chinese mark of punctuation counts as a letter does, and a run with
+  // a Chinese character on either side may open or close whatever stands on the other: `**「词」**`, `。**MERFISH`.
+  // The window's own Markdown draws these so. A text with no Chinese beside a run is read as CommonMark reads it.
+  function scanDelims(start, canSplitWord) {
+    const max = this.posMax, marker = this.src.charCodeAt(start);
+    let pos = start;
+    while (pos < max && this.src.charCodeAt(pos) === marker) pos++;
+    const before = start > 0 ? charBefore(this.src, start) : ' ';
+    const after = pos < max ? String.fromCodePoint(this.src.codePointAt(pos)) : ' ';
+    const cjkBefore = CJK.test(before), cjkAfter = CJK.test(after);
+    const punct = (c, cjk) => !cjk && (md.utils.isMdAsciiPunct(c.charCodeAt(0)) || md.utils.isPunctChar(c));
+    const lastPunct = punct(before, cjkBefore), nextPunct = punct(after, cjkAfter);
+    const lastSpace = md.utils.isWhiteSpace(before.charCodeAt(0)), nextSpace = md.utils.isWhiteSpace(after.charCodeAt(0));
+    const left = !nextSpace && (!nextPunct || lastSpace || lastPunct || cjkBefore);
+    const right = !lastSpace && (!lastPunct || nextSpace || nextPunct || cjkAfter);
+    return { can_open: left && (canSplitWord || !right || lastPunct), can_close: right && (canSplitWord || !left || nextPunct), length: pos - start };
+  }
+  function charBefore(src, at) {
+    const low = src.charCodeAt(at - 1);
+    if (low >= 0xdc00 && low <= 0xdfff && at > 1) return src.slice(at - 2, at);
+    return src[at - 1];
+  }
+
   const md = window.markdownit({ html: false, linkify: false, breaks: false, typographer: false });
+  md.inline.State.prototype.scanDelims = scanDelims;
   md.inline.ruler.after('escape', 'math_inline', mathInline);
   md.block.ruler.after('blockquote', 'math_block', mathBlock, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
   md.renderer.rules.math_inline = (tokens, i) => tex(tokens[i].content, false);
@@ -215,10 +244,23 @@
     if (width && room && width > room * 1.6) { svg.style.width = width + 'px'; svg.style.maxWidth = 'none'; }
     else { svg.style.width = '100%'; svg.style.maxWidth = width ? width + 'px' : '100%'; }
   }
+  // A citation's label (`P7 S2 p.13`, before its quotation) stays on one line: an inline citation that wraps would
+  // otherwise break between `P7` and `p.13`.
+  md.core.ruler.push('cite_label', (state) => {
+    for (const block of state.tokens) {
+      const kids = block.children || [];
+      for (let i = 0; i + 1 < kids.length; i++) {
+        if (kids[i].type !== 'link_open' || !(kids[i].attrGet('href') || '').startsWith('wisp-study://') || kids[i + 1].type !== 'text') continue;
+        const text = kids[i + 1].content, quote = text.search(/[“"「]/);
+        const head = quote < 0 ? text : text.slice(0, quote);
+        kids[i + 1].content = head.replace(/ /g, ' ') + text.slice(head.length);
+      }
+    }
+  });
   const linkOpen = md.renderer.rules.link_open || ((tokens, i, options, env, self) => self.renderToken(tokens, i, options));
   md.renderer.rules.link_open = (tokens, i, options, env, self) => {
     const href = tokens[i].attrGet('href') || '';
-    if (href.startsWith('wisp-study://')) tokens[i].attrJoin('class', 'cite');
+    if (href.startsWith('wisp-study://')) tokens[i].attrJoin('class', /[?&]quote=/.test(href) ? 'cite' : 'cite whole');
     return linkOpen(tokens, i, options, env, self);
   };
 

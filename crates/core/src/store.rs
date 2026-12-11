@@ -375,6 +375,22 @@ const HOLDING: &str = "(sha256 = ?1 OR id IN (SELECT resource_id FROM former_fil
 /// the list (one judged irrelevant is hidden there as any is); a decision taken back to waiting puts it back.
 pub(crate) const INBOX: &str = "(screening_status IN ('pending', 'uncertain') AND id IN (SELECT paper_id FROM inbox_papers))";
 
+/// A conversation whose first question began with a passage quoted from a PDF (引用给助手) was titled by that passage's
+/// line, its label and page and all (`[P7 p.2 "paired application of…`) by 0.35.0 and earlier: titled again by what was asked
+/// (`Transcript::title`). Only those are read, and one whose title is already that is not written.
+fn retitle_quoting(db: &Connection) -> Result<()> {
+    let mut stmt = db.prepare("SELECT id, title, body FROM conversations WHERE name = '' AND title LIKE '[P%' AND json_valid(body)")?;
+    let found = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, title, body) in found {
+        let Ok(transcript) = serde_json::from_str::<crate::ai::Transcript>(&body) else { continue };
+        let quoting = transcript.items.iter().find_map(|said| match said { crate::ai::Said::User { text, .. } => Some(!crate::ai::quoted_passages(crate::quoting::words(text)).0.is_empty()), _ => None });
+        if quoting != Some(true) { continue }
+        let fresh = transcript.title();
+        if fresh != title { db.execute("UPDATE conversations SET title = ?2 WHERE id = ?1", params![id, fresh])?; }
+    }
+    Ok(())
+}
+
 /// The conversations some 历史 of the window lists (`Store::list_shown_conversations`), as a condition on `c`.
 const SHOWN: &str = "c.paper_id = '' OR c.paper_id LIKE '%+%' OR c.paper_id IN (SELECT id FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers)) OR c.paper_id IN (SELECT id FROM manuscripts WHERE removed_at = '')";
 
@@ -798,6 +814,7 @@ impl Store {
         if db.query_row("SELECT EXISTS(SELECT 1 FROM papers WHERE screening_status = 'excluded') OR EXISTS(SELECT 1 FROM screening_suggestions WHERE verdict = 'excluded')", [], |r| r.get::<_, bool>(0))? {
             db.execute_batch("UPDATE papers SET screening_status = 'uncertain' WHERE screening_status = 'excluded'; UPDATE screening_suggestions SET verdict = 'uncertain' WHERE verdict = 'excluded';")?;
         }
+        retitle_quoting(&db)?;
         crate::manuscript::migrate_drafts(&mut db)?;
         // Only when it changes: a write would wait for another connection's, as long as that one goes on writing.
         if version != SCHEMA_VERSION { db.pragma_update(None, "user_version", SCHEMA_VERSION)?; }
@@ -3185,6 +3202,32 @@ mod tests {
         store.trash_paper(&paper.id).unwrap();
         store.delete_paper(&paper.id).unwrap();
         assert!(store.list_conversations(&paper.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_conversation_titled_by_a_quoted_passage_is_titled_by_its_question_when_opened() {
+        let dir = temp_dir("retitle");
+        let ids = {
+            let mut store = Store::open(&dir).unwrap();
+            let mut ids = vec![];
+            for (question, name) in [("[P7 p.2 \"paired application of single-nucleus\"]\n这里说的配对是什么意思？", ""), ("[P7 p.2] 这页讲了什么？", ""), ("[P1 p.1 \"x\"]\n问", "我起的名字")] {
+                let mut talk = Conversation { transcript: asked(question, "答", "结果"), ..Default::default() };
+                store.save_conversation(&mut talk).unwrap();
+                if !name.is_empty() { store.rename_conversation(&talk.id, name).unwrap() }
+                ids.push(talk.id);
+            }
+            assert_eq!(store.conversation_info(&ids[0]).unwrap().unwrap().title, "这里说的配对是什么意思？");
+            // As 0.35.0 titled it.
+            store.db.execute("UPDATE conversations SET title = '[P7 p.2 \"paired application of single-nucleus an…'", []).unwrap();
+            ids
+        };
+        let store = Store::open(&dir).unwrap();
+        let titles: Vec<String> = ids.iter().map(|id| store.conversation_info(id).unwrap().unwrap().title).collect();
+        assert_eq!(titles[0], "这里说的配对是什么意思？");
+        // Not one that only cites: it is left as it was found.
+        assert_eq!(titles[1], "[P7 p.2 \"paired application of single-nucleus an…");
+        // A name of the person's is theirs.
+        assert_eq!(titles[2], "我起的名字");
     }
 
     fn asked(question: &str, answer: &str, tool: &str) -> crate::ai::Transcript {
