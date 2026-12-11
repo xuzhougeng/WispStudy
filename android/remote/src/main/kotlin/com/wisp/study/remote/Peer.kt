@@ -36,8 +36,10 @@ interface Peer {
      * article that names papers) added to [library] on the computer, which then looks for an open PDF of it. One
      * answer, which may take two minutes. [id] is the request's id: the 待发箱 sends an item again with its own, so the
      * computer never takes it in twice. [article] is a 公众号 article as the phone read it, sent with its address.
+     * [keeping]: the article kept whole beside the papers it names, a tag put on what came in (a computer of an earlier
+     * build passes both over).
      */
-    suspend fun add(library: String, text: String, id: String = randomHex(), article: ArticleRead? = null): Added = throw PeerError(PeerError.Code.REFUSED)
+    suspend fun add(library: String, text: String, id: String = randomHex(), article: ArticleRead? = null, keeping: Keeping? = null): Added = throw PeerError(PeerError.Code.REFUSED)
 
     /**
      * `put`: one part of a file (a PDF, a file of references) sent to [library] on the computer, as the 待发箱 sends it
@@ -227,6 +229,10 @@ data class Added(
     val papers: List<Added> = emptyList(),
     /** The article the papers were read from, or the one kept. */
     val article: Article? = null,
+    /** The article was kept as a record of its own beside the papers it names: this row is the article's. */
+    val whole: Boolean = false,
+    /** The tag put on what came in, as the library spells it; empty when none was. */
+    val tag: String = "",
     /** The row as the computer sent it (kept by the 待发箱, read back by [of]). */
     val json: JsonElement = JsonNull,
 ) {
@@ -264,7 +270,8 @@ data class Added(
             return Added(
                 outcome, ok.at("paperId").text, ok.at("title").text, pdf, ok.at("reason").text, ok.at("pdfReason").text, ok.at("library").text,
                 kind = ok.at("kind").text, count = ok.at("count").int ?: 0, heldCount = ok.at("held").int ?: 0,
-                papers = ok.at("papers").list.filter { it is JsonObject }.map(::of), article = article, json = ok,
+                papers = ok.at("papers").list.filter { it is JsonObject }.map(::of), article = article,
+                whole = ok.at("whole").bool ?: false, tag = ok.at("tag").text, json = ok,
             )
         }
     }

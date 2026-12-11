@@ -78,16 +78,17 @@ final class Outbox {
     // MARK: adding and taking away
 
     @discardableResult
-    func add(text: String, library: ShareState.Library) -> OutboxItem? {
+    func add(text: String, library: ShareState.Library, keeping: Keeping? = nil) -> OutboxItem? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         if isDemo {
-            let item = OutboxItem(id: OutboxStore.newId(), library: library.id, libraryName: library.name, text: text, at: nextAt)
+            var item = OutboxItem(id: OutboxStore.newId(), library: library.id, libraryName: library.name, text: text, at: nextAt)
+            item.keeping = keeping?.asked
             items.append(item)
             return item
         }
         guard let store else { return nil }
-        let item = store.add(text: text, library: library, at: nextAt)
+        let item = store.add(text: text, library: library, keeping: keeping, at: nextAt)
         items.append(item)
         return item
     }
@@ -288,7 +289,7 @@ enum OutboxSending {
             if item.isFile {
                 return result(of: try await putFile(item, peer: peer, store: store, progress: progress))
             }
-            return result(of: try await peer.add(library: item.library, text: item.text ?? "", id: item.sendId, article: item.article))
+            return result(of: try await peer.add(library: item.library, text: item.text ?? "", id: item.sendId, article: item.article, keeping: item.keeping))
         } catch {
             return result(of: error)
         }

@@ -19,6 +19,31 @@ data class ArticleRead(val title: String, val site: String, val date: String, va
     }
 }
 
+/**
+ * What an `add` asks besides the paper (docs/dev/mobile.md, "整篇收进来 and a tag"): [whole], an article kept as a record
+ * of its own (its words its full text) even when it names papers, beside them; [tag], put on what came in.
+ */
+data class Keeping(val whole: Boolean = false, val tag: String = "") {
+    val isEmpty: Boolean get() = !whole && tag.isBlank()
+    /** Itself, trimmed, or null when it asks for nothing. */
+    val asked: Keeping? get() = if (isEmpty) null else Keeping(whole, tag.trim())
+
+    fun json(): JsonElement = jsonOf("whole" to whole, "tag" to tag)
+
+    companion object {
+        fun of(json: JsonElement?): Keeping? = if (json == null || json.isNull) null else Keeping(json.at("whole").bool ?: false, json.at("tag").text).asked
+
+        private val ADDRESS = Regex("""https?://[^\s<>"'，。；、“”「」（）【】]+""", RegexOption.IGNORE_CASE)
+        private val PAPER_HOSTS = listOf("doi.org", "ncbi.nlm.nih.gov")
+
+        /** Whether [text] is or holds the address of a page that may be an article: a doi.org or PubMed link names a paper. */
+        fun holdsPage(text: String): Boolean = ADDRESS.findAll(text).any { found ->
+            val host = found.value.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore(':').lowercase()
+            host.isNotEmpty() && PAPER_HOSTS.none { host == it || host.endsWith(".$it") }
+        }
+    }
+}
+
 /** 公众号 articles: the addresses the phone reads itself. */
 object WeChat {
     private val ADDRESS = Regex("""https?://mp\.weixin\.qq\.com/[^\s<>"'，。；、“”（）【】]*""", RegexOption.IGNORE_CASE)

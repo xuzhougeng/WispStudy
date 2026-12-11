@@ -140,6 +140,46 @@
           }
         }
       }
+    },
+    "整篇文章也收进来": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also keep the whole article"
+          }
+        }
+      }
+    },
+    "标签（可不填）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tag (optional)"
+          }
+        }
+      }
+    },
+    "选一个已有的标签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick an existing tag"
+          }
+        }
+      }
+    },
+    "打开时，文章本身也存成一条「网页文章」，正文作它的全文，能搜、能问；文中提到的文献照常加入。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, the article itself is also kept, as a web article with its text as the full text, to search and ask about; papers it names are added as usual."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

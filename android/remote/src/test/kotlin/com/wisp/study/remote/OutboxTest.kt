@@ -51,10 +51,12 @@ class OutboxTest {
         var addError: PeerError? = null
 
         val articles = mutableListOf<ArticleRead?>()
+        val keepings = mutableListOf<Keeping?>()
 
-        override suspend fun add(library: String, text: String, id: String, article: ArticleRead?): Added {
+        override suspend fun add(library: String, text: String, id: String, article: ArticleRead?, keeping: Keeping?): Added {
             asked += "add $id $text"
             articles += article
+            keepings += keeping
             if (away) throw PeerError(PeerError.Code.AWAY)
             addError?.let { throw it }
             return Added.of(addAnswer(text))
@@ -105,6 +107,32 @@ class OutboxTest {
         assertEquals(listOf(text, pdf), again.items.value)
         assertEquals(2, again.openCount)
         assertEquals(2, again.dueCount)
+    }
+
+    @Test
+    fun anArticleKeptWholeAndATagGoWithTheAddAndAreKeptWithTheItem() = test {
+        val box = outbox()
+        val page = box.addText("L-1", "收集", "https://blog.example.org/roots", keeping = Keeping(whole = true, tag = " 知识库 "))
+        val plain = box.addText("L-1", "收集", "10.1000/plain", keeping = Keeping())
+        assertEquals(Keeping(whole = true, tag = "知识库"), page.keeping)
+        assertEquals(null, plain.keeping)
+        assertEquals(page.keeping, outbox()[page.id]?.keeping)
+        val computer = Computer()
+        computer.addAnswer = { text ->
+            if (text.startsWith("https")) jsonOf("outcome" to "added", "paperId" to "P-A", "title" to "讲根的文章", "kind" to "article", "whole" to true, "tag" to "知识库",
+                "papers" to listOf(mapOf("outcome" to "added", "paperId" to "P-1", "title" to "Roots")), "article" to mapOf("title" to "讲根的文章", "site" to "博客"))
+            else jsonOf("outcome" to "added", "paperId" to "P-$text", "title" to text)
+        }
+        box.deliver(computer)
+        assertEquals(listOf(Keeping(whole = true, tag = "知识库"), null), computer.keepings)
+        val added = box[page.id]!!.answer!!
+        assertTrue(added.whole)
+        assertEquals("知识库", added.tag)
+        assertEquals(listOf("P-1"), added.papers.map { it.paperId })
+        assertTrue(Keeping.holdsPage("看看 https://blog.example.org/roots"))
+        assertFalse(Keeping.holdsPage("https://doi.org/10.1000/x"))
+        assertFalse(Keeping.holdsPage("https://pubmed.ncbi.nlm.nih.gov/32939066/"))
+        assertFalse(Keeping.holdsPage("10.1000/x"))
     }
 
     @Test

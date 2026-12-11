@@ -41,6 +41,8 @@ data class OutboxItem(
     val endedAtMs: Long = 0,
     /** A 公众号 article as the phone's web view read it, sent with the address. */
     val article: ArticleRead? = null,
+    /** 整篇收进来 and the tag chosen with the text, sent with its `add`; null for neither. */
+    val keeping: Keeping? = null,
 ) {
     enum class State(val wire: String) {
         /** 等电脑: not sent yet, or sent and the computer was away. */
@@ -80,6 +82,7 @@ data class OutboxItem(
         "id" to id, "library" to library, "libraryName" to libraryName, "text" to text, "name" to name, "size" to size, "sha256" to sha256,
         "at" to atMs, "state" to state.wire, "sent" to sent, "tries" to tries, "answer" to answerJson,
         "error" to error?.let { mapOf("code" to it.code.name, "said" to it.said) }, "endedAt" to endedAtMs, "article" to article?.json(),
+        "keeping" to keeping?.json(),
     )
 
     companion object {
@@ -93,6 +96,7 @@ data class OutboxItem(
                 id, library, json.at("libraryName").text, json.at("text").text, json.at("name").text, json.at("size").long ?: 0, json.at("sha256").text,
                 json.at("at").long ?: 0, State.of(json.at("state").text), json.at("sent").long ?: 0, json.at("tries").int ?: 0,
                 json.at("answer").takeIf { !it.isNull }, error, json.at("endedAt").long ?: 0, ArticleRead.of(json.at("article")),
+                Keeping.of(json.at("keeping")),
             )
         }
     }
@@ -165,9 +169,12 @@ class Outbox(val folder: File?, private val sends: Boolean = true, initial: List
     /** Where the bytes of a file item are kept until the computer took them. */
     fun fileOf(id: String): File? = files?.let { File(it, id) }
 
-    /** A text to add to [library], with the 公众号 article it names as the phone read it, if it was. */
-    fun addText(library: String, libraryName: String, text: String, article: ArticleRead? = null): OutboxItem =
-        add(OutboxItem(randomHex(), library, libraryName, text = text.trim(), atMs = clock(), article = article))
+    /**
+     * A text to add to [library], with the 公众号 article it names as the phone read it, if it was, and what is asked
+     * besides the paper ([Keeping]: the article kept whole, a tag).
+     */
+    fun addText(library: String, libraryName: String, text: String, article: ArticleRead? = null, keeping: Keeping? = null): OutboxItem =
+        add(OutboxItem(randomHex(), library, libraryName, text = text.trim(), atMs = clock(), article = article, keeping = keeping?.asked))
 
     /** The 公众号 article of an item, read now: it can go. */
     fun read(id: String, article: ArticleRead) = update(id) { it.copy(article = article) }
@@ -246,7 +253,7 @@ class Outbox(val folder: File?, private val sends: Boolean = true, initial: List
                 tried += next.id
                 update(next.id) { it.copy(state = OutboxItem.State.SENDING, tries = it.tries + 1, error = null) }
                 try {
-                    val added = if (next.isFile) sendFile(peer, next) else peer.add(next.library, next.text, next.id, next.article)
+                    val added = if (next.isFile) sendFile(peer, next) else peer.add(next.library, next.text, next.id, next.article, next.keeping)
                     val state = stateOf(added)
                     update(next.id) { it.copy(state = state, answerJson = added.json, endedAtMs = if (state == OutboxItem.State.FAILED) 0 else clock(), sent = if (state == OutboxItem.State.DONE) it.size else it.sent) }
                     if (state != OutboxItem.State.FAILED) fileOf(next.id)?.delete()

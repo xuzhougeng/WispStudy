@@ -550,7 +550,9 @@ pub enum Request {
     Stop { id: String, ask: String },
     /// 添加文献: a paper added to `library` by what the person typed or shared (`adding` reads it). `article` is the
     /// page as the phone's own web view read it, for a page the computer cannot (微信 answers no client but a browser).
-    Add { id: String, library: String, text: String, article: Option<webpage::Article> },
+    /// `whole`: an article is kept itself even when it names papers, beside them; `tag` is put on what the add brought
+    /// in (docs/dev/mobile.md, "整篇收进来 and a tag").
+    Add { id: String, library: String, text: String, article: Option<webpage::Article>, whole: bool, tag: String },
     /// 生成播客: the podcast of `paper` made on the computer (the window's, as an `ask` is).
     Podcast { id: String, library: String, paper: String },
     /// A part of a file the phone sends to `library` (待发箱: a PDF or a file of references shared to the phone), the
@@ -609,7 +611,7 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
             Request::Ask(Ask { library: words("library"), paper: named("paper"), conversation: named("conversation"), text: words("text"), quotes, pictures: vec![], id })
         }
         "stop" => Request::Stop { ask: words("ask"), id },
-        "add" => Request::Add { library: words("library"), text: words("text"), article: article_of(&head["article"]), id },
+        "add" => Request::Add { library: words("library"), text: words("text"), article: article_of(&head["article"]), whole: head["whole"].as_bool().unwrap_or(false), tag: crate::model::clean_tag(&words("tag")).chars().take(TAG_CHARS_MOST).collect(), id },
         "podcast" => Request::Podcast { library: words("library"), paper: words("paper"), id },
         "screen" => Request::Screen { library: words("library"), paper: words("paper"), status: words("status"), write: head["write"].as_i64(), id },
         "unscreen" => Request::Unscreen { library: words("library"), write: head["write"].as_i64().unwrap_or(0), id },
@@ -804,8 +806,8 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
             send(ok(id, json!({})));
             None
         }
-        Request::Add { id, library, text, article } => {
-            send(match add(desk, library, text, article.as_ref()) {
+        Request::Add { id, library, text, article, whole, tag } => {
+            send(match add(desk, library, text, article.as_ref(), *whole, tag) {
                 Ok(row) => ok(id, row),
                 Err((code, sentence)) => error(id, code, &sentence),
             });
@@ -929,10 +931,14 @@ fn arxiv_number(word: &str) -> Option<&str> {
 const TIME_FOR_ADD: std::time::Duration = std::time::Duration::from_secs(150);
 /// The most papers an article's text names that are added from it, in the order it names them.
 pub const ARTICLE_PAPERS_MOST: usize = 5;
+/// The characters of the tag an `add` puts on what it brought in.
+pub const TAG_CHARS_MOST: usize = 40;
 
 /// 添加文献: the paper `text` names added to `library` (not a draft), and its PDF looked for; the row of `import_url`.
-/// A page that names no paper by its tags is read as an article (`article`).
-fn add(desk: &Desk, library: &str, text: &str, read: Option<&webpage::Article>) -> Result<Value, (&'static str, String)> {
+/// A page that names no paper by its tags is read as an article (`article`), kept itself as well when `whole` (知识库:
+/// the article as a record of its own, its words its full text, beside the papers it names). `tag`, when not empty,
+/// is put on every record the add brought in or found held, and said back as the row's `tag`.
+fn add(desk: &Desk, library: &str, text: &str, read: Option<&webpage::Article>, whole: bool, tag: &str) -> Result<Value, (&'static str, String)> {
     let info = tools::find_library(desk.root, library).map_err(|sentence| (NOT_FOUND, sentence))?;
     if info.draft { return Err((NOT_FOUND, "电脑上没有这个文献库：它可能已经被移除了。".into())) }
     let adding = adding(text).ok_or((REFUSED, ADD_UNREAD.to_string()))?;
@@ -941,19 +947,25 @@ fn add(desk: &Desk, library: &str, text: &str, read: Option<&webpage::Article>) 
         // and without one it is said what to do.
         if let Adding::Address(url) = &adding && wechat(url) {
             return match read {
-                Some(read) => from_article(desk, &info.id, url, read.clone()),
+                Some(read) => from_article(desk, &info.id, url, read.clone(), whole),
                 None => Ok(json!({"url": url, "outcome": "failed", "reason": WECHAT_UNREAD})),
             };
         }
         let row = added(desk, &info.id, &adding)?;
         match &adding {
             Adding::Address(url) if row["outcome"] == "not_recognised" => match read {
-                Some(read) => from_article(desk, &info.id, url, read.clone()),
-                None => article(desk, &info.id, url, row),
+                Some(read) => from_article(desk, &info.id, url, read.clone(), whole),
+                None => article(desk, &info.id, url, row, whole),
             },
             _ => Ok(row),
         }
     }).map_err(|sentence| (FAILED, sentence))?;
+    if !tag.is_empty() {
+        let brought = |row: &Value| (row["outcome"] == "added" || row["outcome"] == "held").then(|| row["paperId"].as_str().map(String::from)).flatten();
+        let mut papers: Vec<String> = std::iter::once(&row).chain(row["papers"].as_array().into_iter().flatten()).filter_map(brought).collect();
+        papers.dedup();
+        if !papers.is_empty() && let Ok(put) = tools::tag_papers(desk.root, &info.id, &papers, tag) && !put.is_empty() { row["tag"] = json!(put) }
+    }
     row["library"] = json!(info.id);
     Ok(row)
 }
@@ -1001,7 +1013,7 @@ pub fn papers_named(article: &webpage::Article) -> Vec<Adding> {
 /// and links name added, each noting where it was met; or, when it names none, the article itself kept. `failed`
 /// for a check in its place (微信's 「环境异常」), worth trying again; `row` is `import_url`'s answer, kept when the
 /// page could not be read at all.
-fn article(desk: &Desk, library: &str, url: &str, row: Value) -> Result<Value, String> {
+fn article(desk: &Desk, library: &str, url: &str, row: Value, whole: bool) -> Result<Value, String> {
     // The page not reached at all is a network's trouble, worth trying again: not a page that names nothing.
     let bytes = match (desk.download)(url) {
         Ok(bytes) => bytes,
@@ -1012,7 +1024,7 @@ fn article(desk: &Desk, library: &str, url: &str, row: Value) -> Result<Value, S
     if read.blocked {
         return Ok(json!({"url": url, "outcome": "failed", "reason": "打开的是验证页，不是文章：过一会儿会再试。"}));
     }
-    from_article(desk, library, url, read)
+    from_article(desk, library, url, read, whole)
 }
 
 /// Said of a 公众号 article sent without the phone's reading of it.
@@ -1024,9 +1036,12 @@ fn wechat(url: &str) -> bool {
 }
 
 /// An article read (by the computer, or by the phone's web view): the papers it names added, or the article kept.
-fn from_article(desk: &Desk, library: &str, url: &str, read: webpage::Article) -> Result<Value, String> {
+/// With `whole` the article is kept as well, and the row is its own (`kind` `article`) with the papers' rows in
+/// `papers`.
+fn from_article(desk: &Desk, library: &str, url: &str, read: webpage::Article, whole: bool) -> Result<Value, String> {
     let named = papers_named(&read);
     if named.is_empty() { return tools::keep_article(desk.root, library, url, &read) }
+    let kept = if whole { Some(tools::keep_article(desk.root, library, url, &read)?) } else { None };
     let met = format!("来自：《{}》 {url}", if read.title.is_empty() { webpage::host(url) } else { &read.title });
     let mut rows = vec![];
     for adding in &named {
@@ -1037,7 +1052,9 @@ fn from_article(desk: &Desk, library: &str, url: &str, read: webpage::Article) -
         rows.push(row);
     }
     let first = rows.iter().find(|row| row["outcome"] == "added" || row["outcome"] == "held").or(rows.first()).cloned().unwrap_or_default();
-    let mut answer = first;
+    let whole = kept.is_some();
+    let mut answer = kept.unwrap_or(first);
+    if whole { answer["whole"] = json!(true) }
     answer["papers"] = json!(rows);
     answer["article"] = json!({"title": read.title, "site": read.site, "url": url});
     Ok(answer)
@@ -1673,7 +1690,10 @@ mod tests {
     #[test]
     fn adding_and_a_podcast_are_requests_of_their_own() {
         let head = json!({"v": 1, "id": "a1", "do": "add", "library": "L", "text": "10.1/abc"});
-        assert_eq!(request(&head), Ok(Request::Add { id: "a1".into(), library: "L".into(), text: "10.1/abc".into(), article: None }));
+        assert_eq!(request(&head), Ok(Request::Add { id: "a1".into(), library: "L".into(), text: "10.1/abc".into(), article: None, whole: false, tag: String::new() }));
+        let head = json!({"v": 1, "id": "a1", "do": "add", "library": "L", "text": "https://example.org/a", "whole": true, "tag": " #知识库 "});
+        let Ok(Request::Add { whole: true, tag, .. }) = request(&head) else { panic!() };
+        assert_eq!(tag, "知识库");
         let head = json!({"v": 1, "id": "p1", "do": "podcast", "library": "L", "paper": "P"});
         assert_eq!(request(&head), Ok(Request::Podcast { id: "p1".into(), library: "L".into(), paper: "P".into() }));
     }
@@ -1787,24 +1807,51 @@ mod tests {
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
         let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let read = webpage::article(page, "https://mp.weixin.qq.com/s/abc");
-        let row = add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read)).unwrap();
+        let row = add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read), false, "").unwrap();
         assert_eq!((row["outcome"].as_str(), row["kind"].as_str(), row["title"].as_str()), (Some("added"), Some("article"), Some("读博第三年的一点体会")));
         let paper = tools::call(&root, "get_paper", &json!({"library": library, "id": row["paperId"]}), &fetch, &download).unwrap();
         assert_eq!((paper["journal"].as_str(), paper["year"].as_i64()), (Some("实验室日常"), Some(2024)));
         let text = tools::call(&root, "read_fulltext", &json!({"library": library, "paperId": row["paperId"]}), &fetch, &download).unwrap();
         assert!(text.to_string().contains("写给刚开始做实验的人"), "{text}");
-        assert_eq!(add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read)).unwrap()["outcome"], "held");
+        assert_eq!(add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read), false, "").unwrap()["outcome"], "held");
         // A 公众号 article the phone did not read is not asked for (微信 answers no client but a browser): it says so.
-        let unread = add(&desk, &library, "看看这篇 https://mp.weixin.qq.com/s/check", None).unwrap();
+        let unread = add(&desk, &library, "看看这篇 https://mp.weixin.qq.com/s/check", None, false, "").unwrap();
         assert_eq!((unread["outcome"].as_str(), unread["reason"].as_str()), (Some("failed"), Some(WECHAT_UNREAD)));
         // A page not reached at all is worth trying again too, not "not recognised".
-        assert_eq!(add(&desk, &library, "https://blog.example.org/unreachable", None).unwrap()["outcome"], "failed");
+        assert_eq!(add(&desk, &library, "https://blog.example.org/unreachable", None, false, "").unwrap()["outcome"], "failed");
         // Another site's page is read by the computer, a check in its place worth trying again.
-        assert_eq!(add(&desk, &library, "https://blog.example.org/check", None).unwrap()["outcome"], "failed");
+        assert_eq!(add(&desk, &library, "https://blog.example.org/check", None, false, "").unwrap()["outcome"], "failed");
         // The phone's reading as it comes in the request.
         let head = json!({"v": 1, "id": "a2", "do": "add", "library": "L", "text": "https://mp.weixin.qq.com/s/abc", "article": {"title": "T", "site": "号", "date": "2024-12-10", "text": "正文", "links": ["https://doi.org/10.1/x", "javascript:;"]}});
         let Ok(Request::Add { article: Some(said), .. }) = request(&head) else { panic!() };
         assert_eq!((said.year, said.links.len()), (Some(2024), 1));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_article_kept_whole_beside_the_papers_it_names_and_tagged() {
+        let (root, library, download) = desk_with(vec![]);
+        let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
+        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let read = webpage::Article { title: "一篇讲根系的综述解读".into(), site: "植物学报".into(), date: "2024-12-10".into(), year: Some(2024), text: "原文 https://doi.org/10.1000/roots ，值得一读。".into(), ..Default::default() };
+        let url = "https://mp.weixin.qq.com/s/roots";
+        // Without `whole`, the papers it names are what is added; the article is not kept.
+        let row = add(&desk, &library, url, Some(&read), false, "").unwrap();
+        assert_ne!(row["kind"], "article");
+        assert_eq!(row["papers"].as_array().map(Vec::len), Some(1));
+        // With it, the article is a record of its own beside them, and the tag is put on what came in.
+        let row = add(&desk, &library, url, Some(&read), true, "知识库").unwrap();
+        assert_eq!((row["outcome"].as_str(), row["kind"].as_str(), row["whole"].as_bool(), row["tag"].as_str()), (Some("added"), Some("article"), Some(true), Some("知识库")));
+        assert_eq!(row["papers"].as_array().map(Vec::len), Some(1));
+        let paper = tools::call(&root, "get_paper", &json!({"library": library, "id": row["paperId"]}), &fetch, &download).unwrap();
+        assert_eq!((paper["source"].as_str(), paper["tags"].clone()), (Some("网页文章"), json!(["知识库"])));
+        let text = tools::call(&root, "read_fulltext", &json!({"library": library, "paperId": row["paperId"]}), &fetch, &download).unwrap();
+        assert!(text.to_string().contains("值得一读"), "{text}");
+        // Again, the tag written another way: held, and the tag the library has is not put twice.
+        let again = add(&desk, &library, url, Some(&read), true, " ＃知识库").unwrap();
+        assert_eq!((again["outcome"].as_str(), again["paperId"].clone()), (Some("held"), row["paperId"].clone()));
+        let paper = tools::call(&root, "get_paper", &json!({"library": library, "id": row["paperId"]}), &fetch, &download).unwrap();
+        assert_eq!(paper["tags"], json!(["知识库"]));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

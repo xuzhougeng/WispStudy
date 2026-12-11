@@ -19,8 +19,10 @@ protocol Peer: AnyObject, Sendable {
     /// `add` (添加文献): the paper `text` names (a DOI, a PMID, an arXiv number, the address of its page or PDF, also
     /// inside a longer text) looked up by the computer, added to `library`, and its open PDF looked for. One answer,
     /// which may take a minute or two.
-    /// `article`: a 公众号 article as the app's web view read it, which the computer cannot read itself.
-    func add(library: String, text: String, id: String, article: ReadArticle?) async throws -> Added
+    /// `article`: a 公众号 article as the app's web view read it, which the computer cannot read itself. `keeping`: the
+    /// article kept whole beside the papers it names, a tag put on what came in (a computer of an earlier build passes
+    /// both over).
+    func add(library: String, text: String, id: String, article: ReadArticle?, keeping: Keeping?) async throws -> Added
     /// `put` (待发箱): one part of a file for `library`, `upload` the outbox item's id on every part and every attempt.
     /// A part of `bytes` empty at `from` 0 asks how far the upload came. Answered with the bytes the computer holds, or,
     /// for the last part, what became of the file.
@@ -50,7 +52,7 @@ protocol Peer: AnyObject, Sendable {
 
 extension Peer {
     /// `add` with an id of its own: what the add sheet of an earlier build did.
-    func add(library: String, text: String) async throws -> Added { try await add(library: library, text: text, id: randomHex(), article: nil) }
+    func add(library: String, text: String) async throws -> Added { try await add(library: library, text: text, id: randomHex(), article: nil, keeping: nil) }
     func reach() -> AsyncStream<Reach> { AsyncStream { $0.finish() } }
     func notices() -> AsyncStream<Notice> { AsyncStream { $0.finish() } }
     func lookOnce() async {}
@@ -254,6 +256,10 @@ struct Added: Sendable, Equatable {
     var articleTitle: String
     var articleSite: String
     var articleURL: String
+    /// The article was kept as a record of its own beside the papers it names (`whole`): this row is the article's.
+    var whole: Bool
+    /// The tag put on what came in, as the library spells it; empty when none was.
+    var tag: String
 
     /// The answer's `ok`; an outcome this app does not know is read as `failed`, with the reason the computer gave.
     init(_ ok: JSON) {
@@ -270,6 +276,8 @@ struct Added: Sendable, Equatable {
         articleTitle = ok["article"]["title"].text
         articleSite = ok["article"]["site"].text
         articleURL = ok["article"]["url"].text
+        whole = ok["whole"].bool ?? false
+        tag = ok["tag"].text
     }
 
     /// Whether the paper is in the library now, to be opened there.
@@ -279,7 +287,7 @@ struct Added: Sendable, Equatable {
     var taken: Bool { outcome == .added || outcome == .held }
 
     /// The papers an article named: the row carries `papers` and `article`, with no `kind` of its own.
-    var fromArticle: Bool { !papers.isEmpty && (kind == .article || !articleTitle.isEmpty) }
+    var fromArticle: Bool { !whole && !papers.isEmpty && (kind == .article || !articleTitle.isEmpty) }
 
     /// The papers of an article that are in the library now.
     var papersIn: Int { papers.filter(\.taken).count }

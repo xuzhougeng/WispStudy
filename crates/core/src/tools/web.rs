@@ -453,6 +453,20 @@ pub(super) fn note_met(store: &mut Store, paper_id: &str, said: &str) -> Result<
     store.save_paper(&mut paper)
 }
 
+/// `tag` put on each of `papers` that has it not, spelt as the library spells it; the tag as it was put.
+pub(super) fn tag_papers(store: &mut Store, papers: &[String], tag: &str) -> Result<String> {
+    let known = crate::filter::tag_counts(&store.list_papers()?);
+    let Some(tag) = crate::model::settle_tags(&[tag], &known).pop() else { return Ok(String::new()) };
+    let key = crate::model::tag_key(&tag);
+    for id in papers {
+        let mut paper = store.get_paper(id)?;
+        if paper.tags.iter().any(|had| crate::model::tag_key(had) == key) { continue }
+        paper.tags.push(tag.clone());
+        store.save_paper(&mut paper)?;
+    }
+    Ok(tag)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::libraries;

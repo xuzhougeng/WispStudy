@@ -40,7 +40,11 @@ import com.wisp.study.android.Incoming
 import com.wisp.study.android.Shared
 import com.wisp.study.android.SharedFile
 import com.wisp.study.android.Sharing
+import com.wisp.study.remote.Keeping
 import com.wisp.study.remote.OutboxItem
+import com.wisp.study.remote.jsonOf
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.clickable
 import com.wisp.study.remote.Presence
 import com.wisp.study.remote.WeChat
 import androidx.compose.ui.res.pluralStringResource
@@ -105,6 +109,11 @@ private class Adding(text: String, files: List<SharedFile>, notes: List<String>,
     /** Why some files were left out. */
     var notes by mutableStateOf(notes)
     var library by mutableStateOf(library)
+    /** 整篇收进来 and the tag (`Keeping`). */
+    var whole by mutableStateOf(false)
+    var tag by mutableStateOf("")
+    /** The chosen library's tags, as the computer said them. */
+    var tags by mutableStateOf(emptyList<String>())
     var phase by mutableStateOf<Phase>(Phase.Typing)
     /** The items seen on their way: one of them waiting again means the computer went away meanwhile. */
     val seen = mutableStateListOf<String>()
@@ -130,7 +139,17 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared?
             adding.library = libraries.firstOrNull { it.at("id").text == LastLibrary.get(context) }?.at("id")?.text ?: libraries.first().at("id").text
         }
     }
-    LaunchedEffect(Unit) { if (library == null && state.hello == null) state.sayHello() }
+    LaunchedEffect(Unit) {
+        adding.whole = LastWhole.get(context)
+        if (library == null && state.hello == null) state.sayHello()
+    }
+    // The chosen library's tags, offered beside the tag's field.
+    LaunchedEffect(adding.library) {
+        val chosen = adding.library ?: return@LaunchedEffect
+        adding.tags = emptyList()
+        if (peer.isDemo) return@LaunchedEffect
+        adding.tags = try { peer.call("library_status", jsonOf("library" to chosen)).json.at("tags").list.map { it.at("tag").text }.filter { it.isNotEmpty() } } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+    }
     val scope = rememberCoroutineScope()
     // Files chosen here are copied at once, as shared ones are.
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -172,7 +191,8 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared?
             return
         }
         val name = libraries.firstOrNull { it.at("id").text == to }?.at("name")?.text ?: libraryName.ifEmpty { to }
-        val (made, notes) = state.addToOutbox(to, name, typed, adding.files.toList())
+        val keeping = Keeping(adding.whole && Keeping.holdsPage(typed), adding.tag)
+        val (made, notes) = state.addToOutbox(to, name, typed, adding.files.toList(), keeping)
         adding.files.clear()
         adding.notes = notes
         if (made.isEmpty()) return
@@ -206,6 +226,7 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared?
                         modifier = Modifier.fillMaxWidth().testTag("add-text"),
                     )
                     Text(stringResource(if (adding.files.isEmpty()) R.string.add_note else R.string.add_files_note), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
+                    if (adding.text.isNotBlank()) KeepingFields(adding, page = Keeping.holdsPage(adding.text)) { LastWhole.set(context, it) }
                     FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
                         TextButton(onClick = { paste(context)?.let { adding.text = it } }) {
                             Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -310,6 +331,42 @@ private fun Sent(state: AppState, adding: Adding, phase: Adding.Phase.Sent, open
     }
 }
 
+/**
+ * 整篇收进来 and a tag, under a text to add: the switch for a web page only, the tag for any text, with the library's
+ * tags as chips to take one. docs/dev/mobile.md, "整篇收进来 and a tag".
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KeepingFields(adding: Adding, page: Boolean, turned: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (page) {
+            Row(Modifier.fillMaxWidth().clickable { adding.whole = !adding.whole; turned(adding.whole) }.testTag("add-whole"), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.add_whole), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Spacer(Modifier.size(12.dp))
+                Switch(checked = adding.whole, onCheckedChange = { adding.whole = it; turned(it) })
+            }
+            Text(stringResource(R.string.add_whole_note), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
+        }
+        OutlinedTextField(
+            value = adding.tag, onValueChange = { adding.tag = it }, singleLine = true,
+            placeholder = { Text(stringResource(R.string.add_tag_hint)) }, shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = wisp.line),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth().testTag("add-tag"),
+        )
+        if (adding.tags.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("add-tags")) {
+                for (known in adding.tags.take(12)) {
+                    FilterChip(
+                        selected = known == adding.tag.trim(), onClick = { adding.tag = if (known == adding.tag.trim()) "" else known }, label = { Text(known) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = wisp.accent.copy(alpha = 0.16f), selectedLabelColor = wisp.ink),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** The libraries of the computer to add to, as chips; the one chosen marked. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -348,12 +405,14 @@ private fun Outcome(added: Added) {
             // An article kept as it is, or one whose papers were added: said as such, with where the papers came from.
             val fromArticle = added.article?.takeIf { added.kind != "article" && added.papers.isNotEmpty() }
             val shown = when {
+                added.whole -> pluralStringResource(if (added.outcome == Added.Outcome.ADDED) R.plurals.add_whole_kept else R.plurals.add_whole_held, added.papers.size, added.papers.size)
                 added.kind == "article" && added.outcome == Added.Outcome.ADDED -> stringResource(R.string.outbox_with_reason, stringResource(R.string.outbox_article), title)
                 fromArticle != null -> added.papers.count { it.inLibrary }.let { n -> pluralStringResource(R.plurals.outbox_from_article_papers, n, n, fromArticle.title) }
                 else -> said
             }
             val under = listOfNotNull(
-                if (fromArticle != null) added.papers.joinToString("\n") { "· " + it.title.ifEmpty { it.reason } } else pdf.takeIf { added.kind != "article" },
+                if (fromArticle != null || added.whole) added.papers.joinToString("\n") { "· " + it.title.ifEmpty { it.reason } } else pdf.takeIf { added.kind != "article" },
+                added.tag.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.add_tagged, it) },
             ).joinToString("\n").ifEmpty { null }
             Said(if (added.outcome == Added.Outcome.ADDED) Icons.Outlined.CheckCircle else Icons.Outlined.Info, wisp.accent, shown, under)
         }

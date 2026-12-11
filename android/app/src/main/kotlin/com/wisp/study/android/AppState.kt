@@ -309,11 +309,11 @@ class AppState(private val context: Context) {
      * Adds to the 待发箱 what the add sheet was given for [library]: the text, if any, and each file. The items made,
      * and the sentences of files it could not take.
      */
-    fun addToOutbox(library: String, libraryName: String, text: String, files: List<SharedFile>): Pair<List<OutboxItem>, List<String>> {
+    fun addToOutbox(library: String, libraryName: String, text: String, files: List<SharedFile>, keeping: com.wisp.study.remote.Keeping? = null): Pair<List<OutboxItem>, List<String>> {
         val box = outbox ?: return emptyList<OutboxItem>() to emptyList()
         val made = mutableListOf<OutboxItem>()
         val notes = mutableListOf<String>()
-        if (text.isNotBlank()) made += box.addText(library, libraryName, text)
+        if (text.isNotBlank()) made += box.addText(library, libraryName, text, keeping = keeping)
         for (file in files) {
             try {
                 made += box.addFile(library, libraryName, file.name, file.file)

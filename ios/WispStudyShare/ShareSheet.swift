@@ -26,6 +26,9 @@ final class ShareModel {
     private(set) var phase = Phase.loading
     private(set) var shared: Shared?
     var library = ""
+    /// 整篇收进来 and the tag, as in the app's sheet; the switch starts as it was last left.
+    var whole = false
+    var tag = ""
     private(set) var problem: String?
     let state: ShareState?
     private weak var context: NSExtensionContext?
@@ -37,9 +40,13 @@ final class ShareModel {
 
     var libraries: [ShareState.Library] { state?.libraries ?? [] }
 
+    /// The chosen library's tags, as the app last heard them from the computer.
+    var tags: [String] { state?.tags?[library] ?? [] }
+
     func load() async {
         guard let state, !state.libraries.isEmpty else { phase = .unpaired; return }
         library = state.libraries.first { $0.id == state.last }?.id ?? state.libraries[0].id
+        whole = state.whole ?? false
         let items = context?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
         shared = await Self.extract(items)
         phase = shared == nil ? .unusable : .ready
@@ -51,7 +58,7 @@ final class ShareModel {
         let store = OutboxStore(room: state.room)
         switch shared {
         case .text(let text):
-            store.add(text: text, library: target)
+            store.add(text: text, library: target, keeping: Keeping(whole: whole && KeepingFields.holdsPage(text), tag: tag))
         case .file(let url, let name):
             do {
                 try store.add(copying: url, name: name, library: target)
@@ -68,6 +75,7 @@ final class ShareModel {
         }
         var kept = state
         kept.last = target.id
+        if case .text(let text) = shared, KeepingFields.holdsPage(text) { kept.whole = whole }
         OutboxStore.writeShare(kept)
         phase = .added
         Task {
@@ -210,6 +218,10 @@ struct ShareSheet: View {
                         } else {
                             Text("打开 Wisp Study 时发到电脑")
                         }
+                    }
+                    if case .text(let text) = model.shared {
+                        KeepingFields(whole: $model.whole, tag: $model.tag, tags: model.tags, page: KeepingFields.holdsPage(text))
+                            .disabled(model.phase == .added)
                     }
                 }
             }

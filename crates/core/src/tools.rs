@@ -1597,6 +1597,14 @@ pub fn note_met(root: &Path, library: &str, paper: &str, said: &str) -> Result<(
     web::note_met(&mut store, paper, said).map_err(|e| format!("{e:#}"))
 }
 
+/// The tag a phone chose with its 添加文献 put on `papers` of `library` (each once), spelt as the library spells it
+/// (`model::settle_tags`). The tag cleaned and settled; empty when there was none to put.
+pub fn tag_papers(root: &Path, library: &str, papers: &[String], tag: &str) -> Result<String, String> {
+    let info = find_library(root, library)?;
+    let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+    web::tag_papers(&mut store, papers, tag).map_err(|e| format!("{e:#}"))
+}
+
 /// Run a library tool on a library that is already open.
 pub fn call_in(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fetch: Fetch, download: Download) -> Result<Value, String> {
     call_in_with(store, info, name, args, fetch, download, Reach::default())

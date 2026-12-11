@@ -375,6 +375,16 @@
     </plurals>
     <string name="outbox_settings_note">分享进来和添加的文献，在电脑在时发到它的文献库。</string>
     <string name="clip_link">剪贴板里有一个链接</string>
+    <string name="add_whole">整篇文章也收进来</string>
+    <string name="add_whole_note">打开时，文章本身也存成一条「网页文章」，正文作它的全文，能搜、能问；文中提到的文献照常加入。</string>
+    <string name="add_tag_hint">标签（可不填）</string>
+    <string name="add_tagged">标签：%1$s</string>
+    <plurals name="add_whole_kept">
+        <item quantity="other">存了这篇文章，认出 %d 篇</item>
+    </plurals>
+    <plurals name="add_whole_held">
+        <item quantity="other">文章已在库里，认出 %d 篇</item>
+    </plurals>
     <string name="add_attach">选文件</string>
     <string name="add_files_note">电脑会从 PDF 里读出 DOI 查题录；文献文件（RIS、BibTeX、EndNote、NBIB…）里的每一条都会加进去。</string>
     <string name="add_file_refused">「%1$s」不是 PDF 或文献文件（RIS、BibTeX、EndNote、NBIB…），电脑收不了。</string>

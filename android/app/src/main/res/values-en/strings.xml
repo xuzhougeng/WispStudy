@@ -382,6 +382,18 @@
     </plurals>
     <string name="outbox_settings_note">What is shared in or added goes to the computer\'s library when the computer is there.</string>
     <string name="clip_link">There\'s a link on the clipboard</string>
+    <string name="add_whole">Also keep the whole article</string>
+    <string name="add_whole_note">When on, the article itself is also kept, as a web article with its text as the full text, to search and ask about; papers it names are added as usual.</string>
+    <string name="add_tag_hint">Tag (optional)</string>
+    <string name="add_tagged">Tag: %1$s</string>
+    <plurals name="add_whole_kept">
+        <item quantity="one">Article saved, %d paper found</item>
+        <item quantity="other">Article saved, %d papers found</item>
+    </plurals>
+    <plurals name="add_whole_held">
+        <item quantity="one">Article already in the library, %d paper found</item>
+        <item quantity="other">Article already in the library, %d papers found</item>
+    </plurals>
     <string name="add_attach">Choose a file</string>
     <string name="add_files_note">The computer reads a PDF\'s DOI and looks its record up; every record of a reference file (RIS, BibTeX, EndNote, NBIB…) is added.</string>
     <string name="add_file_refused">“%1$s” is not a PDF or a reference file (RIS, BibTeX, EndNote, NBIB…), so the computer can\'t take it.</string>

@@ -139,12 +139,14 @@ final class RelayPeer: Peer, @unchecked Sendable {
 
     /// One answer, waited for as a stream's frame is (the lookups and the PDF may take two minutes), and kept to be
     /// sent again on another relay until it came, as an `ask` is.
-    func add(library: String, text: String, id: String, article: ReadArticle?) async throws -> Added {
-        var head: JSON = ["do": "add", "library": .string(library), "text": .string(text)]
-        if let article, case .object(var fields) = head {
-            fields["article"] = Self.json(article)
-            head = .object(fields)
+    func add(library: String, text: String, id: String, article: ReadArticle?, keeping: Keeping?) async throws -> Added {
+        var fields: [String: JSON] = ["do": "add", "library": .string(library), "text": .string(text)]
+        if let article { fields["article"] = Self.json(article) }
+        if let keeping {
+            if keeping.whole { fields["whole"] = .bool(true) }
+            if !keeping.tag.isEmpty { fields["tag"] = .string(keeping.tag) }
         }
+        let head = JSON.object(fields)
         let frames = try await link.stream(head, id: id, untilEnd: true)
         let frame = try await Link.whole(Link.answer(of: frames))
         if let error = Link.error(of: frame) { throw error }

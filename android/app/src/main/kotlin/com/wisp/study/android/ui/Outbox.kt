@@ -186,6 +186,7 @@ private fun said(item: OutboxItem): Pair<String, Color> {
 @Composable
 private fun done(answer: Added?): String = when {
     answer == null -> stringResource(R.string.outbox_added)
+    answer.whole -> pluralStringResource(if (answer.outcome == Added.Outcome.ADDED) R.plurals.add_whole_kept else R.plurals.add_whole_held, answer.papers.size, answer.papers.size)
     answer.kind == "references" -> pluralStringResource(R.plurals.outbox_references, answer.count + answer.heldCount, answer.count + answer.heldCount) +
         (if (answer.heldCount > 0) stringResource(R.string.outbox_references_held, answer.heldCount) else "")
     answer.kind == "article" && answer.outcome == Added.Outcome.ADDED -> stringResource(R.string.outbox_article)

@@ -318,8 +318,10 @@ extension AppModel {
         guard mode == .paired, let relay = peer as? RelayPeer else { return }
         let libraries = hello.libraries.array.map { ShareState.Library(id: $0["id"].text, name: $0["name"].text) }.filter { !$0.id.isEmpty }
         let before = OutboxStore.readShare()
-        let last = before?.room == relay.shelf.room ? before?.last : nil
-        OutboxStore.writeShare(ShareState(room: relay.shelf.room, computer: hello.name, libraries: libraries, last: last ?? UserDefaults.standard.string(forKey: "lastLibrary")))
+        let same = before?.room == relay.shelf.room
+        let last = same ? before?.last : nil
+        OutboxStore.writeShare(ShareState(room: relay.shelf.room, computer: hello.name, libraries: libraries, last: last ?? UserDefaults.standard.string(forKey: "lastLibrary"),
+                                          whole: same ? before?.whole : nil, tags: same ? before?.tags : nil))
     }
 
     var isDemoMode: Bool { mode == .demo }
@@ -337,6 +339,23 @@ extension AppModel {
             state.last = newValue
             OutboxStore.writeShare(state)
         }
+    }
+
+    /// 整篇收进来 as last chosen (shared with the extension); off at first.
+    var lastWhole: Bool {
+        get { OutboxStore.readShare()?.whole ?? false }
+        set {
+            guard var state = OutboxStore.readShare(), state.whole != newValue else { return }
+            state.whole = newValue
+            OutboxStore.writeShare(state)
+        }
+    }
+
+    /// A library's tags as the computer said them, kept for the extension, which cannot ask.
+    func keepTags(_ tags: [String], of library: String) {
+        guard var state = OutboxStore.readShare(), state.tags?[library] != tags else { return }
+        state.tags = (state.tags ?? [:]).merging([library: tags]) { $1 }
+        OutboxStore.writeShare(state)
     }
 
     /// The pairing ended: its outbox can reach no computer any more, and the extension is told there is none.
