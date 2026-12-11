@@ -106,6 +106,8 @@ pub enum Do {
     HandOut,
     /// What is done with the figures (`audit_pictures.rs`).
     Picture(crate::audit_pictures::Act),
+    /// What is done with the figures held against their data (`audit_replot.rs`).
+    Replot(crate::audit_replot::Act),
 }
 
 /// Files that wait for the paper's text: the plan of a check that has no record yet, the table files to add, and the
@@ -276,6 +278,8 @@ impl Workspace {
         if lib.auditing.is_none() && let Some(run) = lib.store.auditings().ok().and_then(|runs| runs.into_iter().next()).filter(|run| !run.materials.is_empty()) { lib.auditing = Some(Checking::new(run, None)) }
         if lib.picturing.is_none() && let Some(run) = lib.store.picturings().ok().and_then(|runs| runs.into_iter().next()).filter(|run| !run.sources.is_empty()) { lib.picturing = Some(crate::audit_pictures::Looking::new(run)) }
         if lib.auditing.is_none() && lib.picturing.is_none() { return }
+        self.replot_take_up();
+        let Some(lib) = self.lib.as_mut() else { return };
         lib.audit_desk.open = lib.info.draft;
         lib.audit_desk.module = if lib.picturing.is_some() { crate::audit_desk::Module::Pictures } else { crate::audit_desk::Module::Tables };
         self.picture_pick_up(cx);
@@ -499,7 +503,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(ck) = lib.auditing.as_mut() else { return };
         match what {
-            Do::Module(_) | Do::Files | Do::File(_) | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Beside(_) | Do::HandOut => return,
+            Do::Module(_) | Do::Files | Do::File(_) | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Replot(_) | Do::Beside(_) | Do::HandOut => return,
             Do::Pick(at, on) => {
                 ck.ticking();
                 ck.run.pick(at, on);
@@ -1085,6 +1089,7 @@ mod tests {
         labels.extend(crate::audit_desk::LABELS);
         labels.extend(crate::audit_desk::WHYS);
         labels.extend(crate::audit_pictures::LABELS);
+        labels.extend(crate::audit_replot::LABELS);
         labels.extend([audit::DISCLAIMER, audit::NOT_DONE, Auditing::default().digest_request()]);
         // What the marks on a lead's cells mean, by the words of the rule that made it.
         for (kind, detail) in [("fixed_relation", "3 个对应列均保持同一差值"), ("copied_values", "模板循环重复"), ("copied_values", "只差整十"), ("copied_values", "同一差值"), ("copied_values", "同一比例"), ("copied_values", "复制后改了"), ("copied_values", "完全相同")] {
