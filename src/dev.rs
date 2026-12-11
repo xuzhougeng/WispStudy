@@ -303,11 +303,12 @@ impl Workspace {
                 // marks its card, `refereedetail:<comment>` unfolds a comment's detail or folds it again, and
                 // `refereedo:stop|go|hand|digest|copy|close|show` are the head's and the foot's.
                 // 狼人杀 (`werewolf.rs`). `werewolf` opens its column in a conversation made for it, as `/狼人杀` in the home
-                // box does; `wwload:<game.json>[;seat=N]` opens a conversation holding a game (`werewolf_probe`'s record, or
-                // one the window kept), played on from where it stands once `wwdo:go`, with the person at seat N;
+                // box does; `wwload:<game.json>[;seat=N][;from=E]` opens a conversation holding a game (`werewolf_probe`'s record,
+                // or one the window kept), played on from where it stands once `wwdo:go`, with the person at seat N, its
+                // stage saying the speeches from event E on;
                 // `wwdo:players=N|edge|city|sit|watch|deal|stop|go|again|skip|thoughts|nothoughts|close|show` are the
                 // setup's and the head's buttons, `wwpick:<seat>|none|rescue` the person's seat's choice, `wwsay:<words>`
-                // what it says.
+                // what it says, `wwspot:<seat>` a player's history (0 for everyone).
                 "werewolf" => {
                     self.werewolf_begin(window, cx);
                     None
@@ -315,7 +316,9 @@ impl Workspace {
                 "wwload" => {
                     let mut parts = arg.split(';');
                     let path = parts.next().unwrap_or("");
-                    let seat = parts.find_map(|part| part.strip_prefix("seat=")).and_then(|n| n.parse::<usize>().ok());
+                    let parts: Vec<&str> = parts.collect();
+                    let number = |key: &str| parts.iter().find_map(|part| part.strip_prefix(key)).and_then(|n| n.parse::<usize>().ok());
+                    let (seat, from) = (number("seat="), number("from="));
                     let read = std::fs::read_to_string(path).map_err(|err| err.to_string()).and_then(|body| {
                         serde_json::from_str::<wisp_core::werewolf::Played>(&body).ok().filter(|played| !played.id.is_empty())
                             .map(Ok)
@@ -329,6 +332,7 @@ impl Workspace {
                                 if let Err(err) = saved { eprintln!("wwload: {err:#}") }
                                 self.libraries = libraries::list(&self.root);
                                 self.open_library(&info.id, window, cx);
+                                if let Some(from) = from { self.werewolf_replay(from) }
                             }
                             Err(err) => eprintln!("wwload: {err:#}"),
                         },
@@ -362,6 +366,7 @@ impl Workspace {
                     "rescue" => crate::werewolf::Do::Rescue,
                     seat => crate::werewolf::Do::Pick(seat.parse().ok()),
                 })),
+                "wwspot" => arg.parse::<usize>().ok().map(|seat| Cmd::Werewolf(crate::werewolf::Do::Spot((seat > 0).then_some(seat)))),
                 "wwsay" => {
                     self.werewolf_field(arg, cx);
                     Some(Cmd::Werewolf(crate::werewolf::Do::Say))

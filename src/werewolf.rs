@@ -1,19 +1,21 @@
 //! 狼人杀 in the window: a game of `wisp_core::werewolf` as a column beside a conversation, with 圆桌's stage over it
-//! (`stage.rs`). It has no entrance to be seen: `/狼人杀` or `/werewolf` typed in full (`ai::WEREWOLF`) opens it, on
+//! (`stage.rs`). The slash command `/werewolf` (or `/狼人杀` typed in full, `ai::WEREWOLF`) opens it, on
 //! the home page in a conversation made for it (`werewolf_begin`), in a conversation already open beside it
 //! (`werewolf_open`). The column first asks how the game is played (`Setup`: how many players, 屠边 or 屠城, whether
 //! the person takes a seat); dealing it spreads the seats over the person's model services as 圆桌 spreads its guests.
 //!
 //! The game runs as the engine says what it waits for (`Game::pending`): every decision of a seat a model plays is
 //! asked in the background (`play::decide`), those that do not wait on each other at once, and written into the game
-//! when it comes, if the game still waits for it (`werewolf_back`). A decision of the person's seat waits for the
+//! when it comes, if the game still waits for it (`werewolf_back`). A seat whose service does not answer is asked
+//! again; failing twice, a model of another of the person's services takes the seat for the rest of the game (`spare`). A decision of the person's seat waits for the
 //! person, at the column's foot (`werewolf_foot`): the seats it may pick, a field for what is said. The game is kept
 //! after every decision (`Store::save_werewolf`), so it is there again when the conversation is opened; nothing is
 //! asked then until the person says 继续.
 //!
 //! The record shows what the viewer may know: the person's seat's `view` while the person plays and the game is on,
 //! everything otherwise (上帝视角), what each seat thought among it unless the person hides it. The speeches are said
-//! on the stage one after another as they come (`Table::turns`), as 圆桌's are.
+//! on the stage one after another as they come (`Table::turns`), as 圆桌's are. A player chosen on the stage or in
+//! the strip of seats (`Table::spot`) stands in a light, and the record keeps to what concerns it (`concerns`).
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::i18n::t;
@@ -31,6 +33,8 @@ use wisp_core::werewolf::{self, play, Act, Answer, Ask, Event, Game, How, Played
 
 /// How wide the record is read at most.
 const READ_W: f32 = 720.;
+/// How long a seat whose service did not answer waits before it is asked again.
+const AGAIN: Duration = Duration::from_secs(4);
 /// How long a speech's line on the stage is at most.
 const GIST: usize = 26;
 
@@ -55,6 +59,8 @@ pub enum Do {
     Players(usize),
     Win(Win),
     Sit(bool),
+    /// The record kept to one player, chosen again to show everyone.
+    Spot(Option<usize>),
     /// Deal the game set up, or a new one as the last was set up.
     Deal,
     Again,
@@ -85,6 +91,8 @@ pub(crate) struct Table {
     pub error: String,
     pub away: bool,
     thoughts: bool,
+    /// The player whose history the record shows.
+    spot: Option<usize>,
     say: Entity<TextInput>,
     scroll: ScrollHandle,
     /// How many events of the log the stage has had: speeches after it are said in turn, each with its length, the
@@ -105,7 +113,15 @@ impl Table {
         let stopped = played.as_ref().is_some_and(|played| !played.game.over());
         let said = played.as_ref().map_or(0, |played| played.game.log.len());
         let setup = played.as_ref().map_or_else(Setup::default, |played| Setup { players: played.game.seats.len(), win: played.game.rules.win, sit: played.person.is_some() });
-        Table { played, setup, out: HashSet::new(), stopped, error: String::new(), away: false, thoughts: true, say, scroll: ScrollHandle::new(), said, turns: VecDeque::new(), floor: None, heard: said, _heard: heard }
+        Table { played, setup, out: HashSet::new(), stopped, error: String::new(), away: false, thoughts: true, spot: None, say, scroll: ScrollHandle::new(), said, turns: VecDeque::new(), floor: None, heard: said, _heard: heard }
+    }
+
+    /// The stage says the speeches of the log from event `from` on again (a debug step's, `wwload`).
+    #[cfg(debug_assertions)]
+    pub(crate) fn replay_from(&mut self, from: usize) {
+        self.said = from.min(self.played.as_ref().map_or(0, |played| played.game.log.len()));
+        self.turns.clear();
+        self.floor = None;
     }
 
     /// The seat whose eyes the record is seen through: the person's while the game is on; none is everything.
@@ -132,7 +148,7 @@ impl Table {
         let animated = crate::theme::work_animation();
         for (at, event) in played.game.log.iter().enumerate().skip(self.said) {
             if !animated || !viewer.is_none_or(|seat| event.seen_by(seat)) { continue }
-            if let Some(turn) = turn_of(at, event) { self.turns.push_back((at, stage::turn_length(&turn))) }
+            if let Some(turn) = turn_of(&played.game, at) { self.turns.push_back((at, stage::turn_length(&turn))) }
         }
         self.said = played.game.log.len();
         while let Some(&(_, length)) = self.turns.front() {
@@ -152,13 +168,68 @@ impl Table {
     }
 }
 
-/// A speech of the log as the stage says it: its seat, its first words.
-fn turn_of(at: usize, event: &Event) -> Option<stage::Turn> {
-    let What::Said { seat, words, .. } = &event.what else { return None };
+/// A speech of the log as the stage says it: its seat, its first words, and whom it goes for and how, by what it
+/// marked (`Stand`). A wolf reported is shouted (查杀！), and so is a role claimed that another claimed first (对跳！,
+/// at that one); a seat cleared (金水) or named (点名) is written over the line, unshouted.
+fn turn_of(game: &Game, at: usize) -> Option<stage::Turn> {
+    let What::Said { seat, words, stand, .. } = &game.log[at].what else { return None };
     let first = words.split(['。', '！', '？', '\n']).next().unwrap_or("").trim();
     let mut gist: String = first.chars().take(GIST).collect();
     if first.chars().count() > GIST { gist.push('…') }
-    Some(stage::Turn { key: format!("ww-{at}").into(), speaker: *seat, to: None, retort: Retort::Answer, gist: gist.into(), shifts: false })
+    let rival = rival(game, at, *seat, stand.claim);
+    let (to, cry, tag) = match (stand.check, rival, stand.aim) {
+        (Some(check), ..) if check.wolf => (Some(check.seat), Some("查杀！"), Some("查杀")),
+        (_, Some(rival), _) => (Some(rival), Some("对跳！"), Some("对跳")),
+        (Some(check), ..) => (Some(check.seat), None, Some("金水")),
+        (.., Some(aim)) => (Some(aim), None, Some("点名")),
+        _ => (None, None, None),
+    };
+    Some(stage::Turn { key: format!("ww-{at}").into(), speaker: *seat, to, retort: Retort::Answer, gist: gist.into(), shifts: false, cry, tag })
+}
+
+/// Whom a speech counter-claims: the first other seat that claimed the role before, when this seat claims it for the
+/// first time. Only a role there is one of: villagers are many, and a wolf owning up is no claim.
+fn rival(game: &Game, at: usize, seat: usize, claim: Option<Role>) -> Option<usize> {
+    let role = claim.filter(|role| !matches!(role, Role::Villager | Role::Wolf))?;
+    let claimed = |event: &Event| match &event.what { What::Said { seat, stand, .. } if stand.claim == Some(role) => Some(*seat), _ => None };
+    let earlier = &game.log[..at];
+    if earlier.iter().filter_map(claimed).any(|by| by == seat) { return None }
+    earlier.iter().filter_map(claimed).find(|by| *by != seat)
+}
+
+/// What the table was told of each seat by the speeches: the role it claimed last, and the checks reported on it, by
+/// whom and whether as a wolf. Read off the log where it is drawn: a game is a few hundred events.
+fn claims(game: &Game) -> Vec<(Option<Role>, Vec<(usize, bool)>)> {
+    let mut seats = vec![(None, Vec::new()); game.seats.len()];
+    for event in &game.log {
+        let What::Said { seat, stand, .. } = &event.what else { continue };
+        if let Some(role) = stand.claim && let Some(own) = seats.get_mut(seat - 1) { own.0 = Some(role) }
+        if let Some(check) = stand.check && let Some(other) = seats.get_mut(check.seat - 1) && !other.1.iter().any(|(by, _)| by == seat) { other.1.push((*seat, check.wolf)) }
+    }
+    seats
+}
+
+/// What a speech marked, for its card: 跳预言家 · 查杀 5 号 · 点名 2 号.
+fn marks(stand: &wisp_core::werewolf::Stand) -> Vec<(String, Hsla)> {
+    let mut marks = vec![];
+    if let Some(role) = stand.claim { marks.push((tf!("跳{}", "Claims {}", role_name(role)), Theme::accent())) }
+    if let Some(check) = stand.check { marks.push(if check.wolf { (tf!("查杀 {} 号", "Calls {} a wolf", check.seat), Theme::danger()) } else { (tf!("金水 {} 号", "Clears {}", check.seat), Theme::success()) }) }
+    // The seat a check named is named once.
+    if let Some(aim) = stand.aim.filter(|aim| stand.check.is_none_or(|check| check.seat != *aim)) { marks.push((tf!("点名 {} 号", "Names {}", aim), Theme::text_secondary())) }
+    marks
+}
+
+/// Whether an event belongs to a player's history: what it said, thought and voted, what it did at night, how it left.
+fn concerns(event: &Event, seat: usize) -> bool {
+    match &event.what {
+        What::Said { seat: by, .. } | What::Thought { seat: by, .. } | What::Bite { seat: by, .. } | What::Died { seat: by, .. } => *by == seat,
+        What::Votes { votes, .. } => votes.iter().any(|(voter, _)| *voter == seat),
+        What::Exiled { seat: out } => *out == Some(seat),
+        What::Shot { by, target } => *by == seat || *target == Some(seat),
+        What::Guarded { .. } | What::Checked { .. } | What::Brewed { .. } => event.seen == Seen::Seats(vec![seat]),
+        What::Over { .. } => true,
+        _ => false,
+    }
 }
 
 /// A role's name as the window shows it.
@@ -243,6 +314,12 @@ fn pass_words(act: &Act) -> &'static str {
 }
 
 impl Workspace {
+    /// The open game's stage says its speeches from event `from` on (`wwload`'s `from=`).
+    #[cfg(debug_assertions)]
+    pub(crate) fn werewolf_replay(&mut self, from: usize) {
+        if let Some(table) = self.lib.as_mut().and_then(|lib| lib.werewolf.as_mut()) { table.replay_from(from) }
+    }
+
     /// Whether the game's column stands beside the conversation.
     pub(crate) fn werewolf_on_show(&self) -> bool {
         self.lib.as_ref().is_some_and(|lib| lib.werewolf.as_ref().is_some_and(|table| !table.away))
@@ -279,18 +356,24 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The seats spread over the person's model services: the conversation's first, then the first model of each other
-    /// service, over and over.
-    fn werewolf_models(&self, players: usize) -> (Vec<String>, Vec<String>) {
+    /// The models the seats go round: the conversation's first, under the empty id, then the first model of each
+    /// other service.
+    fn werewolf_round(&self) -> Vec<(String, ai::Profile)> {
         let chat = self.settings.profile_for_or_default(Task::Chat);
-        let mut picked = vec![(String::new(), chat.title())];
         let mut services = vec![chat.provider.clone()];
+        let mut picked = vec![(String::new(), chat)];
         for profile in self.settings.profiles().into_iter().filter(|profile| profile.missing().is_none()) {
             if services.contains(&profile.provider) { continue }
             services.push(profile.provider.clone());
-            picked.push((profile.id.clone(), profile.title()));
+            picked.push((profile.id.clone(), profile));
         }
-        (0..players).map(|seat| picked[seat % picked.len()].clone()).unzip()
+        picked
+    }
+
+    /// The seats spread over the person's model services, over and over: each seat's model and what it is called.
+    fn werewolf_models(&self, players: usize) -> (Vec<String>, Vec<String>) {
+        let picked = self.werewolf_round();
+        (0..players).map(|seat| { let (id, profile) = &picked[seat % picked.len()]; (id.clone(), profile.title()) }).unzip()
     }
 
     fn werewolf_deal(&mut self, cx: &mut Context<Self>) {
@@ -313,6 +396,7 @@ impl Workspace {
     fn werewolf_pump(&mut self, cx: &mut Context<Self>) {
         let chat = self.settings.profile_for_or_default(Task::Chat);
         let profiles = self.settings.profiles();
+        let round = self.werewolf_round();
         let Some(lib) = self.lib.as_mut() else { return };
         let library = lib.info.id.clone();
         let Some(table) = lib.werewolf.as_mut() else { return };
@@ -323,11 +407,20 @@ impl Workspace {
             table.out.insert(ask.seat);
             let model = played.models.get(ask.seat - 1).cloned().unwrap_or_default();
             let profile = profiles.iter().find(|profile| !model.is_empty() && profile.id == model && profile.missing().is_none()).cloned().unwrap_or_else(|| chat.clone());
+            // Another service's model to take the seat if this one's service is down.
+            let spare = round.iter().find(|(_, other)| other.provider != profile.provider).cloned();
             let (game, id) = (played.game.clone(), played.id.clone());
             let held = ask.clone();
             let work = cx.background_executor().spawn(async move {
-                let model = |system: &str, turns: &[&str]| ai::talk_request(&profile, system, turns).and_then(|request| wisp_net::complete(request, profile.protocol));
-                play::decide(&game, &held, &model)
+                let ask_of = |profile: &ai::Profile| play::decide(&game, &held, &|system: &str, turns: &[&str]| ai::talk_request(profile, system, turns).and_then(|request| wisp_net::complete(request, profile.protocol)));
+                if let Ok(decided) = ask_of(&profile) { return Ok((decided, None)) }
+                std::thread::sleep(AGAIN);
+                let err = match ask_of(&profile) {
+                    Ok(decided) => return Ok((decided, None)),
+                    Err(err) => err,
+                };
+                let Some((spare_id, spare)) = spare else { return Err(err) };
+                ask_of(&spare).map(|decided| (decided, Some((spare_id, spare.title())))).map_err(|again| tf!("{}；换成 {} 也没有回答：{}", "{}; {} did not answer either: {}", err, spare.title(), again))
             });
             let at = library.clone();
             cx.spawn(async move |this, cx| {
@@ -339,19 +432,29 @@ impl Workspace {
     }
 
     /// A seat's decision came: it goes into the game if the game still waits for it, and the next are asked.
-    fn werewolf_back(&mut self, id: &str, ask: Ask, decided: Result<play::Decided, String>, cx: &mut Context<Self>) {
+    fn werewolf_back(&mut self, id: &str, ask: Ask, decided: Result<(play::Decided, Option<(String, String)>), String>, cx: &mut Context<Self>) {
         let Some(table) = self.lib.as_mut().and_then(|lib| lib.werewolf.as_mut()) else { return };
         let Some(played) = table.played.as_mut().filter(|played| played.id == id) else { return };
         table.out.remove(&ask.seat);
+        let mut swapped = None;
         match decided {
-            Ok(decided) if played.game.pending().contains(&ask) => if let Err(err) = played.game.answer(ask.seat, decided.answer) { table.error = err },
-            Ok(_) => {}
+            Ok((decided, swap)) => {
+                // The seat's own model failed twice: the one that answered keeps the seat.
+                if let Some((model, title)) = swap {
+                    let was = played.titles.get(ask.seat - 1).cloned().unwrap_or_default();
+                    if let Some(had) = played.models.get_mut(ask.seat - 1) { *had = model }
+                    if let Some(had) = played.titles.get_mut(ask.seat - 1) { *had = title.clone() }
+                    swapped = Some(tf!("{} 号的模型（{}）两次没有回答，换成 {} 接着玩。", "Seat {}'s model ({}) did not answer twice: {} plays on in its place.", ask.seat, was, title));
+                }
+                if played.game.pending().contains(&ask) && let Err(err) = played.game.answer(ask.seat, decided.answer) { table.error = err }
+            }
             // A model that did not answer stops the game: 继续 asks it again.
             Err(err) => {
                 table.error = tf!("{} 号的模型没有回答：{}", "Seat {}'s model did not answer: {}", ask.seat, err);
                 table.stopped = true;
             }
         }
+        if let Some(words) = swapped { self.say(words, cx) }
         self.werewolf_pump(cx);
     }
 
@@ -364,10 +467,12 @@ impl Workspace {
     }
 
     /// The person's seat decides.
-    fn werewolf_answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
+    fn werewolf_answer(&mut self, mut answer: Answer, cx: &mut Context<Self>) {
         let Some(table) = self.lib.as_mut().and_then(|lib| lib.werewolf.as_mut()) else { return };
         let Some(ask) = table.yours() else { return };
         let Some(played) = table.played.as_mut() else { return };
+        // A speech: what the person's words claim, report and go after, read out of them as a model marks its own.
+        if matches!(ask.act, Act::Talk { .. } | Act::Words) { answer.stand = play::stand_in(&played.game, ask.seat, &answer.words) }
         match played.game.answer(ask.seat, answer) {
             Ok(()) => {
                 table.error.clear();
@@ -408,6 +513,10 @@ impl Workspace {
                 return self.werewolf_pump(cx);
             }
             Do::Thoughts(on) => table.thoughts = on,
+            Do::Spot(seat) => {
+                table.spot = if table.spot == seat { None } else { seat };
+                table.scroll.set_offset(point(px(0.), px(0.)));
+            }
             Do::Beside(on) => table.away = !on,
             Do::Skip => (table.turns, table.floor) = (VecDeque::new(), None),
         }
@@ -426,7 +535,7 @@ impl Workspace {
         table.take_turns(Instant::now());
         let played = table.played.as_ref()?;
         let game = &played.game;
-        let turn = table.turns.front().filter(|_| table.floor.is_some()).and_then(|(at, _)| turn_of(*at, &game.log[*at]));
+        let turn = table.turns.front().filter(|_| table.floor.is_some()).and_then(|(at, _)| turn_of(game, *at));
         let queued: Vec<usize> = table.turns.iter().skip(1).filter_map(|(at, _)| match &game.log[*at].what { What::Said { seat, .. } => Some(*seat), _ => None }).collect();
         let pending: Vec<usize> = game.pending().iter().map(|ask| ask.seat).collect();
         let figures = (1..=game.seats.len()).map(|seat| {
@@ -455,7 +564,7 @@ impl Workspace {
                 Stage::Over { .. } => String::new(),
             }
         };
-        Some(Scene { id: played.id.clone(), width, seats: game.seats.len(), host, host_line: Some(host_line.into()), entering: game.seats.len(), figures, said: None, done: game.over(), turn, spot: None })
+        Some(Scene { id: played.id.clone(), width, seats: game.seats.len(), host, host_line: Some(host_line.into()), entering: game.seats.len(), figures, said: None, done: game.over(), turn, spot: table.spot })
     }
 
     fn render_werewolf(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -488,9 +597,18 @@ impl Workspace {
             .when(over, |d| d.child(act("ww-again", "refresh-cw", t("再来一局").into(), Do::Again, self, cx)))
             .child(act("ww-close", "x", t("收起牌桌，只留对话").into(), Do::Beside(false), self, cx));
         let skip = (table.turns.len() > 1).then(|| t("跳过发言"));
-        let stage = scene.map(|scene| div().id("ww-stage").relative().flex_none().w(px(width)).h(px(stage::STAGE_H)).border_b_1().border_color(Theme::line()).bg(Theme::bg_body())
+        let stage = scene.map(|scene| {
+            let seats: Vec<AnyElement> = scene.figures.iter().zip(stage::seats(&scene)).map(|(figure, (id, x, w))| {
+                div().id(("ww-figure", id)).absolute().left(px(x - w / 2.)).top(px(48.)).w(px(w)).h(px(100.)).cursor_pointer()
+                    .tooltip(ui::tip(tf!("看{}的发言和投票", "Read what {} said and voted", figure.name)))
+                    .on_click(self.on(Cmd::Werewolf(Do::Spot(Some(id))), cx))
+                    .into_any_element()
+            }).collect();
+            div().id("ww-stage").relative().flex_none().w(px(width)).h(px(stage::STAGE_H)).border_b_1().border_color(Theme::line()).bg(Theme::bg_body())
             .child(stage::stage(scene))
-            .children(skip.map(|words| div().absolute().top(px(8.)).right(px(10.)).child(ui::ghost_button("ww-skip", Some("chevron-right"), Some(words.into())).h(text_px(22.)).text_size(text_px(11.)).on_click(self.on(Cmd::Werewolf(Do::Skip), cx))))));
+            .children(seats)
+            .children(skip.map(|words| div().absolute().top(px(8.)).right(px(10.)).child(ui::ghost_button("ww-skip", Some("chevron-right"), Some(words.into())).h(text_px(22.)).text_size(text_px(11.)).on_click(self.on(Cmd::Werewolf(Do::Skip), cx)))))
+        });
         let read = (width - 40.).clamp(120., READ_W);
         let column = |inner: Div| div().flex().justify_center().child(inner.flex_none().w(px(read)));
         let rows = match table.played.as_ref() {
@@ -500,10 +618,23 @@ impl Workspace {
         let record = div().id("ww-record").size_full().overflow_y_scroll().track_scroll(&table.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(8.))
             .children(rows.into_iter().map(|row| column(div().flex().flex_col().child(row))));
         let foot = self.werewolf_foot(read, window, cx);
+        // Whose history the record keeps to, and the way back to everyone.
+        let spotted = table.spot.zip(table.played.as_ref()).map(|(seat, played)| {
+            let role = (table.viewer().is_none() || table.viewer() == Some(seat)).then(|| role_name(played.game.role(seat)));
+            let name = if played.person == Some(seat) { tf!("{} 号（你）", "Seat {} (you)", seat) } else { seat_name(seat) };
+            div().flex_none().px(px(20.)).py(px(6.)).border_b_1().border_color(Theme::line()).bg(Theme::bg_sunken()).child(column(div().flex().items_center().gap(px(6.))
+                .child(crate::roundtable::face(seat, !played.game.alive(seat)))
+                .child(div().flex_1().min_w_0().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(match role {
+                    Some(role) => tf!("只看 {}（{}）：发言、心声、投票和夜里的动作", "Only {} ({}): speeches, thoughts, votes and night moves", name, role),
+                    None => tf!("只看 {}：发言和投票", "Only {}: speeches and votes", name),
+                }))
+                .child(ui::ghost_button("ww-unspot", Some("x"), Some(t("看全部").into())).h(text_px(22.)).text_size(text_px(11.)).on_click(self.on(Cmd::Werewolf(Do::Spot(None)), cx)))))
+        });
         div().flex().flex_col().size_full().bg(Theme::bg_body())
             .child(head)
             .children(stage)
-            .children(table.played.as_ref().map(|played| div().flex_none().px(px(20.)).py(px(8.)).border_b_1().border_color(Theme::line()).child(column(self.werewolf_seats(played, table)))))
+            .children(table.played.as_ref().map(|played| div().flex_none().px(px(20.)).py(px(8.)).border_b_1().border_color(Theme::line()).child(column(self.werewolf_seats(played, table, cx)))))
+            .children(spotted)
             .child(div().flex_1().min_h_0().child(record))
             .children(foot)
     }
@@ -559,7 +690,7 @@ impl Workspace {
     }
 
     /// Who sits where: each seat's number, whether it is alive, its model, and its role where the viewer knows it.
-    fn werewolf_seats(&self, played: &Played, table: &Table) -> Div {
+    fn werewolf_seats(&self, played: &Played, table: &Table, cx: &mut Context<Self>) -> Div {
         let game = &played.game;
         let viewer = table.viewer();
         let pack = game.pack();
@@ -567,17 +698,32 @@ impl Workspace {
             None => true,
             Some(own) => own == seat || (game.role(own) == Role::Wolf && pack.contains(&seat)),
         };
+        let claims = claims(game);
         div().flex().flex_wrap().gap(px(6.)).children((1..=game.seats.len()).map(|seat| {
             let alive = game.alive(seat);
+            let (claimed, checked) = claims[seat - 1].clone();
+            // A claim is shown where it is news: a role the seat is not known to have.
+            let claimed = claimed.filter(|role| *role != Role::Villager && (!known(seat) || *role != game.role(seat)));
+            let told = claimed.map(|role| (tf!("跳{}", "claims {}", role_name(role)), Theme::warning())).into_iter()
+                .chain(checked.iter().map(|(by, wolf)| if *wolf { (tf!("{} 号查杀", "wolf per {}", by), Theme::danger()) } else { (tf!("{} 号金水", "cleared by {}", by), Theme::success()) }));
             let title = if played.person == Some(seat) { t("你").to_string() } else { played.titles.get(seat - 1).map_or_else(String::new, |title| title.rsplit('/').next().unwrap_or(title).to_string()) };
             let role = known(seat).then(|| role_name(game.role(seat)));
             let colour = if alive { Theme::text_secondary() } else { Theme::text_tertiary() };
-            div().id(("ww-seat", seat)).flex().items_center().gap(px(4.)).px(px(6.)).py(px(2.)).rounded(px(6.)).border_1().border_color(Theme::line())
+            let chosen = table.spot == Some(seat);
+            let tip = match played.titles.get(seat - 1).filter(|title| !title.is_empty() && played.person != Some(seat)) {
+                Some(title) => tf!("{}\n看这个人的发言和投票", "{}\nRead this player's speeches and votes", title),
+                None => t("看这个人的发言和投票").to_string(),
+            };
+            div().id(("ww-seat", seat)).flex().items_center().gap(px(4.)).px(px(6.)).py(px(2.)).rounded(px(6.)).border_1().border_color(if chosen { Theme::accent() } else { Theme::line() })
+                .when(chosen, |d| d.bg(Theme::accent_soft()))
                 .when(!alive, |d| d.opacity(0.55))
-                .tooltip(ui::tip(played.titles.get(seat - 1).cloned().unwrap_or_default()))
+                .cursor_pointer()
+                .tooltip(ui::tip(tip))
+                .on_click(self.on(Cmd::Werewolf(Do::Spot(Some(seat))), cx))
                 .child(crate::roundtable::face(seat, !alive))
                 .child(div().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(colour).child(seat_name(seat)))
                 .children(role.map(|role| div().text_size(text_px(11.)).text_color(if game.role(seat) == Role::Wolf { Theme::danger() } else { Theme::accent() }).child(role)))
+                .children(told.map(|(said, colour)| div().flex_none().px(px(4.)).rounded(px(4.)).border_1().border_color(colour.opacity(0.5)).text_size(text_px(10.5)).text_color(colour).child(said)))
                 .child(div().max_w(px(110.)).truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(title))
         }))
     }
@@ -587,9 +733,31 @@ impl Workspace {
         let game = &played.game;
         let viewer = table.viewer();
         let mut rows = vec![];
+        let mut round = 0;
         for (at, event) in game.log.iter().enumerate() {
             if let Some(seat) = viewer && !event.seen_by(seat) { continue }
             let private = matches!(event.seen, Seen::Seats(_) | Seen::Nobody);
+            if let Some(spot) = table.spot {
+                if !concerns(event, spot) || (matches!(event.what, What::Thought { .. }) && !table.thoughts) { continue }
+                if event.day != round && !matches!(event.what, What::Over { .. }) {
+                    round = event.day;
+                    rows.push(div().id(("ww-round", at)).flex().items_center().gap(px(8.)).pt(px(10.))
+                        .child(div().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(tf!("第 {0} 夜与第 {0} 天", "Night and day {0}", event.day)))
+                        .child(div().flex_1().h(px(1.)).bg(Theme::line()))
+                        .into_any_element());
+                }
+                if let What::Votes { votes, pk } = &event.what {
+                    let target = votes.iter().find(|(voter, _)| *voter == spot).and_then(|(_, target)| *target);
+                    let who = if viewer == Some(spot) { t("你").to_string() } else { seat_name(spot) };
+                    let words = match (target, pk) {
+                        (Some(target), false) => tf!("{}投给了 {} 号。", "{} voted for seat {}.", who, target),
+                        (Some(target), true) => tf!("{}在 PK 中投给了 {} 号。", "{} voted for seat {} in the tie vote.", who, target),
+                        (None, _) => tf!("{}弃票。", "{} abstained.", who),
+                    };
+                    rows.push(div().id(("ww-row", at)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(words).into_any_element());
+                    continue;
+                }
+            }
             match &event.what {
                 What::Dealt { .. } | What::Pack { .. } if viewer.is_none() => continue,
                 What::Thought { .. } if !table.thoughts => continue,
@@ -601,7 +769,8 @@ impl Workspace {
                         .into_any_element());
                     if matches!(event.what, What::Dawn { .. }) { rows.push(div().text_size(text_px(13.)).text_color(Theme::text_secondary()).child(line(event, game, viewer)).into_any_element()) }
                 }
-                What::Said { seat, words, how } => {
+                What::Said { seat, words, how, stand } => {
+                    let marks = marks(stand);
                     let label = match how { How::Talk => t("发言"), How::Pk => t("PK 发言"), How::Words => t("遗言") };
                     let name = if viewer == Some(*seat) || played.person == Some(*seat) { tf!("{} 号（你）", "Seat {} (you)", seat) } else { seat_name(*seat) };
                     let role = viewer.is_none().then(|| role_name(game.role(*seat)));
@@ -611,7 +780,8 @@ impl Workspace {
                             .child(div().flex().items_center().gap(px(6.))
                                 .child(div().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(crate::roundtable::guest_colour(*seat)).child(name))
                                 .children(role.map(|role| div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(role)))
-                                .child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label)))
+                                .child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label))
+                                .children(marks.into_iter().map(|(said, colour)| div().flex_none().text_size(text_px(11.)).text_color(colour).child(said))))
                             .child(div().text_size(text_px(13.)).text_color(Theme::text()).child(words.trim().to_string())))
                         .into_any_element());
                 }

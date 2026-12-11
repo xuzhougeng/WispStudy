@@ -300,9 +300,9 @@ impl Workspace {
         let (offered, picked) = (chat.slash_list(&self.settings.commands, &skills, &tools, cx).len(), chat.slash);
         match event {
             // Enter on a command in the list takes it; otherwise the message goes.
-            InputEvent::Submit if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, cx),
+            InputEvent::Submit if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, None, cx),
             InputEvent::Submit => return self.ask(talk, cx),
-            InputEvent::Tab if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, cx),
+            InputEvent::Tab if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, None, cx),
             InputEvent::Changed => {
                 chat.slash_closed = false;
                 chat.slash = 0;
@@ -340,7 +340,7 @@ impl Workspace {
     /// Take one of the slash commands on offer: one the window carries out
     /// runs, the others are written out for their subject to follow, or
     /// to be sent as they are.
-    pub(crate) fn pick_slash(&mut self, place: crate::mention::Place, at: usize, cx: &mut Context<Self>) {
+    pub(crate) fn pick_slash(&mut self, place: crate::mention::Place, at: usize, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(command) = self.slash_offers(place, cx).into_iter().nth(at) else { return };
         let Some(input) = self.mention_box(place) else { return };
         let alone = command.runs;
@@ -352,8 +352,12 @@ impl Workspace {
             input.choosing = false;
             input.set_text(&if alone { format!("/{}", command.name) } else { format!("/{} ", command.name) }, cx);
         });
-        // The home page's box is offered none of these: there is no conversation yet for them to act on.
-        if alone && let crate::mention::Place::Chat(talk) = place { self.ask(talk, cx) }
+        // The home page's box is offered one of these, `/werewolf`, which makes the conversation it opens in.
+        match place {
+            crate::mention::Place::Chat(talk) if alone => self.ask(talk, cx),
+            crate::mention::Place::Home if alone && let Some(window) = window => return self.draft_send(window, cx),
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -363,7 +367,10 @@ impl Workspace {
             crate::mention::Place::Chat(talk) => self.lib.as_ref().map_or(vec![], |lib| {
                 // The connectors' tools are gathered only once a slash is typed: the list is asked for in every frame.
                 let tools = if lib.chat(talk).input.read(cx).text().starts_with('/') { self.direct_tools() } else { vec![] };
-                lib.chat(talk).slash_list(&self.settings.commands, &self.skills_on(), &tools, cx)
+                let mut offers = lib.chat(talk).slash_list(&self.settings.commands, &self.skills_on(), &tools, cx);
+                // 狼人杀's column stands only where a conversation has the page; a round table makes a conversation of its own.
+                offers.retain(|offer| offer.custom || (offer.name != ai::ROUNDTABLE && (offer.name != ai::WEREWOLF || self.werewolf_here(talk))));
+                offers
             }),
             crate::mention::Place::Home => self.home_slash(cx),
         }
@@ -837,6 +844,12 @@ impl Workspace {
                 }
                 chat.input.update(cx, |input, cx| input.set_text("", cx));
                 self.audit_open(cx);
+                return false;
+            }
+            // A round table makes a conversation of its own: it begins in the home page's box.
+            Ok(ai::Input::Roundtable(_)) => {
+                chat.error = t("圆桌在首页的输入框里开：它会开一个自己的对话。").into();
+                cx.notify();
                 return false;
             }
             // 狼人杀's column, beside the conversation (`werewolf.rs`).

@@ -2304,7 +2304,7 @@ impl Workspace {
             Cmd::CarryTalk(id) => self.carry_talk(&id, window, cx),
             Cmd::AnswerFigure(talk, label, file, key) => self.answer_figure(talk, label, file, key, window, cx),
             Cmd::PickSlash(place, at) => {
-                self.pick_slash(place, at, cx);
+                self.pick_slash(place, at, Some(window), cx);
                 if let Some(input) = self.mention_box(place) { input.read(cx).focus(window) }
             }
             Cmd::AttachImages(paper) => {
