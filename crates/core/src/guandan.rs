@@ -32,6 +32,7 @@
 //! Left out: three failed tries at A sending a team back to 2, and talk between partners beyond a line in the open.
 
 pub mod bot;
+pub mod lan;
 pub mod play;
 
 use serde::{Deserialize, Serialize};
