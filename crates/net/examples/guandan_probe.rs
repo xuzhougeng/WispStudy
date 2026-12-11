@@ -12,6 +12,9 @@
 //! were decided for the seat by the code player: because what it answered did not hold (`fell`) or because its
 //! service did not answer (`down`); the tokens the service counted, how many it read from its cache; the hands its
 //! team won. `--quiet` prints only the end of each hand and the table.
+//!
+//! `--review <guandan-<seed>.json> [--seat 1] [--hand 1]` instead has the first model review how that seat played that
+//! hand, as 复盘 asks (`guandan::review`): it prints the record and the answer, the record in the message itself.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -60,6 +63,20 @@ fn main() {
     let modelled: Vec<usize> = (1..=4).filter(|seat| !bots.contains(seat)).collect();
     let player_of = |seat: usize| modelled.iter().position(|had| *had == seat).map(|at| at % models.len());
     let name_of = |player: Option<usize>| player.map_or("代码".to_string(), |at| models[at].clone());
+    if let Some(file) = value("--review") {
+        let game: Game = serde_json::from_str(&std::fs::read_to_string(&file).expect("the game's file")).expect("a game");
+        let (seat, hand) = (number("--seat", 1), number("--hand", 1));
+        let record = wisp_core::guandan::review::record(&game, seat, hand);
+        println!("{record}\n--- {} 字", record.chars().count());
+        let message = format!("{}\n\n{record}", wisp_core::guandan::review::REQUEST);
+        let began = Instant::now();
+        let counted = Counted::default();
+        match counted.ask(&profiles[0], "你是掼蛋的高手，帮人复盘他打的牌。", &[&message]) {
+            Ok(answer) => println!("\n=== {}（{:.0} 秒，输入 {}、输出 {}）\n{answer}", models[0], began.elapsed().as_secs_f32(), counted.usage.borrow().input, counted.usage.borrow().output),
+            Err(error) => println!("!!! {error}"),
+        }
+        return;
+    }
     let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
     let mut endings = Vec::new();
     for round in 0..games {

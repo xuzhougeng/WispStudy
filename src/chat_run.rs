@@ -368,8 +368,8 @@ impl Workspace {
                 // The connectors' tools are gathered only once a slash is typed: the list is asked for in every frame.
                 let tools = if lib.chat(talk).input.read(cx).text().starts_with('/') { self.direct_tools() } else { vec![] };
                 let mut offers = lib.chat(talk).slash_list(&self.settings.commands, &self.skills_on(), &tools, cx);
-                // 狼人杀's and 掼蛋's columns stand only where a conversation has the page; a round table makes a conversation of its own.
-                offers.retain(|offer| offer.custom || (offer.name != ai::ROUNDTABLE && (![ai::WEREWOLF, ai::GUANDAN].contains(&offer.name.as_str()) || self.werewolf_here(talk))));
+                // A round table makes a conversation of its own.
+                offers.retain(|offer| offer.custom || offer.name != ai::ROUNDTABLE);
                 offers
             }),
             crate::mention::Place::Home => self.home_slash(cx),
