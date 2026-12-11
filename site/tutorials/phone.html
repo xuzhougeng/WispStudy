@@ -38,7 +38,7 @@
   <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>跟进</nav>
 
   <header class="doc-head">
-    <p class="kicker">教程 32　·　跟进</p>
+    <p class="kicker">教程 33　·　跟进</p>
     <h1>在外面也能用手机连到电脑</h1>
     <p class="lead">手机上的 Wisp Study 看的、问的，都来自家里或办公室那台电脑。在同一个 Wi-Fi 里，手机直接连过去；出了门，两边中间要有一个都连得到的中转服务器。没有公用的中转，这一篇带你搭一个自己的：部署到 Cloudflare，或者在自己的服务器上用 Docker 运行，再把它填进电脑，配对手机。</p>
     <dl class="facts">
@@ -209,7 +209,7 @@
           <figcaption><b>图 6</b>　配对好的手机列在这里；不要它了，点那一行的「取消配对」。</figcaption>
         </figure>
 
-        <aside class="note"><b>提示</b>中转换了地址，已经配对的手机不会跟着换，还走配对时那个。窗口在换之前会说有几台，要它们改走新的，在手机上取消配对再扫一次。</aside>
+        <aside class="note"><b>提示</b>中转换了地址，或者先只用本机网络配对、后来才填上中转，v0.35.0 起不用重新扫码：已经配对的手机下次连上这台电脑时（在家里经本机网络，或者经原来那个中转），会得知现在的中转，自己换过去，之后出门在外就经新的中转连过来。窗口在换之前会说经现在的中转配对的有几台；还没换过去的，「手机」页的列表里名字后面写着。这要手机上的 Wisp Study 也是新的：Android 0.5.0 及更早、TestFlight 构建 10 及更早的手机应用不会跟着换，在手机上取消配对，再扫一次码。</aside>
       </section>
 
       <section id="s7">
@@ -237,7 +237,7 @@
   </div>
 
   <nav class="pager" aria-label="上一篇和下一篇">
-    <a class="prev" href="mobile.html"><small>上一篇 · 31</small><strong>在手机上翻文献、问助手</strong></a>
+    <a class="prev" href="mobile.html"><small>上一篇 · 32</small><strong>在手机上翻文献、问助手</strong></a>
     <a class="next" href="index.html"><small>回到</small><strong>全部教程</strong></a>
   </nav>
 </main>
@@ -255,7 +255,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>关于这篇教程</b>　截图来自 2026 年 12 月在 macOS 上用 v0.32.0 之后的开发版本的一次实际操作（这些功能随下一个版本发布）。中转是 <code>relay-worker</code> 在本机用 <code>wrangler dev</code> 运行的，设了密钥，所以图里的地址是 <code>http://127.0.0.1:4898</code>；你填的会是 <code>https://</code> 开头的地址。配对那一头是仓库里代替手机的命令行程序 <code>remote_phone</code>，所以图 6 里手机的名字是它；图 5、6 里本机网络关着，好让这次配对只走中转。图 5 的配对链接是这次操作用过就作废的。Cloudflare 账号上的部署、自己的域名和 Docker 那一节没有在这次操作里跑，步骤照 Cloudflare 和 Docker 的文档写成。</p>
+      <p><b>关于这篇教程</b>　截图来自 2026 年 12 月在 macOS 上用 v0.32.0 之后的开发版本的一次实际操作（这些功能随下一个版本发布）。中转是 <code>relay-worker</code> 在本机用 <code>wrangler dev</code> 运行的，设了密钥，所以图里的地址是 <code>http://127.0.0.1:4898</code>；你填的会是 <code>https://</code> 开头的地址。配对那一头是仓库里代替手机的命令行程序 <code>remote_phone</code>，所以图 6 里手机的名字是它；图 5、6 里本机网络关着，好让这次配对只走中转。图 5 的配对链接是这次操作用过就作废的。Cloudflare 账号上的部署、自己的域名和 Docker 那一节没有在这次操作里跑，步骤照 Cloudflare 和 Docker 的文档写成。第 6 节末「中转换了地址」的提示照 v0.35.0 的功能说明改写，本例没有试。</p>
       <p><b>数字会变</b>　Cloudflare 的免费额度和价格以它自己的页面为准。</p>
     </div>
   </div>

@@ -38,7 +38,7 @@
   <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
 
   <header class="doc-head">
-    <p class="kicker">Tutorial 32 · Follow up</p>
+    <p class="kicker">Tutorial 33 · Follow up</p>
     <h1>Reach your computer from your phone, anywhere</h1>
     <p class="lead">What Wisp Study on the phone shows and answers all comes from the computer at home or at work. On the same Wi-Fi the phone connects straight to it; away from there, the two need a relay in between that both can reach. There is no public relay, so this tutorial sets up one of your own: deployed to Cloudflare, or run with Docker on a server of yours. Then it goes into the computer, and the phone is paired.</p>
     <dl class="facts">
@@ -209,7 +209,7 @@
           <figcaption><b>Figure 6.</b> Paired phones are listed here; to let one go, “Unpair” on its row.</figcaption>
         </figure>
 
-        <aside class="note"><b>Tip</b>When the relay’s address changes, phones already paired do not follow: they keep the relay they were paired through. The window says how many before it changes; to move one, unpair it on the phone and scan again.</aside>
+        <aside class="note"><b>Tip</b>From v0.35.0 on, a phone need not be paired again when the relay’s address changes, or when it was paired on the local network alone and a relay was set later: the next time it reaches this computer (at home on the local network, or through the relay it was paired through), it learns the relay in use now and moves to it, and away from home it connects through the new one. Before the change the window says how many phones were paired through the relay in use; those that have not moved yet are marked in the list of the Phone page. The phone’s app has to be recent too: Android 0.5.0 and earlier, and TestFlight build 10 and earlier, do not follow; unpair it on the phone and scan again.</aside>
       </section>
 
       <section id="s7">
@@ -237,7 +237,7 @@
   </div>
 
   <nav class="pager" aria-label="Previous and next">
-    <a class="prev" href="mobile.html"><small>Previous · 31</small><strong>Browse papers and ask on your phone</strong></a>
+    <a class="prev" href="mobile.html"><small>Previous · 32</small><strong>Browse papers and ask on your phone</strong></a>
     <a class="next" href="index.html"><small>Back to</small><strong>All tutorials</strong></a>
   </nav>
 </main>
@@ -255,7 +255,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots are of the English interface, from a run in December 2026 on macOS with a development build after v0.32.0 (these features come with the next release). The relay was <code>relay-worker</code> run on this computer by <code>wrangler dev</code>, with a key, so the address in the pictures is <code>http://127.0.0.1:4898</code>; yours will start with <code>https://</code>. The phone end of the pairing was <code>remote_phone</code>, the repository’s command-line stand-in for a phone, hence its name in figure 6; in figures 5 and 6 Local network is off, so the pairing went through the relay alone. The pairing link in figure 5 was used once in this run and is void. The deploy on a Cloudflare account, the domain of your own and the Docker section were not part of this run; their steps follow Cloudflare’s and Docker’s documentation.</p>
+      <p><b>About this tutorial.</b> The screenshots are of the English interface, from a run in December 2026 on macOS with a development build after v0.32.0 (these features come with the next release). The relay was <code>relay-worker</code> run on this computer by <code>wrangler dev</code>, with a key, so the address in the pictures is <code>http://127.0.0.1:4898</code>; yours will start with <code>https://</code>. The phone end of the pairing was <code>remote_phone</code>, the repository’s command-line stand-in for a phone, hence its name in figure 6; in figures 5 and 6 Local network is off, so the pairing went through the relay alone. The pairing link in figure 5 was used once in this run and is void. The deploy on a Cloudflare account, the domain of your own and the Docker section were not part of this run; their steps follow Cloudflare’s and Docker’s documentation. The tip at the end of section 6, on a relay whose address changes, was rewritten from the feature description of v0.35.0 and not tried in this run.</p>
       <p><b>Numbers change.</b> Cloudflare’s free allowance and prices are those of its own pages.</p>
     </div>
   </div>
