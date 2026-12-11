@@ -371,6 +371,44 @@ impl Workspace {
                     self.werewolf_field(arg, cx);
                     Some(Cmd::Werewolf(crate::werewolf::Do::Say))
                 }
+                // 掼蛋 (`guandan.rs`). `guandan` opens its column in a conversation made for it, as `/掼蛋` in the home box
+                // does; `gddo:sit|watch|bots|models|one|to=N|deal|stop|go|again|skip|thoughts|nothoughts|close|show|hint|pass|play|clear`
+                // are the setup's, the head's and the foot's buttons (`hint` picks the plays 提示 offers in turn), and
+                // `gdpick:<n>[,<n>…]` toggles cards of the person's hand by their place in it.
+                "guandan" => {
+                    self.guandan_begin(window, cx);
+                    None
+                }
+                "gddo" => {
+                    use crate::guandan::Do;
+                    use wisp_core::guandan::Goal;
+                    let what = match arg {
+                        "sit" => Some(Do::Sit(true)),
+                        "watch" => Some(Do::Sit(false)),
+                        "bots" => Some(Do::Models(false)),
+                        "models" => Some(Do::Models(true)),
+                        "one" => Some(Do::Goal(Goal::One)),
+                        "deal" => Some(Do::Deal),
+                        "stop" => Some(Do::Stop),
+                        "go" => Some(Do::Go),
+                        "again" => Some(Do::Again),
+                        "skip" => Some(Do::Skip),
+                        "thoughts" => Some(Do::Thoughts(true)),
+                        "nothoughts" => Some(Do::Thoughts(false)),
+                        "close" => Some(Do::Beside(false)),
+                        "show" => Some(Do::Beside(true)),
+                        "hint" => Some(Do::Hint),
+                        "pass" => Some(Do::Pass),
+                        "play" => Some(Do::Play(None)),
+                        "clear" => Some(Do::Clear),
+                        other => other.strip_prefix("to=").and_then(|n| n.parse().ok()).map(|level| Do::Goal(Goal::To { level })),
+                    };
+                    what.map(Cmd::Guandan)
+                }
+                "gdpick" => {
+                    for at in arg.split(',').filter_map(|n| n.trim().parse().ok()) { self.run_guandan(crate::guandan::Do::Toggle(at), cx) }
+                    None
+                }
                 // 圆桌 (`roundtable.rs`). `roundtable:<question>[;auto][;seats=N]` sets one going as the home box's 开一场圆桌
                 // does (it asks the model); `roundtableload:<record.json>` opens a conversation holding a record, with
                 // nothing asked; `rtshow:overview|transcript|report` chooses the part read, `rtfilter:<guest>` the guest

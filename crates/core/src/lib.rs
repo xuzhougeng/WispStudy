@@ -120,6 +120,7 @@ pub mod floating;
 pub mod fulltext;
 pub mod glance;
 pub mod glossary;
+pub mod guandan;
 pub mod habit;
 pub mod handles;
 pub mod headings;

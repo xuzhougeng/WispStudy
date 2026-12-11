@@ -127,6 +127,8 @@ pub enum Cmd {
     Audit(crate::audit::Do),
     /// 狼人杀: the game beside the conversation (`werewolf.rs`).
     Werewolf(crate::werewolf::Do),
+    /// 掼蛋: the game beside the conversation (`guandan.rs`).
+    Guandan(crate::guandan::Do),
     RevealFolder,
     OpenUrl(String),
     /// The home page's invitation to star the project, answered: true opens the project's page first; either way it is not made again.
@@ -1031,6 +1033,7 @@ impl Workspace {
             Cmd::Roundtable(what) => self.run_roundtable(what, window, cx),
             Cmd::Audit(what) => self.run_audit(what, window, cx),
             Cmd::Werewolf(what) => self.run_werewolf(what, cx),
+            Cmd::Guandan(what) => self.run_guandan(what, cx),
             Cmd::AskMovePapers(papers) => self.ask_move_papers(papers, false, cx),
             Cmd::AskCopyPapers(papers) => self.ask_move_papers(papers, true, cx),
             Cmd::ChooseMoveTarget(id) => self.choose_move_target(id),

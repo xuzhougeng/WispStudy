@@ -368,8 +368,8 @@ impl Workspace {
                 // The connectors' tools are gathered only once a slash is typed: the list is asked for in every frame.
                 let tools = if lib.chat(talk).input.read(cx).text().starts_with('/') { self.direct_tools() } else { vec![] };
                 let mut offers = lib.chat(talk).slash_list(&self.settings.commands, &self.skills_on(), &tools, cx);
-                // 狼人杀's column stands only where a conversation has the page; a round table makes a conversation of its own.
-                offers.retain(|offer| offer.custom || (offer.name != ai::ROUNDTABLE && (offer.name != ai::WEREWOLF || self.werewolf_here(talk))));
+                // 狼人杀's and 掼蛋's columns stand only where a conversation has the page; a round table makes a conversation of its own.
+                offers.retain(|offer| offer.custom || (offer.name != ai::ROUNDTABLE && (![ai::WEREWOLF, ai::GUANDAN].contains(&offer.name.as_str()) || self.werewolf_here(talk))));
                 offers
             }),
             crate::mention::Place::Home => self.home_slash(cx),
@@ -861,6 +861,17 @@ impl Workspace {
                 }
                 if let Some(chat) = self.lib.as_mut().map(|lib| chat_of!(lib, talk)) { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
                 self.werewolf_open(cx);
+                return false;
+            }
+            // 掼蛋's column, beside the conversation (`guandan.rs`).
+            Ok(ai::Input::Guandan) => {
+                if !self.guandan_here(talk) {
+                    if let Some(chat) = self.lib.as_mut().map(|lib| chat_of!(lib, talk)) { chat.error = t("这个命令在「助手」页的对话里用。").into() }
+                    cx.notify();
+                    return false;
+                }
+                if let Some(chat) = self.lib.as_mut().map(|lib| chat_of!(lib, talk)) { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
+                self.guandan_open(cx);
                 return false;
             }
             Err(err) => {

@@ -1225,6 +1225,8 @@ impl Workspace {
                     .when(talk == Talk::Library && !self.home.listing && lib.roundtable.as_ref().is_some_and(|rt| rt.away), |d| d.child(ui::ghost_button("roundtable-show", Some("users"), None).tooltip(ui::tip(t("把圆桌放回对话右边"))).on_click(self.on(Cmd::Roundtable(crate::roundtable::Do::Beside(true)), cx))))
                     // And a game of 狼人杀 (`werewolf.rs`).
                     .when(talk == Talk::Library && !self.home.listing && lib.werewolf.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("werewolf-show", Some("users"), None).tooltip(ui::tip(t("把狼人杀放回对话右边"))).on_click(self.on(Cmd::Werewolf(crate::werewolf::Do::Beside(true)), cx))))
+                    // And a game of 掼蛋 (`guandan.rs`).
+                    .when(talk == Talk::Library && !self.home.listing && lib.guandan.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("guandan-show", Some("users"), None).tooltip(ui::tip(t("把掼蛋放回对话右边"))).on_click(self.on(Cmd::Guandan(crate::guandan::Do::Beside(true)), cx))))
                     // And the record of a check of its data (`audit.rs`).
                     .when(talk == Talk::Library && !self.home.listing && (lib.auditing.is_some() || lib.picturing.is_some()) && !lib.audit_desk.open, |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.
