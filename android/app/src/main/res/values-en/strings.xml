@@ -467,4 +467,12 @@
     <string name="screen_tally">You decided %1$d this time: %2$d included, %3$d uncertain, %4$d excluded. They can be undone in Screening history on the computer too.</string>
     <string name="screen_rest">See the other %d</string>
     <string name="screen_changed_since">This paper was decided otherwise on the computer since, so it stays as it is now.</string>
+    <plurals name="screen_retrying">
+        <item quantity="one">A weak network: %d decision has not reached the computer yet and is being sent again. You can go on deciding.</item>
+        <item quantity="other">A weak network: %d decisions have not reached the computer yet and are being sent again. You can go on deciding.</item>
+    </plurals>
+    <plurals name="screen_still_sending">
+        <item quantity="one">%d decision is still on its way to the computer.</item>
+        <item quantity="other">%d decisions are still on their way to the computer.</item>
+    </plurals>
 </resources>

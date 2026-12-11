@@ -147,16 +147,20 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
         throw PeerError(PeerError.Code.NOT_IN_DEMO)
     }
 
-    /** A decision of 筛选, kept in memory as the computer would write it. */
-    override suspend fun screen(library: String, paper: String, status: String, write: Int?): Screened {
+    /** Decisions of 筛选, kept in memory as the computer would write them. */
+    override suspend fun screen(library: String, decisions: List<Choice>, write: Int?, id: String): Screened {
         pause(0.3)
-        val id = fixtures.libraryId(library) ?: library
+        val libraryId = fixtures.libraryId(library) ?: library
         return synchronized(screenLock) {
-            val was = decided[paper] ?: "pending"
-            decided[paper] = status
+            var was = "pending"
             val into = write?.takeIf { it in writes.indices } ?: run { writes += mutableListOf<String>(); writes.size - 1 }
-            writes[into] += paper
-            Screened(into, paper, status, was, true, left(id))
+            for (made in decisions) {
+                was = decided[made.paper] ?: "pending"
+                decided[made.paper] = made.status
+                writes[into] += made.paper
+            }
+            val last = decisions.last()
+            Screened(into, last.paper, last.status, was, true, left(libraryId), most = SCREEN_MOST)
         }
     }
 
@@ -168,6 +172,11 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
             val was = decided.remove(paper) ?: "pending"
             Screened(write, paper, "pending", was, true, left(id))
         }
+    }
+
+    private companion object {
+        /** As `remote::SCREEN_MOST`. */
+        const val SCREEN_MOST = 50
     }
 
     private fun left(library: String): Int = fixtures.screeningQueue(mapOf("library" to JsonPrimitive(library)), decided).at("total").int ?: 0

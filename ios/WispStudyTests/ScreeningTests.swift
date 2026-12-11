@@ -1,10 +1,12 @@
 import XCTest
 @testable import WispStudy
 
-/// 筛选 on the phone: the demo's queue decided and taken back, and a decision that does not arrive coming back.
+/// 筛选 on the phone: the demo's queue decided and taken back, and a decision that does not arrive coming back. On a
+/// slow network: the next page asked for while decisions are on their way, decisions made meanwhile sent together, one
+/// without an answer sent again under its id, and one not yet sent taken back on the phone alone.
 final class ScreeningTests: XCTestCase {
     /// The demo, with every `screen` refused as a computer that cannot be reached would leave it.
-    final class Unreached: Peer, @unchecked Sendable {
+    class Unreached: Peer, @unchecked Sendable {
         let demo = DemoPeer(pace: 0)
         var isDemo: Bool { false }
         func hello() async throws -> Hello { try await demo.hello() }
@@ -18,7 +20,45 @@ final class ScreeningTests: XCTestCase {
         func makePodcast(library: String, paper: String) -> AsyncStream<PodcastEvent> { demo.makePodcast(library: library, paper: paper) }
         func presence() -> AsyncStream<Presence> { demo.presence() }
         func unpair() async {}
-        func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened { throw PeerError.away() }
+        func screen(library: String, decisions: [Choice], write: Int?, id: String) async throws -> Screened { throw PeerError.away() }
+        func unscreen(library: String, write: Int) async throws -> Screened { try await demo.unscreen(library: library, write: write) }
+    }
+
+    /// The demo on a slow network: each `screen` is noted with its id and decisions, waits while `shut`, and the first
+    /// `lost` of them get no answer. Every `screening_queue` asked is noted.
+    final class Weak: Unreached, @unchecked Sendable {
+        var lost = 0
+        var shut = false
+        var screens: [(id: String, decisions: [Choice])] = []
+        var pages: [[String: JSON]] = []
+        override func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer {
+            if tool == "screening_queue" { pages.append(args) }
+            return try await demo.call(tool, args)
+        }
+        override func screen(library: String, decisions: [Choice], write: Int?, id: String) async throws -> Screened {
+            screens.append((id, decisions))
+            while shut { try? await Task.sleep(for: .milliseconds(5)) }
+            if lost > 0 { lost -= 1; throw PeerError.away() }
+            return try await demo.screen(library: library, decisions: decisions, write: write, id: id)
+        }
+    }
+
+    /// The demo as a computer of the build before `skip` and `decisions`: neither read, neither said.
+    final class Earlier: Unreached, @unchecked Sendable {
+        override func call(_ tool: String, _ args: [String: JSON]) async throws -> CallAnswer {
+            if args["skip"] != nil { throw PeerError(code: .failed, message: "screening_queue 没有参数 skip。") }
+            let answer = try await demo.call(tool, args)
+            guard tool == "screening_queue" else { return answer }
+            var json = answer.json.object
+            json["skipped"] = nil
+            return CallAnswer(json: .object(json))
+        }
+        override func screen(library: String, decisions: [Choice], write: Int?, id: String) async throws -> Screened {
+            XCTAssertEqual(decisions.count, 1, "an earlier build is sent one at a time")
+            var screened = try await demo.screen(library: library, decisions: decisions, write: write, id: id)
+            screened.most = 1
+            return screened
+        }
     }
 
     /// The demo's library halfway through its screening.
@@ -29,7 +69,26 @@ final class ScreeningTests: XCTestCase {
     /// Waits until what is sent has been answered.
     @MainActor
     private func settled(_ screening: Screening) async {
-        for _ in 0..<200 where screening.sending { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<300 where screening.sending { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(30))
+    }
+
+    /// Every paper of the queue decided, quickly, several at a time: each comes once, and then the end.
+    @MainActor
+    private func decideThrough(_ screening: Screening) async {
+        for _ in 0..<400 where !screening.ended {
+            if screening.current != nil {
+                for _ in 0..<3 where screening.current != nil { screening.decide("uncertain") }
+            } else {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        await settled(screening)
+        let ids = screening.decided.map(\.id)
+        XCTAssertTrue(screening.ended)
+        XCTAssertEqual(ids.count, 40)
+        XCTAssertEqual(Set(ids).count, 40)
+        XCTAssertEqual(screening.total, 0)
     }
 
     @MainActor
@@ -54,19 +113,89 @@ final class ScreeningTests: XCTestCase {
         XCTAssertEqual(screening.total, 40)
         XCTAssertTrue(screening.decided.isEmpty)
         // The queue's pages come in as it is decided, quickly, several at a time: every paper comes, and once.
-        for _ in 0..<400 where !screening.ended {
-            if screening.current != nil {
-                for _ in 0..<3 where screening.current != nil { screening.decide("uncertain") }
-            } else {
-                try? await Task.sleep(for: .milliseconds(5))
-            }
-        }
+        await decideThrough(screening)
+    }
+
+    @MainActor
+    func testAnEarlierComputerIsPagedAsBefore() async throws {
+        let screening = Screening(library: try library, peer: Earlier())
+        await screening.start()
+        await decideThrough(screening)
+    }
+
+    @MainActor
+    func testTheNextPageComesWhileDecisionsAreOnTheirWay() async throws {
+        let slow = Weak()
+        slow.shut = true
+        let screening = Screening(library: try library, peer: slow)
+        await screening.start()
+        for _ in 0..<12 { screening.decide("irrelevant") }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(screening.unsent, 12, "nothing has arrived")
+        XCTAssertGreaterThan(screening.queue.count, 8, "the next page came all the same")
+        XCTAssertEqual(slow.pages.last?["skip"]?.array.count, 20, "what the phone holds and decided is skipped")
+        let held = screening.queue.map { $0["id"].text } + screening.decided.map(\.id)
+        XCTAssertEqual(held.count, Set(held).count)
+        slow.shut = false
+        await decideThrough(screening)
+    }
+
+    @MainActor
+    func testDecisionsMadeMeanwhileGoTogether() async throws {
+        let slow = Weak()
+        slow.shut = true
+        let screening = Screening(library: try library, peer: slow)
+        await screening.start()
+        screening.decide("included")
+        try? await Task.sleep(for: .milliseconds(20))
+        for _ in 0..<4 { screening.decide("irrelevant") }
+        slow.shut = false
         await settled(screening)
-        let ids = screening.decided.map { $0.paper["id"].text }
-        XCTAssertTrue(screening.ended)
-        XCTAssertEqual(ids.count, 40)
-        XCTAssertEqual(Set(ids).count, 40)
-        XCTAssertEqual(screening.total, 0)
+        XCTAssertEqual(slow.screens.map(\.decisions.count), [1, 4], "the first alone, the four behind it in one")
+        XCTAssertEqual(slow.screens.flatMap(\.decisions).map(\.status), ["included", "irrelevant", "irrelevant", "irrelevant", "irrelevant"])
+        XCTAssertEqual(screening.unsent, 0)
+        XCTAssertEqual(screening.total, 35)
+    }
+
+    @MainActor
+    func testADecisionWithoutAnAnswerIsSentAgainUnderItsId() async throws {
+        let slow = Weak()
+        slow.lost = 2
+        let screening = Screening(library: try library, peer: slow, retry: .milliseconds(40)...(.milliseconds(80)))
+        await screening.start()
+        let first = try XCTUnwrap(screening.current)
+        screening.decide("included")
+        try? await Task.sleep(for: .milliseconds(15))
+        XCTAssertEqual(screening.retrying?.code, .away)
+        XCTAssertNil(screening.failure, "it does not come back")
+        XCTAssertNotEqual(screening.current?["id"], first["id"])
+        await settled(screening)
+        XCTAssertEqual(slow.screens.count, 3)
+        XCTAssertEqual(Set(slow.screens.map(\.id)).count, 1, "one id for every try")
+        XCTAssertNil(screening.retrying)
+        XCTAssertEqual(screening.decided.map(\.id), [first["id"].text])
+        XCTAssertEqual(screening.total, 39)
+    }
+
+    @MainActor
+    func testADecisionNotYetSentIsTakenBackHere() async throws {
+        let slow = Weak()
+        slow.shut = true
+        let screening = Screening(library: try library, peer: slow)
+        await screening.start()
+        screening.decide("included")
+        try? await Task.sleep(for: .milliseconds(20))
+        let second = try XCTUnwrap(screening.current)
+        screening.decide("irrelevant")
+        XCTAssertTrue(screening.canUndo)
+        await screening.undo()
+        XCTAssertEqual(screening.current?["id"], second["id"])
+        XCTAssertEqual(screening.decided.count, 1)
+        XCTAssertFalse(screening.canUndo, "the first is on its way: 撤销 waits for it")
+        slow.shut = false
+        await settled(screening)
+        XCTAssertEqual(slow.screens.map(\.decisions.count), [1], "the one taken back was never sent")
+        XCTAssertTrue(screening.canUndo)
     }
 
     @MainActor
@@ -80,7 +209,8 @@ final class ScreeningTests: XCTestCase {
 
     @MainActor
     func testADecisionThatDoesNotArriveComesBack() async throws {
-        let screening = Screening(library: try library, peer: Unreached())
+        // No patience: the first try without an answer is the last.
+        let screening = Screening(library: try library, peer: Unreached(), patience: .zero)
         await screening.start()
         let first = try XCTUnwrap(screening.current)
         screening.decide("included")

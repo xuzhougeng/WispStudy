@@ -136,17 +136,22 @@ final class DemoPeer: Peer, @unchecked Sendable {
 
     func seenNow() async -> Presence { .here }
 
-    /// A decision of 筛选, kept in memory as the computer would write it.
-    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened {
+    /// Decisions of 筛选, kept in memory as the computer would write them.
+    func screen(library: String, decisions: [Choice], write: Int?, id: String) async throws -> Screened {
         try await pause(0.3)
         let library = fixtures.libraryId(library) ?? library
         return lock.withLock {
-            let was = decided[paper] ?? "pending"
-            decided[paper] = status
+            var was = "pending"
             let write = write.flatMap { writes.indices.contains($0) ? $0 : nil } ?? { writes.append([]); return writes.count - 1 }()
-            writes[write].append(paper)
+            for made in decisions {
+                was = decided[made.paper] ?? "pending"
+                decided[made.paper] = made.status
+                writes[write].append(made.paper)
+            }
+            let last = decisions.last ?? Choice(paper: "", status: "")
             let left = fixtures.screeningQueue(["library": .string(library)], decided: decided)["total"].int ?? 0
-            return Screened(["write": .number(Double(write)), "paper": .string(paper), "screening": .string(status), "was": .string(was), "left": .number(Double(left))])
+            // `most` as `remote::SCREEN_MOST`.
+            return Screened(["write": .number(Double(write)), "paper": .string(last.paper), "screening": .string(last.status), "was": .string(was), "left": .number(Double(left)), "most": 50])
         }
     }
 
@@ -314,12 +319,16 @@ struct DemoFixtures: Sendable {
         var counts: [String: JSON] = [:]
         for paper in queue { counts[paper["group"].text] = .number(Double((counts[paper["group"].text]?.int ?? 0) + 1)) }
         let offset = max(args["offset"]?.int ?? 0, 0), limit = max(args["limit"]?.int ?? 20, 0)
+        // `skip`: what the phone holds is left out before the page, as the computer does.
+        let skip = Set((args["skip"]?.array ?? []).compactMap(\.string))
+        let rest = matching.filter { !skip.contains($0["id"].text) }
         var answer = kept.object
         answer["total"] = .number(Double(queue.count))
         answer["matching"] = .number(Double(matching.count))
+        answer["skipped"] = .number(Double(matching.count - rest.count))
         answer["offset"] = .number(Double(offset))
         answer["counts"] = .object(counts)
-        answer["papers"] = .array(Array(matching.dropFirst(offset).prefix(limit)))
+        answer["papers"] = .array(Array(rest.dropFirst(offset).prefix(limit)))
         return .object(answer)
     }
 

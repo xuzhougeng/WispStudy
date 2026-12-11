@@ -60,7 +60,14 @@ interface Peer {
      * computer as one made on its 筛选 page, onto [write] while that stands (docs/dev/mobile.md, "筛选 on the phone").
      * The answer names the write it went into. A computer of an earlier build answers `refused` with its sentence.
      */
-    suspend fun screen(library: String, paper: String, status: String, write: Int?): Screened = throw PeerError(PeerError.Code.CANNOT_SCREEN)
+    suspend fun screen(library: String, paper: String, status: String, write: Int?): Screened = screen(library, listOf(Choice(paper, status)), write)
+
+    /**
+     * `screen` with several decisions in the order made, one request for all: as many as [Screened.most] said a
+     * computer takes (one, until a `screen` answered). [id] is the request's id: sent again under the same one, the
+     * decisions are not written twice.
+     */
+    suspend fun screen(library: String, decisions: List<Choice>, write: Int?, id: String = randomHex()): Screened = throw PeerError(PeerError.Code.CANNOT_SCREEN)
 
     /** `unscreen`: the last decision of [write] taken back; [Screened.paper] is null when the write has nothing left. */
     suspend fun unscreen(library: String, write: Int): Screened = throw PeerError(PeerError.Code.CANNOT_SCREEN)
@@ -277,6 +284,9 @@ data class Added(
     }
 }
 
+/** A decision of 筛选 as `screen` sends it: the paper and what it became (`included`, `uncertain`, `irrelevant`). */
+data class Choice(val paper: String, val status: String)
+
 /**
  * What a decision of 筛选 or its taking back did: the write of 筛选记录 it went into, the paper and what it is now,
  * what it was, and how many papers wait in the queue after it.
@@ -290,9 +300,16 @@ data class Screened(
     /** Taken back: whether the paper went back to what it was (it was not decided otherwise since). */
     val back: Boolean,
     val left: Int?,
+    /** Of several decisions, those no longer in the library on the computer, passed over. */
+    val missing: List<String> = emptyList(),
+    /** How many decisions one `screen` may carry: 1 from a computer of an earlier build, which does not say. */
+    val most: Int = 1,
 ) {
     companion object {
-        fun of(ok: JsonElement) = Screened(ok.at("write").int, ok.at("paper").str, ok.at("screening").text, ok.at("was").text, ok.at("back").bool ?: true, ok.at("left").int)
+        fun of(ok: JsonElement) = Screened(
+            ok.at("write").int, ok.at("paper").str, ok.at("screening").text, ok.at("was").text, ok.at("back").bool ?: true, ok.at("left").int,
+            ok.at("missing").list.mapNotNull { it.str }, (ok.at("most").int ?: 1).coerceAtLeast(1),
+        )
     }
 }
 
