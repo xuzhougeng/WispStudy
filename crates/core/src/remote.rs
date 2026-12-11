@@ -1051,7 +1051,8 @@ fn clear_incoming(folder: &Path) {
 }
 
 /// A tool's result as the phone is answered: a picture (`tools::IMAGE`) taken out of the JSON and sent as the body, and
-/// of `read_conversation` every answer of the assistant as the phone draws it (`shown`).
+/// of `read_conversation` every answer of the assistant as the phone draws it (`shown`) and every question's passages
+/// quoted from a PDF apart from its words (`quotes`, `words`).
 fn answered(id: &str, tool: &str, mut value: Value, root: &Path) -> Frame {
     let picture = value.as_object_mut().and_then(|object| object.remove(tools::IMAGE));
     if tool == "read_conversation" { add_shown(&mut value, root) }
@@ -1063,15 +1064,23 @@ fn answered(id: &str, tool: &str, mut value: Value, root: &Path) -> Frame {
     frame
 }
 
-/// `shown` beside the text of every answer of a conversation read (`talks::read`).
+/// `shown` beside the text of every answer of a conversation read (`talks::read`), and beside a question that begins
+/// with passages quoted from a PDF (引用给助手, `ai::quoted_passages`) those passages (`quotes`: `text`, `page`, `last`)
+/// and the words after them (`words`): the phone draws them as it drew them when the question was asked, not as the
+/// lines the model was given.
 fn add_shown(value: &mut Value, root: &Path) {
     let library = value["library"]["id"].as_str().unwrap_or_default().to_string();
     let sources: Vec<Source> = serde_json::from_value(value["sources"].clone()).unwrap_or_default();
     let attachments = Attachments::new(root);
     let Some(messages) = value["messages"].as_array_mut() else { return };
-    for message in messages.iter_mut().filter(|message| message["role"] == "assistant") {
+    for message in messages.iter_mut() {
         let text = message["text"].as_str().unwrap_or_default().to_string();
-        message["shown"] = json!(shown(&text, &sources, &library, &|library, paper, n| attachments.nth(library, paper, n)));
+        if message["role"] == "assistant" {
+            message["shown"] = json!(shown(&text, &sources, &library, &|library, paper, n| attachments.nth(library, paper, n)));
+        } else if message["role"] == "user" && let (passages, rest) = ai::quoted_passages(&text) && !passages.is_empty() {
+            message["quotes"] = json!(passages.iter().map(|passage| json!({"text": passage.text, "page": passage.page, "last": passage.last})).collect::<Vec<_>>());
+            message["words"] = json!(text[rest..].trim());
+        }
     }
 }
 

@@ -833,6 +833,40 @@ pub fn quoted_passage(label: &str, file: Option<usize>, page: usize, last: usize
     format!("[{label}{file} p.{pages} \"{text}\"]")
 }
 
+/// A passage of a paper a question begins with, read back from what `quoted_passage` wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuotedPassage {
+    pub label: String,
+    /// The paper's attachment it was selected in (`S2` is 2); `None` for its PDF.
+    pub file: Option<usize>,
+    /// The 1-based page it begins on, and the one it ends on.
+    pub page: usize,
+    pub last: usize,
+    pub text: String,
+}
+
+/// The passages a question begins with (引用给助手: each a line of its own, as `quoted_passage` writes them), and where
+/// the person's own words begin after them: none and 0 for a question that begins with its words. A line that only
+/// cites (`[P3 p.5]`) or says more than its citation is the person's.
+pub fn quoted_passages(question: &str) -> (Vec<QuotedPassage>, usize) {
+    let mut passages = vec![];
+    let mut at = 0;
+    for line in question.split_inclusive('\n') {
+        let said = line.trim_end_matches(['\n', '\r']);
+        let pairs = bracketed(said);
+        let [(range, head, quote)] = pairs.as_slice() else { break };
+        if *range != (0..said.len()) || quote.is_empty() { break }
+        let Some((_, cited)) = citation_spans(said).pop() else { break };
+        let [citation] = cited.as_slice() else { break };
+        let Some(page) = citation.page else { break };
+        // "p.3–4": the page it ends on.
+        let last = head.split_whitespace().find_map(|word| word.strip_prefix("p.")?.split_once(['–', '-', '—'])?.1.parse::<usize>().ok()).filter(|last| *last > page).unwrap_or(page);
+        passages.push(QuotedPassage { label: citation.label.clone(), file: citation.file, page, last, text: quote.to_string() });
+        at += line.len();
+    }
+    (passages, at)
+}
+
 /// How a quotation in an answer stands against the text of the paper it names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Quoted {
@@ -2050,10 +2084,19 @@ impl Transcript {
     }
 
     /// `title` with the first question's words as `shown` writes them: the window names a mention by its short name.
-    /// A passage the question begins with (`quoting`) is what it was about, not what it asked: the title is the
-    /// person's words after it, and the passage only where nothing was said.
+    /// A passage the question begins with (`quoting`, and one quoted from a PDF, `quoted_passages`) is what it was
+    /// about, not what it asked: the title is the person's words after it, and the passage only where nothing was said
+    /// (one from a PDF by its words, without the label and page it is written with).
     pub fn title_by(&self, shown: impl Fn(&str) -> String) -> String {
-        let said = |text: &str| Some(crate::quoting::words(text)).filter(|words| !words.trim().is_empty()).map_or_else(|| shown(text), &shown);
+        let said = |text: &str| {
+            let words = crate::quoting::words(text);
+            let (passages, rest) = quoted_passages(words);
+            match (&words[rest..], passages.first()) {
+                (words, _) if !words.trim().is_empty() => shown(words),
+                (_, Some(passage)) => passage.text.clone(),
+                _ => shown(text),
+            }
+        };
         let first = self.items.iter().find_map(|item| match item {
             Said::User { text, images, files, .. } => Some((said(text).split_whitespace().collect::<Vec<_>>().join(" "), !images.is_empty(), files.as_slice())),
             _ => None,
@@ -3870,5 +3913,35 @@ mod tests {
         assert_eq!(serde_json::from_str::<Transcript>("{}").unwrap(), Transcript::default());
         let pictures = Transcript { items: vec![Said::User { text: String::new(), images: vec!["I-1".into()], files: vec![], prompt: String::new() }], sources: vec![], compacted: None, unfinished: false };
         assert_eq!((pictures.title(), Transcript::default().title()), ("（图片）".to_string(), "未命名对话".to_string()));
+    }
+
+    #[test]
+    fn a_question_that_quotes_a_pdf_is_titled_by_its_words() {
+        let asked = |text: &str| Transcript { items: vec![Said::User { text: text.into(), images: vec![], files: vec![], prompt: String::new() }], ..Default::default() };
+        let quote = quoted_passage("P7", None, 2, 2, "paired application of single-nucleus and spatial transcriptomics");
+        assert_eq!(asked(&format!("{quote}\n这里说的配对是什么意思？")).title(), "这里说的配对是什么意思？");
+        // Two passages, one over a page break and one of an attachment.
+        let two = [quoted_passage("P7", None, 3, 4, "a \"b\" c"), quoted_passage("P2", Some(1), 5, 5, "Table S2")].join("\n");
+        assert_eq!(asked(&format!("{two}\n比较一下")).title(), "比较一下");
+        // Nothing asked but the passage: its words.
+        assert_eq!(asked(&quote).title(), "paired application of single-nucleus and spatial…");
+        // A question that begins by citing is the person's words.
+        assert_eq!(asked("[P7 p.2] 这页讲了什么？").title(), "[P7 p.2] 这页讲了什么？");
+        assert_eq!(asked("[P7 p.2 \"x\"] 是什么意思？").title(), "[P7 p.2 \"x\"] 是什么意思？");
+    }
+
+    #[test]
+    fn the_passages_a_question_begins_with_are_read_back() {
+        let text = format!("{}\n{}\n问题 [P1 p.3 \"y\"]", quoted_passage("P7", None, 3, 4, "a \"b\" c"), quoted_passage("P2", Some(1), 5, 5, "Table S2"));
+        let (passages, rest) = quoted_passages(&text);
+        assert_eq!(passages, vec![
+            QuotedPassage { label: "P7".into(), file: None, page: 3, last: 4, text: "a 'b' c".into() },
+            QuotedPassage { label: "P2".into(), file: Some(1), page: 5, last: 5, text: "Table S2".into() },
+        ]);
+        assert_eq!(&text[rest..], "问题 [P1 p.3 \"y\"]");
+        assert_eq!(quoted_passages("问题"), (vec![], 0));
+        // Only passages: nothing is left.
+        let only = quoted_passage("P1", None, 1, 1, "x");
+        assert_eq!(quoted_passages(&only).1, only.len());
     }
 }

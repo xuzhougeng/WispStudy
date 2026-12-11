@@ -32,7 +32,7 @@ fn library(size: usize) -> (PathBuf, String, String, Vec<u8>) {
     std::fs::write(&source, &pdf).unwrap();
     let file = store.import_file(&paper.id, &source, "fulltext").unwrap();
     store.save_fulltext_pages(&file.id, &Ok(vec!["Roots sense water and bend toward it in moist soil.".into(), "The second page.".into()])).unwrap();
-    let said = vec![Said::User { text: "What do roots do?".into(), images: vec![], files: vec![], prompt: String::new() }, Said::Answer { text: "They bend toward water [P1 p.1 \"Roots sense water\"].".into() }];
+    let said = vec![Said::User { text: "[P1 p.1–2 \"Roots sense water\"]\nWhat do roots do?".into(), images: vec![], files: vec![], prompt: String::new() }, Said::Answer { text: "They bend toward water [P1 p.1 \"Roots sense water\"].".into() }];
     let mut conversation = Conversation { paper_id: String::new(), transcript: Transcript { items: said, sources: vec![Source { label: "P1".into(), paper_id: paper.id.clone(), title: paper.title.clone(), ..Default::default() }], ..Default::default() }, ..Default::default() };
     store.save_conversation(&mut conversation).unwrap();
     // A figure larger than one part of an answer: noise, which a PNG cannot make small.
@@ -251,6 +251,10 @@ fn reads_a_library(relay: Far) -> Far {
     let (read, _) = phone.call("read_conversation", json!({"library": library, "id": conversation})).unwrap();
     let answer = read["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant").unwrap();
     assert!(answer["shown"].as_str().unwrap().contains(&format!("](wisp-study://open?library={library}&paper={paper}&page=1&quote=Roots%20sense%20water)")), "{answer}");
+    // The question's passage quoted from the PDF apart from its words, as the phone drew it when it was asked.
+    let question = &read["messages"][0];
+    assert_eq!((&question["quotes"], &question["words"]), (&json!([{"text": "Roots sense water", "page": 1, "last": 2}]), &json!("What do roots do?")), "{question}");
+    assert_eq!(talks["conversations"][0]["title"].as_str().or_else(|| talks["sources"][0]["title"].as_str()), Some("What do roots do?"), "{talks}");
 
     // A picture comes as the body of the answer, and an answer too long for one frame in parts.
     let (figures, _) = phone.call("list_figures", json!({"library": library})).unwrap();

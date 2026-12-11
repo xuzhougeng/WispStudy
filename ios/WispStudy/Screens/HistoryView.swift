@@ -150,13 +150,16 @@ struct ConversationView: View {
         load = fresh
     }
 
-    /// The turns of `read_conversation`'s messages: a question, the tool lines under it, its answer as `shown`.
+    /// The turns of `read_conversation`'s messages: a question, the tool lines under it, its answer as `shown`. A question
+    /// that quoted the PDF (引用给助手) has its passages drawn as they were when it was asked, apart from its words
+    /// (`quotes`, `words`); a computer of an earlier build sends neither, and the question is its text.
     nonisolated static func turns(of answer: JSON) -> [Turn] {
         var turns: [Turn] = []
         for message in answer["messages"].array {
             switch message["role"].text {
             case "user":
-                turns.append(Turn(question: message["text"].text, done: true))
+                let quotes = message["quotes"].array.map { Passage(text: $0["text"].text, page: $0["page"].int ?? 1, last: $0["last"].int ?? $0["page"].int ?? 1) }
+                turns.append(Turn(question: quotes.isEmpty ? message["text"].text : message["words"].text, passages: quotes, done: true))
             case "tool":
                 guard !turns.isEmpty else { continue }
                 let name = message["name"].text

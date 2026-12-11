@@ -113,4 +113,20 @@ final class GivenTests: XCTestCase {
         XCTAssertEqual(none.translated, 0, "nothing translated on the computer: the reader says so and offers nothing")
         XCTAssertTrue(none.passages.isEmpty)
     }
+
+    /// A question that quoted the PDF, read back from 历史: its passages apart from its words, as when it was asked; from
+    /// a computer of an earlier build, which sends neither, the text as it was kept.
+    func testAQuestionReadBackFromHistoryHasItsPassagesApart() {
+        let quoted: JSON = ["messages": [
+            ["role": "user", "text": "[P7 p.2–3 \"paired application\"]\n这里说的配对是什么意思？", "quotes": [["text": "paired application", "page": 2, "last": 3]], "words": "这里说的配对是什么意思？"],
+            ["role": "assistant", "text": "答", "shown": "答"],
+        ]]
+        let turns = ConversationView.turns(of: quoted)
+        XCTAssertEqual(turns.map(\.question), ["这里说的配对是什么意思？"])
+        XCTAssertEqual(turns[0].passages, [Passage(text: "paired application", page: 2, last: 3)])
+        XCTAssertEqual(turns[0].answer, "答")
+        let older: JSON = ["messages": [["role": "user", "text": "[P7 p.2 \"x\"]\n问"]]]
+        XCTAssertEqual(ConversationView.turns(of: older).map(\.question), ["[P7 p.2 \"x\"]\n问"])
+        XCTAssertTrue(ConversationView.turns(of: older)[0].passages.isEmpty)
+    }
 }

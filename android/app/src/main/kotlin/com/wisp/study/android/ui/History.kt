@@ -33,7 +33,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wisp.study.android.R
+import com.wisp.study.remote.Passage
 import com.wisp.study.remote.at
+import com.wisp.study.remote.int
 import com.wisp.study.remote.jsonOf
 import com.wisp.study.remote.list
 import com.wisp.study.remote.str
@@ -145,12 +147,19 @@ fun ConversationScreen(s: Screen, route: Route.Conversation) {
     }
 }
 
-/** The turns of `read_conversation`'s messages: a question, the tool lines under it, its answer as `shown`. */
+/**
+ * The turns of `read_conversation`'s messages: a question, the tool lines under it, its answer as `shown`. A question that
+ * quoted the PDF (引用给助手) has its passages drawn as they were when it was asked, apart from its words (`quotes`,
+ * `words`); a computer of an earlier build sends neither, and the question is its text.
+ */
 fun turnsOf(answer: JsonElement): List<Turn> {
     val turns = mutableListOf<Turn>()
     for (message in answer.at("messages").list) {
         when (message.at("role").text) {
-            "user" -> turns += Turn(question = message.at("text").text, done = true)
+            "user" -> {
+                val quotes = message.at("quotes").list.map { Passage(it.at("text").text, it.at("page").int ?: 1, it.at("last").int ?: it.at("page").int ?: 1) }
+                turns += Turn(question = if (quotes.isEmpty()) message.at("text").text else message.at("words").text, passages = quotes, done = true)
+            }
             "tool" -> {
                 val last = turns.lastOrNull() ?: continue
                 val name = message.at("name").text
