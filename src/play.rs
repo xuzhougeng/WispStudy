@@ -1,5 +1,5 @@
 //! 小游戏: what the researcher on a conversation's box offers when it is double-clicked (`chat.rs`, `face_on_box`). A
-//! menu of three games and 随便玩一个, a dialog that plays one, a timer that steps it. The rules are
+//! menu of six games and 随便玩一个, a dialog that plays one, a timer that steps it. The rules are
 //! `wisp_core::play`; everything here is drawn in cells as the researcher is, with no picture of its own, so the games
 //! add their code to the package and nothing else.
 
@@ -14,7 +14,7 @@ use crate::menus::MenuItem;
 use crate::theme::{Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use wisp_core::play::{self, Dir, Game, Kind, Pairs, State};
+use wisp_core::play::{self, Dir, Game, Kind, Pairs, Shelf, State, Typos};
 
 /// What a click or a key asks of the games.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,9 +23,9 @@ pub enum Do {
     Start(Option<Kind>),
     /// The same game anew.
     Again,
-    /// 换一个: another of the three.
+    /// 换一个: another of the six.
     Other,
-    /// A card of Pairs, clicked.
+    /// A card of Pairs, a page of Typos, a book of Shelf, clicked.
     Flip(usize),
     /// The board of Leap, clicked.
     Jump,
@@ -52,6 +52,9 @@ pub(crate) fn name(kind: Kind) -> &'static str {
         Kind::Trail => "捡文献",
         Kind::Leap => "跳纸堆",
         Kind::Pairs => "翻牌配对",
+        Kind::Catch => "接文献",
+        Kind::Typos => "抓错字",
+        Kind::Shelf => "排书架",
     }
 }
 
@@ -81,9 +84,15 @@ const LEAP_CELL: f32 = 3.;
 const CARD: f32 = 64.;
 const CARD_GAP: f32 = 8.;
 const PICTURE_CELL: f32 = 6.;
+const CATCH_CELL: f32 = 4.;
+/// A page of Typos is eighteen units by twenty-two.
+const PAGE_UNIT: f32 = 4.;
+const PAGE_GAP: f32 = 8.;
+const BOOK: f32 = 60.;
+const BOOK_GAP: f32 = 6.;
 
 impl Workspace {
-    /// The menu of a double click on the researcher: 随便玩一个, then the three, each with its best beside it.
+    /// The menu of a double click on the researcher: 随便玩一个, then the six, each with its best beside it.
     pub(crate) fn games_menu(&self) -> (Vec<MenuItem>, Vec<usize>) {
         let mut items = vec![MenuItem { label: t("随便玩一个").into(), checked: false, note: None, cmd: Cmd::Play(Do::Start(None)) }];
         for kind in Kind::ALL {
@@ -101,7 +110,7 @@ impl Workspace {
             Do::Again => {
                 if let Some(kind) = now { self.start_game(kind, window, cx) }
             }
-            Do::Flip(card) => self.flip_card(card, cx),
+            Do::Flip(card) => self.pick_cell(card, cx),
             Do::Jump => {
                 if let Some(Game::Leap(leap)) = self.playing_mut().map(|playing| &mut playing.game) { leap.jump() }
                 cx.notify();
@@ -123,6 +132,14 @@ impl Workspace {
             match &mut playing.game {
                 Game::Trail(trail) if trail.state == State::Ready => trail.turn(Dir::Down),
                 Game::Leap(leap) if leap.state == State::Ready => leap.jump(),
+                Game::Typos(typos) if typos.state == State::Ready => typos.hit(typos.cursor),
+                // Under the lowest paper that is not retracted.
+                Game::Catch(catch) => match catch.sheets.iter().filter(|sheet| !sheet.retracted).max_by(|a, b| a.y.total_cmp(&b.y)).map(|sheet| sheet.column) {
+                    Some(column) if column < catch.column => catch.shift(Dir::Left),
+                    Some(column) if column > catch.column => catch.shift(Dir::Right),
+                    _ if catch.state == State::Ready => catch.shift(Dir::Left),
+                    _ => {}
+                },
                 _ => {}
             }
             playing.game.step();
@@ -192,6 +209,19 @@ impl Workspace {
         self.save_settings(cx);
     }
 
+    /// A cell of the board clicked, or chosen by the keys: a card turned, a typo fixed, a book slid.
+    fn pick_cell(&mut self, cell: usize, cx: &mut Context<Self>) {
+        let Some(playing) = self.playing_mut() else { return };
+        match &mut playing.game {
+            Game::Pairs(_) => return self.flip_card(cell, cx),
+            Game::Typos(typos) => typos.hit(cell),
+            Game::Shelf(shelf) => shelf.take(cell),
+            _ => return,
+        }
+        if playing.game.state() == State::Over { self.game_over(cx) }
+        cx.notify();
+    }
+
     fn flip_card(&mut self, card: usize, cx: &mut Context<Self>) {
         let Some(playing) = self.playing_mut() else { return };
         let round = playing.round;
@@ -235,6 +265,12 @@ impl Workspace {
                 if dir == Dir::Up { leap.jump() }
             }
             Game::Pairs(pairs) => pairs.move_cursor(dir),
+            Game::Catch(catch) => catch.shift(dir),
+            Game::Typos(typos) => typos.move_cursor(dir),
+            Game::Shelf(shelf) => {
+                shelf.slide(dir);
+                if shelf.state == State::Over { self.game_over(cx) }
+            }
         }
         cx.notify();
         true
@@ -245,19 +281,31 @@ impl Workspace {
         let Some(playing) = self.playing_mut() else { return };
         if playing.game.state() == State::Over { return self.play(Do::Again, window, cx) }
         match &mut playing.game {
-            Game::Trail(_) => {}
+            Game::Trail(_) | Game::Catch(_) | Game::Shelf(_) => {}
             Game::Leap(leap) => leap.jump(),
             Game::Pairs(pairs) => {
                 let card = pairs.cursor;
                 return self.flip_card(card, cx);
             }
+            Game::Typos(typos) => {
+                let page = typos.cursor;
+                return self.pick_cell(page, cx);
+            }
         }
         cx.notify();
     }
 
-    /// The space bar, which no binding has: heard by the window while a game is open.
+    /// The space bar, which no binding has, and 1 to 9 for the pages of Typos: heard by the window while a game is open.
     pub(crate) fn play_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.playing().is_none() || event.keystroke.key != "space" || event.keystroke.modifiers.modified() { return }
+        let Some(playing) = self.playing() else { return };
+        if event.keystroke.modifiers.modified() { return }
+        let key = event.keystroke.key.as_str();
+        if let (Game::Typos(_), Some(page)) = (&playing.game, key.parse::<usize>().ok().filter(|n| (1..=play::PAGES).contains(n))) {
+            cx.stop_propagation();
+            if !event.is_held { self.pick_cell(page - 1, cx) }
+            return;
+        }
+        if key != "space" { return }
         cx.stop_propagation();
         if !event.is_held { self.play_enter(window, cx) }
     }
@@ -272,12 +320,24 @@ impl Workspace {
             Kind::Trail => tf!("捡到 {score} 篇", "{score} papers"),
             Kind::Leap => tf!("越过 {score} 堆", "{score} piles cleared"),
             Kind::Pairs => tf!("翻了 {score} 次", "{score} turns"),
+            Kind::Catch => {
+                let left = match game { Game::Catch(catch) => catch.lives, _ => 0 };
+                tf!("接到 {score} 篇 · 还能漏 {left} 次", "{score} caught · {left} to spare")
+            }
+            Kind::Typos => {
+                let left = match game { Game::Typos(typos) => typos.seconds_left(), _ => 0 };
+                tf!("改了 {score} 处 · 还剩 {left} 秒", "{score} fixed · {left} s left")
+            }
+            Kind::Shelf => tf!("挪了 {score} 次", "{score} moves"),
         };
         let best = playing.best.map(|best| best_words(kind, best));
         let how = match kind {
             Kind::Trail => t("方向键转向，捡起文献；别撞墙，也别撞上自己。"),
             Kind::Leap => t("↑、空格、Enter 或点一下起跳，越过纸堆。"),
             Kind::Pairs => t("点牌翻开，或用方向键和空格；两张一样就留下。"),
+            Kind::Catch => t("← → 移动，接住落下的文献；标红的是撤稿，别接。"),
+            Kind::Typos => t("错字冒出来就点那一页，或按 1–9、方向键和空格；30 秒一局。"),
+            Kind::Shelf => t("点空位同一行或同一列的书，或用方向键，把 1 到 15 按顺序排好。"),
         };
         let said = match (state, kind) {
             (State::Ready, Kind::Trail) => Some(t("按方向键开始").to_string()),
@@ -286,6 +346,11 @@ impl Workspace {
             (State::Over, Kind::Trail) if matches!(game, Game::Trail(trail) if trail.body.len() as i32 == play::TRAIL_W * play::TRAIL_H) => Some(t("铺满了！").to_string()),
             (State::Over, Kind::Trail) => Some(t("撞上了").to_string()),
             (State::Over, Kind::Leap) => Some(t("绊倒了").to_string()),
+            (State::Ready, Kind::Catch) => Some(t("按 ← 或 → 开始").to_string()),
+            (State::Over, Kind::Catch) => Some(t("漏得太多了").to_string()),
+            (State::Ready, Kind::Typos) => Some(t("按空格或点一页开始").to_string()),
+            (State::Over, Kind::Typos) => Some(t("时间到").to_string()),
+            (State::Over, Kind::Shelf) => Some(t("排好了！").to_string()),
             _ => None,
         };
         let said = said.map(|said| if state == State::Over { if playing.new_best { tf!("{said}　新纪录！空格再来一局", "{said} A new best! Space plays again") } else { tf!("{said}　空格再来一局", "{said} Space plays again") } } else { said });
@@ -305,6 +370,18 @@ impl Workspace {
                     .into_any_element()
             }
             Game::Pairs(pairs) => self.pairs_board(pairs, cx).into_any_element(),
+            Game::Catch(catch) => {
+                let catch = catch.clone();
+                div()
+                    .w(px(play::CATCH_W * CATCH_CELL))
+                    .h(px(play::CATCH_H * CATCH_CELL))
+                    .rounded(px(8.))
+                    .bg(Theme::bg_sunken())
+                    .child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_catch(bounds, &catch, window)).size_full())
+                    .into_any_element()
+            }
+            Game::Typos(typos) => self.typos_board(typos, cx).into_any_element(),
+            Game::Shelf(shelf) => self.shelf_board(shelf, cx).into_any_element(),
         };
         let status = div()
             .flex()
@@ -377,11 +454,71 @@ impl Workspace {
         let width = play::PAIR_COLUMNS as f32 * CARD + (play::PAIR_COLUMNS - 1) as f32 * CARD_GAP;
         div().flex().flex_wrap().gap(px(CARD_GAP)).w(px(width)).children(cards)
     }
+
+    /// Nine pages of a manuscript, three by three, each with its number for the keys.
+    fn typos_board(&self, typos: &Typos, cx: &mut Context<Self>) -> Div {
+        let (width, height) = (18. * PAGE_UNIT, 22. * PAGE_UNIT);
+        let pages = (0..play::PAGES).map(|page| {
+            let (typo, fixed, at) = (typos.typo[page].is_some(), typos.just_fixed(page), typos.cursor == page && typos.state != State::Over);
+            div()
+                .id(("play-page", page))
+                .relative()
+                .w(px(width))
+                .h(px(height))
+                .rounded(px(6.))
+                .border_2()
+                .border_color(if at { Theme::text() } else { Theme::line() })
+                .bg(Theme::bg_body())
+                .cursor_pointer()
+                .when(!at, |d| d.hover(|s| s.border_color(Theme::line_strong())))
+                // On the press, not the release: a typo is there for a second or so.
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.play(Do::Flip(page), window, cx)))
+                .child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_page(bounds, page, typo, fixed, window)).size_full())
+                .child(div().absolute().top(px(2.)).right(px(5.)).text_size(text_px(10.)).text_color(Theme::text_tertiary()).child((page + 1).to_string()))
+        });
+        let side = play::PAGE_COLUMNS as f32;
+        div().flex().flex_wrap().gap(px(PAGE_GAP)).w(px(side * width + (side - 1.) * PAGE_GAP)).children(pages)
+    }
+
+    /// The shelf: four rows of four places on their boards, fifteen books and a gap.
+    fn shelf_board(&self, shelf: &Shelf, cx: &mut Context<Self>) -> Div {
+        let gap = shelf.gap();
+        let over = shelf.state == State::Over;
+        let side = play::SHELF_SIDE;
+        let rows = (0..side).map(|row| {
+            let books = (row * side..(row + 1) * side).map(|place| {
+                let book = shelf.places[place];
+                let slot = div().id(("play-book", place)).flex_none().size(px(BOOK));
+                if book == 0 { return slot.rounded(px(4.)).bg(Theme::bg_sunken()) }
+                // A book that can move: in the gap's row or column.
+                let free = !over && (place / side == gap / side || place % side == gap % side);
+                let (fill, ink) = if over { (Theme::success(), Theme::bg_body()) } else { (Theme::accent(), Theme::on_accent()) };
+                let band = || div().h(px(3.)).mx(px(8.)).rounded(px(1.)).bg(ink.opacity(0.55));
+                slot.flex()
+                    .flex_col()
+                    .justify_between()
+                    .py(px(7.))
+                    .rounded(px(4.))
+                    .bg(fill)
+                    .when(free, |d| d.cursor_pointer().hover(|s| s.opacity(0.85)))
+                    .on_click(self.on(Cmd::Play(Do::Flip(place)), cx))
+                    .child(band())
+                    .child(div().flex().justify_center().text_size(text_px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(book.to_string()))
+                    .child(band())
+            });
+            div().flex().gap(px(BOOK_GAP)).pb(px(3.)).border_b_3().border_color(Theme::line_strong()).children(books)
+        });
+        div().flex().flex_col().gap(px(BOOK_GAP)).children(rows)
+    }
 }
 
-/// 最好 n: the most for two games, the fewest turns for Pairs.
+/// 最好 n: the most for four games, the fewest turns or moves for Pairs and Shelf.
 fn best_words(kind: Kind, best: u32) -> String {
-    if kind.fewer_is_better() { tf!("最少 {best} 次", "Best: {best} turns") } else { tf!("最好 {best}", "Best: {best}") }
+    match kind {
+        Kind::Pairs => tf!("最少 {best} 次", "Best: {best} turns"),
+        Kind::Shelf => tf!("最少 {best} 步", "Best: {best} moves"),
+        _ => tf!("最好 {best}", "Best: {best}"),
+    }
 }
 
 fn trail_board(trail: play::Trail) -> impl IntoElement {
@@ -399,8 +536,7 @@ fn paint_trail(bounds: Bounds<Pixels>, trail: &play::Trail, window: &mut Window)
     let at = |x: i32, y: i32| (x as f32 * 8., y as f32 * 8.);
     let origin = bounds.origin;
     let (px_, py_) = at(trail.paper.0, trail.paper.1);
-    // The sheet is the lighter of paper and ink, as the white of the researcher's eye: on the board in either set of colours.
-    let (white, pupil) = if crate::theme::dark() { (Theme::text(), Theme::bg_body()) } else { (Theme::bg_body(), Theme::text()) };
+    let (white, pupil) = sheet_colors();
     if trail.state != State::Over || trail.body.len() as i32 != play::TRAIL_W * play::TRAIL_H {
         paint_rect(origin, unit, px_ + 1.5, py_ + 1., 5., 6., Theme::line_strong(), window);
         paint_rect(origin, unit, px_ + 2., py_ + 1.5, 4., 5., white, window);
@@ -484,5 +620,75 @@ fn paint_back(bounds: Bounds<Pixels>, window: &mut Window) {
     for left in [0., 4.] {
         paint_rect(bounds.origin, cell, left, 2., 3., 3., lens, window);
         paint_rect(bounds.origin, cell, left + 1., 3., 1., 1., Theme::accent(), window);
+    }
+}
+
+/// The lighter of paper and ink, as the white of the researcher's eye, and the other: on the board in either theme.
+fn sheet_colors() -> (Hsla, Hsla) {
+    if crate::theme::dark() { (Theme::text(), Theme::bg_body()) } else { (Theme::bg_body(), Theme::text()) }
+}
+
+/// The desk, the papers coming down and the researcher under them, looking up.
+fn paint_catch(bounds: Bounds<Pixels>, catch: &play::Catch, window: &mut Window) {
+    let cell = whole_cell(CATCH_CELL, window.scale_factor(), false);
+    let origin = bounds.origin;
+    paint_rect(origin, cell, 0., play::CATCH_FLOOR, play::CATCH_W, 1., Theme::line_strong(), window);
+    let (white, _) = sheet_colors();
+    for sheet in &catch.sheets {
+        let (x, y) = (sheet.column as f32 * play::COLUMN_W + (play::COLUMN_W - play::SHEET_W) / 2., sheet.y);
+        // Only what is on the board: a sheet coming in is drawn from the top edge down.
+        let top = y.max(0.);
+        let height = (y + play::SHEET_H - top).max(0.);
+        if height <= 0. { continue }
+        let edge = if sheet.retracted { Theme::danger() } else { Theme::line_strong() };
+        paint_rect(origin, cell, x, top, play::SHEET_W, height, edge, window);
+        let inner = (y + 0.5).max(0.);
+        paint_rect(origin, cell, x + 0.5, inner, play::SHEET_W - 1., (y + play::SHEET_H - 0.5 - inner).max(0.), white, window);
+        for (line, width) in [(2.5, 5.), (4.5, 5.), (6.5, 3.)] {
+            if y + line >= 0. { paint_rect(origin, cell, x + 1.5, y + line, width, 0.75, Theme::text_tertiary(), window) }
+        }
+        // A retracted paper is crossed out from corner to corner.
+        if sheet.retracted {
+            for step in 0..8 {
+                let (cx_, cy_) = (x + step as f32, y + 1. + step as f32 * 1.);
+                if cy_ >= 0. { paint_rect(origin, cell, cx_, cy_, 1., 1., Theme::danger(), window) }
+                let back = x + play::SHEET_W - 1. - step as f32;
+                if cy_ >= 0. { paint_rect(origin, cell, back, cy_, 1., 1., Theme::danger(), window) }
+            }
+        }
+    }
+    let look = match (catch.state, catch.just()) {
+        (State::Over, _) | (_, Some(false)) => Look::Down,
+        (_, Some(true)) => Look::Air,
+        _ => Look::Up,
+    };
+    let x = catch.column as f32 * play::COLUMN_W + (play::COLUMN_W - play::RUNNER_W) / 2.;
+    paint_face(point(origin.x + px(x * cell), origin.y + px(play::CATCHER_TOP * cell)), cell, look, window);
+}
+
+/// A page of a manuscript: lines of words, one of them with a typo underlined in red, or the tick of one just fixed.
+fn paint_page(bounds: Bounds<Pixels>, page: usize, typo: bool, fixed: bool, window: &mut Window) {
+    let unit = whole_cell(PAGE_UNIT, window.scale_factor(), false);
+    let origin = bounds.origin;
+    // The lines' lengths differ from page to page, the same every time.
+    let lengths = |line: usize| 8. + ((page * 7 + line * 5) % 6) as f32;
+    let lines = [4., 7., 10., 13., 16.];
+    for (n, y) in lines.iter().enumerate() {
+        let width = if n == lines.len() - 1 { lengths(n) - 4. } else { lengths(n) };
+        paint_rect(origin, unit, 2., *y, width, 1., Theme::line(), window);
+    }
+    if typo {
+        // The word with the typo, on a line chosen by the page, and its wavy line under it.
+        let y = lines[(page * 3 + 1) % 4];
+        let x = 2. + (page % 3) as f32 * 2.;
+        paint_rect(origin, unit, x, y, 5., 1., Theme::danger(), window);
+        for step in 0..5 {
+            paint_rect(origin, unit, x + step as f32, y + if step % 2 == 0 { 1.25 } else { 1.75 }, 1., 0.5, Theme::danger(), window);
+        }
+    }
+    if fixed {
+        for (x, y) in [(6., 11.), (7., 12.), (8., 13.), (9., 12.), (10., 11.), (11., 10.), (12., 9.)] {
+            paint_rect(origin, unit, x, y, 1.25, 1.25, Theme::success(), window);
+        }
     }
 }

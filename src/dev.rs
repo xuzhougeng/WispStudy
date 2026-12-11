@@ -2541,9 +2541,10 @@ impl Workspace {
                 // `pet` is a click on the researcher on the box of the library's conversation, `pet:paper` / `pet:write` on a paper's /
                 // the one that writes: it says its next line now.
                 "pet" => Some(Cmd::Pet(match arg { "paper" => Talk::Paper, "write" => Talk::Write, _ => Talk::Library })),
-                // `games` is the menu of a double click on the researcher; `play:trail` / `play:leap` / `play:pairs` opens that
-                // game (`play:` alone, one at random); `playstep:<n>` steps it n times as its clock would, even in a window not in
-                // front, and Leap jumps over what comes; `playflip:<n>` turns the n-th card of Pairs.
+                // `games` is the menu of a double click on the researcher; `play:trail` / `play:leap` / `play:pairs` /
+                // `play:catch` / `play:typos` / `play:shelf` opens that game (`play:` alone, one at random); `playstep:<n>` steps it
+                // n times as its clock would, even in a window not in front, Leap jumping over what comes and the catcher going under
+                // the lowest paper; `playflip:<n>` clicks the n-th card of Pairs, page of Typos, book of Shelf.
                 "games" => {
                     self.open_menu(MenuKind::Games, point(px(40.), px(700.)), cx);
                     None
