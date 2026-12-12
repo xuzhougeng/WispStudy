@@ -1646,7 +1646,8 @@ impl Workspace {
                 // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;
                 // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones; `screen:translate` is its 翻译题目;
                 // `screen:close` the × of 确认's row in full under the list; `screen:pick;<n>` a click on the n-th row of 批量; `screen:undo` takes the visit's last step back, as Z does.
-                // 筛选记录 is `menu:record`.
+                // 筛选记录 is `menu:record`; `screen:record;<n>` opens the dialog of its n-th write, and there `screen:return` is 恢复,
+                // `screen:again` 重新筛选 and `screen:takeback` 撤销.
                 "screen" => Some(match arg {
                     "decided" => Cmd::ScreenRecheck(false),
                     "included" => Cmd::ScreenRecheck(true),
@@ -1679,6 +1680,14 @@ impl Workspace {
                     "unconfirm" => Cmd::ConfirmUndo,
                     "close" => Cmd::ConfirmClose,
                     "undo" => Cmd::ScreenUndo,
+                    record if record.starts_with("record;") => {
+                        let Some(write) = self.lib.as_ref().and_then(|lib| lib.store.screening_writes().ok()?.get(record[7..].parse::<usize>().ok()?).map(|write| write.id)) else { return eprintln!("screen:record: no such write") };
+                        Cmd::ShowScreening(write)
+                    }
+                    "return" | "again" | "takeback" => {
+                        let Some(Modal::Screening(version)) = self.modal.as_ref() else { return eprintln!("screen:{arg}: no write is open") };
+                        match arg { "return" => Cmd::ReturnToScreening(version.write.id), "again" => Cmd::ScreenAgain(version.write.criteria.clone()), _ => Cmd::UndoScreening(version.write.id) }
+                    }
                     go if go.starts_with("go;") => Cmd::ScreenGo(go[3..].parse().unwrap_or(0)),
                     // `screen:pick;<n>` clicks the n-th row of 批量's queue.
                     pick if pick.starts_with("pick;") => {

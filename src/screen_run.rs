@@ -2,7 +2,7 @@
 //! (`screen_start`, `screen_next`): a few papers at a time, each answer a suggestion the person decides on.
 //! The faces of the page are `screen.rs`, `screen_single.rs`, `screen_titles.rs` and `screen_confirm.rs`.
 
-use crate::app::{Library, Step, Workspace};
+use crate::app::{Cmd, Library, Step, Workspace};
 use crate::i18n::t;
 use crate::input::TextInput;
 use gpui::*;
@@ -166,8 +166,9 @@ impl Workspace {
     /// person, and a decided paper it sees otherwise comes back to the queue.
     /// With `only`, it is asked about those papers, whatever it said of them before.
     /// `scope` is which papers a run over the queue takes: `pending`, the
-    /// `included` ones (继续筛) or all `decided` ones; such a run begins a
-    /// round of the funnel when the goal is new (`Store::begin_round`).
+    /// `included` ones (继续筛), all `decided` ones, or `all` papers there are,
+    /// whatever was said of them before; such a run begins a round of the
+    /// funnel when the goal is new (`Store::begin_round`).
     pub(crate) fn screen_start(&mut self, scope: &str, only: Option<Vec<String>>, cx: &mut Context<Self>) {
         let profile = self.settings.profile_for_or_default(Task::Screen);
         let workers = self.settings.screen_workers;
@@ -180,7 +181,7 @@ impl Workspace {
             return cx.notify();
         }
         let whole = only.is_none();
-        let mut todo: Vec<String> = only.unwrap_or_else(|| lib.screen_unasked(scope != "pending").iter().filter(|p| scope != "included" || p.screening == "included").map(|p| p.id.clone()).collect());
+        let mut todo: Vec<String> = only.unwrap_or_else(|| if scope == "all" { lib.screenable().map(|p| p.id.clone()).collect() } else { lib.screen_unasked(scope != "pending").iter().filter(|p| scope != "included" || p.screening == "included").map(|p| p.id.clone()).collect() });
         if todo.is_empty() {
             lib.screen.error = match scope {
                 "pending" => t("待判断的文献都已经有按当前目标的建议了。"),
@@ -189,6 +190,8 @@ impl Workspace {
             }.into();
             return cx.notify();
         }
+        // A round is over the waiting papers, the included or the decided: one over all of them goes by the decided, once there are any.
+        let scope = if scope != "all" { scope } else if lib.screenable().any(|p| p.screening != "pending") { "decided" } else { "pending" };
         // A run over the queue is part of the funnel; asking about one paper is not.
         if whole && lib.store.begin_round(&lib.info.criteria, scope).is_ok() && let Ok(rounds) = lib.store.screening_rounds() { lib.rounds = rounds }
         todo.reverse();
@@ -306,6 +309,29 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// The library's screening goal made `goal`: one step of the field's Undo, kept as the field's own typing is. True when it was kept.
+    pub(crate) fn criteria_set(&mut self, goal: &str, cx: &mut Context<Self>) -> bool {
+        let Some(lib) = self.lib.as_mut() else { return false };
+        if lib.info.criteria == goal { return true }
+        lib.screen.criteria.update(cx, |input, cx| { let all = 0..input.text().len(); input.replace_range(all, goal, cx) });
+        lib.info.criteria = goal.to_string();
+        if let Err(err) = wisp_core::libraries::save(&lib.info) {
+            self.fail(tf!("筛选目标没有保存：{err:#}", "Screening criteria not saved: {err:#}"), cx);
+            return false;
+        }
+        true
+    }
+
+    /// 用这个目标重新筛选: the goal of an earlier write again, and the assistant asked about every paper under it, those
+    /// it was asked about before and those decided too.
+    pub(crate) fn screen_again(&mut self, goal: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lib.as_ref().is_none_or(|lib| lib.screen.running()) { return }
+        self.modal = None;
+        if !self.criteria_set(&goal, cx) { return }
+        self.run(Cmd::ScreenMode(ScreenMode::Batch), window, cx);
+        self.screen_start("all", None, cx);
+    }
+
     /// A line added to the library's screening goal, as the assistant's card (`offer::KINDS`, `screening_criteria`)
     /// showed it would read: one step of the field's Undo, kept as the field's own typing is. True when it was kept.
     pub(crate) fn criteria_add(&mut self, line: &str, cx: &mut Context<Self>) -> bool {
@@ -315,12 +341,7 @@ impl Workspace {
             self.fail(t("筛选目标不能超过 4000 个字符。"), cx);
             return false;
         }
-        lib.screen.criteria.update(cx, |input, cx| { let all = 0..input.text().len(); input.replace_range(all, &now, cx) });
-        lib.info.criteria = now;
-        if let Err(err) = wisp_core::libraries::save(&lib.info) {
-            self.fail(tf!("筛选目标没有保存：{err:#}", "Screening criteria not saved: {err:#}"), cx);
-            return false;
-        }
+        if !self.criteria_set(&now, cx) { return false }
         self.say(tf!("已加进筛选目标：{line}", "Added to the screening criteria: {line}"), cx);
         true
     }

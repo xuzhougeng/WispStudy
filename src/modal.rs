@@ -143,6 +143,8 @@ pub enum Modal {
     /// 写作: a section's name and kind (`editing` its id, `None` for a new one).
     /// A section's name and kind: of the one `editing`, or of a new one, a subsection of `under` when that is given.
     Section { editing: Option<String>, under: Option<String>, name: Entity<TextInput>, kind: String },
+    /// A write of 筛选记录: its goal, the library before and after it, and where to go from it (`screen_record.rs`).
+    Screening(Box<crate::screen_record::Version>),
     /// 写作: a section's earlier versions, newest first.
     History { section: String, snapshots: Vec<Snapshot>, chosen: usize },
     /// A claim of a review and the source it rests on.
@@ -544,6 +546,8 @@ impl Workspace {
         match modal {
             // Enter does not close 配对新手机: that would withdraw the pairing being scanned.
             Modal::ExportNote(_) | Modal::Pair | Modal::RelayHow => {}
+            // Enter goes back to nothing by itself: what is done from here is chosen.
+            Modal::Screening(_) => self.run(Cmd::CloseModal, window, cx),
             Modal::CiteStyle { .. } => self.submit_cite_style(cx),
             Modal::Template { .. } => self.submit_template(window, cx),
             Modal::Confirm { cmd, .. } => {

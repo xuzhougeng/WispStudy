@@ -135,6 +135,7 @@ impl Workspace {
             Modal::ExportNote(_) => self.render_note_dialog(window, cx)?,
             Modal::Section { .. } => self.render_section_dialog(window, cx)?,
             Modal::History { .. } => self.render_history_dialog(cx)?,
+            Modal::Screening(_) => self.render_screening_dialog(cx)?,
             Modal::ReviewEvidence(_) => self.render_review_evidence_dialog(window, cx)?,
             Modal::ReviewText { .. } => self.render_review_text_dialog(window, cx)?,
             Modal::Figure(_) => self.render_figure_dialog(window, cx)?,
