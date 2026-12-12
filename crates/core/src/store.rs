@@ -695,6 +695,9 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("resources", "note", "TEXT NOT NULL DEFAULT ''"),
     // The face of 筛选 a write was made on where `kind` cannot say it (`screening_record::FACES`).
     ("screening_writes", "face", "TEXT NOT NULL DEFAULT ''"),
+    // A write that went back to an earlier one: which, and the library's goal before it (`Store::return_to_screening`).
+    ("screening_writes", "back_to", "INTEGER NOT NULL DEFAULT 0"),
+    ("screening_writes", "was_criteria", "TEXT NOT NULL DEFAULT ''"),
     // A translation an assistant changed last, at the person's asking (`follow::Kept::assisted`).
     ("version_blocks", "assisted", "INTEGER NOT NULL DEFAULT 0"),
     // The pages of a PDF the reader turned (旋转, #460), as `page:quarter turns` by commas (`Store::page_turns`).
