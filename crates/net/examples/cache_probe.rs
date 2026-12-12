@@ -6,7 +6,7 @@
 //!
 //!     cargo run -p wisp_net --example cache_probe -- --base http://127.0.0.1:3425/v1 --model deepseek/deepseek-flash
 //!         [--protocol openai|anthropic|responses] [--key …] [--tools window|full|reading|none|shift|drop] [--pause 0]
-//!         [--drop web_search] [--effort off] [--steps 4] [--warm] [--group] [--memory instructions|after]
+//!         [--drop web_search] [--effort off] [--steps 4] [--warm] [--group] [--memory instructions|after] [--screening]
 //!
 //! `--tools`: `window` (the default) is the table a conversation inside a library is given: the tools of no group,
 //! `more_tools`, and those of a group once the conversation names them (`tools::table`), added at the end as the window
@@ -31,6 +31,11 @@
 //! another reads when nothing changed). `instructions` puts the memories at the end of the instructions, before the
 //! documents; `after` where the window puts them, after the documents (`ai::Context::memory`). What matters is how much
 //! of the second conversation's request the service read from its cache.
+//!
+//! `--screening` asks what 筛选 and 提取 ask, one paper a request (`ai::screen_prompt`, `extract::prompt`): the four
+//! papers with their abstracts, then with a full text of ten pages each, screened, screened again under another goal,
+//! asked for two fields and for a third one added. What matters is how much of every step after the first the service
+//! read from its cache: the paper does not change, what is asked of it does (`ai::about_paper`).
 
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -81,6 +86,7 @@ enum Memory {
 struct Options {
     profile: Profile,
     memory: Option<Memory>,
+    screening: bool,
     table: Table,
     pause: u64,
     /// The tool `drop` takes out.
@@ -121,7 +127,7 @@ fn options() -> Result<Options, String> {
     let local = ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| base_url.contains(&format!("//{host}")));
     let api_key = take("key").or_else(|| std::env::var("WISP_PROBE_KEY").ok()).unwrap_or_else(|| if local { "local".into() } else { String::new() });
     let profile = Profile { protocol, base_url, model, api_key, effort: take("effort").unwrap_or_default(), proxy: take("proxy").unwrap_or_else(|| if local { "direct".into() } else { String::new() }), ..Default::default() };
-    Ok(Options { profile, memory, table, dropped: take("drop").unwrap_or_else(|| "web_search".into()), pause: number("pause", 0)?, steps: number("steps", 4)? as usize, warm: words.iter().any(|word| word == "--warm"), group: words.iter().any(|word| word == "--group") })
+    Ok(Options { profile, memory, screening: words.iter().any(|word| word == "--screening"), table, dropped: take("drop").unwrap_or_else(|| "web_search".into()), pause: number("pause", 0)?, steps: number("steps", 4)? as usize, warm: words.iter().any(|word| word == "--warm"), group: words.iter().any(|word| word == "--group") })
 }
 
 /// An error of the engine as a sentence, its causes with it.
@@ -250,13 +256,46 @@ fn send(request: wisp_core::ai::HttpRequest, protocol: Protocol) -> Result<Usage
     used.ok_or_else(|| "the service did not say what the request used".to_string())
 }
 
+/// Ten pages of a made-up full text, each its own words, so that what is read is about as long as a paper is.
+fn ten_pages(title: &str) -> Vec<String> {
+    (1..=10).map(|n| (1..=14).map(|k| format!("Page {n}, paragraph {k} of {title}: in the cohort of patients with von Hippel-Lindau disease, belzutifan at 120 mg daily was associated with responses in renal cell carcinoma ({n}.{k}), with anaemia and fatigue as the most frequent adverse events and a median follow-up of {} months.", 20 + n + k)).collect::<Vec<_>>().join("\n")).collect()
+}
+
+/// `--screening`: the papers of the made-up library screened, screened under another goal, and asked for fields
+/// (see the head of the file).
+fn screening_probe(options: &Options, root: &Path) -> Result<(), String> {
+    let (info, store) = seed(root)?;
+    let profile = &options.profile;
+    let mut papers = store.list_papers().map_err(said)?;
+    let field = |name: &str, hint: &str| wisp_core::model::FieldDef { id: name.into(), name: name.into(), hint: hint.into(), ..Default::default() };
+    let fields = [field("疾病", "研究的是哪种病"), field("药物", "用的是哪种药"), field("随访时间", "中位随访多少个月")];
+    let goals = ["收 HIF 通路与肿瘤的研究，综述也收。", "只收在病人身上做的临床研究；综述和只在细胞、动物上做的不收。"];
+    println!("{:<34} {:>8} {:>8} {:>8} {:>6}", "four papers, one request each", "input", "cached", "missed", "hit");
+    for (n, whole) in [false, true].into_iter().enumerate() {
+        // A mark at the head of every paper, so that nothing an earlier run or the other half left is counted.
+        let mark = format!("{n}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos()));
+        for paper in &mut papers { paper.title = format!("（探测 {mark}）{}", paper.title.rsplit('）').next().unwrap_or("")) }
+        for (at, step) in ["screened", "another goal", "two fields", "a third field added"].into_iter().enumerate() {
+            if at > 0 && options.pause > 0 { std::thread::sleep(std::time::Duration::from_secs(options.pause)) }
+            let mut all = Usage::default();
+            for paper in &papers {
+                let pages = whole.then(|| ten_pages(&paper.title));
+                let (system, prompt, _) = if at < 2 { ai::screen_prompt(&info.topic, goals[at], paper, pages.as_deref()) } else { wisp_core::extract::prompt(paper, pages.as_deref(), &fields[..at], "中文") };
+                all.add(&send(ai::plain_request(profile, &system, &prompt)?, profile.protocol)?);
+            }
+            let hit = match all.cached { Some(cached) if all.input > 0 => format!("{:.0}%", cached as f64 * 100. / all.input as f64), _ => "?".into() };
+            println!("{:<34} {:>8} {:>8} {:>8} {hit:>6}", format!("{}: {step}", if whole { "full text" } else { "abstract" }), all.input, all.cached.map_or("?".into(), |cached| cached.to_string()), all.missed());
+        }
+    }
+    Ok(())
+}
+
 /// `--memory`: three conversations about one paper, the memories changed before the second (see the head of the file).
 fn memory_probe(options: &Options, place: Memory, root: &Path) -> Result<(), String> {
     let (info, mut store) = seed(root)?;
     let papers = store.list_papers().map_err(said)?;
     let paper = papers.iter().find(|paper| paper.title.contains("Belzutifan")).ok_or("no paper")?.clone();
-    // Ten pages of a made-up full text, each its own words, so that what is read is about as long as a paper is.
-    let pages: Vec<String> = (1..=10).map(|n| (1..=14).map(|k| format!("Page {n}, paragraph {k}: in the cohort of patients with von Hippel-Lindau disease, belzutifan at 120 mg daily was associated with responses in renal cell carcinoma ({n}.{k}), with anaemia and fatigue as the most frequent adverse events and a median follow-up of {} months.", 20 + n + k)).collect::<Vec<_>>().join("\n")).collect();
+    let pages = ten_pages(&paper.title);
     let fulltext = BTreeMap::from([(paper.id.clone(), (wisp_core::model::PaperFile { id: "file-1".into(), paper_id: paper.id.clone(), format: "pdf".into(), ..Default::default() }, pages))]);
     let mark = format!("（探测 {}-{}）", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos()));
     let profile = &options.profile;
@@ -295,13 +334,14 @@ fn main() {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("{error}\n\ncache_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--tools window|full|reading|none|shift|drop] [--pause <seconds>] [--drop <tool>] [--effort <level>] [--steps 4] [--warm] [--group] [--memory instructions|after]");
+            eprintln!("{error}\n\ncache_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--tools window|full|reading|none|shift|drop] [--pause <seconds>] [--drop <tool>] [--effort <level>] [--steps 4] [--warm] [--group] [--memory instructions|after] [--screening]");
             std::process::exit(2);
         }
     };
     let root = std::env::temp_dir().join(format!("wisp-cache-probe-{}", std::process::id()));
     let ended = match options.memory {
         Some(place) => memory_probe(&options, place, &root),
+        None if options.screening => screening_probe(&options, &root),
         None => probe(&options, &root),
     };
     std::fs::remove_dir_all(&root).ok();
