@@ -144,6 +144,7 @@ final class RelayPeerTests: XCTestCase {
         XCTAssertEqual(head["device"]["id"].text, String(repeating: "a", count: 32))
         XCTAssertEqual(head["device"]["name"].text, "Test")
         XCTAssertEqual(head["device"]["platform"].text, "ios")
+        XCTAssertEqual(head["device"]["reading"].bool, true, "or the computer offers it no PDF")
         XCTAssertFalse(relay.badWait, "every GET waits 25 seconds")
     }
 

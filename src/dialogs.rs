@@ -39,7 +39,6 @@ impl Workspace {
     pub fn render_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // A pairing whose dialog went by any way but its phone's hello goes with it.
         self.tend_pairing(cx);
-        if !matches!(self.modal, Some(Modal::Sign)) { self.clear_signing(cx) }
         self.tend_figure_dialog(window, cx);
         if matches!(self.modal, Some(Modal::CiteStyle { .. })) { self.tend_style_browser() }
         self.tend_excerpt_dialog(window, cx);
@@ -146,7 +145,6 @@ impl Workspace {
             Modal::Headings(_) => self.render_headings_dialog(cx)?,
             Modal::MoveTo { .. } => self.render_move_dialog(cx)?,
             Modal::Play(_) => self.render_play_dialog(cx)?,
-            Modal::Sign => self.render_signing(window, cx),
             Modal::Pair => self.render_pair_dialog(cx)?,
             Modal::RelayHow => self.render_relay_how(cx),
             Modal::Bind { .. } => self.render_bind_dialog(cx)?,

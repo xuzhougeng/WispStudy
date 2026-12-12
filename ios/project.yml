@@ -86,6 +86,7 @@ targets:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: 手机和电脑在同一个网络里时，直接连到电脑上的 Wisp Study，不经过中转服务器。
         NSCameraUsageDescription: 相机用于扫描配对二维码或纸上的手写签名。只保存你确认的笔迹，原照片不发送。
+        NSPhotoLibraryAddUsageDescription: 只在你把签名图片存进「照片」时用，不读取你的照片。
         NSMicrophoneUsageDescription: 按住对话按钮说话时，麦克风把你的问题听成文字；声音不保存。
         NSSpeechRecognitionUsageDescription: 按住对话按钮说的话由系统的语音识别转成文字，能在手机上识别时就在手机上识别；文字作为问题发给你电脑上的 Wisp Study。
         # 电脑上刚做完: a notice waiting on the relay is looked for now and then while the app is not open (Notices.swift).

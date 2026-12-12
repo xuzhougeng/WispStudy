@@ -56,6 +56,10 @@ pub enum Heard {
     Podcast { secret: String, library: String, paper: String, reply: Reply },
     /// A phone added a paper to `library` (`add`): the window reads the library again where it holds it.
     Changed { library: String },
+    /// The phone took a PDF that waited for it (`delivery`): one fewer waits.
+    Received { secret: String },
+    /// The phone sent a handwritten signature (`ink`), which took the place of the one kept here.
+    Signature { secret: String },
     /// The phone was heard by the far relay the computer uses now (`Desk::set_far`), which is not the one it was
     /// paired through: it learnt of it from `hello` and moved. The window keeps `relay` as the pairing's, with that
     /// relay's key, so the pairing stays there when the computer later uses another. Told once a pairing.
@@ -659,6 +663,7 @@ impl Pairing {
         };
         let screening = matches!(request, Request::Screen { .. } | Request::Unscreen { .. });
         let mut changed = false;
+        let mut done = false;
         if let Some((id, _)) = &added { self.adding.lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone()); }
         let mut send = |frame: Frame| match &added {
             // A part of a file that is not the last is answered where it came from, and not kept.
@@ -671,12 +676,20 @@ impl Pairing {
                 if !passing { self.finish(id, frame.clone()) }
                 self.push(self.last.load(Ordering::SeqCst), frame, true)
             }
-            None => self.push(via, frame, true),
+            None => {
+                done |= frame.head.get("ok").is_some();
+                self.push(via, frame, true)
+            }
         };
         let mut said = None;
         (self.shared.around)(&mut || said = remote::answer(&request, &desk, &mut send));
         if let Some((id, _)) = &added { self.adding.lock().unwrap_or_else(PoisonError::into_inner).remove(id); }
         if let Some((_, library)) = added.filter(|_| changed) { self.tell(Heard::Changed { library }); }
+        match &request {
+            Request::Received { .. } if done => { self.tell(Heard::Received { secret: self.secret.clone() }); }
+            Request::Signature { .. } if done => { self.tell(Heard::Signature { secret: self.secret.clone() }); }
+            _ => {}
+        }
         let Some(phone) = said else { return };
         let first = {
             let mut kept = self.device.lock().unwrap_or_else(PoisonError::into_inner);

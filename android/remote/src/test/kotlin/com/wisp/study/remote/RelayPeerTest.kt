@@ -124,7 +124,7 @@ class RelayPeerTest {
     }
 
     @Test
-    fun inkFollowsTheStrokesAndStaysOnThePage() {
+    fun inkFollowsTheStrokes() {
         val pixels = IntArray(100*60) { -1 }
         assertNull(Ink.extract(100,60,pixels))
         for (x in 10..69) pixels[20*100+x] = 0
@@ -134,7 +134,6 @@ class RelayPeerTest {
         assertEquals(20, ink.height)
         assertEquals(-16777216, ink.pixels().first())
         assertEquals(0, ink.pixels().last())
-        assertEquals(Stamp(90f, 90f, 30f, 10f), ink.rect(120f,100f,1f,1f,0.25f))
     }
 
     @Test
@@ -151,6 +150,7 @@ class RelayPeerTest {
         assertEquals(32, head.at("id").text.length)
         assertEquals("a".repeat(32), head.at("device").at("id").text)
         assertEquals("android", head.at("device").at("platform").text)
+        assertEquals("or the computer offers it no PDF", true, head.at("device").at("reading").bool)
         assertFalse("every GET waits 25 seconds", relay.badWait)
     }
 

@@ -162,6 +162,8 @@ fn listen(hear: &async_channel::Receiver<Heard>, root: &std::path::Path, setting
                 std::thread::spawn(move || wisp_net::remote::play_mock_podcast(&root, &library, &paper, &reply, std::time::Duration::from_millis(1500)));
             }
             Heard::Changed { library } => eprintln!("a paper was added to {library}"),
+            Heard::Received { .. } => eprintln!("the phone took a PDF of 待读"),
+            Heard::Signature { .. } => eprintln!("the phone sent a signature"),
             Heard::Moved { secret, relay } => {
                 eprintln!("the phone moved to {relay}");
                 if let Some(phone) = settings.phones.iter_mut().find(|p| p.secret == secret) { phone.relay = relay }

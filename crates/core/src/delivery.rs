@@ -70,8 +70,14 @@ pub(crate) fn received(root: &Path, room: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn forget(root: &Path, room: &str) {
-    if let Ok(folder) = directory(root, room) { let _ = fs::remove_dir_all(folder); }
+/// How many wait for the phone of `room`.
+pub fn count(root: &Path, room: &str) -> usize { waiting(root, room).map_or(0, |items| items.len()) }
+
+/// Take back what still waits: the pairing ended, or the person changed their mind. What the phone has stays there.
+pub fn forget(root: &Path, room: &str) -> Result<()> {
+    let folder = directory(root, room)?;
+    if folder.try_exists()? { fs::remove_dir_all(folder)? }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -100,7 +106,13 @@ mod tests {
         received(&root, a, id).unwrap();
         received(&root, a, id).unwrap();
         assert!(waiting(&root, a).unwrap().is_empty());
-        assert_eq!(fs::read(source).unwrap(), b"changed");
+        assert_eq!(fs::read(&source).unwrap(), b"changed");
+        fs::write(&source, b"%PDF-1.7").unwrap();
+        for room in [a, a, b] { stage(&root, room, &source, "").unwrap() }
+        assert_eq!((count(&root, a), count(&root, b)), (2, 1));
+        forget(&root, a).unwrap();
+        forget(&root, a).unwrap();
+        assert_eq!((count(&root, a), count(&root, b)), (0, 1));
         fs::remove_dir_all(root).unwrap();
     }
 }

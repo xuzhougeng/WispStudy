@@ -92,17 +92,12 @@ struct ReadingView: View {
 private struct LocalPDF: View {
     let item: ReadingList.Item
     @State private var view = PDFView()
-    @State private var signing = false
 
     var body: some View {
         Pages(url: item.url, view: view)
             .navigationTitle(item.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ShareLink(item: SharedPDF(url: item.url, title: item.title), preview: SharePreview(item.title)) { Label("分享 PDF", systemImage: "square.and.arrow.up") }
-                Button { signing = true } label: { Label("手写签名", systemImage: "signature") }
-            }
-            .sheet(isPresented: $signing) {
-                SignSheet(url: item.url, title: item.title, start: view.currentPage.flatMap { view.document?.index(for: $0) }.map { $0 + 1 } ?? 1)
             }
     }
 

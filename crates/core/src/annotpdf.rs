@@ -100,86 +100,6 @@ pub fn marked(data: &[u8], marks: &[Annotation]) -> Result<Marked> {
     Ok(Marked { bytes, written, left })
 }
 
-/// Ink photographed on a phone. No photo metadata, file name or image decoder crosses the link.
-#[derive(Clone)]
-pub struct Signature {
-    width: u32,
-    height: u32,
-    alpha: Vec<u8>,
-}
-
-impl Signature {
-    pub fn new(width: u64, height: u64, alpha: &[u8]) -> Result<Self> {
-        if !(1..=640).contains(&width) || !(1..=360).contains(&height) || width * height != alpha.len() as u64 || !alpha.iter().any(|&a| a > 0) {
-            bail!("签名为空或尺寸不对，请重新扫描。")
-        }
-        Ok(Self { width: width as u32, height: height as u32, alpha: alpha.to_vec() })
-    }
-
-    pub fn size(&self) -> (u32, u32) { (self.width, self.height) }
-    pub fn pixels(&self) -> Vec<u8> { self.alpha.iter().flat_map(|&a| [0, 0, 0, a]).collect() }
-
-    pub fn save(&self, root: &Path) -> Result<()> {
-        let folder = root.join(".phone");
-        std::fs::create_dir_all(&folder)?;
-        let path = folder.join(crate::serve::new_token()?);
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&path)?;
-        let result = (|| -> Result<()> {
-            use std::io::Write;
-            file.write_all(&self.width.to_be_bytes())?;
-            file.write_all(&self.height.to_be_bytes())?;
-            file.write_all(&self.alpha)?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&path, folder.join("signature"))?;
-            Ok(())
-        })();
-        if result.is_err() { let _ = std::fs::remove_file(path); }
-        result
-    }
-
-    pub fn load(root: &Path) -> Result<Self> {
-        let bytes = std::fs::read(root.join(".phone/signature"))?;
-        if bytes.len() < 8 { bail!("签名不完整。") }
-        Self::new(u32::from_be_bytes(bytes[..4].try_into()?).into(), u32::from_be_bytes(bytes[4..8].try_into()?).into(), &bytes[8..])
-    }
-
-    pub fn remove(root: &Path) -> Result<()> {
-        Ok(std::fs::remove_file(root.join(".phone/signature"))?)
-    }
-
-    /// A printable stamp with its own transparent appearance, independent of the page's resources.
-    /// The rectangle is in points on the displayed crop box, from its top left.
-    pub fn signed(&self, data: &[u8], number: usize, rect: [f32; 4]) -> Result<Vec<u8>> {
-        let mut doc = Document::load_mem(data)?;
-        if crate::shrink::guarded(&doc) { bail!("无法给受保护的 PDF 签名。") }
-        let pages = doc.get_pages();
-        let places = places(data)?;
-        let Some((&page, place)) = pages.get(&(number as u32)).zip(number.checked_sub(1).and_then(|i| places.get(i))) else { bail!("找不到这一页。") };
-        let [x, y, right, bottom] = rect;
-        if pages.len() != places.len() || !rect.iter().all(|p| p.is_finite()) || right <= x || bottom <= y { bail!("签名位置无效。") }
-        let bbox: Vec<Object> = bounds(place, &[rect]).into_iter().map(Object::Real).collect();
-        let image = dictionary! {"Type"=>"XObject", "Subtype"=>"Image", "Width"=>self.width as i64, "Height"=>self.height as i64, "ColorSpace"=>"DeviceGray", "BitsPerComponent"=>8};
-        let mut alpha = Stream::new(image.clone(), self.alpha.clone());
-        alpha.compress()?;
-        let mut black = Stream::new(image, vec![0; self.alpha.len()]);
-        black.dict.set("SMask", doc.add_object(alpha));
-        black.compress()?;
-        let resources = dictionary! {"XObject"=>dictionary!{"Ink"=>doc.add_object(black)}};
-        let draw = format!("{}{} 0 0 {} {} {} cm /Ink Do", cm(place.to_pdf), n(right-x), n(y-bottom), n(x), n(bottom));
-        let look = doc.add_object(Stream::new(dictionary! {"Type"=>"XObject", "Subtype"=>"Form", "BBox"=>bbox.clone(), "Resources"=>resources}, draw.into_bytes()));
-        let stamp = doc.add_object(dictionary! {"Type"=>"Annot", "Subtype"=>"Stamp", "P"=>page, "F"=>4, "Rect"=>bbox, "AP"=>dictionary!{"N"=>look}});
-        add_to_page(&mut doc, page, stamp)?;
-        let mut bytes = Vec::new();
-        doc.save_to(&mut bytes)?;
-        Ok(bytes)
-    }
-}
-
 /// Where a page as the window draws it lies in the PDF's space.
 struct Place {
     /// From points from the top left of the page drawn to the PDF's default user space.
@@ -737,21 +657,6 @@ mod tests {
 
     /// A highlight at the window's [10 20 110 30] on a page of each geometry: its quad and rectangle in the
     /// PDF's space, worked out by hand from what the standard says each one means.
-    #[test]
-    fn signature_is_bounded_and_stamped_in_the_displayed_crop_box() {
-        assert!(Signature::new(u64::MAX, 2, &[1]).is_err());
-        assert!(Signature::new(1, 1, &[0]).is_err());
-        assert!(Signature::new(640, 360, &[1]).is_err());
-        let ink = Signature::new(2, 1, &[255, 0]).unwrap();
-        let source = file(&Geometry { crop: Some([50, 60, 550, 700]), ..letter() }, &Geometry::default(), 1, true);
-        assert!(ink.signed(&source, 0, [0., 0., 10., 5.]).is_err());
-        let bytes = ink.signed(&source, 1, [10., 20., 110., 70.]).unwrap();
-        let stamps = annots(&bytes);
-        assert_eq!(stamps.len(), 2);
-        assert!(close(&numbers(&stamps[1], b"Rect"), &[60., 630., 160., 680.]));
-        assert_eq!(stamps[1].get(b"Subtype").unwrap().as_name().unwrap(), b"Stamp");
-    }
-
     #[test]
     fn marks_land_where_the_page_shows_them() {
         let hl = |page: Geometry, tree: Geometry| {

@@ -129,7 +129,10 @@ pub(crate) const QUIET: usize = 4;
 /// The window's phones while it runs.
 #[derive(Default)]
 pub(crate) struct Phones {
-    pub(crate) signing: Option<crate::phone_files::Signing>,
+    /// How many PDFs wait for each phone, by its secret, and the signature kept here with its picture
+    /// (`phone_files_read`).
+    pub(crate) queued: HashMap<String, usize>,
+    pub(crate) ink: Option<(wisp_core::ink::Signature, Arc<RenderImage>)>,
     desk: Option<Desk>,
     /// Counts the desks started: what an earlier one still says, while its threads end, is not listened to.
     run: usize,
@@ -420,16 +423,16 @@ pub fn hello(phones: &mut Vec<Phone>, waiting: Option<&Phone>, secret: &str, dev
         if phone.device.is_empty() { phone.device = device.id.clone() }
         if !device.name.trim().is_empty() { phone.name = device.name.trim().to_string() }
         if let Some(platform) = device.platform() { phone.platform = platform.to_string() }
+        phone.reading = device.reading;
         phone.seen_at = now.to_string();
         return Hello::Again;
     }
     let Some(waiting) = waiting.filter(|phone| phone.secret == secret) else { return Hello::Unknown };
     let name = device.name.trim().to_string();
-    phones.push(Phone { device: device.id.clone(), name: name.clone(), platform: device.platform().unwrap_or_default().to_string(), seen_at: now.to_string(), ..waiting.clone() });
+    phones.push(Phone { device: device.id.clone(), name: name.clone(), platform: device.platform().unwrap_or_default().to_string(), reading: device.reading, seen_at: now.to_string(), ..waiting.clone() });
     Hello::Paired(name)
 }
 
-/// A phone as the window calls it: by the name it gave, or 手机 when it gave none (the settings keep what it said).
 /// Keep identically named phones distinguishable in both the settings and the paper menu.
 pub(crate) fn destination(phones: &[&Phone], index: usize) -> String {
     let name = named(&phones[index].name);
@@ -438,6 +441,7 @@ pub(crate) fn destination(phones: &[&Phone], index: usize) -> String {
     } else { name }
 }
 
+/// A phone as the window calls it: by the name it gave, or 手机 when it gave none (the settings keep what it said).
 fn named(name: &str) -> String {
     if name.trim().is_empty() { t("手机").to_string() } else { name.trim().to_string() }
 }
@@ -589,7 +593,7 @@ impl Workspace {
             Do::Unpair(secret) => {
                 if let Some(desk) = &self.phones.desk { desk.unpair(&secret) }
                 if let Some(phone) = forget(&mut self.settings.phones, &secret) {
-                    if let Some(keys) = phone.keys() { wisp_core::delivery::forget(&self.root, &keys.room) }
+                    if let Some(keys) = phone.keys() { let _ = wisp_core::delivery::forget(&self.root, &keys.room); }
                     self.save_settings(cx);
                     self.say(tf!("已取消与「{}」的配对。", "Unpaired “{}”.", named(&phone.name)), cx);
                 }
@@ -695,11 +699,17 @@ impl Workspace {
             }
             Heard::Unpaired { secret } => {
                 if let Some(phone) = forget(&mut self.settings.phones, &secret) {
-                    if let Some(keys) = phone.keys() { wisp_core::delivery::forget(&self.root, &keys.room) }
+                    if let Some(keys) = phone.keys() { let _ = wisp_core::delivery::forget(&self.root, &keys.room); }
                     self.save_settings(cx);
                     self.say(tf!("「{}」在手机上取消了配对。", "“{}” was unpaired on the phone.", named(&phone.name)), cx);
                 }
                 self.phones_tend(cx);
+            }
+            Heard::Received { .. } => self.phone_files_read(cx),
+            Heard::Signature { secret } => {
+                self.phone_files_read(cx);
+                let name = self.settings.phones.iter().find(|phone| phone.secret == secret).map(|phone| named(&phone.name)).unwrap_or_else(|| t("手机").into());
+                self.say(tf!("「{name}」发来了手写签名，在「设置 › 手机」里取用。", "“{name}” sent a signature. Find it in Settings › Phone."), cx);
             }
             Heard::Podcast { library, paper, reply, .. } => self.phone_podcast(library, paper, reply, cx),
             // The phone learnt of the far relay from `hello` and was heard there: the pairing is kept there, with its key.
@@ -1111,6 +1121,7 @@ impl Workspace {
             self.phones._typed = vec![cx.subscribe_in(&input, window, heard), cx.subscribe_in(&key, window, heard)];
             (self.phones.relay, self.phones.relay_key) = (Some(input), Some(key));
         }
+        self.phone_files_read(cx);
         self.phones_ask_relay(cx);
     }
 
@@ -1225,10 +1236,12 @@ impl Workspace {
                     Some(route) => format!("{seen} · {}", t(route)),
                     None => seen,
                 };
+                let (waits, buttons) = self.phone_file_controls(phone, i, cx);
                 let actions = div().flex().flex_wrap().gap(px(6.))
-                    .when(on, |d| d.child(button(("phone-send", i), t("发送 PDF…")).on_click(self.on(Cmd::PhoneFile(crate::phone_files::Do::Send(phone.secret.clone(), None)), cx))))
+                    .children(buttons)
                     .child(button(("phone-unpair", i), t("取消配对")).on_click(self.on(Cmd::Phone(Do::AskUnpair(phone.secret.clone())), cx)));
-                row(destination(&targets, i), Some(seen.into()), actions).into_any_element()
+                let lines = [Some(seen.into()), waits].into_iter().flatten().map(|said| small(said, Theme::text_tertiary())).collect();
+                row_lines(destination(&targets, i), lines, actions).into_any_element()
             })
             .collect();
         let offered = pairing_offered(&self.settings);
@@ -1246,10 +1259,7 @@ impl Workspace {
             .child(link)
             .child(far)
             .child(group(Some(t("配对")), rows))
-            .child(group(Some(t("手写签名")), vec![
-                row(t("签署 PDF"), Some(t("在手机的「待读与签名」中把签名发到电脑，选择 PDF 后点击页面放置。").into()), button("sign-pick", t("选择 PDF")).on_click(self.on(Cmd::PhoneFile(crate::phone_files::Do::Sign(None)), cx))).into_any_element(),
-                row(t("电脑上的签名"), Some(t("只在本机使用。重新发送会替换上一次的签名。").into()), button("sign-remove", t("删除…")).on_click(self.on(Cmd::PhoneFile(crate::phone_files::Do::AskRemove), cx))).into_any_element(),
-            ]))
+            .child(group(Some(t("手写签名")), vec![self.ink_row(cx)]))
             .child(remind)
             .children(self.apps_line("phone-page-app", cx))
             .child(note(t("手机连接时，电脑需要开着、没有睡眠并且运行着 Wisp Study。已收到的待读 PDF 可以离线看。")))
@@ -1615,7 +1625,7 @@ mod tests {
         let link = Link::new("http://127.0.0.1:4879", "desk").unwrap();
         let waiting = Phone::waiting(&link);
         let mut phones = vec![phone("b", "device-b")];
-        let device = Device { id: "device-new".into(), name: " 书房的手机 ".into(), app: "1.0".into(), platform: "android".into() };
+        let device = Device { id: "device-new".into(), name: " 书房的手机 ".into(), app: "1.0".into(), platform: "android".into(), ..Default::default() };
         // Not the one waiting, not one held: nothing.
         assert_eq!(hello(&mut phones, Some(&waiting), "other", &device, "2026-12-08T11:00:00Z"), Hello::Unknown);
         assert_eq!(phones.len(), 1);
@@ -1623,6 +1633,10 @@ mod tests {
         let paired = phones.iter().find(|p| p.secret == waiting.secret).unwrap();
         assert_eq!((paired.device.as_str(), paired.name.as_str(), paired.platform.as_str(), paired.relay.as_str(), paired.seen_at.as_str()), ("device-new", "书房的手机", "android", "http://127.0.0.1:4879", "2026-12-08T11:00:00Z"));
         assert_eq!(paired.paired_at, waiting.paired_at);
+        // An app of before 待读 says nothing of it, and is offered no PDF until it does.
+        assert!(!paired.reading);
+        assert_eq!(hello(&mut phones, None, &waiting.secret, &Device { reading: true, ..device.clone() }, "2026-12-08T11:30:00Z"), Hello::Again);
+        assert!(phones.iter().find(|p| p.secret == waiting.secret).unwrap().reading);
         // Again, with another name and no platform said: the name and the time are new, the device and the platform stay.
         let renamed = Device { name: "旅行的手机".into(), platform: String::new(), ..device.clone() };
         assert_eq!(hello(&mut phones, None, &waiting.secret, &renamed, "2026-12-08T12:00:00Z"), Hello::Again);

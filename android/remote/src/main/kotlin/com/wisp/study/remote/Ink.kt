@@ -54,13 +54,4 @@ class Ink(val width: Int, val height: Int, val mask: ByteArray) {
             return Ink(width, height, ByteArray(width*height) { gray[(top + it/width)*w + left + it%width].toByte() })
         }
     }
-
-    fun rect(w: Float, h: Float, x: Float, y: Float, fraction: Float): Stamp {
-        val ratio = height.toFloat() / width
-        val sw = minOf(w*fraction, h/ratio)
-        val sh = sw*ratio
-        return Stamp((x*w-sw/2).coerceIn(0f,maxOf(0f,w-sw)), (y*h-sh/2).coerceIn(0f,maxOf(0f,h-sh)), sw, sh)
-    }
 }
-
-data class Stamp(val x: Float, val y: Float, val w: Float, val h: Float)

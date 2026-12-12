@@ -73,6 +73,8 @@ fn window(hear: async_channel::Receiver<Heard>, root: PathBuf) -> Arc<Mutex<Vec<
                     std::thread::spawn(move || wisp_net::remote::play_mock_podcast(&root, &library, &paper, &reply, Duration::ZERO));
                 }
                 Heard::Changed { library } => kept.lock().unwrap().push(format!("changed {library}")),
+                Heard::Received { .. } => kept.lock().unwrap().push("received".into()),
+                Heard::Signature { .. } => kept.lock().unwrap().push("signature".into()),
                 Heard::Moved { relay, .. } => kept.lock().unwrap().push(format!("moved {relay}")),
                 Heard::Unpaired { .. } => kept.lock().unwrap().push("unpaired".into()),
                 Heard::Expired { .. } => kept.lock().unwrap().push("expired".into()),
@@ -176,7 +178,7 @@ fn a_phone_is_told_what_ended_while_it_was_not_looking() {
     let told = window(hear, root.clone());
     let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
     phone.open().unwrap();
-    phone.hello(&Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "android".into() }).unwrap();
+    phone.hello(&Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "android".into(), ..Default::default() }).unwrap();
     assert!(waited_for(&told, "hello D-phone true"));
 
     // Sent while the phone fetches nothing; read when it looks.
@@ -223,7 +225,7 @@ fn reads_a_library(relay: Far) -> Far {
     let link = Link::parse(&link.url()).unwrap();
     let mut phone = PhoneSide::new(&link).unwrap();
     phone.open().unwrap();
-    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into(), ..Default::default() };
     let hello = phone.hello(&device).unwrap();
     assert_eq!(hello["name"], "书房的电脑");
     assert_eq!(hello["contract"], wisp_core::extension::CONTRACT);
@@ -374,7 +376,7 @@ fn a_relay_with_a_key_is_opened_by_the_computer_alone_and_again_after_a_restart(
     // The computer opened the room with the key: the phone, which has none, gets in by the room's token.
     let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
     phone.open().unwrap();
-    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into(), ..Default::default() };
     assert_eq!(phone.hello(&device).unwrap()["name"], "书房的电脑");
     assert!(waited_for(&told, "hello D-phone true"));
     // The computer waits on the socket: the room opened with the key, the socket by the token alone.
@@ -554,7 +556,7 @@ fn the_computers_socket_is_opened_again_replaced_and_given_up_for_long_polls() {
     let told = window(hear, root.clone());
     let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
     phone.open().unwrap();
-    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into(), ..Default::default() };
     phone.hello(&device).unwrap();
     assert!(waited_for(&told, "hello D-phone true"));
     let sockets = || log.lock().unwrap().iter().filter(|line| line.contains("/desk/socket 101")).count();
@@ -667,7 +669,7 @@ fn a_phone_takes_the_computers_own_relay_and_falls_back_to_the_far_one() {
     assert_eq!(phone.near(), Some(near.url().as_str()));
     phone.open().unwrap();
     assert_eq!(phone.relay(), near.url());
-    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "android".into() };
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "android".into(), ..Default::default() };
     let hello = phone.hello(&device).unwrap();
     assert_eq!(hello["near"], near.url());
     assert!(waited_for(&told, "hello D-phone true"));
@@ -728,7 +730,7 @@ fn a_phone_paired_on_the_local_network_alone_learns_the_far_relay_from_hello() {
 
     let mut phone = PhoneSide::new(&Link::parse(&link.url()).unwrap()).unwrap();
     phone.open().unwrap();
-    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() };
+    let device = Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into(), ..Default::default() };
     let hello = phone.hello(&device).unwrap();
     assert!(hello["relay"].is_null(), "{hello}");
     assert_eq!(phone.far(), near.url());
@@ -780,7 +782,7 @@ fn reading_and_ink_use_the_paired_link() {
     let told = window(hear, root.clone());
     let mut phone = PhoneSide::new(&link).unwrap();
     phone.open().unwrap();
-    let hello = phone.hello(&Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() }).unwrap();
+    let hello = phone.hello(&Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into(), ..Default::default() }).unwrap();
     assert_eq!(hello["reading"], true);
     assert!(waited_for(&told, "hello D-phone true"));
     let wait = Duration::from_secs(10);
@@ -812,7 +814,11 @@ fn reading_and_ink_use_the_paired_link() {
     assert_eq!(phone.answer(&id, wait).unwrap().head["ok"], json!({}));
     let id = phone.send_with(json!({"do":"signature","width":50000,"height":1}), vec![255]).unwrap();
     assert!(phone.answer(&id, wait).unwrap().head.get("error").is_some());
-    assert_eq!(wisp_core::annotpdf::Signature::load(&root).unwrap().pixels(), [0,0,0,255,0,0,0,0]);
+    assert_eq!(wisp_core::ink::Signature::load(&root).unwrap().pixels(), [0,0,0,255,0,0,0,0]);
+    // The window hears of both, and of the refused signature nothing.
+    assert!(waited_for(&told, "signature"));
+    assert_eq!(told.lock().unwrap().iter().filter(|said| *said == "signature").count(), 1);
+    assert!(waited_for(&told, "received"));
     desk.leave(&paired.secret);
     let _ = std::fs::remove_dir_all(root);
 }

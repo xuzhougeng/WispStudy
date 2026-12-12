@@ -213,25 +213,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ink_is_visible_in_the_export_and_the_background_is_transparent() {
-        let ink = wisp_core::annotpdf::Signature::new(20, 10, &[vec![255; 100], vec![0; 100]].concat()).unwrap();
-        for angle in [0, 90, 180, 270] {
-            let source = pdf_of(&[
-                "<< /Type /Catalog /Pages 2 0 R >>".into(),
-                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
-                format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /CropBox [20 30 380 470] /Rotate {angle} /Resources << >> >>"),
-            ]);
-            let signed = ink.signed(&source, 1, [10., 20., 110., 70.]).unwrap();
-            draw(signed, |_| true, 1, |_,_| 1., &mut |_, pic| {
-                let at = |y: usize| pic.rgba[4*(pic.width as usize * y + 40)];
-                assert!(at(30) < 20, "missing ink at rotation {angle}");
-                assert!(at(60) > 240, "opaque at rotation {angle}");
-                Ok(())
-            }).unwrap();
-        }
-    }
-
-    #[test]
     fn pages_are_drawn_as_pictures() {
         let pdf = pdf_saying(&[&["Root hairs"], &["Shoots"], &["Leaves"]]);
         // Every page asked for, at the scale asked for, with ink on it; and how many the file has.

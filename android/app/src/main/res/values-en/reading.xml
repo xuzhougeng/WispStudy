@@ -12,12 +12,9 @@
     <string name="read_remove">Delete this PDF from this phone?</string>
     <string name="reading_local">These copies stay on this phone after unpairing.</string>
     <string name="share_pdf">Share PDF</string>
-    <string name="signed_pdf">%1$s (signed).pdf</string>
-    <string name="sign_pdf">Sign PDF</string>
     <string name="ink">Handwritten signature</string>
     <string name="ink_scan">Scan signature</string>
     <string name="ink_photo">Use a photo</string>
-    <string name="ink_hint">Sign in dark ink on white paper. Frame just the signature. Only the ink you confirm is saved.</string>
     <string name="ink_keep">Save signature</string>
     <string name="ink_discard">Discard scan</string>
     <string name="ink_remove">Delete local signature</string>
@@ -25,10 +22,8 @@
     <string name="ink_replace">Send this signature and replace the one saved on the computer?</string>
     <string name="ink_sent">Sent to computer.</string>
     <string name="ink_missing">No ink detected. Try another photo.</string>
-    <string name="ink_size">Signature size</string>
-    <string name="ink_place">Drag to place the signature image. A copy will be added to your reading list.</string>
-    <string name="ink_export">Save a copy</string>
-    <string name="ink_error">Cannot sign a protected or unreadable PDF.</string>
-    <string name="ink_saved">Signed copy saved to the reading list.</string>
     <string name="ink_camera">Allow camera access or choose a photo.</string>
+    <string name="ink_share">Share image</string>
+    <string name="read_failed">Could not open this PDF.</string>
+    <string name="ink_hint">Sign in dark ink on white paper and frame just the signature. It is kept as an image with a transparent background, for use in other apps.</string>
 </resources>

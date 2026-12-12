@@ -167,7 +167,6 @@ android.applicationVariants.all {
 
 dependencies {
     implementation(project(":remote"))
-    implementation(libs.pdfbox)
     implementation(libs.coroutines.android)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

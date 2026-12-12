@@ -2506,7 +2506,8 @@ impl Workspace {
                 // 中转服务器 and 使用 pressed (`phone:key=<key>` before it types the key,
                 // `phone:type=<url>` types the address alone, `phone:use` presses 使用); `phone:pair` is 配对新手机, and `phone:pair=<file>` writes its link into that file too, for
                 // `remote_phone`; `phone:unpair=<n>` is 取消配对 of the n-th phone listed (`submit` confirms it);
-                // `phone:near=on` and `phone:near=off` set 本机网络; `phone:how` opens 怎样得到一个中转.
+                // `phone:near=on` and `phone:near=off` set 本机网络; `phone:how` opens 怎样得到一个中转; `phone:send=<n>` is 发送 PDF to the n-th phone,
+                // the open library's first PDF.
                 "phone" => {
                     use crate::remote::Do;
                     let (what, value) = arg.split_once('=').unwrap_or((arg, ""));
@@ -2514,7 +2515,12 @@ impl Workspace {
                         "on" | "off" => ((what == "on") != self.settings.phone_on).then_some(Cmd::Phone(Do::Toggle)),
                         "near" => ((value == "on") != self.settings.phone_near).then_some(Cmd::Phone(Do::Near)),
                         "how" => Some(Cmd::Phone(Do::RelayHow)),
-                        "sign" => self.lib.as_ref().and_then(|lib| lib.files.iter().find(|f| f.format == "pdf")).map(|file| Cmd::PhoneFile(crate::phone_files::Do::Sign(Some(file.id.clone())))),
+                        // The library's first PDF for the 待读 of the n-th phone listed.
+                        "send" => {
+                            let phone = crate::remote::paired(&self.settings.phones).get(value.parse::<usize>().unwrap_or(0)).map(|phone| phone.secret.clone());
+                            let file = self.lib.as_ref().and_then(|lib| lib.files.iter().find(|file| file.format == "pdf")).map(|file| file.id.clone());
+                            phone.zip(file).map(|(secret, file)| Cmd::PhoneFile(crate::phone_files::Do::Send(secret, Some(file))))
+                        }
                         "relay" => {
                             self.dev_phone_relay(value, cx);
                             None

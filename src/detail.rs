@@ -1136,7 +1136,7 @@ impl Workspace {
         // Not `panel-right`: in Zotero and every editor that one opens a side panel, and was read so (#446).
         if has && tools { put((ui::ghost_button("pdf-tools-float", None, None).h(text_px(24.)).min_w(px(24.)).child(ui::icon("picture-in-picture-2", 16., if bar.floating { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if bar.floating { t("把工具放回工具栏") } else { t("工具悬浮在页面右侧") })).on_click(self.on(Cmd::FloatPdfTools(!bar.floating), cx)), 24.)) }
         // What the bar has no room for.
-        if has { put((ui::ghost_button("pdf-more", Some("ellipsis"), None).h(text_px(24.)).min_w(px(24.)).tooltip(ui::tip(t("更多工具"))).on_click(self.on_menu(MenuKind::PdfMore, cx)), 24.)) }
+        if has && !tools { put((ui::ghost_button("pdf-more", Some("ellipsis"), None).h(text_px(24.)).min_w(px(24.)).tooltip(ui::tip(t("更多工具"))).on_click(self.on_menu(MenuKind::PdfMore, cx)), 24.)) }
         drop(put);
         // The papers the window has no room for, on the last pane's bar.
         if !bar.hidden.is_empty() { parts.push(self.panes_behind(&bar.hidden, window, cx)) }

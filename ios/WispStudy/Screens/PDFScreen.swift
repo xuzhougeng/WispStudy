@@ -20,7 +20,6 @@ struct PDFScreen: View {
     @State private var said: String?
     @State private var tooOld = false
     @State private var source: URL?
-    @State private var signing = false
     @Environment(AppModel.self) private var model
     @AppStorage(PageTint.key) private var tintKey = PageTint.off.rawValue
     /// What the computer read of the PDF's pages; nil from a computer that sends none, and then nothing of it is offered.
@@ -143,7 +142,6 @@ struct PDFScreen: View {
                     Menu {
                         if let source {
                             ShareLink(item: SharedPDF(url: source, title: target.title), preview: SharePreview(target.title)) { Label("分享 PDF", systemImage: "square.and.arrow.up") }
-                            Button { signing = true } label: { Label("手写签名", systemImage: "signature") }
                         }
                         Picker(selection: Binding(get: { tint }, set: { tintKey = $0.rawValue })) {
                             ForEach(PageTint.allCases, id: \.self) { tint in Text(tint.label).tag(tint) }
@@ -169,9 +167,6 @@ struct PDFScreen: View {
             Button("好", role: .cancel) {}
         } message: {
             Text("把电脑上的 Wisp Study 更新到最新版本，才收得到引用的原文和框出的图。")
-        }
-        .sheet(isPresented: $signing) {
-            if let source { SignSheet(url: source, title: target.title, start: page) }
         }
         .task { await fetch() }
     }

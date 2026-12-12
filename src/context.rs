@@ -208,12 +208,12 @@ impl Workspace {
             MenuKind::Paper(id) => {
                 let Some(p) = lib.paper(id) else { return (items, breaks) };
                 let pdf = lib.pdf_file(id);
+                if pdf.is_some() { items.push(item(t("打开 PDF"), Cmd::OpenPaper(id.clone(), Tab::Pdf))) }
+                // Its PDF in a window of its own, the library's window left free (#194).
                 if let Some(file) = pdf {
-                    items.push(item(t("打开 PDF"), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
+                    items.push(item(t("在新窗口中阅读"), Cmd::PaperWindow(id.clone())));
                     items.extend(self.phone_file_items(&file.id));
                 }
-                // Its PDF in a window of its own, the library's window left free (#194).
-                if pdf.is_some() { items.push(item(t("在新窗口中阅读"), Cmd::PaperWindow(id.clone()))) }
                 items.push(item(t("查看信息"), Cmd::OpenPaper(id.clone(), Tab::Info)));
                 items.push(item(t("就这篇提问"), Cmd::OpenPaper(id.clone(), Tab::Ask)));
                 items.push(item(t("从这篇出发探索…"), Cmd::Explore(crate::explore::Do::Start(vec![id.clone()]))));

@@ -40,7 +40,7 @@ fn main() -> Result<(), String> {
     let mut phone = PhoneSide::new(&link)?;
     phone.open().map_err(|trouble| trouble.to_string())?;
     for moved in phone.moved.drain(..) { eprintln!("{moved}") }
-    let device = Device { id: device_id, name: "remote_phone".into(), app: env!("CARGO_PKG_VERSION").into(), platform: flag("--platform").unwrap_or_default() };
+    let device = Device { id: device_id, name: "remote_phone".into(), app: env!("CARGO_PKG_VERSION").into(), platform: flag("--platform").unwrap_or_default(), reading: !args.iter().any(|a| a == "--no-reading") };
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| e.to_string())?;
         let line = line.trim();
@@ -97,6 +97,19 @@ fn main() -> Result<(), String> {
                 [library, paper] => phone.podcast(library, paper, &mut |event| println!("{event}")).map(|ended| format!("ended: {}", ended["kind"])),
                 _ => Err("podcast <library> <paper>".into()),
             },
+            // 待读: what waits, and one of it taken as a phone that kept it says.
+            "reading" => phone.send(json!({"do": "reading"})).and_then(|id| phone.answer(&id, std::time::Duration::from_secs(30))).map(|frame| pretty(&frame.head)),
+            "received" => phone.send(json!({"do": "received", "file": rest})).and_then(|id| phone.answer(&id, std::time::Duration::from_secs(30))).map(|frame| pretty(&frame.head)),
+            // A signature for the computer: one wave of a pen.
+            "signature" => {
+                let (width, height) = (300usize, 90usize);
+                let mut mask = vec![0u8; width * height];
+                for x in 0..width {
+                    let y = 45. + 34. * (x as f32 / 22.).sin() * (1. - x as f32 / 400.);
+                    for (at, ink) in mask.iter_mut().skip(x).step_by(width).enumerate() { *ink = (255. * (3.5 - (at as f32 - y).abs())).clamp(0., 255.) as u8 }
+                }
+                phone.send_with(json!({"do": "signature", "width": width, "height": height}), mask).and_then(|id| phone.answer(&id, std::time::Duration::from_secs(30))).map(|frame| pretty(&frame.head))
+            }
             "seen" => phone.desk_seen().map(|seen| seen.map_or("the computer was never seen".into(), |secs| format!("the computer was seen {secs} s ago"))).map_err(|trouble| trouble.to_string()),
             "unpair" => phone.unpair().map(|()| "unpaired".into()),
             // Whatever comes next, answer or not: the note the computer posts when it ends the pairing.

@@ -420,6 +420,9 @@ pub struct Phone {
     /// What the phone is, from its `hello` (`PLATFORMS`); empty when it did not say. Settings files of earlier builds have none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub platform: String,
+    /// It takes PDFs into its 待读, from its `hello` (`Device::reading`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
     /// The secret, base64url without padding.
     pub secret: String,
     /// The relay it was paired through: a pairing goes on through it whatever the setting says later.
@@ -487,6 +490,10 @@ pub struct Device {
     /// What the phone is: one of `PLATFORMS`. Any other word, or none, is passed over: the phone is then only a phone.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub platform: String,
+    /// The app keeps a 待读 and fetches what waits for it (`delivery`). One of an earlier build does not say so: a PDF
+    /// left for it would wait for ever.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
 }
 
 /// The platforms a phone may say it is in its `hello` (`Device::platform`).
@@ -838,7 +845,7 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
             None
         }
         Request::Signature { id, width, height, mask } => {
-            send(written(id, crate::annotpdf::Signature::new(*width, *height, &mask.0).and_then(|ink| ink.save(desk.root))));
+            send(written(id, crate::ink::Signature::new(*width, *height, &mask.0).and_then(|ink| ink.save(desk.root))));
             None
         }
         Request::Call { id, tool, args } => {
@@ -1615,7 +1622,7 @@ mod tests {
     #[test]
     fn a_request_is_read() {
         let hello = request(&json!({"v": 1, "id": "a1", "do": "hello", "device": {"id": "D", "name": "Pixel", "app": "1.0", "platform": "android"}})).unwrap();
-        assert_eq!(hello, Request::Hello { id: "a1".into(), device: Device { id: "D".into(), name: "Pixel".into(), app: "1.0".into(), platform: "android".into() } });
+        assert_eq!(hello, Request::Hello { id: "a1".into(), device: Device { id: "D".into(), name: "Pixel".into(), app: "1.0".into(), platform: "android".into(), ..Default::default() } });
         let Request::Hello { device, .. } = hello else { unreachable!() };
         assert_eq!(device.platform(), Some("android"));
         // A platform not known, or none, is passed over; the hello is read all the same.

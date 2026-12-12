@@ -33,7 +33,7 @@ What to put in App Store Connect's review notes, and what a reviewer needs to kn
   transit; standard algorithms through the system's framework, so `ITSAppUsesNonExemptEncryption` is `NO` in
   `project.yml` (App Store Connect then asks no export question for each build). Whether the app's distribution in a given country also needs an export filing is the owner's to
   confirm (App Store Connect's export compliance questions).
-- Camera: `NSCameraUsageDescription` covers pairing and optional signature scans. The app keeps only confirmed ink and sends it to the paired computer on request. The system share sheet can share a PDF with another device or app.
+- Camera: `NSCameraUsageDescription` covers pairing and optional signature scans. The app keeps only confirmed ink and sends it to the paired computer on request. `NSPhotoLibraryAddUsageDescription` is for saving the signature image to Photos from the share sheet; photos are never read through it (the picker runs outside the app). The system share sheet can share a PDF with another device or app.
 - Microphone and speech recognition: `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` say
   that holding the ask button turns what is said into the question's words, with the system's speech recognition (on the
   device when the device supports it; otherwise the system sends the sound to Apple's recognition, as its own prompt

@@ -1,7 +1,6 @@
 import SwiftUI
 import PhotosUI
 import VisionKit
-import PDFKit
 
 /// Only black ink coverage survives the scan. The background is estimated around each pixel so a
 /// shadow across the sheet doesn't turn into a rectangle around the signature.
@@ -67,39 +66,19 @@ struct Ink: Codable, Sendable, Equatable {
               let cg = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return UIImage() }
         return UIImage(cgImage: cg)
     }
+}
 
-    func rect(_ size: CGSize, _ centre: CGPoint, _ fraction: CGFloat) -> CGRect {
-        let ratio = CGFloat(height) / CGFloat(width)
-        let w = min(size.width * fraction, size.height / ratio)
-        let h = w * ratio
-        return CGRect(x: max(0, min(centre.x * size.width - w/2, size.width - w)), y: max(0, min(centre.y * size.height - h/2, size.height - h)), width: w, height: h)
-    }
+/// The signature for another app: black ink on nothing.
+struct SharedInk: Transferable {
+    let ink: Ink
 
-    /// PDFKit draws each page as PDF content, including its annotations. Keep the displayed crop and rotation.
-    func signed(_ source: URL, index: Int, centre: CGPoint, fraction: CGFloat, to output: URL) throws {
-        guard source != output, let doc = PDFDocument(url: source), !doc.isEncrypted, (0..<doc.pageCount).contains(index) else { throw PeerError.broken() }
-        let pages = (0..<doc.pageCount).compactMap { doc.page(at: $0) }
-        guard pages.count == doc.pageCount else { throw PeerError.broken() }
-        let stamp = image
-        try UIGraphicsPDFRenderer(bounds: .zero).writePDF(to: output) { renderer in
-            for (i, page) in pages.enumerated() {
-                let crop = page.bounds(for: .cropBox).size
-                let size = page.rotation.isMultiple(of: 180) ? crop : CGSize(width: crop.height, height: crop.width)
-                renderer.beginPage(withBounds: CGRect(origin: .zero, size: size), pageInfo: [:])
-                let context = renderer.cgContext
-                context.saveGState()
-                context.translateBy(x: 0, y: size.height)
-                context.scaleBy(x: 1, y: -1)
-                page.draw(with: .cropBox, to: context)
-                context.restoreGState()
-                if i == index { stamp.draw(in: rect(size, centre, fraction)) }
-            }
-        }
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .png) { $0.ink.image.pngData() ?? Data() }
+            .suggestedFileName(String(localized: "手写签名") + ".png")
     }
 }
 
 struct SignatureManager: View {
-    var placing = false
     @State private var removing = false
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -119,7 +98,7 @@ struct SignatureManager: View {
                     }
                     PhotosPicker(selection: $selected, matching: .images) { Label("从照片提取", systemImage: "photo") }
                 } footer: {
-                    Text("在白纸上用深色笔签名，取景时只保留签名。只保存确认后的笔迹。")
+                    Text("在白纸上用深色笔签名，取景时只保留签名。存下来是透明底的图片，可以放进其他软件。")
                 }
                 if let ink = draft ?? model.reading.ink {
                     Section {
@@ -130,11 +109,11 @@ struct SignatureManager: View {
                                     try model.reading.save(ink)
                                     draft = nil
                                     message = nil
-                                    if placing { dismiss() }
                                 } catch { message = error.localizedDescription }
                             }
                             Button("放弃这次扫描") { draft = nil }
                         } else {
+                            ShareLink(item: SharedInk(ink: ink), preview: SharePreview(Text("手写签名"), image: Image(uiImage: ink.image))) { Label("分享图片", systemImage: "square.and.arrow.up") }
                             if model.peer is RelayPeer {
                                 Button("发到电脑") { confirm = true }.disabled(sending)
                             }
@@ -199,97 +178,6 @@ private struct ScanInk: UIViewControllerRepresentable {
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) { done(nil) }
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
             done(scan.pageCount > 0 ? scan.imageOfPage(at: 0) : nil)
-        }
-    }
-}
-
-struct SignSheet: View {
-    let url: URL
-    let title: String
-    let start: Int
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var doc: PDFDocument?
-    @State private var stamp: UIImage?
-    @State private var preview: UIImage?
-    @State private var index = 0
-    @State private var centre = CGPoint(x: 0.7, y: 0.8)
-    @State private var fraction: CGFloat = 0.24
-    @State private var manage = false
-    @State private var error: String?
-    @State private var saving = false
-
-    var body: some View {
-        NavigationStack {
-            VStack {
-                if let preview {
-                    GeometryReader { room in
-                        let ratio = min(room.size.width / preview.size.width, room.size.height / preview.size.height)
-                        let size = CGSize(width: preview.size.width * ratio, height: preview.size.height * ratio)
-                        ZStack(alignment: .topLeading) {
-                            Image(uiImage: preview).resizable().frame(width: size.width, height: size.height)
-                            if let ink = model.reading.ink, let stamp {
-                                let box = ink.rect(size, centre, fraction)
-                                Image(uiImage: stamp).resizable().frame(width: box.width, height: box.height).position(x: box.midX, y: box.midY)
-                            }
-                        }
-                        .frame(width: size.width, height: size.height)
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in centre = CGPoint(x: value.location.x / size.width, y: value.location.y / size.height) })
-                        .position(x: room.size.width / 2, y: room.size.height / 2)
-                    }
-                }
-                if let doc {
-                    HStack {
-                        Button { flip(index-1) } label: { Image(systemName: "chevron.left") }.disabled(index == 0)
-                        Text(verbatim: "\(index+1) / \(doc.pageCount)").monospacedDigit()
-                        Button { flip(index+1) } label: { Image(systemName: "chevron.right") }.disabled(index+1 >= doc.pageCount)
-                        Slider(value: $fraction, in: 0.05...0.85).accessibilityLabel(Text("签名大小"))
-                    }
-                }
-                if let error { Text(verbatim: error).foregroundStyle(.red) }
-                Text("拖动签名调整位置。签名是图像，副本会加入本机待读。").font(.footnote).foregroundStyle(.secondary)
-                Button("手写签名") { manage = true }
-            }
-            .padding().background(Color(uiColor: .secondarySystemBackground))
-            .navigationTitle("签署 PDF").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("另存副本") { save() }.disabled(saving || model.reading.ink == nil || preview == nil) }
-            }
-            .disabled(saving)
-            .interactiveDismissDisabled(saving)
-            .onChange(of: model.reading.ink, initial: true) { _, ink in stamp = ink?.image }
-            .sheet(isPresented: $manage) { SignatureManager(placing: true) }
-            .onAppear {
-                guard doc == nil else { return }
-                guard let pdf = PDFDocument(url: url), !pdf.isEncrypted, pdf.pageCount > 0 else { error = String(localized: "无法签署受保护或打不开的 PDF。"); return }
-                doc = pdf
-                flip(max(0, min(start-1, pdf.pageCount-1)))
-                manage = model.reading.ink == nil
-            }
-        }
-    }
-
-    private func flip(_ i: Int) {
-        guard let page = doc?.page(at: i) else { return }
-        index = i
-        preview = page.thumbnail(of: CGSize(width: 1500, height: 1500), for: .cropBox)
-    }
-
-    private func save() {
-        guard let ink = model.reading.ink else { return }
-        saving = true
-        let file = URL.temporaryDirectory.appending(path: "Signed-\(UUID().uuidString.prefix(8)).pdf")
-        Task {
-            defer { saving = false; try? FileManager.default.removeItem(at: file) }
-            do {
-                try await Task.detached { [url, index, centre, fraction] in
-                    try ink.signed(url, index: index, centre: centre, fraction: fraction, to: file)
-                }.value
-                let name = SharedPDF(url: url, title: title).stem
-                if model.reading.add(file, title: String(localized: "\(name)（已签名）.pdf")) { dismiss() } else { self.error = model.reading.problem }
-            } catch { self.error = error.localizedDescription }
         }
     }
 }

@@ -30,46 +30,28 @@ final class ReadingListTests: XCTestCase {
         XCTAssertNil(ReadingList(folder: folder).ink)
     }
 
-    func testSigningPreservesOriginalPageCountAndPlacement() throws {
+    func testTheSharedPictureIsInkOnNothing() throws {
+        let data = try XCTUnwrap(Ink(width: 2, height: 1, mask: Data([255, 0])).image.pngData())
+        let picture = try XCTUnwrap(UIImage(data: data)?.cgImage)
+        XCTAssertEqual([picture.width, picture.height], [2, 1])
+        var rgba = [UInt8](repeating: 9, count: 8)
+        let canvas = try XCTUnwrap(CGContext(data: &rgba, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        canvas.clear(CGRect(x: 0, y: 0, width: 2, height: 1))
+        canvas.draw(picture, in: CGRect(x: 0, y: 0, width: 2, height: 1))
+        XCTAssertEqual(rgba, [0, 0, 0, 255, 0, 0, 0, 0])
+    }
+
+    func testAPDFSharedToTheAppIsTakenInOnceAndRemoved() throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let list = ReadingList(folder: folder)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let original = folder.appending(path: "in.pdf")
-        let output = folder.appending(path: "out.pdf")
-        let page = CGRect(x: 0, y: 0, width: 200, height: 300)
-        let data = UIGraphicsPDFRenderer(bounds: page).pdfData { renderer in
-            renderer.beginPage()
-            renderer.beginPage()
-            UIColor.black.setFill()
-            renderer.fill(CGRect(x: 4, y: 6, width: 6, height: 6))
-        }
-        let doc = try XCTUnwrap(PDFDocument(data: data))
-        let second = try XCTUnwrap(doc.page(at: 1))
-        second.rotation = 90
-        XCTAssertTrue(doc.write(to: original))
-        let before = try Data(contentsOf: original)
-        let ink = Ink(width: 2, height: 1, mask: Data([255,255]))
-        try ink.signed(original, index: 1, centre: CGPoint(x: 0.25, y: 0.6), fraction: 0.2, to: output)
-        XCTAssertEqual(try Data(contentsOf: original), before)
-        let copy = try XCTUnwrap(PDFDocument(url: output))
-        XCTAssertEqual(copy.pageCount, 2)
-        let signed = try XCTUnwrap(copy.page(at: 1))
-        let size = CGSize(width: 300, height: 200)
-        XCTAssertEqual(signed.bounds(for: .cropBox).size, size)
-        let preview = second.thumbnail(of: CGSize(width: 1500, height: 1500), for: .cropBox)
-        XCTAssertEqual(preview.size.width / preview.size.height, 1.5, accuracy: 0.01)
-        let drawn = try XCTUnwrap(signed.thumbnail(of: size, for: .cropBox).cgImage)
-        var gray = [UInt8](repeating: 255, count: 300*200)
-        let canvas = try XCTUnwrap(CGContext(data: &gray, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 300, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
-        canvas.draw(drawn, in: CGRect(origin: .zero, size: size))
-        XCTAssertLessThan(gray[120*300+75], 50)
-        XCTAssertLessThan(gray[7*300+291], 50)
-        XCTAssertGreaterThan(gray[80*300+75], 200)
+        let source = folder.appending(path: "source")
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 300)).pdfData { $0.beginPage() }.write(to: source)
         let inbox = folder.appending(path: "shared")
-        try OutboxStore.keepForReading(output, name: "Signed.pdf", folder: inbox)
+        try OutboxStore.keepForReading(source, name: "Paper.pdf", folder: inbox)
         list.takeShared(from: inbox)
         list.takeShared(from: inbox)
-        XCTAssertEqual(list.items.first?.title, "Signed.pdf")
+        XCTAssertEqual(list.items.map(\.title), ["Paper.pdf"])
         XCTAssertEqual(ReadingList(folder: folder).items.count, 1)
         list.remove(try XCTUnwrap(list.items.first))
         XCTAssertTrue(list.items.isEmpty)

@@ -165,7 +165,6 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
     val count = s.keep("count") { Held(0) }
     /** The file shown: a citation without one is given the paper's first PDF. */
     val file = s.keep("file") { Held(target.file) }
-    var signing by remember { mutableStateOf(false) }
     val reader = s.keep("reader") { PdfReader() }
     val asking = s.keep("asking") { PdfAsk() }
     val noPdf = stringResource(R.string.no_pdf)
@@ -210,7 +209,7 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
                     }
                     ReaderMenu(reader, share = {
                         (fetch.value as? Fetch.Ready)?.let { sharePdf(s.state, context, it.file, target.title) }
-                    }, sign = { signing = true }) { tint -> reader.tint = tint; prefs.edit().putString("tint", tint.key).apply() }
+                    }) { tint -> reader.tint = tint; prefs.edit().putString("tint", tint.key).apply() }
                 }
             }
         }
@@ -222,10 +221,7 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
                 if (state.total > 0) Text("${shownBytes(state.held)} / ${shownBytes(state.total)}", style = MaterialTheme.typography.bodySmall, color = wisp.muted)
                 Text(stringResource(R.string.taking_pdf), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
             }
-            is Fetch.Ready -> {
-                PdfPages(s, state.file, file.value, target, reader, asking, current, count)
-                if (signing) LocalPdf(s.state, state.file, target.title, current.value, true) { signing = false }
-            }
+            is Fetch.Ready -> PdfPages(s, state.file, file.value, target, reader, asking, current, count)
             is Fetch.Failed -> Failed(state.error) { retry.value++ }
         }
     }
@@ -297,10 +293,9 @@ data class Follow(val index: Int, val offset: Int)
 
 /** The reader's menu: the pages' tint, and column-follow when the paper has columns. */
 @Composable
-private fun ReaderMenu(reader: PdfReader, share: () -> Unit, sign: () -> Unit, choose: (PageTint) -> Unit) {
+private fun ReaderMenu(reader: PdfReader, share: () -> Unit, choose: (PageTint) -> Unit) {
     DropdownMenu(expanded = reader.menuShown, onDismissRequest = { reader.menuShown = false }) {
         DropdownMenuItem(text = { Text(stringResource(R.string.share_pdf)) }, onClick = { reader.menuShown = false; share() })
-        DropdownMenuItem(text = { Text(stringResource(R.string.ink)) }, onClick = { reader.menuShown = false; sign() })
         Text(stringResource(R.string.pdf_tint), style = MaterialTheme.typography.labelMedium, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         for (tint in PageTint.entries) DropdownMenuItem(
             text = { Text(stringResource(tint.label)) },

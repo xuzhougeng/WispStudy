@@ -107,7 +107,7 @@ class RelayPeer(
     val keys = RemoteKeys(requireNotNull(pairing.secretBytes?.takeIf { it.size == 32 }) { "a pairing's secret is 32 bytes" })
     /** What this computer answered, kept on the phone for when it cannot be reached. */
     val shelf = OfflineShelf(offline ?: kotlin.io.path.createTempDirectory("offline").toFile(), keys.room)
-    private val device = jsonOf("id" to deviceId, "name" to deviceName, "app" to appVersion, "platform" to "android")
+    private val device = jsonOf("id" to deviceId, "name" to deviceName, "app" to appVersion, "platform" to "android", "reading" to true)
 
     /** One relay of the pairing as the phone reaches it: the room there, and the last frame read from it (under `lock`). */
     private inner class Way(val url: String) {

@@ -305,11 +305,11 @@ The note is `remote::notice`, posted by `Desk::notify` on every relay of every p
 
 Run by hand on 2026-12-08 against `remote_desk --mock-ask --notice 45`: on the iPhone 18 Pro simulator a notice that waited on the relay came in on pairing and on launch, as a notification over the app and a row with the library and 「41 秒钟前」, the permission asked from the card, the notification tapped opened the conversation with 接着问, and a notice about the conversation on screen was not shown; in the `Pixel9_API36` emulator the same, the app frozen in the background read nothing until the job was run, then posted one notification for two notices of one conversation, which opened the conversation, Back leading to its library.
 
-### 待读 and 手写签名 on the phone
+### 待读 and the signature on the phone
 
 The reading list belongs to the phone. In both apps `ReadingList` gives the resumable PDF downloader its own directory (Application Support excluded from backups or Android's noBackupFilesDir). No cache trimming or removal on unpair. A title beside a finished PDF makes it visible. A lost acknowledgement reuses that same file. The phone checks on greeting, return to the foreground, reconnection, a reading note and manual refresh. The iOS extension publishes a finished PDF in a UUID directory in the app group. The app takes it on activation. Outbound sharing goes through ShareLink (including AirDrop) or ACTION_SEND with a temporary read grant for one copy.
 
-`Ink.extract` estimates the brightness of the paper around each pixel, removes the background and trims the edges. The person checks the result and saves one mask locally. Sending to the paired computer needs a separate confirmation. The stamp is placed in displayed crop coordinates, with its centre and width given as fractions of the preview. The signed copy joins the reading list. iOS draws PDFKit pages into a PDF renderer (interactive features can be flattened). Android appends an image with PDFBox. The source stays untouched. This is a visible handwriting image without a signing certificate.
+`Ink.extract` estimates the brightness of the paper around each pixel, removes the background and trims the edges. The person checks the result and saves one mask locally. 分享图片 hands it to another app as a PNG of black ink on nothing (ShareLink, or ACTION_SEND like a PDF); sending it to the paired computer needs a separate confirmation. Putting it on a PDF was built and taken out again (2026-12-12): placing it page by page was more trouble than it was worth, and the programs a signature is wanted in place pictures themselves.
 
 ## The phone
 
@@ -488,7 +488,7 @@ Must:
 - `hello`:
   - Send it first, with `device: {id, name, app, platform}`. `platform` is `"android"` or `"ios"`.
   - `id` is the same on every launch: the computer answers no other device after the first `hello`.
-- With `reading: true`, check pending PDFs on reconnect and on the reading note. See "Protocol changes" for the two file transfers.
+- With `reading: true` in the answer, say `reading: true` in `device` and check pending PDFs on reconnect and on the reading note. See "Protocol changes" for the two file transfers.
 - Calls: only the tools of `remote::ALLOWED`. Their arguments and results are those of `docs/CLI.md` and `docs/EXTENSIONS.md`, and a picture is the body.
 - `ask`: the events of "Events of an `ask`". `stop` names the `ask`.
 - Answers: an answer's text is Markdown with tables and formulas. Its `wisp-study://open?library=…&paper=…&page=…&file=…&quote=…` links (`shown`) open the paper at the page, with the quotation found.
@@ -538,7 +538,7 @@ Tried on 2026-12-08 in a scripted window (`WISP_STUDY_DEV`, `phone:relay=…`, `
 
 ## Protocol changes
 
-- **待读 and 手写签名** (v1). A new desk advertises `reading: true` in `hello`. A `note` of kind `reading` is a wake-up only. `do: "reading"` lists `ok.items` (each `{id,title}`) waiting for this pairing. `readingFile` (`file` is that id, `from` as in `file`) has the same parts and SHA-256 as `file`. `received` (`file`) releases the desk's staged copy, idempotently, only after the phone kept the checked PDF and its title. The server chooses the room from the authenticated pairing, never a field in the request. `signature` carries integer `width`, `height` and a body of width × height black ink opacities (0 transparent to 255 opaque, rows from the top, up to 640 × 360). Only on an explicit send. Only the mask travels, no original photograph. Both writes answer `ok: {}`. No relay changes.
+- **待读 and 手写签名** (v1). A new desk advertises `reading: true` in `hello`, and a phone that fetches says `reading: true` in its `device`: the window offers to send a PDF only to such a phone. A `note` of kind `reading` is a wake-up only. `do: "reading"` lists `ok.items` (each `{id,title}`) waiting for this pairing. `readingFile` (`file` is that id, `from` as in `file`) has the same parts and SHA-256 as `file`. `received` (`file`) releases the desk's staged copy, idempotently, only after the phone kept the checked PDF and its title. The server chooses the room from the authenticated pairing, never a field in the request. `signature` carries integer `width`, `height` and a body of width × height black ink opacities (0 transparent to 255 opaque, rows from the top, up to 640 × 360). Only on an explicit send. Only the mask travels, no original photograph. Both writes answer `ok: {}`. No relay changes.
 
 - **A relay with a key** (built, 2026-12-08; "A relay with a key"): a relay may open rooms only for a `PUT` carrying `Wisp-Relay-Key`; a phone answered 401 with `code` `key` waits for the computer to open the room. Older phones read that 401 as the pairing ended (PRs 633 and 634 made the iPhone and the Android app wait), so a keyed relay wants those builds. The Worker (`relay-worker/`) keeps the same rule, its key a secret `RELAY_KEY`, and its column in 怎样得到一个中转 says it can be given one.
 

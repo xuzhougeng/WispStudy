@@ -7,11 +7,6 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
-import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
-import com.tom_roush.pdfbox.util.Matrix
 import com.wisp.study.remote.Ink
 import com.wisp.study.remote.PdfCache
 import com.wisp.study.remote.RelayPeer
@@ -121,38 +116,6 @@ class ReadingList(private val context: Context) {
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         Ink.extract(bitmap.width, bitmap.height, pixels)
-    }
-
-    /** Append only the stamp, preserving searchable text, links, page boxes and all the other pages. */
-    suspend fun sign(source: File, name: String, index: Int, x: Float, y: Float, fraction: Float, ink: Ink) {
-        withContext(Dispatchers.IO) {
-            PDFBoxResourceLoader.init(context.applicationContext)
-            val copy = File(folder, randomHex() + ".pdf")
-            try {
-                PDDocument.load(source).use { doc ->
-                    require(!doc.isEncrypted)
-                    val page = doc.getPage(index)
-                    val box = page.cropBox
-                    val angle = page.rotation
-                    val sideways = angle == 90 || angle == 270
-                    val height = if (sideways) box.width else box.height
-                    val stamp = ink.rect(if (sideways) box.height else box.width, height, x, y, fraction)
-                    val image = LosslessFactory.createFromImage(doc, ink.bitmap())
-                    PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { stream ->
-                        stream.transform(Matrix.getTranslateInstance(box.lowerLeftX, box.lowerLeftY))
-                        when (angle) {
-                            90 -> stream.transform(Matrix(0f,1f,-1f,0f,box.width,0f))
-                            180 -> stream.transform(Matrix(-1f,0f,0f,-1f,box.width,box.height))
-                            270 -> stream.transform(Matrix(0f,-1f,1f,0f,0f,box.height))
-                        }
-                        stream.drawImage(image, stamp.x, height-stamp.y-stamp.h, stamp.w, stamp.h)
-                    }
-                    doc.save(copy)
-                }
-                title(copy).writeText(context.getString(R.string.signed_pdf, name.pdfStem()))
-            } catch (e: Exception) { copy.delete(); throw e }
-        }
-        items = list()
     }
 }
 

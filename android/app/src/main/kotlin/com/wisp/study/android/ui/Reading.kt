@@ -61,19 +61,29 @@ private fun uri(context: Context, file: File): Uri =
 
 /** Only a disposable copy of the selected PDF is lent, with a temporary read grant. */
 fun sharePdf(state: AppState, context: Context, file: File, title: String) {
+    val stem = title.pdfStem().filter { it.isLetterOrDigit() || it in " -_" }.take(48).ifBlank { "Paper" }
+    share(state, context, "$stem.pdf", "application/pdf") { file.copyTo(it) }
+}
+
+/** The signature for another app: black ink on nothing. */
+private fun shareInk(state: AppState, context: Context, ink: Ink) =
+    share(state, context, context.getString(R.string.ink) + ".png", "image/png") { copy ->
+        copy.outputStream().use { ink.bitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+private fun share(state: AppState, context: Context, name: String, kind: String, write: (File) -> Unit) {
     state.scope.launch {
         try {
             val copy = withContext(Dispatchers.IO) {
                 val folder = File(context.cacheDir, "exports").also { it.mkdirs() }
                 folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000 }?.forEach { it.deleteRecursively() }
-                val stem = title.pdfStem().filter { it.isLetterOrDigit() || it in " -_" }.take(48).ifBlank { "Paper" }
-                file.copyTo(File(File(folder, randomHex()), "$stem.pdf"))
+                File(File(folder, randomHex()).also { it.mkdirs() }, name).also(write)
             }
             val address = uri(context, copy)
             val share = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
+                type = kind
                 putExtra(Intent.EXTRA_STREAM, address)
-                clipData = ClipData.newUri(context.contentResolver, title, address)
+                clipData = ClipData.newUri(context.contentResolver, name, address)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(share, null))
@@ -141,12 +151,12 @@ fun ReadingDialog(state: AppState) {
             dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    opened?.let { LocalPdf(state, it.file, it.title, 1, false) { opened = null } }
+    opened?.let { LocalPdf(state, it.file, it.title) { opened = null } }
     if (manage) InkManager(state) { manage = false }
 }
 
 @Composable
-private fun InkManager(state: AppState, placing: Boolean = false, close: () -> Unit) {
+private fun InkManager(state: AppState, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val list = state.reading
@@ -182,7 +192,6 @@ private fun InkManager(state: AppState, placing: Boolean = false, close: () -> U
             list.save(ink)
             draft = null
             message = null
-            if (placing && ink != null) close()
         } catch (_: Exception) { message = context.getString(R.string.reading_error) }
     }
     Sheet(close) {
@@ -200,6 +209,7 @@ private fun InkManager(state: AppState, placing: Boolean = false, close: () -> U
                     Button(onClick = { save(ink) }) { Text(stringResource(R.string.ink_keep)) }
                     TextButton(onClick = { draft = null }) { Text(stringResource(R.string.ink_discard)) }
                 } else {
+                    OutlinedButton(onClick = { shareInk(state, context, ink) }) { Text(stringResource(R.string.ink_share)) }
                     if (state.peer is RelayPeer) Button(onClick = { confirm = true }, enabled = !sending) { Text(stringResource(R.string.ink_send)) }
                     TextButton(onClick = { removing = true }, enabled = !sending) { Text(stringResource(R.string.ink_remove)) }
                 }
@@ -248,16 +258,9 @@ private fun drawPage(file: File, index: Int): PagePreview {
 }
 
 @Composable
-fun LocalPdf(state: AppState, file: File, title: String, start: Int, sign: Boolean, close: () -> Unit) {
-    val list = state.reading
+private fun LocalPdf(state: AppState, file: File, title: String, close: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var index by remember { mutableIntStateOf((start-1).coerceAtLeast(0)) }
-    var signing by remember { mutableStateOf(sign) }
-    var manage by remember { mutableStateOf(sign && list.ink == null) }
-    var centre by remember { mutableStateOf(Offset(.7f,.8f)) }
-    var fraction by remember { mutableFloatStateOf(.24f) }
-    var saving by remember { mutableStateOf(false) }
+    var index by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<PagePreview?>(null) }
     LaunchedEffect(index) {
@@ -267,32 +270,20 @@ fun LocalPdf(state: AppState, file: File, title: String, start: Int, sign: Boole
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = true }
     }
-    val ink = list.ink
     Sheet(close) {
-        Bar(if (signing) stringResource(R.string.sign_pdf) else title, onBack = close) {
-            if (!signing) IconButton(onClick = { sharePdf(state, context, file, title) }) { Icon(Icons.Outlined.Share, stringResource(R.string.share_pdf)) }
-            TextButton(onClick = { if (signing || ink == null) manage = true; signing = true }) { Text(stringResource(R.string.ink)) }
+        Bar(title, onBack = close) {
+            IconButton(onClick = { sharePdf(state, context, file, title) }) { Icon(Icons.Outlined.Share, stringResource(R.string.share_pdf)) }
         }
-        if (error) Text(stringResource(R.string.ink_error), color = wisp.warn)
+        if (error) Text(stringResource(R.string.read_failed), color = wisp.warn)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
             preview?.let { page ->
                 val bitmap = page.bitmap
                 val ratio = bitmap.width.toFloat() / bitmap.height
                 val w = minOf(maxWidth, maxHeight*ratio)
                 val h = w / ratio
-                var zoom by remember(index, signing) { mutableFloatStateOf(1f) }
-                var pan by remember(index, signing) { mutableStateOf(Offset.Zero) }
-                val gesture = if (signing) Modifier.pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val change = awaitPointerEvent().changes.first()
-                            if (change.pressed) {
-                                centre = Offset(change.position.x / size.width, change.position.y / size.height)
-                                change.consume()
-                            }
-                        }
-                    }
-                } else Modifier.pointerInput(Unit) {
+                var zoom by remember(index) { mutableFloatStateOf(1f) }
+                var pan by remember(index) { mutableStateOf(Offset.Zero) }
+                val gesture = Modifier.pointerInput(Unit) {
                     detectTransformGestures { _, move, factor, _ ->
                         zoom = (zoom*factor).coerceIn(1f, 5f)
                         val extra = (zoom-1f)/2
@@ -301,35 +292,13 @@ fun LocalPdf(state: AppState, file: File, title: String, start: Int, sign: Boole
                 }
                 Box(Modifier.size(w,h).then(gesture)) {
                     Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
-                    if (signing && ink != null) {
-                        val stamp = ink.rect(w.value,h.value,centre.x,centre.y,fraction)
-                        Image(remember(ink) { ink.bitmap().asImageBitmap() }, null, Modifier.offset(stamp.x.dp,stamp.y.dp).size(stamp.w.dp,stamp.h.dp))
-                    }
                 }
             }
         }
-        if (signing) Text(stringResource(R.string.ink_place), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            IconButton(onClick = { index-- }, enabled = index > 0 && !saving) { Text("‹") }
+            IconButton(onClick = { index-- }, enabled = index > 0) { Text("‹") }
             Text("${index+1} / ${preview?.count ?: "…"}")
-            IconButton(onClick = { index++ }, enabled = index+1 < (preview?.count ?: 0) && !saving) { Text("›") }
-            if (signing) {
-                Slider(fraction, { fraction = it }, Modifier.weight(1f), valueRange = .05f.. .85f)
-                Button(enabled = !saving && ink != null && preview != null, onClick = {
-                    if (ink == null) return@Button
-                    saving = true
-                    scope.launch {
-                        try {
-                            list.sign(file,title,index,centre.x,centre.y,fraction,ink)
-                            Toast.makeText(context,R.string.ink_saved,Toast.LENGTH_LONG).show()
-                            close()
-                        } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { error = true }
-                        finally { saving = false }
-                    }
-                }) { Text(stringResource(R.string.ink_export)) }
-            }
+            IconButton(onClick = { index++ }, enabled = index+1 < (preview?.count ?: 0)) { Text("›") }
         }
     }
-    if (manage) InkManager(state, placing = true) { manage = false }
 }
