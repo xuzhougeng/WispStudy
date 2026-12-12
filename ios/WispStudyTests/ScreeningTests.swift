@@ -230,6 +230,33 @@ final class ScreeningTests: XCTestCase {
         XCTAssertFalse(Screening.of(library: try library, peer: slow) === first)
     }
 
+    /// A list with no paper in it says which it is: papers waiting in 筛选, all judged and none included, or an empty library.
+    func testAnEmptyListSaysWhy() {
+        XCTAssertEqual(EmptyLibrary.of(inbox: 24, waiting: 24, passed: 0, sending: false), .waiting)
+        XCTAssertEqual(EmptyLibrary.of(inbox: 24, waiting: nil, passed: 0, sending: false), .waiting, "the list says so before the queue is counted")
+        XCTAssertEqual(EmptyLibrary.of(inbox: 24, waiting: 0, passed: 0, sending: false), .waiting, "a computer that cannot count its queue")
+        XCTAssertEqual(EmptyLibrary.of(inbox: 1, waiting: 0, passed: 23, sending: true), .waiting, "the last decision is on its way")
+        XCTAssertEqual(EmptyLibrary.of(inbox: 4, waiting: 0, passed: 24, sending: false), .passed(24))
+        XCTAssertEqual(EmptyLibrary.of(inbox: 0, waiting: 0, passed: 24, sending: false), .passed(24), "all 排除")
+        XCTAssertEqual(EmptyLibrary.of(inbox: 0, waiting: nil, passed: 0, sending: false), .counting)
+        XCTAssertEqual(EmptyLibrary.of(inbox: 0, waiting: 0, passed: 0, sending: false), .nothing)
+    }
+
+    /// The library's list follows the visit to its 筛选, down to the last paper.
+    @MainActor
+    func testTheListFollowsTheVisit() async throws {
+        let (library, peer) = (try library, DemoPeer(pace: 0))
+        XCTAssertNil(Screening.visit(library: library, peer: peer))
+        let screening = Screening.of(library: library, peer: peer)
+        XCTAssertNil(Screening.visit(library: library, peer: peer), "nothing to say before its queue is read")
+        await screening.start()
+        XCTAssertTrue(Screening.visit(library: library, peer: peer) === screening)
+        XCTAssertNil(Screening.visit(library: library, peer: DemoPeer(pace: 0)), "another computer's")
+        await decideThrough(screening)
+        XCTAssertEqual(Screening.visit(library: library, peer: peer)?.total, 0)
+        XCTAssertEqual(Screening.visit(library: library, peer: peer)?.sending, false)
+    }
+
     @MainActor
     func testADecisionNotYetSentIsTakenBackHere() async throws {
         let slow = Weak()

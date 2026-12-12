@@ -82,16 +82,28 @@ final class Screening {
         self.retry = retry
     }
 
-    /// The screening of each library whose decisions may still be on their way.
-    private static var held: [String: Screening] = [:]
+    /// The last visit to each library's 筛选: its decisions may still be on their way, and the library's list follows it.
+    @MainActor
+    @Observable
+    final class Visits {
+        fileprivate var held: [String: Screening] = [:]
+    }
+
+    private static let visits = Visits()
+
+    /// The last visit to `library`'s 筛选, once its queue was read.
+    static func visit(library: String, peer: any Peer) -> Screening? {
+        guard let kept = visits.held[library], kept.peer === peer, case .loaded = kept.load else { return nil }
+        return kept
+    }
 
     /// The screening of `library` for a visit to 筛选: the one of an earlier visit when its decisions are still on
     /// their way (the person left and came back on a weak network), so they are not decided and sent a second time
     /// beside it; else a new one.
     static func of(library: String, peer: any Peer) -> Screening {
-        if let kept = held[library], kept.peer === peer, kept.sending { return kept }
+        if let kept = visits.held[library], kept.peer === peer, kept.sending { return kept }
         let made = Screening(library: library, peer: peer)
-        held[library] = made
+        visits.held[library] = made
         return made
     }
 

@@ -2031,6 +2031,46 @@
         }
       }
     },
+    "文献都还在筛选里": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The papers are all in Screening"
+          }
+        }
+      }
+    },
+    "检索带来的文献先在「筛选」里等你判断，纳入的会出现在这里。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Papers from a search wait in Screening for you; those you include appear here."
+          }
+        }
+      }
+    },
+    "还没有纳入的文献": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No papers included yet"
+          }
+        }
+      }
+    },
+    "判断过的 %lld 篇是「不确定」或「排除」，纳入的会出现在这里。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Papers judged unsure or excluded: %lld. Those you include appear here."
+          }
+        }
+      }
+    },
     "这个文献库里有哪些文献和这篇相关？它们的结论有什么相同和不同？": {
       "localizations": {
         "en": {
