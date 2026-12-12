@@ -566,6 +566,8 @@ pub struct Library {
     pub auditing: Option<crate::audit::Checking>,
     /// 核查's figures: the check of a paper's figures this library keeps, when it has one (`audit_pictures.rs`).
     pub picturing: Option<crate::audit_pictures::Looking>,
+    /// 核查's figures held against their data (`audit_replot.rs`).
+    pub replotting: Option<crate::audit_replot::Replotting>,
     /// 核查's column: whether it stands beside the conversation, and which of its modules is on show (`audit_desk.rs`).
     pub audit_desk: crate::audit_desk::Desk,
     /// Where the fetched files came from, by file: (address, who listed it, version).
@@ -1657,6 +1659,7 @@ impl Workspace {
             guandan: None,
             auditing: None,
             picturing: None,
+            replotting: None,
             audit_desk: Default::default(),
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),

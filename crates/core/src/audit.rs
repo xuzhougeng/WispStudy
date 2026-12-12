@@ -45,6 +45,7 @@ pub mod handed;
 pub mod marks;
 pub mod panels;
 pub mod pictures;
+pub mod replot;
 pub mod reuse;
 pub mod runs;
 pub mod screen;

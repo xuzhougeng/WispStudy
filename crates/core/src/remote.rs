@@ -123,6 +123,9 @@ pub const PICTURE_BYTES_MOST: usize = 384 << 10;
 /// What a picture may be.
 pub const PICTURE_TYPES: [&str; 2] = ["image/jpeg", "image/png"];
 // The bounds, said with `hello`, keep the largest ask, sealed, under the relay's frame.
+/// The most decisions of 筛选 one `screen` carries (`decisions`), as its answer says (`most`): a phone that made several
+/// while the last were on their way sends them together, one request for all.
+pub const SCREEN_MOST: usize = 50;
 const _: () = assert!(PICTURE_BYTES_MOST + QUOTES_MOST * QUOTE_CHARS_MOST * 4 + 4096 < crate::relay::FRAME_MOST);
 
 // ---- keys and sealing
@@ -558,8 +561,9 @@ pub enum Request {
     /// A part of a file the phone sends to `library` (待发箱: a PDF or a file of references shared to the phone), the
     /// upload named by `upload`, the bytes in `body` (`request_of`).
     Put(Put),
-    /// The person's decision on a paper of 筛选, tapped on the phone (`screen`), onto the phone's write while it stands.
-    Screen { id: String, library: String, paper: String, status: String, write: Option<i64> },
+    /// The person's decisions on papers of 筛选, tapped on the phone (`screen`), onto the phone's write while it
+    /// stands: each a paper and its status, in the order made. One (`paper`, `status`), or several (`decisions`).
+    Screen { id: String, library: String, decisions: Vec<(String, String)>, write: Option<i64> },
     /// The last decision of that write taken back (`unscreen`).
     Unscreen { id: String, library: String, write: i64 },
 }
@@ -613,7 +617,15 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
         "stop" => Request::Stop { ask: words("ask"), id },
         "add" => Request::Add { library: words("library"), text: words("text"), article: article_of(&head["article"]), whole: head["whole"].as_bool().unwrap_or(false), tag: crate::model::clean_tag(&words("tag")).chars().take(TAG_CHARS_MOST).collect(), id },
         "podcast" => Request::Podcast { library: words("library"), paper: words("paper"), id },
-        "screen" => Request::Screen { library: words("library"), paper: words("paper"), status: words("status"), write: head["write"].as_i64(), id },
+        "screen" => {
+            let decisions: Vec<(String, String)> = match head["decisions"].as_array() {
+                Some(listed) => listed.iter().map(|made| (made["paper"].as_str().unwrap_or_default().to_string(), made["status"].as_str().unwrap_or_default().to_string())).collect(),
+                None => vec![(words("paper"), words("status"))],
+            };
+            if decisions.is_empty() { return Err(Some(error(&id, REFUSED, "没有要送的判断。"))) }
+            if decisions.len() > SCREEN_MOST { return Err(Some(error(&id, REFUSED, &format!("一次最多送 {SCREEN_MOST} 个判断。")))) }
+            Request::Screen { library: words("library"), decisions, write: head["write"].as_i64(), id }
+        }
         "unscreen" => Request::Unscreen { library: words("library"), write: head["write"].as_i64().unwrap_or(0), id },
         "put" => {
             let part = &head["part"];
@@ -824,8 +836,8 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
             });
             None
         }
-        Request::Screen { id, library, paper, status, write } => {
-            send(match screen(desk.root, library, paper, status, *write) {
+        Request::Screen { id, library, decisions, write } => {
+            send(match screen(desk.root, id, library, decisions, *write) {
                 Ok(row) => ok(id, row),
                 Err((code, sentence)) => error(id, code, &sentence),
             });
@@ -858,19 +870,37 @@ fn left_in_queue(store: &Store, info: &crate::libraries::LibraryInfo) -> usize {
     crate::screening::queue(papers.iter().chain(&inbox), &suggestions, &info.criteria, "").len()
 }
 
-/// The person's decision on a paper, tapped on a phone: written as the window writes one made on 筛选, with its
-/// record (`screening_record`, a write of the face 手机), so 筛选记录 lists it and it can be taken back there or from
-/// the phone. The reason kept is the assistant's when the person took its suggestion (`screening::reason_for`). It
-/// goes onto `write` while that write stands, else into a new one; the answer names the write it went into.
-pub fn screen(root: &Path, library: &str, paper: &str, status: &str, write: Option<i64>) -> Result<Value, (&'static str, String)> {
-    if !crate::screening::DECISIONS.iter().any(|(key, _, _)| *key == status) { return Err((REFUSED, format!("不支持的判断：{status}"))) }
+/// The person's decisions on papers, tapped on a phone (each a paper and its status, in the order made): written as
+/// the window writes those made on 筛选, with their record (`screening_record`, a write of the face 手机), so 筛选记录
+/// lists them and they can be taken back there or from the phone. The reason kept is the assistant's when the person
+/// took its suggestion (`screening::reason_for`). They go onto `write` while that write stands, else into a new one;
+/// the answer names the write they went into, and of the last decision its paper, what it became and what it was.
+/// A paper no longer in the library is passed over and named in `missing`, unless none is left to write. `most` is
+/// how many one `screen` may carry (`SCREEN_MOST`): a computer of an earlier build does not say it, and takes one.
+/// `request` is the request's id, kept with the write (`Store::record_screenings_for`): the phone sends a request
+/// again under it when no answer came, for minutes, and the same id is answered from what was written, after a
+/// restart too, and never written twice.
+pub fn screen(root: &Path, request: &str, library: &str, decisions: &[(String, String)], write: Option<i64>) -> Result<Value, (&'static str, String)> {
+    if let Some((_, status)) = decisions.iter().find(|(_, status)| !crate::screening::DECISIONS.iter().any(|(key, _, _)| key == status)) { return Err((REFUSED, format!("不支持的判断：{status}"))) }
     let (info, mut store) = screening_in(root, library)?;
-    let found = store.get_paper(paper).map_err(|_| (NOT_FOUND, "电脑上的文献库里没有这篇文献：它可能已经被删掉了。".to_string()))?;
-    let suggestion = store.suggestion(&found.id).map_err(|e| (FAILED, format!("{e:#}")))?.filter(|s| s.made_for(&info.criteria));
-    let reason = crate::screening::reason_for(&found, suggestion.as_ref(), status);
-    let decision = crate::screening_record::Decision { before: crate::screening::Before::of(&found), status: status.to_string(), reason, reviewed_at: crate::time::now_iso() };
-    let written = store.record_screenings(write, "phone", &info.criteria, &[decision]).map_err(|e| (FAILED, format!("{e:#}")))?;
-    Ok(json!({"write": written, "paper": found.id, "screening": status, "was": found.screening, "left": left_in_queue(&store, &info)}))
+    let (mut made, mut missing, mut last) = (vec![], vec![], None);
+    for (paper, status) in decisions {
+        let Ok(found) = store.get_paper(paper) else { missing.push(paper.clone()); continue };
+        let suggestion = store.suggestion(&found.id).map_err(|e| (FAILED, format!("{e:#}")))?.filter(|s| s.made_for(&info.criteria));
+        let reason = crate::screening::reason_for(&found, suggestion.as_ref(), status);
+        made.push(crate::screening_record::Decision { before: crate::screening::Before::of(&found), status: status.clone(), reason, reviewed_at: crate::time::now_iso() });
+        last = Some((found.id, status, found.screening));
+    }
+    let Some((paper, status, mut was)) = last else { return Err((NOT_FOUND, "电脑上的文献库里没有这篇文献：它可能已经被删掉了。".to_string())) };
+    let written = match store.screening_request(request, &paper).map_err(|e| (FAILED, format!("{e:#}")))? {
+        Some((written, before)) => {
+            was = before;
+            written
+        }
+        None => store.record_screenings_for(Some(request), write, "phone", &info.criteria, &made).map_err(|e| (FAILED, format!("{e:#}")))?,
+    };
+    let papers: Vec<&str> = made.iter().map(|d| d.paper_id()).collect();
+    Ok(json!({"write": written, "paper": paper, "screening": status, "was": was, "papers": papers, "missing": missing, "most": SCREEN_MOST, "left": left_in_queue(&store, &info)}))
 }
 
 /// The last decision of a phone's write taken back (`Store::take_back_screening`): its paper gets what it was before,
@@ -1743,6 +1773,10 @@ mod tests {
         assert_eq!(queue["papers"][0]["suggestion"]["verdict"], "included");
         let only = tools::call(&root, "screening_queue", &json!({"library": library, "group": "none", "limit": 1}), &fetch, &download).unwrap();
         assert_eq!((only["papers"][0]["title"].as_str(), only["matching"].as_u64()), (Some("Unsure"), Some(1)));
+        // What the phone holds is left out before the page: the next page begins after it, whatever has arrived.
+        let after = tools::call(&root, "screening_queue", &json!({"library": library, "skip": [ids[1], "P-none"], "limit": 1}), &fetch, &download).unwrap();
+        assert_eq!((after["papers"][0]["title"].as_str(), after["skipped"].as_u64(), after["matching"].as_u64()), (Some("Leaves"), Some(1), Some(3)));
+        assert_eq!(queue["skipped"].as_u64(), Some(0));
         let answer = |request: Request| { let mut said = None; answer(&request, &desk, &mut |frame: Frame| { said = Some(frame.head); true }); said.unwrap() };
         let head = |head: Value| request(&head).unwrap();
         // Taken as suggested: the reason is the assistant's. A second decision goes onto the same write.
@@ -1765,6 +1799,28 @@ mod tests {
         assert_eq!(answer(head(json!({"v": 1, "id": "x1", "do": "screen", "library": library, "paper": ids[1], "status": "pending"})))["code"], REFUSED);
         assert_eq!(answer(head(json!({"v": 1, "id": "x2", "do": "screen", "library": library, "paper": "P-none", "status": "included"})))["code"], NOT_FOUND);
         assert_eq!(answer(head(json!({"v": 1, "id": "x3", "do": "screen", "library": "none", "paper": ids[1], "status": "included"})))["code"], NOT_FOUND);
+        // Several decisions in one request, onto one write, in order; a paper gone is passed over and named.
+        let many = answer(head(json!({"v": 1, "id": "m1", "do": "screen", "library": library, "decisions": [{"paper": ids[2], "status": "irrelevant"}, {"paper": "P-none", "status": "included"}, {"paper": ids[1], "status": "uncertain"}]})));
+        assert_eq!((many["ok"]["paper"].as_str(), many["ok"]["screening"].as_str(), many["ok"]["papers"].clone(), many["ok"]["missing"].clone(), many["ok"]["most"].as_u64()), (Some(ids[1].as_str()), Some("uncertain"), json!([ids[2], ids[1]]), json!(["P-none"]), Some(SCREEN_MOST as u64)));
+        let store = Store::open(&info.dir).unwrap();
+        assert_eq!((store.get_paper(&ids[2]).unwrap().screening.as_str(), store.screening_writes().unwrap()[0].papers()), ("irrelevant", 2));
+        // The same request again, as a phone sends it when its answer was lost (the desk restarted meanwhile, so nothing
+        // of it is kept in memory): the same answer, nothing written twice.
+        let again = answer(head(json!({"v": 1, "id": "m1", "do": "screen", "library": library, "decisions": [{"paper": ids[2], "status": "irrelevant"}, {"paper": "P-none", "status": "included"}, {"paper": ids[1], "status": "uncertain"}]})));
+        assert_eq!((again["ok"]["write"].clone(), again["ok"]["was"].as_str(), again["ok"]["papers"].clone()), (many["ok"]["write"].clone(), many["ok"]["was"].as_str(), many["ok"]["papers"].clone()));
+        let lines = |store: &Store| store.screening_writes().unwrap().iter().map(|w| w.papers()).sum::<usize>();
+        assert_eq!(lines(&Store::open(&info.dir).unwrap()), lines(&store));
+        let first_again = answer(head(json!({"v": 1, "id": "s1", "do": "screen", "library": library, "paper": ids[1], "status": "included"})));
+        assert_eq!(first_again["ok"]["write"].as_i64(), Some(write));
+        // One undone takes the last of them back.
+        let back = answer(head(json!({"v": 1, "id": "m2", "do": "unscreen", "library": library, "write": many["ok"]["write"]})));
+        assert_eq!(back["ok"]["paper"].as_str(), Some(ids[1].as_str()));
+        // A status not a decision refuses the whole; past the bound, too.
+        assert_eq!(answer(head(json!({"v": 1, "id": "m3", "do": "screen", "library": library, "decisions": [{"paper": ids[0], "status": "included"}, {"paper": ids[1], "status": "pending"}]})))["code"], REFUSED);
+        assert_eq!(Store::open(&info.dir).unwrap().get_paper(&ids[0]).unwrap().screening, "pending");
+        let too_many: Vec<Value> = (0..=SCREEN_MOST).map(|_| json!({"paper": ids[0], "status": "included"})).collect();
+        assert_eq!(request(&json!({"v": 1, "id": "m4", "do": "screen", "library": library, "decisions": too_many})).unwrap_err().unwrap().head["error"], format!("一次最多送 {SCREEN_MOST} 个判断。"));
+        assert_eq!(request(&json!({"v": 1, "id": "m5", "do": "screen", "library": library, "decisions": []})).unwrap_err().unwrap().head["error"], "没有要送的判断。");
         let _ = std::fs::remove_dir_all(&root);
     }
 

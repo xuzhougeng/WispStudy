@@ -34,7 +34,7 @@ use crate::store::{SavedSearch, Store, Suggestion};
 use crate::structure;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Clone)]
@@ -606,6 +606,7 @@ pub fn catalog() -> Vec<ToolDef> {
                 "group": {"type": "string", "enum": ["included", "uncertain", "irrelevant", "differs", "stale", "none"], "description": "只列这一部分：助手建议纳入、不确定、排除的，与用户判断不同的（differs），按旧目标建议的（stale），还没有建议的（none）。不填列出全部。"},
                 "offset": {"type": "integer", "description": "从第几篇起（0 起），默认 0。"},
                 "limit": {"type": "integer", "description": "最多返回几篇，默认 20，最多 50。"},
+                "skip": {"type": "array", "items": {"type": "string"}, "description": "先去掉这些文献 ID（已经拿到或刚判断过的），再按 offset 和 limit 取。"},
             }),
             &[],
         ),
@@ -2965,13 +2966,18 @@ fn screening_queue(store: &mut Store, info: &LibraryInfo, args: &Value) -> Resul
     let group_of = |p: &Paper| screening::group(p, suggestions.get(&p.id), &info.criteria);
     let counts: Map<String, Value> = GROUPS.iter().map(|g| (g.to_string(), json!(queue.iter().filter(|p| group_of(p) == *g).count()))).filter(|(_, n)| n != &json!(0)).collect();
     let shown: Vec<&Paper> = queue.iter().copied().filter(|p| only.is_empty() || group_of(p) == only).collect();
-    let rows: Vec<Value> = shown.iter().skip(offset).take(limit).map(|p| {
+    // What the caller holds already is left out before the page is counted (a phone asks for the next page while its
+    // decisions are still on their way: those papers are in the queue here or not, and the page starts after them
+    // either way). `skipped` says how many of the part were, and that `skip` was read.
+    let skip: HashSet<String> = texts(args, "skip")?.into_iter().collect();
+    let kept: Vec<&Paper> = shown.iter().copied().filter(|p| !skip.contains(&p.id)).collect();
+    let rows: Vec<Value> = kept.iter().skip(offset).take(limit).map(|p| {
         let mut row = json!({"id": p.id, "title": p.title, "authors": p.authors, "year": p.year, "journal": p.journal, "doi": p.doi, "pmid": p.pmid, "abstract": p.abstract_text, "screening": p.screening, "fulltext": p.fulltext, "group": group_of(p)});
         if let Some(s) = suggestions.get(&p.id) { row["suggestion"] = json!(s) }
         row
     }).collect();
     let decided = screening::tally(papers.iter().chain(&inbox).map(|p| p.screening.as_str()));
-    Ok(json!({"goal": info.criteria, "topic": info.topic, "total": queue.len(), "matching": shown.len(), "offset": offset, "counts": counts, "decided": {"included": decided[1], "uncertain": decided[2], "irrelevant": decided[3]}, "papers": rows}))
+    Ok(json!({"goal": info.criteria, "topic": info.topic, "total": queue.len(), "matching": shown.len(), "skipped": shown.len() - kept.len(), "offset": offset, "counts": counts, "decided": {"included": decided[1], "uncertain": decided[2], "irrelevant": decided[3]}, "papers": rows}))
 }
 
 /// What the decisions made so far tell about the papers still waiting (`learn::learn`).

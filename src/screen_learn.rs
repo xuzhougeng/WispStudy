@@ -77,11 +77,7 @@ impl Workspace {
             Do::Ask => self.learn_ask(cx),
             Do::UseCriteria => {
                 let Some(goal) = self.lib.as_ref().and_then(|lib| lib.screen.learn.refined.as_ref()).map(|refined| refined.criteria.clone()).filter(|goal| !goal.is_empty()) else { return };
-                let Some(lib) = self.lib.as_mut() else { return };
-                // One step of the field's Undo; the goal is the library's, kept as the field's own typing is.
-                lib.screen.criteria.update(cx, |input, cx| input.replace_range(0..input.text().len(), &goal, cx));
-                lib.info.criteria = goal;
-                if let Err(err) = wisp_core::libraries::save(&lib.info) { return self.fail(tf!("筛选目标没有保存：{err:#}", "Screening criteria not saved: {err:#}"), cx) }
+                if !self.criteria_set(&goal, cx) { return }
                 // The goal is new: what comes next is the assistant's run under it, on the queue.
                 self.run(Cmd::ScreenMode(ScreenMode::Batch), window, cx);
                 self.say(t("筛选目标已换成助手写的这一段。已有的建议标为「按旧目标」，可以让助手按新目标判断剩下的文献。"), cx);

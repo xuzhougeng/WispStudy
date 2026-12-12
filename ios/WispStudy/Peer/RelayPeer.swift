@@ -173,12 +173,20 @@ final class RelayPeer: Peer, @unchecked Sendable {
         return try Self.putAnswer(frame.head["ok"])
     }
 
-    /// A decision of 筛选: one answer, as a `call`'s; the computer keeps it by its id, so one sent again on another relay
-    /// is not written twice. Not through the offline shelf: a decision is never answered from what was kept.
-    func screen(library: String, paper: String, status: String, write: Int?) async throws -> Screened {
-        var head: [String: JSON] = ["do": "screen", "library": .string(library), "paper": .string(paper), "status": .string(status)]
+    /// Decisions of 筛选: one answer, as a `call`'s; the computer keeps it by its id, so the same sent again (on another
+    /// relay, or by `Screening` after no answer came) is not written twice. One decision goes as `paper` and `status`,
+    /// which every computer reads; several as `decisions`. Not through the offline shelf: a decision is never answered
+    /// from what was kept.
+    func screen(library: String, decisions: [Choice], write: Int?, id: String) async throws -> Screened {
+        var head: [String: JSON] = ["do": "screen", "library": .string(library)]
+        if decisions.count == 1, let one = decisions.first {
+            head["paper"] = .string(one.paper)
+            head["status"] = .string(one.status)
+        } else {
+            head["decisions"] = .array(decisions.map { ["paper": .string($0.paper), "status": .string($0.status)] })
+        }
         if let write { head["write"] = .number(Double(write)) }
-        return Screened(try await link.request(.object(head)).json)
+        return Screened(try await link.request(.object(head), id: id).json)
     }
 
     func unscreen(library: String, write: Int) async throws -> Screened {
@@ -530,8 +538,7 @@ extension RelayPeer {
         }
 
         /// Sends a request and waits for the one frame that answers it.
-        func request(_ body: JSON) async throws -> CallAnswer {
-            let id = randomHex()
+        func request(_ body: JSON, id: String = randomHex()) async throws -> CallAnswer {
             let frames = try await stream(body, id: id, silence: RelayPeer.answerWait)
             let frame = try await Self.whole(Self.answer(of: frames))
             if let error = Self.error(of: frame) { throw error }

@@ -423,6 +423,7 @@
     <string name="remove">去掉</string>
     <!-- 筛选 on the phone (Screening.kt, ui/Screening.kt). -->
     <string name="error_cannot_screen">这台电脑上的 Wisp Study 还不能从手机筛选：请把它升级到最新版本。</string>
+    <string name="error_paper_gone">电脑上的文献库里没有这篇文献：它可能已经被删掉了。</string>
     <string name="screening">筛选</string>
     <string name="screening_waiting">筛选 · %d 篇等你判断</string>
     <string name="screen_left">还剩 %d 篇</string>
@@ -457,4 +458,10 @@
     <string name="screen_tally">这次判断了 %1$d 篇：纳入 %2$d，不确定 %3$d，排除 %4$d。在电脑的「筛选记录」里也能撤销。</string>
     <string name="screen_rest">看其余 %d 篇</string>
     <string name="screen_changed_since">这一篇之后在电脑上又改过判断，保持现在的样子。</string>
+    <plurals name="screen_retrying">
+        <item quantity="other">网络不好：%d 个判断还没送到电脑，正在重发。可以接着判断。</item>
+    </plurals>
+    <plurals name="screen_still_sending">
+        <item quantity="other">还有 %d 个判断正在送往电脑。</item>
+    </plurals>
 </resources>

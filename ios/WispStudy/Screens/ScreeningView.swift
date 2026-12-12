@@ -1,9 +1,12 @@
 import SwiftUI
 
 /// 筛选 on the phone (docs/dev/mobile.md, "筛选 on the phone"): the computer's queue, one paper at a time, decided by a
-/// tap or a swipe. A decision shows the next paper at once and goes to the computer behind it, in order; one that
-/// does not arrive brings its paper back with the reason. The decisions of a visit are one write of 筛选记录 on the
-/// computer (the face 手机), so 撤销 takes the last back, here or in the window.
+/// tap or a swipe. A decision shows the next paper at once and goes to the computer behind it, in order, those made
+/// while others were on their way together in one request. On a weak network nothing waits for the network: the next
+/// page is asked for while decisions are still on their way, and a decision that gets no answer is sent again under
+/// the same id, which the computer writes once, until `patience` has passed. Only then, or when the computer refuses
+/// it, does a decision bring its paper back with the reason. The decisions of a visit are one write of 筛选记录 on the
+/// computer (the face 手机), so 撤销 takes the last back, here or in the window; one not yet sent is taken back here.
 @MainActor
 @Observable
 final class Screening {
@@ -11,10 +14,22 @@ final class Screening {
     struct Decided {
         var paper: JSON
         var status: String
+        var id: String { paper["id"].text }
+    }
+
+    /// Decisions sent and not yet answered, under the id they are sent again with.
+    private struct Batch {
+        var id: String
+        var decisions: [Decided]
+        var since: ContinuousClock.Instant
     }
 
     let library: String
     @ObservationIgnored private let peer: any Peer
+    /// How long decisions are sent again when no answer comes before they come back to be decided again.
+    @ObservationIgnored private let patience: Duration
+    /// The waits between two tries: the first, doubling up to the last.
+    @ObservationIgnored private let retry: ClosedRange<Duration>
     var goal = ""
     /// The papers still to decide that the phone holds, the one on show first.
     var queue: [JSON] = []
@@ -29,35 +44,92 @@ final class Screening {
     var decided: [Decided] = []
     /// Why the last decision did not arrive, shown over the card until the next one.
     var failure: String?
-    /// A decision or its taking back is on its way: 撤销 waits for it.
-    var sending: Bool { inFlight || !waiting.isEmpty }
+    /// Why the decisions on their way got no answer yet: they are being sent again.
+    var retrying: PeerError?
+    /// A decision or its taking back is on its way.
+    var sending: Bool { inFlight || batch != nil || !waiting.isEmpty }
+    /// How many decisions of this visit have not reached the computer yet.
+    var unsent: Int { (batch?.decisions.count ?? 0) + waiting.count }
+    /// 撤销 can be done now: the last decision is not yet sent, or nothing is on its way.
+    var canUndo: Bool { !decided.isEmpty && !inFlight && (!waiting.isEmpty || batch == nil) }
     @ObservationIgnored private var write: Int?
-    /// Decisions still to send, in the order made.
-    @ObservationIgnored private var waiting: [Decided] = []
+    /// Decisions not yet sent, in the order made.
+    private var waiting: [Decided] = []
+    private var batch: Batch?
+    /// The decisions are being sent: one loop at a time.
+    @ObservationIgnored private var sendingNow = false
+    /// An `unscreen` is on its way.
     private var inFlight = false
+    /// How many decisions one `screen` carries: one until the computer said more (`most`).
+    @ObservationIgnored private var most = 1
+    /// The computer reads `skip`: the next page may be asked for while decisions are on their way.
+    @ObservationIgnored private var skips = false
     /// The computer has no more papers than the phone holds.
     private var exhausted = false
     @ObservationIgnored private var fetching = false
 
-    init(library: String, peer: any Peer) {
+    /// A page of the queue.
+    static let page = 20
+    /// Fewer papers held than this, the next page is asked for.
+    static let low = 10
+    /// As `remote::SCREEN_MOST`: the most decisions one `screen` carries, whatever a computer says.
+    static let most = 50
+
+    init(library: String, peer: any Peer, patience: Duration = .seconds(600), retry: ClosedRange<Duration> = .seconds(2)...(.seconds(30))) {
         self.library = library
         self.peer = peer
+        self.patience = patience
+        self.retry = retry
+    }
+
+    /// The last visit to each library's 筛选: its decisions may still be on their way, and the library's list follows it.
+    @MainActor
+    @Observable
+    final class Visits {
+        fileprivate var held: [String: Screening] = [:]
+    }
+
+    private static let visits = Visits()
+
+    /// The last visit to `library`'s 筛选, once its queue was read.
+    static func visit(library: String, peer: any Peer) -> Screening? {
+        guard let kept = visits.held[library], kept.peer === peer, case .loaded = kept.load else { return nil }
+        return kept
+    }
+
+    /// The screening of `library` for a visit to 筛选: the one of an earlier visit when its decisions are still on
+    /// their way (the person left and came back on a weak network), so they are not decided and sent a second time
+    /// beside it; else a new one.
+    static func of(library: String, peer: any Peer) -> Screening {
+        if let kept = visits.held[library], kept.peer === peer, kept.sending { return kept }
+        let made = Screening(library: library, peer: peer)
+        visits.held[library] = made
+        return made
     }
 
     var current: JSON? { queue.first }
     /// Nothing left to show: not a page still on its way.
     var ended: Bool { queue.isEmpty && (exhausted || total == 0) }
 
-    /// The first page of the queue, of the part chosen.
+    /// The first page of the queue, of the part chosen. A paper decided and not yet arrived is passed over.
     func start() async {
         exhausted = false
         let fresh = await Load.of { try await self.page(offset: 0) }
         switch fresh {
         case .loaded(let answer):
-            queue = answer["papers"].array
+            let onTheirWay = (batch?.decisions ?? []) + waiting
+            let unsent = Set(onTheirWay.map(\.id))
+            let papers = answer["papers"].array
+            queue = papers.filter { !unsent.contains($0["id"].text) }
             take(answer)
-            exhausted = queue.count >= answer["matching"].int ?? 0
+            // The computer still counts the decisions on their way as waiting.
+            total = max(total - onTheirWay.count, 0)
+            for made in onTheirWay { if let count = counts[made.paper["group"].text] { counts[made.paper["group"].text] = max(count - 1, 0) } }
+            exhausted = papers.count >= answer["matching"].int ?? 0
+            skips = !answer["skipped"].isNull
             load = .loaded(())
+            // The page was short of the decisions still on their way.
+            if queue.count < Self.low { Task { await more() } }
         case .failed(let error): load = .failed(error)
         case .loading: break
         }
@@ -82,17 +154,33 @@ final class Screening {
         let part = paper["group"].text
         if let count = counts[part] { counts[part] = max(count - 1, 0) }
         Task { await send() }
+        if queue.count < Self.low { Task { await more() } }
     }
 
-    /// 撤销: the last decision of this visit taken back on the computer, its paper on show again.
+    /// 撤销: the last decision of this visit taken back, its paper on show again: here alone when it was not sent yet,
+    /// else on the computer once nothing is on its way.
     func undo() async {
-        guard !sending, let write, let last = decided.last else { return }
+        guard let last = decided.last else { return }
+        if let unsent = waiting.last, unsent.id == last.id {
+            waiting.removeLast()
+            decided.removeLast()
+            queue.insert(last.paper, at: 0)
+            total += 1
+            if let part = last.paper["group"].string { counts[part, default: 0] += 1 }
+            failure = nil
+            return
+        }
+        guard !sending, let write else { return }
         inFlight = true
-        defer { inFlight = false }
+        defer {
+            inFlight = false
+            // Decided while it was on its way: sent now, after it.
+            if !waiting.isEmpty { Task { await send() } }
+        }
         do {
             let taken = try await peer.unscreen(library: library, write: write)
             guard let paper = taken.paper else { decided.removeAll(); return }
-            let index = decided.lastIndex { $0.paper["id"].text == paper }
+            let index = decided.lastIndex { $0.id == paper }
             let back = index.map { decided.remove(at: $0).paper } ?? last.paper
             queue.removeAll { $0["id"].text == paper }
             queue.insert(back, at: 0)
@@ -104,51 +192,112 @@ final class Screening {
         } catch {}
     }
 
-    /// The decisions made, sent one at a time in the order made: each names the write the first went into.
+    /// The decisions made, sent in the order made: as many together as the computer takes, each request naming the
+    /// write the first went into. One that gets no answer is sent again under its id until `patience` has passed; the
+    /// decisions made meanwhile wait behind it.
     private func send() async {
-        guard !inFlight else { return }
-        inFlight = true
-        defer { inFlight = false }
-        while let next = waiting.first {
+        guard !sendingNow else { return }
+        sendingNow = true
+        defer { sendingNow = false }
+        var tries = 0
+        while true {
+            let sent: Batch
+            if let batch {
+                sent = batch
+            } else {
+                // 撤销 is on its way: the computer takes back the last line of the write, so nothing is written
+                // before it is answered (`undo` sends what waits once it is).
+                guard !waiting.isEmpty, !inFlight else { return }
+                let taken = Array(waiting.prefix(most))
+                waiting.removeFirst(taken.count)
+                sent = Batch(id: randomHex(), decisions: taken, since: .now)
+                batch = sent
+            }
             do {
-                let screened = try await peer.screen(library: library, paper: next.paper["id"].text, status: next.status, write: write)
+                let screened = try await peer.screen(library: library, decisions: sent.decisions.map { Choice(paper: $0.id, status: $0.status) }, write: write, id: sent.id)
                 write = screened.write ?? write
-                waiting.removeFirst()
+                most = min(max(screened.most, 1), Self.most)
+                batch = nil
+                retrying = nil
+                tries = 0
                 if let left = screened.left { total = max(left - waiting.count, 0) }
+                if !screened.missing.isEmpty {
+                    // Taken out of the library on the computer since: nothing to decide there any more.
+                    let gone = Set(screened.missing)
+                    decided.removeAll { gone.contains($0.id) }
+                    failure = String(localized: "电脑上的文献库里没有这篇文献：它可能已经被删掉了。")
+                }
+                if queue.count < Self.low { Task { await more() } }
             } catch {
-                // What did not arrive comes back, in the order it was decided, with the reason.
-                let unsent = waiting
-                waiting.removeAll()
-                let ids = Set(unsent.map { $0.paper["id"].text })
-                decided.removeAll { ids.contains($0.paper["id"].text) }
-                queue.removeAll { ids.contains($0["id"].text) }
-                queue.insert(contentsOf: unsent.map(\.paper), at: 0)
-                total += unsent.count
-                for made in unsent { if let part = made.paper["group"].string { counts[part, default: 0] += 1 } }
-                failure = (error as? PeerError)?.message ?? PeerError.away().message
+                let reason = error as? PeerError ?? PeerError.away()
+                if Self.passes(reason), ContinuousClock.now - sent.since < patience {
+                    retrying = reason
+                    let wait = min(retry.lowerBound * (1 << min(tries, 10)), retry.upperBound)
+                    tries += 1
+                    try? await Task.sleep(for: wait)
+                    continue
+                }
+                comeBack(reason)
                 return
             }
         }
-        if queue.count < 6 { Task { await more() } }
     }
 
-    /// The next page, when the phone holds few and every decision has arrived: the computer's queue then begins with
-    /// the papers the phone holds. It starts a few papers early, for decisions that arrive while it is on its way (each
-    /// takes one out of the computer's queue); what comes twice is passed over by its id.
+    /// What did not arrive comes back, in the order it was decided, with the reason.
+    private func comeBack(_ error: PeerError) {
+        let unsent = (batch?.decisions ?? []) + waiting
+        batch = nil
+        waiting.removeAll()
+        retrying = nil
+        let ids = Set(unsent.map(\.id))
+        decided.removeAll { ids.contains($0.id) }
+        queue.removeAll { ids.contains($0["id"].text) }
+        queue.insert(contentsOf: unsent.map(\.paper), at: 0)
+        total += unsent.count
+        for made in unsent { if let part = made.paper["group"].string { counts[part, default: 0] += 1 } }
+        failure = error.message
+    }
+
+    /// Whether a decision that got this is sent again: no answer, or no relay. What the computer refused stays so.
+    static func passes(_ error: PeerError) -> Bool {
+        switch error.code {
+        case .away, .offline, .busy, .broken: true
+        case .refused, .notFound, .tooNew, .failed, .unpaired, .appTooOld: false
+        }
+    }
+
+    /// The next page, when the phone holds few. A computer that reads `skip` is told every paper the phone holds or
+    /// decided this visit, and its page begins after them, whether those decisions arrived or not: it is asked for at
+    /// once. One of an earlier build is asked only when every decision has arrived, when its queue begins with the
+    /// papers the phone holds, a few papers early for decisions that arrive while the page is on its way. What comes
+    /// twice is passed over by its id.
     private func more() async {
-        guard !exhausted, !fetching, waiting.isEmpty, case .loaded = load else { return }
+        guard !exhausted, !fetching, case .loaded = load else { return }
+        guard skips || (batch == nil && waiting.isEmpty) else { return }
         fetching = true
-        defer { fetching = false }
-        guard let answer = try? await page(offset: max(queue.count - 3, 0)) else { return }
-        let held = Set(queue.map { $0["id"].text } + decided.map { $0.paper["id"].text })
-        let fresh = answer["papers"].array.filter { !held.contains($0["id"].text) }
+        let group = self.group
+        let answer: JSON?
+        if skips {
+            answer = try? await page(offset: 0, skip: queue.map { $0["id"].text } + decided.map(\.id))
+        } else {
+            answer = try? await page(offset: max(queue.count - 3, 0))
+        }
+        fetching = false
+        // Another part was chosen meanwhile: its own first page is what counts.
+        guard let answer, group == self.group, case .loaded = load else { return }
+        let held = Set(queue.map { $0["id"].text } + decided.map(\.id))
+        let papers = answer["papers"].array
+        let fresh = papers.filter { !held.contains($0["id"].text) }
         queue += fresh
-        if answer["papers"].array.count < 20 { exhausted = true }
+        if papers.count < Self.page { exhausted = true }
+        // Decided through while the page was on its way: the one after it.
+        if !fresh.isEmpty, queue.count < Self.low { await more() }
     }
 
-    private func page(offset: Int) async throws -> JSON {
-        var args: [String: JSON] = ["library": .string(library), "offset": .number(Double(offset)), "limit": 20]
+    private func page(offset: Int, skip: [String]? = nil) async throws -> JSON {
+        var args: [String: JSON] = ["library": .string(library), "offset": .number(Double(offset)), "limit": .number(Double(Self.page))]
         if !group.isEmpty { args["group"] = .string(group) }
+        if let skip { args["skip"] = .array(skip.map { .string($0) }) }
         return try await peer.call("screening_queue", args).json
     }
 
@@ -183,7 +332,7 @@ struct ScreeningView: View {
         }
         .task {
             guard screening == nil else { return }
-            let made = Screening(library: library, peer: peer)
+            let made = Screening.of(library: library, peer: peer)
             screening = made
             await made.start()
         }
@@ -193,7 +342,7 @@ struct ScreeningView: View {
             if let screening {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { Task { await screening.undo() } } label: { Image(systemName: "arrow.uturn.backward") }
-                        .disabled(screening.decided.isEmpty || screening.sending)
+                        .disabled(!screening.canUndo)
                         .accessibilityLabel(Text("撤销上一个判断"))
                         .accessibilityIdentifier("screen-undo")
                     Menu {
@@ -251,6 +400,13 @@ struct ScreeningView: View {
             }
             if !screening.goal.isEmpty {
                 Text("目标：\(screening.goal)").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+            // A weak network: the decisions wait on the phone and are sent again; deciding goes on.
+            if screening.retrying != nil, screening.unsent > 0 {
+                Text("网络不好：\(screening.unsent) 个判断还没送到电脑，正在重发。可以接着判断。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("screen-retrying")
             }
             if let failure = screening.failure {
                 Label { Text(verbatim: failure) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
@@ -453,6 +609,9 @@ struct ScreeningView: View {
                 Text("现在没有等你判断的文献。")
             } else {
                 Text("这次判断了 \(screening.decided.count) 篇：纳入 \(tally["included"] ?? 0)，不确定 \(tally["uncertain"] ?? 0)，排除 \(tally["irrelevant"] ?? 0)。在电脑的「筛选记录」里也能撤销。")
+                if screening.unsent > 0 {
+                    Text("还有 \(screening.unsent) 个判断正在送往电脑。")
+                }
             }
         } actions: {
             if !screening.group.isEmpty, screening.total > 0 {

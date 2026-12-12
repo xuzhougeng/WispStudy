@@ -736,9 +736,12 @@ pub enum Cmd {
     ScreenGo(usize),
     /// Take the last step of this visit to 筛选 back: a decision, or a confirmation whole (Z, ⌘Z / Ctrl+Z).
     ScreenUndo,
-    /// Take a write of 筛选记录 back, after asking; and without.
-    AskUndoScreening(i64),
+    /// A write of 筛选记录 in its dialog, and what that offers: the write taken back, the library gone back to how it
+    /// stood after it, and every paper screened again under its goal (`screen_record.rs`).
+    ShowScreening(i64),
     UndoScreening(i64),
+    ReturnToScreening(i64),
+    ScreenAgain(String),
     /// Ask the assistant about this one paper.
     ScreenAskOne(String),
     /// The paper being screened beside the page: its PDF when it has one, else its record.
@@ -2752,7 +2755,12 @@ impl Workspace {
             }
             Cmd::ScreenOrder(order) => self.screen_order(order, cx),
             Cmd::ScreenDecide(..) | Cmd::ScreenMode(_) | Cmd::ScreenGo(_) | Cmd::ScreenUndo | Cmd::ScreenAskOne(_) | Cmd::ScreenBeside => self.run_screen(cmd, window, cx),
-            Cmd::AskUndoScreening(id) => self.ask_undo_screening(id, cx),
+            Cmd::ShowScreening(id) => self.show_screening(id, cx),
+            Cmd::ReturnToScreening(id) => {
+                self.modal = None;
+                self.return_to_screening(id, cx);
+            }
+            Cmd::ScreenAgain(goal) => self.screen_again(goal, window, cx),
             Cmd::UndoScreening(id) => {
                 self.modal = None;
                 self.undo_screening(id, cx);

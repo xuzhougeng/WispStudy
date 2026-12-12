@@ -63,6 +63,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +93,7 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun ScreeningScreen(s: Screen, route: Route.Screening) {
-    val screening = s.keep("screening") { Screening(route.library, s.peer, s.state.scope).also { m -> s.state.scope.launch { m.start() } } }
+    val screening = s.keep("screening") { Screening.of(route.library, s.peer, s.state.scope).also { m -> s.state.scope.launch { m.start() } } }
     val state by screening.state.collectAsState()
     val scope = s.state.scope
     val haptics = LocalHapticFeedback.current
@@ -103,7 +104,7 @@ fun ScreeningScreen(s: Screen, route: Route.Screening) {
         Bar(stringResource(R.string.screening), route.title, onBack = s.back) {
             if (!state.loading && state.error == null) {
                 IconButton(
-                    onClick = { scope.launch { screening.undo() } }, enabled = state.decided.isNotEmpty() && !state.sending,
+                    onClick = { scope.launch { screening.undo() } }, enabled = state.canUndo,
                     modifier = Modifier.testTag("screen-undo"),
                 ) { Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = stringResource(R.string.screen_undo)) }
                 Box {
@@ -161,6 +162,13 @@ private fun Header(state: Screening.State) {
             if (state.sending) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp)
         }
         if (state.goal.isNotEmpty()) Text(stringResource(R.string.screen_goal, state.goal), style = MaterialTheme.typography.bodySmall, color = wisp.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // A weak network: the decisions wait on the phone and are sent again; deciding goes on.
+        if (state.retrying != null && state.unsent > 0) {
+            Text(
+                pluralStringResource(R.plurals.screen_retrying, state.unsent, state.unsent), style = MaterialTheme.typography.bodySmall, color = wisp.muted,
+                modifier = Modifier.testTag("screen-retrying"),
+            )
+        }
         val failure = state.failure
         if (failure != null || state.changedSince) {
             Row(Modifier.testTag("screen-failure"), verticalAlignment = Alignment.Top) {
@@ -350,7 +358,8 @@ private fun Finished(state: Screening.State, rest: () -> Unit) {
             Icons.Outlined.CheckCircle,
             stringResource(if (state.group.isEmpty()) R.string.screen_all_done else R.string.screen_part_done),
             if (state.decided.isEmpty()) stringResource(R.string.screen_nothing_waiting)
-            else stringResource(R.string.screen_tally, state.decided.size, tally["included"] ?: 0, tally["uncertain"] ?: 0, tally["irrelevant"] ?: 0),
+            else stringResource(R.string.screen_tally, state.decided.size, tally["included"] ?: 0, tally["uncertain"] ?: 0, tally["irrelevant"] ?: 0) +
+                (if (state.unsent > 0) "\n" + pluralStringResource(R.plurals.screen_still_sending, state.unsent, state.unsent) else ""),
         ) {
             if (state.group.isNotEmpty() && state.total > 0) OutlinedButton(onClick = rest) { Text(stringResource(R.string.screen_rest, state.total)) }
         }

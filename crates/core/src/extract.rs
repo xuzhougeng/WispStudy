@@ -219,20 +219,18 @@ const SYSTEM: &str = "你是文献信息提取助手。用户在整理一个文�
 /// or "none" when there is neither and asking would be guessing.
 /// `language` is the language for what the model words itself: 中文, English.
 pub fn prompt(paper: &Paper, pages: Option<&[String]>, fields: &[FieldDef], language: &str) -> (String, String, &'static str) {
-    let mut prompt = String::from("## 要填写的词条\n");
+    let mut asked = String::from("## 要填写的词条\n");
     for (n, field) in fields.iter().enumerate() {
-        prompt.push_str(&format!("F{} {}（{}）", n + 1, field.name, field.kind.label()));
-        if !field.hint.is_empty() { prompt.push_str(&format!("：{}", field.hint)) }
+        asked.push_str(&format!("F{} {}（{}）", n + 1, field.name, field.kind.label()));
+        if !field.hint.is_empty() { asked.push_str(&format!("：{}", field.hint)) }
         match field.kind {
-            FieldKind::Select => prompt.push_str(&format!(" 选项：{}", field.options.join(" | "))),
-            FieldKind::Tags if !field.options.is_empty() => prompt.push_str(&format!(" 常用取值：{}", field.options.join("、"))),
+            FieldKind::Select => asked.push_str(&format!(" 选项：{}", field.options.join(" | "))),
+            FieldKind::Tags if !field.options.is_empty() => asked.push_str(&format!(" 常用取值：{}", field.options.join("、"))),
             _ => {}
         }
-        prompt.push('\n');
+        asked.push('\n');
     }
-    let (text, basis) = ai::paper_to_read(paper, pages);
-    prompt.push_str(&text);
-    (SYSTEM.replace("{language}", language), prompt, basis)
+    ai::about_paper(&SYSTEM.replace("{language}", language), &asked, paper, pages)
 }
 
 /// What the model said about one field of a paper, with its quotation checked.
@@ -546,8 +544,8 @@ mod tests {
 
     #[test]
     fn the_prompt_names_every_field() {
-        let (system, prompt, basis) = prompt(&paper(), Some(&pages()), &fields(), "中文");
-        assert!(system.contains("用中文写") && !system.contains("{language}"));
+        let (_, prompt, basis) = prompt(&paper(), Some(&pages()), &fields(), "中文");
+        assert!(prompt.contains("用中文写") && !prompt.contains("{language}"));
         assert!(prompt.contains("F1 物种（多值） 常用取值：Arabidopsis thaliana\n"), "{prompt}");
         assert!(prompt.contains("F2 方法（单选） 选项：scRNA-seq | snRNA-seq\n"), "{prompt}");
         assert!(prompt.contains(&format!("F3 要点（文本）：{SUMMARY_HINT}\n")), "{prompt}");

@@ -702,6 +702,27 @@ impl Workspace {
                 // the panels as training data there without asking, `riahand:<file.wispstudy>` the whole check (dropped or given to `audit:` it is opened); a frame is drawn with the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
                 // `auditdo:chat|fold` the conversation beside it, `auditdrop:0` a file's ×, `auditdo:close|show` all of it. Its
                 // keys are `key:` steps, and files over it `filedrag:` and `filedrop:`.
+                // Of the figures against their data (`audit_replot.rs`): `auditdo:replot` goes to the module (and pairs),
+                // `riareplot:start|stop|go|pair|runs|copy|hand` its buttons, `riareplot:open:2` the third figure, `riareplot:cut:0;1;2`
+                // / `riareplot:cut:-0;1;2` strikes a check out (figure, panel, check) or takes it up, `riareplot:agreed:0;1` folds.
+                "riareplot" => {
+                    use crate::audit_replot::Act;
+                    let (what, rest) = arg.split_once(':').unwrap_or((arg, ""));
+                    let place = |rest: &str| { let n: Vec<usize> = rest.trim_start_matches('-').split(';').filter_map(|n| n.parse().ok()).collect(); (n.len() == 3).then(|| (n[0], n[1], n[2])) };
+                    match what {
+                        "start" => Some(Act::Start),
+                        "stop" => Some(Act::Stop),
+                        "go" => Some(Act::Go),
+                        "pair" => Some(Act::Pair),
+                        "runs" => Some(Act::Runs),
+                        "copy" => Some(Act::Copy),
+                        "hand" => Some(Act::Hand(place(rest))),
+                        "open" => rest.parse().ok().map(Act::Open),
+                        "cut" => place(rest).map(|at| Act::Cut(at, !rest.starts_with('-'))),
+                        "agreed" => rest.split_once(';').and_then(|(f, p)| Some(Act::Agreed(f.parse().ok()?, p.parse().ok()?))),
+                        _ => None,
+                    }.map(|act| Cmd::Audit(crate::audit::Do::Replot(act)))
+                }
                 "ria" => {
                     if self.lib.is_none() { self.audit_anew(vec![], window, cx) } else { self.audit_open(cx) }
                     None
@@ -845,6 +866,7 @@ impl Workspace {
                         "about" => Some(Do::About),
                         "pictures" => Some(Do::Module(crate::audit_desk::Module::Pictures)),
                         "tables" => Some(Do::Module(crate::audit_desk::Module::Tables)),
+                        "replot" => Some(Do::Module(crate::audit_desk::Module::Replot)),
                         "rules" => Some(Do::Review(false)),
                         "model" => Some(Do::Review(true)),
                         "confirm" => Some(Do::Confirm),
@@ -1624,7 +1646,8 @@ impl Workspace {
                 // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;
                 // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones; `screen:translate` is its 翻译题目;
                 // `screen:close` the × of 确认's row in full under the list; `screen:pick;<n>` a click on the n-th row of 批量; `screen:undo` takes the visit's last step back, as Z does.
-                // 筛选记录 is `menu:record`.
+                // 筛选记录 is `menu:record`; `screen:record;<n>` opens the dialog of its n-th write, and there `screen:return` is 恢复,
+                // `screen:again` 重新筛选 and `screen:takeback` 撤销.
                 "screen" => Some(match arg {
                     "decided" => Cmd::ScreenRecheck(false),
                     "included" => Cmd::ScreenRecheck(true),
@@ -1657,6 +1680,14 @@ impl Workspace {
                     "unconfirm" => Cmd::ConfirmUndo,
                     "close" => Cmd::ConfirmClose,
                     "undo" => Cmd::ScreenUndo,
+                    record if record.starts_with("record;") => {
+                        let Some(write) = self.lib.as_ref().and_then(|lib| lib.store.screening_writes().ok()?.get(record[7..].parse::<usize>().ok()?).map(|write| write.id)) else { return eprintln!("screen:record: no such write") };
+                        Cmd::ShowScreening(write)
+                    }
+                    "return" | "again" | "takeback" => {
+                        let Some(Modal::Screening(version)) = self.modal.as_ref() else { return eprintln!("screen:{arg}: no write is open") };
+                        match arg { "return" => Cmd::ReturnToScreening(version.write.id), "again" => Cmd::ScreenAgain(version.write.criteria.clone()), _ => Cmd::UndoScreening(version.write.id) }
+                    }
                     go if go.starts_with("go;") => Cmd::ScreenGo(go[3..].parse().unwrap_or(0)),
                     // `screen:pick;<n>` clicks the n-th row of 批量's queue.
                     pick if pick.starts_with("pick;") => {

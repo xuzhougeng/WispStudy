@@ -14,6 +14,7 @@ pub mod pictured;
 pub mod plugin;
 pub mod relay;
 pub mod remote;
+pub mod replot;
 pub mod serve;
 pub mod sight;
 pub mod socket;

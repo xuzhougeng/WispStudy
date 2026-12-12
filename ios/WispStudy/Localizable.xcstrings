@@ -2031,6 +2031,46 @@
         }
       }
     },
+    "文献都还在筛选里": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The papers are all in Screening"
+          }
+        }
+      }
+    },
+    "检索带来的文献先在「筛选」里等你判断，纳入的会出现在这里。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Papers from a search wait in Screening for you; those you include appear here."
+          }
+        }
+      }
+    },
+    "还没有纳入的文献": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No papers included yet"
+          }
+        }
+      }
+    },
+    "判断过的 %lld 篇是「不确定」或「排除」，纳入的会出现在这里。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Papers judged unsure or excluded: %lld. Those you include appear here."
+          }
+        }
+      }
+    },
     "这个文献库里有哪些文献和这篇相关？它们的结论有什么相同和不同？": {
       "localizations": {
         "en": {
@@ -4175,6 +4215,60 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tag: %@"
+          }
+        }
+      }
+    },
+    "网络不好：%lld 个判断还没送到电脑，正在重发。可以接着判断。": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A weak network: %lld decision has not reached the computer yet and is being sent again. You can go on deciding."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A weak network: %lld decisions have not reached the computer yet and are being sent again. You can go on deciding."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "还有 %lld 个判断正在送往电脑。": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decision is still on its way to the computer."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decisions are still on their way to the computer."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "电脑上的文献库里没有这篇文献：它可能已经被删掉了。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The library on the computer no longer has this paper: it may have been deleted."
           }
         }
       }

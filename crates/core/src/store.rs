@@ -264,6 +264,15 @@ CREATE TABLE IF NOT EXISTS picturings (
     updated_at TEXT NOT NULL
 );
 
+-- A check of a paper's figures against their data (`audit::replot::Record` as
+-- JSON): the figures paired with sheets and what a model found of each. The
+-- files it worked with are in `checks/<id>/`.
+CREATE TABLE IF NOT EXISTS replottings (
+    id TEXT PRIMARY KEY NOT NULL,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Translations already made, so that a title or an abstract is translated
 -- once. The key is `translation_key`: the source text and the instructions.
 CREATE TABLE IF NOT EXISTS translations (
@@ -686,6 +695,9 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("resources", "note", "TEXT NOT NULL DEFAULT ''"),
     // The face of 筛选 a write was made on where `kind` cannot say it (`screening_record::FACES`).
     ("screening_writes", "face", "TEXT NOT NULL DEFAULT ''"),
+    // A write that went back to an earlier one: which, and the library's goal before it (`Store::return_to_screening`).
+    ("screening_writes", "back_to", "INTEGER NOT NULL DEFAULT 0"),
+    ("screening_writes", "was_criteria", "TEXT NOT NULL DEFAULT ''"),
     // A translation an assistant changed last, at the person's asking (`follow::Kept::assisted`).
     ("version_blocks", "assisted", "INTEGER NOT NULL DEFAULT 0"),
     // The pages of a PDF the reader turned (旋转, #460), as `page:quarter turns` by commas (`Store::page_turns`).
@@ -1918,6 +1930,20 @@ impl Store {
             for source in run.sources.iter_mut() { crate::audit::handed::placed(&mut source.from, &self.root) }
             Ok(run)
         }).collect()
+    }
+
+    /// Keep a check of the figures against their data as it stands, in place of what was kept of it.
+    pub fn save_replotting(&mut self, run: &crate::audit::replot::Record) -> Result<()> {
+        if run.id.trim().is_empty() { bail!("这次核查没有编号，无法保存。") }
+        self.db.execute("INSERT INTO replottings(id, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at", params![run.id, serde_json::to_string(run)?, now_iso()])?;
+        Ok(())
+    }
+
+    /// The checks of figures against their data kept here, the one last worked on first (`Record::resumed`).
+    pub fn replottings(&self) -> Result<Vec<crate::audit::replot::Record>> {
+        let mut rows = self.db.prepare("SELECT body FROM replottings ORDER BY updated_at DESC, rowid DESC")?;
+        let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        bodies.iter().map(|body| Ok(serde_json::from_str::<crate::audit::replot::Record>(body).context("一次对图核查的记录读不出来")?.resumed())).collect()
     }
 
     /// The checks of figures a library keeps in the folder `dir`, each with when it was last saved, read without creating
