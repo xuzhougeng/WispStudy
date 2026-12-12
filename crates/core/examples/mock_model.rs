@@ -453,7 +453,7 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             let quote: String = message.split("摘要：").nth(1).map(|rest| rest.chars().take_while(|c| *c != '\n').take(90).collect()).unwrap_or_default();
             let odd = message.contains("Few-Shot");
             let mut reply = serde_json::Map::new();
-            for line in message.lines().take_while(|line| !line.starts_with("## 文献")) {
+            for line in message.lines().skip_while(|line| *line != "## 要填写的词条").skip(1).take_while(|line| !line.starts_with("## ")) {
                 let Some((number, rest)) = line.split_once(' ').filter(|(number, _)| number.starts_with('F') && number[1..].parse::<usize>().is_ok()) else { continue };
                 let name = rest.split('（').next().unwrap_or("");
                 let answer = if rest.contains("（单选）") {
