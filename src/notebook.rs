@@ -10,29 +10,35 @@
 //! A library has the page in its sidebar (`Page::Notes`, state `Library::notebook`); the home page has the same
 //! list for every library on the shelf (`Workspace::notebooks`), a catalogue as 收藏's is (`collected.rs`): a row
 //! names its library, and a click shows the note in full beside the list, the page staying as it is. Its library
-//! is gone to when the person means to: the button over the note, Enter, or a second click on the row. Nothing is
-//! changed from either list: a note is written, changed and removed where it stands.
+//! is gone to when the person means to: the button over the note, Enter, or a second click on the row.
+//!
+//! A note is written and changed where it stands, not in a list. What a library's own list does is to take many away
+//! at once: the box a row's mark turns into under the pointer ticks it (`Ticks`), and the foot then says how many are
+//! ticked and removes them, after asking and with a way back (`notes_remove`, `notes_put_back`). The list across
+//! libraries removes nothing: it is a catalogue.
 //!
 //! The arrow keys move along either list (`notebook_nav`): on the home page the note beside the list follows; in
 //! a library they move the row marked, and Enter goes to it as a click does.
 
-use crate::app::{Cmd, Library, Page, Tab, Workspace};
+use crate::app::{Cmd, Library, Modal, Page, Tab, Workspace};
 use crate::context::Nav;
 use crate::figures::{collection_groove, collection_side};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
+use crate::pdf::PdfView;
 use crate::theme::{Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
-use wisp_core::annotation;
+use wisp_core::annotation::{self, Change};
 use wisp_core::figure::search_words;
 use wisp_core::find::{Hit, MarkHit, Place};
 use wisp_core::libraries::{self, LibraryInfo};
 use wisp_core::model::Paper;
-use wisp_core::notebook::{self, Entry, Held};
+use wisp_core::notebook::{self, Entry, Held, Removed};
+use wisp_core::store::Store;
 use wisp_core::time;
 
 pub use wisp_core::notebook::Kind;
@@ -41,6 +47,8 @@ pub use wisp_core::notebook::Kind;
 const NOTES_SETTLED: std::time::Duration = std::time::Duration::from_millis(400);
 /// The height of a note's row: what it says, what was written on it, and where it is.
 const ROW_H: f32 = 76.;
+/// How wide the column of a row's mark is, the row's left edge and the space before its words in it.
+const MARK_W: f32 = 44.;
 /// How wide the list of libraries is on the home page's list: 收藏's.
 const SIDEBAR_W: f32 = 256.;
 /// The widest the name of a row's library is written.
@@ -58,6 +66,9 @@ const LIST_MIN: f32 = 300.;
 const BESIDE_WORDED_W: f32 = 360.;
 /// The ids of the switch's sides: every note, then each kind.
 const SIDES: [&str; 5] = ["notebook-all", "notebook-notes", "notebook-comments", "notebook-highlights", "notebook-underlines"];
+
+/// What a click on something does.
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// What the page can be told.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +89,45 @@ pub enum Do {
     At(String),
     /// A library's list kept to one paper's notes, the paper open beside it; none is every paper's again.
     Of(Option<String>),
+    /// The box of a row of a library's list: ticked or not; with Shift, the stretch from the last one ticked.
+    Tick(String, bool),
+    /// Every row on show ticked, or none.
+    TickAll(bool),
+    /// 删除 in the foot, or the Delete key: asks about the ticked rows on show. Then these notes go, by their ids.
+    AskRemove,
+    Remove(Vec<String>),
+    /// The message's 撤销: what was removed from the library with this id comes back.
+    PutBack(String, Removed),
+}
+
+/// The rows ticked in a library's list, by their notes' ids. One ticked and then filtered out of sight stays ticked,
+/// but counts for nothing until it is on show again (`Notebook::ticked`): what is removed is what is seen ticked.
+#[derive(Default)]
+pub struct Ticks {
+    ids: HashSet<String>,
+    /// Where a Shift-click or a Shift-arrow stretches the ticks from.
+    anchor: Option<String>,
+}
+
+impl Ticks {
+    /// A click on the box of `id`, one of `rows`. `at` is the row marked, where a stretch begins with nothing ticked yet.
+    fn tick(&mut self, rows: &[String], id: &str, at: Option<&str>, stretch: bool) {
+        let place = |id: &str| rows.iter().position(|row| row == id);
+        match (self.anchor.as_deref().or(at).filter(|_| stretch).and_then(place), place(id)) {
+            (Some(from), Some(to)) => self.ids.extend(rows[from.min(to)..=from.max(to)].iter().cloned()),
+            _ => if !self.ids.remove(id) { self.ids.insert(id.to_string()); },
+        }
+        self.anchor = Some(id.to_string());
+    }
+
+    /// Shift with an arrow: the stretch from where it began reaches from the row `from` to the next, `to`. Coming
+    /// back towards where it began, the row left is let go.
+    fn sweep(&mut self, rows: &[String], from: usize, to: usize) {
+        let start = *self.anchor.get_or_insert_with(|| rows[from].clone()) == rows[from];
+        let began = if start { from } else { self.anchor.as_ref().and_then(|id| rows.iter().position(|row| row == id)).unwrap_or(from) };
+        if to.abs_diff(began) < from.abs_diff(began) { self.ids.remove(&rows[from]); } else { self.ids.insert(rows[from].clone()); }
+        self.ids.insert(rows[to].clone());
+    }
 }
 
 /// The notes of the open library, and what its page needs to show them.
@@ -98,10 +148,22 @@ pub struct Notebook {
     tally: [usize; 4],
     /// The note last gone to: its row is the one marked.
     pub at: Option<String>,
+    pub(crate) ticks: Ticks,
     pub scroll: UniformListScrollHandle,
 }
 
 impl Notebook {
+    /// The rows on show that are ticked, in the list's order.
+    pub(crate) fn ticked(&self) -> impl Iterator<Item = &Entry> {
+        let rows: &[usize] = if self.ticks.ids.is_empty() { &[] } else { &self.shown };
+        rows.iter().map(|&at| &self.entries[at]).filter(|entry| self.ticks.ids.contains(&entry.id))
+    }
+
+    /// The ids of the rows on show, in their order.
+    fn rows(&self) -> Vec<String> {
+        self.shown.iter().map(|&at| self.entries[at].id.clone()).collect()
+    }
+
     pub fn new(subscriptions: &mut Vec<Subscription>, cx: &mut Context<Workspace>) -> Notebook {
         let search = cx.new(|cx| TextInput::new("搜索笔记、标出的原文，或所属文献…", cx));
         subscriptions.push(cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -114,7 +176,7 @@ impl Notebook {
             }
             cx.notify();
         }));
-        Notebook { entries: vec![], noted: HashMap::new(), kind: None, paper: None, search, words: vec![], shown: Rc::new(vec![]), tally: [0; 4], at: None, scroll: UniformListScrollHandle::new() }
+        Notebook { entries: vec![], noted: HashMap::new(), kind: None, paper: None, search, words: vec![], shown: Rc::new(vec![]), tally: [0; 4], at: None, ticks: Ticks::default(), scroll: UniformListScrollHandle::new() }
     }
 }
 
@@ -125,6 +187,11 @@ impl Library {
         let papers: Vec<&Paper> = self.papers.iter().chain(&self.inbox).collect();
         self.notebook.entries = notebook::entries(&papers, &self.files, self.store.pdf_annotations("", "")?);
         self.notebook.noted = notebook::by_paper(&self.notebook.entries);
+        // A note gone is no longer ticked.
+        if !self.notebook.ticks.ids.is_empty() {
+            let known: HashSet<&str> = self.notebook.entries.iter().map(|entry| entry.id.as_str()).collect();
+            self.notebook.ticks.ids.retain(|id| known.contains(id.as_str()));
+        }
         // The paper the list was kept to has left the library: every paper's again.
         if self.notebook.paper.as_ref().is_some_and(|id| self.paper(id).is_none()) { self.notebook.paper = None }
         self.notebook_list();
@@ -143,6 +210,13 @@ impl Library {
             None => within,
         };
         (self.notebook.shown, self.notebook.tally) = (Rc::new(shown), tally);
+    }
+}
+
+impl Library {
+    /// Every viewer showing this file: the paper's on show and the one beside it, the panes, the papers' windows.
+    pub(crate) fn views_of(&self, file: &str, cx: &App) -> Vec<Entity<PdfView>> {
+        self.pdf.iter().chain(self.beside.as_ref().map(|beside| &beside.view)).chain(self.pins.iter().map(|pin| &pin.view)).chain(self.windows.iter().map(|w| &w.view)).filter(|view| view.read(cx).resource_id() == file).cloned().collect()
     }
 }
 
@@ -300,40 +374,64 @@ fn when(at: &str) -> String {
 
 /// The mark a row begins with, by its kind: a swatch of a highlight's colour, a line for an underline, the
 /// tool's icon for words written on a page, the notebook for a paper's own notes.
-fn row_mark(entry: &Entry) -> AnyElement {
+fn row_mark(entry: &Entry) -> Div {
     let frame = div().flex().flex_none().items_center().justify_center().size(px(18.));
     match entry.mark {
-        Some(annotation::Kind::Highlight) => frame.child(div().w(px(12.)).h(px(12.)).rounded(px(3.)).bg(Theme::highlight_swatch(&entry.color))).into_any_element(),
-        Some(annotation::Kind::Underline) => frame.child(div().w(px(12.)).h(px(10.)).border_b_2().border_color(Theme::underline_mark())).into_any_element(),
-        Some(annotation::Kind::Text) => frame.child(ui::icon("type", 14., Theme::text_tertiary())).into_any_element(),
-        Some(annotation::Kind::Box) => frame.child(ui::icon("square", 14., Theme::text_tertiary())).into_any_element(),
-        Some(_) => frame.child(ui::icon("sticky-note", 14., Theme::text_tertiary())).into_any_element(),
-        None => frame.child(ui::icon("notebook-text", 14., Theme::text_tertiary())).into_any_element(),
+        Some(annotation::Kind::Highlight) => frame.child(div().w(px(12.)).h(px(12.)).rounded(px(3.)).bg(Theme::highlight_swatch(&entry.color))),
+        Some(annotation::Kind::Underline) => frame.child(div().w(px(12.)).h(px(10.)).border_b_2().border_color(Theme::underline_mark())),
+        Some(annotation::Kind::Text) => frame.child(ui::icon("type", 14., Theme::text_tertiary())),
+        Some(annotation::Kind::Box) => frame.child(ui::icon("square", 14., Theme::text_tertiary())),
+        Some(_) => frame.child(ui::icon("sticky-note", 14., Theme::text_tertiary())),
+        None => frame.child(ui::icon("notebook-text", 14., Theme::text_tertiary())),
     }
 }
 
 /// A note's row, drawn the same in a library's list and in the list across libraries: its mark, what it says
 /// and when it was written; under that what was written on the text marked; then what it is, its page and its
 /// paper (`paper`, left out by a list kept to one paper), and at the end the library it is in (`owner`, in a list
-/// across libraries). `current` is the note last gone to. What a click does is the caller's.
-pub(crate) fn note_row(id: SharedString, entry: &Entry, paper: Option<String>, owner: Option<String>, current: bool) -> Stateful<Div> {
+/// across libraries). `current` is the note last gone to. What a click does is the caller's. `tick`, in a list whose
+/// rows can be ticked, is whether this one is and what a click on its box does: the mark gives its place to the box
+/// under the pointer and while the row is ticked (design.md rule 105).
+fn note_row(id: SharedString, entry: &Entry, paper: Option<String>, owner: Option<String>, current: bool, tick: Option<(bool, ClickHandler)>) -> Stateful<Div> {
     let (said, written) = row_lines(entry);
     let mut place = vec![kind_label(entry).to_string()];
     place.extend(page_label(entry));
     place.extend(paper);
+    let ticked = tick.as_ref().is_some_and(|(on, _)| *on);
+    // The mark's column, as high as the row and from its left edge: all of it is the box's to click.
+    let mark = div().flex().flex_none().justify_center().w(px(MARK_W)).h_full().pt(text_px(if written.is_some() { 8. } else { 17. }));
+    let line = || div().flex().flex_none().items_center().h(text_px(20.));
+    let mark = match tick {
+        None => mark.child(line().child(row_mark(entry))).into_any_element(),
+        Some((on, click)) => mark
+            .id(SharedString::from(format!("{id}-tick")))
+            .cursor_pointer()
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                click(event, window, cx);
+            })
+            .child(
+                line()
+                    .relative()
+                    .child(row_mark(entry).when(on, |d| d.invisible()).group_hover(id.clone(), |s| s.invisible()))
+                    .child(div().absolute().inset_0().flex().items_center().justify_center().when(!on, |d| d.invisible().group_hover(id.clone(), |s| s.visible())).child(crate::extract::tick_box(on, true))),
+            )
+            .into_any_element(),
+    };
     div()
-        .id(id)
+        .id(id.clone())
+        .group(id)
         .flex()
-        .gap(px(10.))
         .w_full()
         .h(text_px(ROW_H))
-        .px(px(16.))
+        .pr(px(16.))
         .border_b_1()
         .border_color(Theme::line())
         .cursor_pointer()
-        .when(current, |d| d.bg(Theme::pressed()))
-        .when(!current, |d| d.hover(|s| s.bg(Theme::hover())))
-        .child(div().flex().flex_none().items_center().h(text_px(20.)).mt(text_px(if written.is_some() { 8. } else { 17. })).child(row_mark(entry)))
+        .when(ticked, |d| d.bg(Theme::accent_soft()))
+        .when(current && !ticked, |d| d.bg(Theme::pressed()))
+        .when(!current && !ticked, |d| d.hover(|s| s.bg(Theme::hover())))
+        .child(mark)
         .child(
             div()
                 .flex()
@@ -383,6 +481,24 @@ fn status(count: usize, total: usize, papers: usize, libraries: Option<usize>) -
             None => format!("共 {total} 条，来自 {papers} 篇文献"),
         }
     }
+}
+
+/// What removing these many notes of each kind does, for the dialog that asks: the marks go from the pages with what
+/// was written on them, a paper's own notes are emptied.
+fn removal(tally: [usize; 4]) -> String {
+    let [notes, comments, highlights, underlines] = tally;
+    let english = crate::i18n::is_english();
+    let count = crate::i18n::count;
+    let marks: Vec<String> = [(highlights, "高亮", "highlight"), (underlines, "下划线", "underline"), (comments, "批注", "comment")]
+        .into_iter()
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, zh, en)| if english { count(n, en) } else { format!("{zh} {n} 条") })
+        .collect();
+    let mut said = vec![];
+    if !marks.is_empty() { said.push(if english { format!("Taken off the PDF pages, with anything written on them: {}.", marks.join(", ")) } else { format!("{}会从 PDF 页面上去掉，写在上面的话一起删除。", marks.join("、")) }) }
+    if notes > 0 { said.push(if english { format!("“My notes” is emptied for {}.", count(notes, "paper")) } else { format!("{notes} 篇文献的「我的笔记」会清空。") }) }
+    said.push(t("文献和 PDF 文件都不动。").to_string());
+    said.join(if english { " " } else { "" })
 }
 
 impl Workspace {
@@ -499,8 +615,102 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() { lib.tab = if tab == Tab::Ask { Tab::Info } else { tab } }
                 self.ensure_pdf(cx);
             }
+            Do::Tick(id, stretch) => {
+                let Some(lib) = self.lib.as_mut() else { return };
+                let rows = lib.notebook.rows();
+                lib.notebook.ticks.tick(&rows, &id, lib.notebook.at.as_deref(), stretch);
+                // The keyboard goes to the page, for Shift-arrows, ⌘A, Delete and Esc.
+                window.focus(&self.focus);
+            }
+            Do::TickAll(all) => {
+                let Some(lib) = self.lib.as_mut() else { return };
+                if all { lib.notebook.ticks.ids.extend(lib.notebook.rows()) } else { lib.notebook.ticks = Ticks::default() }
+            }
+            Do::AskRemove => {
+                let Some(lib) = self.lib.as_ref() else { return };
+                let ids: Vec<String> = lib.notebook.ticked().map(|entry| entry.id.clone()).collect();
+                if ids.is_empty() { return }
+                let message = removal(notebook::counts(lib.notebook.ticked()));
+                self.modal_error.clear();
+                self.modal = Some(Modal::Confirm { title: tn!("删除所选的 {n} 条笔记？", "Delete {n}?", ids.len(), "selected note"), message, action: t("删除").into(), cmd: Cmd::Notebook(Do::Remove(ids)) });
+            }
+            Do::Remove(ids) => {
+                self.modal = None;
+                self.notes_remove(&ids, cx);
+                window.focus(&self.focus);
+            }
+            Do::PutBack(library, removed) => self.notes_put_back(&library, &removed, cx),
         }
         cx.notify();
+    }
+
+    /// The notes with these ids leave the open library together.
+    fn notes_remove(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let library = lib.info.id.clone();
+        let chosen: Vec<Entry> = lib.notebook.entries.iter().filter(|entry| ids.contains(&entry.id)).cloned().collect();
+        let files = chosen.iter().filter(|entry| entry.mark.is_some()).map(|entry| entry.file.clone()).collect();
+        let Some(removed) = self.notes_change(files, false, |store| store.remove_notes(&chosen), cx) else { return };
+        self.notes_shown(&removed, cx);
+        if removed.count() == 0 { return self.say(t("这些笔记已经不在了。"), cx) }
+        self.say_undoable(tn!("已删除 {n} 条笔记。", "Deleted {n}.", removed.count(), "note"), Cmd::Notebook(Do::PutBack(library, removed)), cx);
+    }
+
+    /// What was removed comes back, to the library it was in, wherever the window has gone since.
+    fn notes_put_back(&mut self, library: &str, removed: &Removed, cx: &mut Context<Self>) {
+        let held = self.in_library(library, cx, |this, cx| {
+            let back = this.notes_change(removed.files(), true, |store| store.put_back_notes(removed), cx).is_some();
+            this.notes_shown(removed, cx);
+            back
+        });
+        let back = match held {
+            Some(back) => back,
+            None => {
+                if self.elsewhere(library, cx) { return }
+                let Some(dir) = self.libraries.iter().find(|info| info.id == library).map(|info| info.dir.clone()) else { return };
+                let back = Store::open(&dir).and_then(|mut store| store.put_back_notes(removed));
+                if let Err(error) = &back { self.fail(format!("{error:#}"), cx) }
+                back.is_ok()
+            }
+        };
+        if !back { return }
+        // The list of every library, when it is what is on show by now.
+        self.notebooks_read(cx);
+        self.say(tn!("已恢复 {n} 条笔记。", "Put back {n}.", removed.count(), "note"), cx);
+    }
+
+    /// A write to several notes of the open library at once: each file's marks before and after it are one step of
+    /// that file's undo in the PDF (`back`: it takes the last step back), its viewers show them as they now are, and
+    /// the library is read again. None when it failed, which is said.
+    fn notes_change<R>(&mut self, mut files: Vec<String>, back: bool, write: impl FnOnce(&mut Store) -> anyhow::Result<R>, cx: &mut Context<Self>) -> Option<R> {
+        files.sort();
+        files.dedup();
+        let lib = self.lib.as_mut()?;
+        let marks = |store: &Store| files.iter().map(|file| store.pdf_annotations("", file)).collect::<anyhow::Result<Vec<_>>>();
+        let written = marks(&lib.store).and_then(|before| Ok((before, write(&mut lib.store)?, marks(&lib.store)?)));
+        let (before, done, after) = match written {
+            Ok(written) => written,
+            Err(error) => {
+                self.fail(format!("{error:#}"), cx);
+                return None;
+            }
+        };
+        for ((file, before), after) in files.iter().zip(before).zip(after) {
+            let (change, history) = (Change::between(&before, &after), lib.mark_history.entry(file.clone()).or_default());
+            if back { history.take_back(change) } else { history.record(change) }
+            for view in lib.views_of(file, cx) { view.update(cx, |pdf, cx| pdf.annotations_saved(after.clone(), cx)) }
+        }
+        self.change(cx, |_| Ok(()));
+        Some(done)
+    }
+
+    /// 我的笔记 of the paper on show says what the paper now holds, when it was among these: the next letter typed
+    /// there would write the old words back.
+    fn notes_shown(&mut self, removed: &Removed, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let Some(paper) = lib.selected_paper().filter(|paper| removed.notes.iter().any(|(id, ..)| *id == paper.id)) else { return };
+        let notes = paper.notes.clone();
+        lib.notes.update(cx, |input, cx| input.set_text(&notes, cx));
     }
 
     /// Go to a note of the open library: its paper beside the list, the PDF at the page with the mark lit, or the
@@ -557,7 +767,8 @@ impl Workspace {
 
     /// What the debug step `notebook` stands for (`dev.rs`): the home page's list opened or closed, a kind or a
     /// library shown, the n-th row on show clicked (`pick`, which on the home page shows it beside the list) or gone
-    /// to (`go`), a library's list kept to the paper on show.
+    /// to (`go`), a library's list kept to the paper on show, its n-th row ticked (`tick`, every one with no number)
+    /// and 删除 in its foot (`remove`).
     #[cfg(debug_assertions)]
     pub(crate) fn notebook_step(&self, arg: &str) -> Option<Cmd> {
         let (what, n) = arg.split_once(':').map_or((arg, None), |(what, n)| (what, n.parse::<usize>().ok()));
@@ -570,6 +781,11 @@ impl Workspace {
             "paper" => Do::Of(self.lib.as_ref()?.selected.clone()),
             "every" => Do::Of(None),
             "pick" if n.is_none() => Do::Pick(None),
+            "tick" => match n {
+                Some(n) => { let book = &self.lib.as_ref()?.notebook; Do::Tick(book.entries.get(*book.shown.get(n)?)?.id.clone(), false) }
+                None => Do::TickAll(true),
+            },
+            "remove" => Do::AskRemove,
             "go" | "pick" => match (self.lib.as_ref(), self.notebooks.as_ref()) {
                 (Some(lib), _) => Do::At(lib.notebook.entries.get(*lib.notebook.shown.get(n.unwrap_or(0))?)?.id.clone()),
                 (None, Some(view)) => {
@@ -600,7 +816,14 @@ impl Workspace {
                 let Some(id) = at.map(|row| book.entries[book.shown[row]].id.clone()) else { return };
                 return self.notebook_at(&id, window, cx);
             }
-            let Some(to) = stepped(nav, at, book.shown.len(), screenful) else { return };
+            // Delete is for the ticked rows, never for the one only marked; ⌘A ticks every row on show.
+            if nav == Nav::Trash { return self.run(Cmd::Notebook(Do::AskRemove), window, cx) }
+            if nav == Nav::MarkAll { return self.run(Cmd::Notebook(Do::TickAll(true)), window, cx) }
+            let stretch = matches!(nav, Nav::MarkUp | Nav::MarkDown);
+            let step = match nav { Nav::MarkUp => Nav::Up, Nav::MarkDown => Nav::Down, nav => nav };
+            let Some(to) = stepped(step, at, book.shown.len(), screenful) else { return };
+            // With Shift the ticks stretch along; without it the next stretch begins at the row gone to.
+            if stretch { let rows = book.rows(); book.ticks.sweep(&rows, at.unwrap_or(to), to) } else { book.ticks.anchor = None }
             book.at = Some(book.entries[book.shown[to]].id.clone());
             // Only as far as brings the row into view.
             book.scroll.scroll_to_item(to, way(at, to));
@@ -677,6 +900,27 @@ impl Workspace {
             })
     }
 
+    /// The foot while rows are ticked, in the place of what it says otherwise: how many, every row, and 删除. The
+    /// words give way in a narrow column, the buttons stay whole.
+    fn notebook_ticked_foot(&self, ticked: usize, all: bool, cx: &mut Context<Self>) -> Div {
+        let small = |button: Stateful<Div>| button.h(text_px(24.)).text_size(text_px(12.));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(text_px(30.))
+            .pl(px(10.))
+            .pr(px(10.))
+            .border_t_1()
+            .border_color(Theme::line())
+            .text_size(text_px(12.))
+            .gap(px(4.))
+            .child(ui::icon_action("notebook-untick", "x", Theme::text_secondary(), t("取消选择（Esc）")).on_click(self.on(Cmd::Notebook(Do::TickAll(false)), cx)))
+            .child(div().flex_1().min_w_0().truncate().text_color(Theme::text_secondary()).child(tf!("已选 {ticked} 条", "{ticked} selected")))
+            .when(!all, |d| d.child(small(ui::ghost_button("notebook-tick-all", None, Some(t("全选").into()))).on_click(self.on(Cmd::Notebook(Do::TickAll(true)), cx))))
+            .child(small(ui::ghost_button("notebook-remove", Some("bin"), Some(t("删除…").into()))).text_color(Theme::danger()).on_click(self.on(Cmd::Notebook(Do::AskRemove), cx)))
+    }
+
     /// 笔记 of the open library.
     pub fn render_notebook(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
@@ -690,6 +934,7 @@ impl Workspace {
             None => book.entries.len(),
         };
         let count = shown.len();
+        let ticked = book.ticked().count();
 
         let body = if total == 0 && only.is_some() {
             ui::empty_state("notebook-text", t("这篇文献还没有笔记"), t("在它的 PDF 上选中文字加高亮或下划线、写便签，或者在「信息」页写「我的笔记」，都会列在这里。")).into_any_element()
@@ -727,7 +972,7 @@ impl Workspace {
             .child(self.notebook_head(book.kind, book.tally, width, &book.search, window, cx))
             .children(chip)
             .child(div().flex().flex_col().flex_1().min_h_0().child(body))
-            .child(Self::notebook_foot(status(count, total, papers, None), None, t("点一条到它所在的文献和页面，在那里查看和修改")))
+            .child(if ticked > 0 { self.notebook_ticked_foot(ticked, ticked == count, cx) } else { Self::notebook_foot(status(count, total, papers, None), None, t("点一条到它所在的文献和页面，在那里修改；勾选行首的方框可以批量删除")) })
             .into_any_element()
     }
 
@@ -739,7 +984,15 @@ impl Workspace {
             .map(|entry| {
                 // Whose it is, is written only while several papers' notes are listed together.
                 let paper = book.paper.is_none().then(|| paper_line(lib.paper(&entry.paper_id)));
-                note_row(SharedString::from(format!("note-{}", entry.id)), entry, paper, None, book.at.as_deref() == Some(entry.id.as_str())).on_click(self.on(Cmd::Notebook(Do::At(entry.id.clone())), cx)).into_any_element()
+                let (id, boxed) = (entry.id.clone(), entry.id.clone());
+                let tick = Box::new(cx.listener(move |this, event: &ClickEvent, window, cx| this.run(Cmd::Notebook(Do::Tick(boxed.clone(), event.modifiers().shift)), window, cx)));
+                // A click goes to the note; with ⌘ / Ctrl it ticks it, with Shift a stretch, as in the list of papers.
+                note_row(SharedString::from(format!("note-{}", entry.id)), entry, paper, None, book.at.as_deref() == Some(entry.id.as_str()), Some((book.ticks.ids.contains(&entry.id), tick)))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        let held = event.modifiers();
+                        this.run(Cmd::Notebook(if held.shift || held.secondary() { Do::Tick(id.clone(), held.shift) } else { Do::At(id.clone()) }), window, cx)
+                    }))
+                    .into_any_element()
             })
             .collect()
     }
@@ -906,7 +1159,7 @@ impl Workspace {
             .filter_map(|row| shown.get(row).and_then(|&place| view.held.get(place.0).and_then(|one| one.entries.get(place.1).map(|entry| (place, one, entry)))))
             .map(|(place, one, entry)| {
                 let (library, id) = (one.library.clone(), entry.id.clone());
-                note_row(SharedString::from(format!("notes-{}-{}", one.library, entry.id)), entry, Some(paper_line(one.paper(&entry.paper_id))), across.then(|| one.name.clone()), beside == Some(place))
+                note_row(SharedString::from(format!("notes-{}-{}", one.library, entry.id)), entry, Some(paper_line(one.paper(&entry.paper_id))), across.then(|| one.name.clone()), beside == Some(place), None)
                     // A click reads the note where the list is; the second click of two goes to its library.
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.run(Cmd::Notebook(if event.click_count() >= 2 { Do::Go(library.clone(), id.clone()) } else { Do::Pick(Some((library.clone(), id.clone()))) }), window, cx)))
                     .into_any_element()
@@ -918,7 +1171,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{page_label, paper_line, row_lines, status, stepped};
+    use super::{Ticks, page_label, paper_line, removal, row_lines, status, stepped};
     use crate::context::Nav;
     use wisp_core::model::Paper;
     use wisp_core::notebook::{Entry, Kind};
@@ -965,6 +1218,37 @@ mod tests {
         assert_eq!(stepped(Nav::Left, Some(2), 5, 3), None);
         assert_eq!(stepped(Nav::Open, Some(2), 5, 3), None);
         assert_eq!(stepped(Nav::Down, None, 0, 3), None);
+    }
+
+    #[test]
+    fn rows_are_ticked_one_by_one_and_by_the_stretch() {
+        let rows: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
+        let held = |ticks: &Ticks| rows.iter().filter(|id| ticks.ids.contains(*id)).map(String::as_str).collect::<String>();
+        let mut ticks = Ticks::default();
+        ticks.tick(&rows, "b", None, false);
+        ticks.tick(&rows, "d", None, true);
+        assert_eq!(held(&ticks), "bcd");
+        ticks.tick(&rows, "c", None, false);
+        assert_eq!(held(&ticks), "bd");
+        // Nothing ticked yet: the stretch begins at the row marked, or is the one row with none.
+        let mut ticks = Ticks::default();
+        ticks.tick(&rows, "d", Some("b"), true);
+        assert_eq!(held(&ticks), "bcd");
+        let mut ticks = Ticks::default();
+        ticks.tick(&rows, "d", None, true);
+        assert_eq!(held(&ticks), "d");
+        // Shift with the arrows: out from a row and back over it, to its other side.
+        let mut ticks = Ticks::default();
+        for (from, to) in [(2, 3), (3, 4)] { ticks.sweep(&rows, from, to) }
+        assert_eq!(held(&ticks), "cde");
+        for (from, to) in [(4, 3), (3, 2), (2, 1)] { ticks.sweep(&rows, from, to) }
+        assert_eq!(held(&ticks), "bc");
+    }
+
+    #[test]
+    fn the_dialog_says_what_goes() {
+        assert_eq!(removal([0, 2, 5, 3]), "高亮 5 条、下划线 3 条、批注 2 条会从 PDF 页面上去掉，写在上面的话一起删除。文献和 PDF 文件都不动。");
+        assert_eq!(removal([2, 0, 0, 0]), "2 篇文献的「我的笔记」会清空。文献和 PDF 文件都不动。");
     }
 
     #[test]

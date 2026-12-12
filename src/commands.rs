@@ -1470,6 +1470,8 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() {
                     // What was chosen in the trash is for that visit: none chosen on coming back, nor after leaving.
                     if lib.page == Page::Trash || page == Page::Trash { (lib.trash_chosen, lib.trash_anchor) = (vec![], None) }
+                    // The same for the notes ticked in 笔记.
+                    if lib.page == Page::Notes && page != Page::Notes { lib.notebook.ticks = Default::default() }
                     lib.reading = false;
                 }
                 // The paper open here stays with this page, and the one the page had open comes back with it.
@@ -2941,6 +2943,9 @@ impl Workspace {
             if let Some(lib) = self.lib.as_mut() { (lib.screen.titles.ticked, lib.screen.titles.anchor) = (Default::default(), None) }
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Trash && !l.trash_chosen.is_empty()) {
             if let Some(lib) = self.lib.as_mut() { (lib.trash_chosen, lib.trash_anchor) = (vec![], None) }
+        } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Notes && l.notebook.ticked().next().is_some()) {
+            // 笔记's ticks go before the paper beside the list does.
+            if let Some(lib) = self.lib.as_mut() { lib.notebook.ticks = Default::default() }
         } else if self.picture_escape() {
             // A panel picked in the column beside the conversation.
         } else if self.lib.as_ref().is_some_and(|l| !l.marked.is_empty()) {
