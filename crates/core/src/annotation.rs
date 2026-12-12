@@ -558,7 +558,7 @@ impl Store {
 
 /// One change of a file's marks, as undo takes it back: each mark it touched as it was before and after (`None`:
 /// not there). A save of a text box's words and edges together is one change.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Change(pub Vec<(Option<Annotation>, Option<Annotation>)>);
 
 impl Change {
@@ -608,6 +608,14 @@ impl History {
         self.redo.clear();
         self.undo.push(change);
         if self.undo.len() > HISTORY { self.undo.remove(0); }
+    }
+
+    /// A change that puts back what the last one did, written some other way than by undo (撤销 in the window's
+    /// message): the last one counts as taken back, so the next undo does not take away again what just came back.
+    /// Anything else is a change like any other.
+    pub fn take_back(&mut self, change: Change) {
+        let opposite = |last: &Change| last.0.len() == change.0.len() && last.0.iter().all(|(before, after)| change.0.iter().any(|(b, a)| b == after && a == before));
+        if !change.is_empty() && self.undo.last().is_some_and(opposite) { self.redo.extend(self.undo.pop()) } else { self.record(change) }
     }
 }
 
@@ -1015,6 +1023,23 @@ mod tests {
         assert!(store.pdf_annotations("", "").unwrap().is_empty());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn what_came_back_is_not_taken_away_by_the_next_undo() {
+        let mark = |id: &str| Annotation { id: id.into(), paper_id: "P".into(), resource_id: "R".into(), page: 1, kind: Kind::Underline, quote: "q".into(), boxes: vec![[0., 0., 1., 1.]], note: String::new(), color: String::new(), style: None, picture: String::new(), created_at: String::new(), updated_at: String::new() };
+        let (all, left) = (vec![mark("a"), mark("b"), mark("c")], vec![mark("b")]);
+        let mut history = History::default();
+        history.record(Change::between(&[], &all));
+        history.record(Change::between(&all, &left));
+        // Put back by the message's 撤销: the removal is what could be done again, the marks' making what is undone next.
+        history.take_back(Change::between(&left, &all));
+        assert_eq!((history.undo.len(), history.redo.len()), (1, 1));
+        // Nothing was changed, or something else: no step is lost.
+        history.take_back(Change::default());
+        assert_eq!((history.undo.len(), history.redo.len()), (1, 1));
+        history.take_back(Change::between(&all, &left));
+        assert_eq!((history.undo.len(), history.redo.len()), (2, 0));
     }
 
     #[test]

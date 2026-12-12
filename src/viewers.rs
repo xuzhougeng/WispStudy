@@ -905,7 +905,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         // An event queued by an old viewer cannot edit the newly selected PDF: the marks go to the viewers showing their
         // file, every one of them (a paper pinned beside may be the one on show as well).
-        let views: Vec<Entity<PdfView>> = lib.pdf.iter().chain(lib.beside.as_ref().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|w| &w.view)).filter(|view| view.read(cx).resource_id() == resource).cloned().collect();
+        let views = lib.views_of(resource, cx);
         if views.is_empty() { return }
         // The file's marks before and after the write are what its undo takes back (`annotation::Change`).
         let before = lib.store.pdf_annotations("", resource).unwrap_or_default();
@@ -933,8 +933,7 @@ impl Workspace {
         match stepped {
             Ok((None, _)) => self.say(if back { t("没有可以撤销的标注改动") } else { t("没有可以重做的标注改动") }, cx),
             Ok((Some(change), annotations)) => {
-                let views: Vec<Entity<PdfView>> = lib.pdf.iter().chain(lib.beside.as_ref().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|w| &w.view)).filter(|other| other.read(cx).resource_id() == resource).cloned().collect();
-                for pdf in views { pdf.update(cx, |pdf, cx| pdf.annotations_saved(annotations.clone(), cx)) }
+                for pdf in lib.views_of(&resource, cx) { pdf.update(cx, |pdf, cx| pdf.annotations_saved(annotations.clone(), cx)) }
                 if let Err(error) = lib.notebook_read() { self.fail(format!("{error:#}"), cx) }
                 if let Some((page, rect)) = change.place(back) { view.update(cx, |pdf, cx| pdf.reveal(page, rect, cx)) }
                 self.say(if back { t("已撤销标注改动") } else { t("已重做标注改动") }, cx);

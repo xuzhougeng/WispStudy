@@ -2,15 +2,18 @@
 //! keeps these in two places, a paper's own notes (`papers.notes`, 我的笔记) and the marks on its PDFs
 //! (`annotation`), and each was only reached through its paper. Here they are read together as `Entry`s, each
 //! of one kind (`Kind`) and each naming its paper, its file and its page: the list goes from a note to the place
-//! it was made at, and narrowed to one paper it is that paper's notes. Nothing is kept here and nothing is
-//! written: a note is read, changed and removed where it stands.
+//! it was made at, and narrowed to one paper it is that paper's notes. A note is read and
+//! changed where it stands, and nothing is kept here; what is written is a choice of them going together
+//! (`Store::remove_notes`) and coming back (`Store::put_back_notes`).
 
 use crate::annotation::{self, Annotation};
 use crate::libraries::LibraryInfo;
 use crate::model::{Paper, PaperFile};
 use crate::store::Store;
+use crate::time::now_iso;
 use anyhow::Result;
-use std::collections::HashMap;
+use rusqlite::{OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// What a note is, in the order the page's switch names them.
@@ -201,6 +204,75 @@ pub fn shown(held: &[Held], order: &[(usize, usize)], kind: Option<Kind>, librar
         .collect()
 }
 
+/// What was taken out of a library when a choice of its notes was removed, as `Store::put_back_notes` takes it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Removed {
+    /// The papers whose own notes were emptied: the paper, what they said, and when its record was last written.
+    pub notes: Vec<(String, String, String)>,
+    pub marks: Vec<Annotation>,
+}
+
+impl Removed {
+    /// How many notes went.
+    pub fn count(&self) -> usize {
+        self.notes.len() + self.marks.len()
+    }
+
+    /// The files whose marks are among them, each once.
+    pub fn files(&self) -> Vec<String> {
+        let mut files: Vec<String> = self.marks.iter().map(|mark| mark.resource_id.clone()).collect();
+        files.sort();
+        files.dedup();
+        files
+    }
+}
+
+impl Store {
+    /// Remove these notes together, all of them or none: a mark goes from its page with what was written on it, a
+    /// paper's own notes are emptied and the paper stays. One that is gone already is passed over.
+    pub fn remove_notes(&mut self, chosen: &[Entry]) -> Result<Removed> {
+        self.notes_together(|store| {
+            let ids: HashSet<&str> = chosen.iter().filter(|entry| entry.mark.is_some()).map(|entry| entry.id.as_str()).collect();
+            let mut removed = Removed::default();
+            if !ids.is_empty() { removed.marks = store.pdf_annotations("", "")?.into_iter().filter(|mark| ids.contains(mark.id.as_str())).collect() }
+            for mark in &removed.marks { store.remove_pdf_annotation(&mark.resource_id, &mark.id)? }
+            for entry in chosen.iter().filter(|entry| entry.mark.is_none()) {
+                let Some((notes, at)) = store.notes_now(&entry.paper_id)?.filter(|(notes, _)| !notes.trim().is_empty()) else { continue };
+                store.db.execute("UPDATE papers SET notes = '', updated_at = ?2 WHERE id = ?1", params![entry.paper_id, now_iso()])?;
+                removed.notes.push((entry.paper_id.clone(), notes, at));
+            }
+            Ok(removed)
+        })
+    }
+
+    /// Put back what `remove_notes` took, as it was: the marks with their ids and times, the papers' notes. Notes
+    /// written on a paper since are kept, under the ones that come back.
+    pub fn put_back_notes(&mut self, removed: &Removed) -> Result<()> {
+        self.notes_together(|store| {
+            for mark in &removed.marks { store.restore_pdf_annotation(mark)? }
+            for (paper, notes, at) in &removed.notes {
+                let Some((since, _)) = store.notes_now(paper)? else { continue };
+                let (notes, at) = if since.trim().is_empty() { (notes.clone(), at.clone()) } else { (format!("{}\n\n{since}", notes.trim_end()), now_iso()) };
+                store.db.execute("UPDATE papers SET notes = ?2, updated_at = ?3 WHERE id = ?1", params![paper, notes, at])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// A paper's own notes and when its record was last written.
+    fn notes_now(&self, paper: &str) -> Result<Option<(String, String)>> {
+        Ok(self.db.query_row("SELECT notes, updated_at FROM papers WHERE id = ?1", [paper], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    /// Several writes as one: all of them are kept, or none.
+    fn notes_together<T>(&mut self, write: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        self.db.execute_batch("SAVEPOINT notes_together")?;
+        let written = write(self);
+        self.db.execute_batch(if written.is_ok() { "RELEASE notes_together" } else { "ROLLBACK TO notes_together; RELEASE notes_together" })?;
+        written
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +396,49 @@ mod tests {
         let all = entries(&roots, &store.list_files().unwrap(), store.pdf_annotations("", "").unwrap());
         assert_eq!(counts(&all), [1, 1, 1, 1]);
         assert!(all.iter().all(|entry| entry.paper_id == roots[0].id));
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn notes_removed_together_come_back_as_they_were() {
+        let (root, mut store) = library("removed");
+        let before = Held::of("removed", "Removed", &store).unwrap().entries;
+        let marks = store.pdf_annotations("", "").unwrap();
+        // The paper's own notes, its highlight and the other paper's text box; the rest stays.
+        let chosen: Vec<Entry> = before.iter().filter(|entry| matches!(entry.kind, Kind::Note | Kind::Highlight) || entry.mark == Some(annotation::Kind::Text)).cloned().collect();
+        let removed = store.remove_notes(&chosen).unwrap();
+        assert_eq!((removed.count(), removed.notes.len(), removed.files().len()), (3, 1, 2));
+        let left = Held::of("removed", "Removed", &store).unwrap();
+        assert_eq!(counts(&left.entries), [0, 1, 0, 1]);
+        // The papers are all there, and the marks that say nothing too.
+        assert_eq!((store.list_papers().unwrap().len(), store.pdf_annotations("", "").unwrap().len()), (2, marks.len() - 2));
+        // Removed again, there is nothing left to take.
+        assert_eq!(store.remove_notes(&chosen).unwrap(), Removed::default());
+
+        store.put_back_notes(&removed).unwrap();
+        assert_eq!(Held::of("removed", "Removed", &store).unwrap().entries, before);
+        assert_eq!(store.pdf_annotations("", "").unwrap(), marks);
+
+        // Notes written meanwhile are kept, under those that come back.
+        let removed = store.remove_notes(&chosen).unwrap();
+        let paper = removed.notes[0].0.clone();
+        let mut written = store.get_paper(&paper).unwrap();
+        written.notes = "后来写的".into();
+        store.save_paper(&mut written).unwrap();
+        store.put_back_notes(&removed).unwrap();
+        assert_eq!(store.get_paper(&paper).unwrap().notes, "先看图 3，再回头读方法。\n\n后来写的");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn notes_come_back_all_or_none() {
+        let (root, mut store) = library("together");
+        let before = Held::of("together", "Together", &store).unwrap().entries;
+        let mut removed = store.remove_notes(&before).unwrap();
+        assert!(Held::of("together", "Together", &store).unwrap().entries.is_empty());
+        // A mark whose file is gone cannot stand anywhere: nothing of the rest is written either.
+        removed.marks.last_mut().unwrap().resource_id = "gone".into();
+        assert!(store.put_back_notes(&removed).is_err());
+        assert!(Held::of("together", "Together", &store).unwrap().entries.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 }
