@@ -8,7 +8,7 @@
 //! the same dialog, a tag there is a menu that takes it off, and wherever a person writes tags the library's own
 //! are under the box to take with a click (`tag_offers`), so that a subject is not spelt a second way.
 
-use crate::app::{Cmd, Modal, Workspace};
+use crate::app::{Cmd, Library, Modal, Workspace};
 use crate::i18n::t;
 use crate::input::TextInput;
 use crate::tag_form::last_entry;
@@ -21,6 +21,22 @@ use wisp_core::organise::Tagged;
 
 /// How many of the library's tags the dialog offers under its box: what is typed narrows a longer list.
 const OFFERED: usize = 12;
+
+impl Library {
+    /// How many papers 给这 N 篇加标签 is about: those on show. While the places found in the whole library stand
+    /// in the list's place (全库查找) they are the papers the places are in, once the search has ended; what was
+    /// found in the full texts had nowhere to be kept before.
+    pub(crate) fn tag_batch_len(&self) -> usize {
+        if !self.finding.open { return self.shown.len() }
+        self.finding.papers().count()
+    }
+
+    /// Those papers, when the button is pressed.
+    pub(crate) fn tag_batch(&self) -> Vec<String> {
+        if !self.finding.open { return self.shown.iter().map(|&i| self.papers[i].id.clone()).collect() }
+        self.finding.papers().cloned().collect()
+    }
+}
 
 /// The tags a sentence names, each in its brackets.
 pub(crate) fn named(tags: &[String]) -> String {
@@ -96,7 +112,7 @@ impl Workspace {
             Cmd::TagPapers(ids) => self.open_tag_form(ids, window, cx),
             // Every paper on show, as the list has them now: the count on the button is the count tagged.
             Cmd::TagShown => {
-                let ids: Vec<String> = self.lib.as_ref().map(|lib| lib.shown.iter().map(|&i| lib.papers[i].id.clone()).collect()).unwrap_or_default();
+                let ids = self.lib.as_ref().map(|lib| lib.tag_batch()).unwrap_or_default();
                 if !ids.is_empty() { self.run_tagging(Cmd::TagPapers(ids), window, cx) }
             }
             Cmd::OfferTag(tag) => {

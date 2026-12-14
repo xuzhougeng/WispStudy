@@ -456,6 +456,7 @@
   "点击左侧「添加文献」：粘贴 DOI 或 PMID、导入题录文件，或者直接把 PDF、题录文件或整个文件夹拖进窗口（子文件夹的名字会成为标签）。": "Click “Add papers” to paste a DOI or PMID or import reference files. You can also drop PDFs, reference files or a folder into the window; subfolder names become tags.",
   "没有匹配的文献": "No matching papers",
   "调整搜索词或筛选条件。": "Adjust the search or filters.",
+  "每个词都要有，顺序不限；引号里的几个词按原样找。只在一栏里找：作者:张锋、期刊:Nature、题目:图谱，英文写 author:、journal:、title:。": "Every word must be there, in any order; words in quotes are looked for as they stand. To look in one field only: author:Zhang, journal:Nature, title:atlas.",
   "排序": "Sort",
   "导出": "Export",
   "作者、年份待补": "Authors and year missing",

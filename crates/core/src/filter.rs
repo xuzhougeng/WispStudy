@@ -223,11 +223,11 @@ pub fn haystack(p: &Paper) -> String {
 }
 
 pub fn matches(p: &Paper, f: &Filters, now_ms: i64) -> bool {
-    matches_in(p, f, &Chosen::of(f), now_ms)
+    matches_in(p, f, &Chosen::of(f), &Words::of(&f.search), now_ms)
 }
 
-/// `matches` with the tags chosen and excluded read once for a whole list (`Chosen`).
-fn matches_in(p: &Paper, f: &Filters, chosen: &Chosen, now_ms: i64) -> bool {
+/// `matches` with the tags chosen and excluded (`Chosen`) and the search box's words (`Words`) read once for a whole list.
+fn matches_in(p: &Paper, f: &Filters, chosen: &Chosen, words: &Words, now_ms: i64) -> bool {
     // Papers marked irrelevant stay in the library only so that imports skip
     // them; they show up when asked for by name.
     if f.screening.is_empty() { if p.screening == "irrelevant" { return false } } else if p.screening != f.screening { return false }
@@ -256,16 +256,80 @@ fn matches_in(p: &Paper, f: &Filters, chosen: &Chosen, now_ms: i64) -> bool {
     for (field, wanted) in &f.fields {
         if !p.fields.get(field).is_some_and(|values| values.contains(wanted)) { return false }
     }
-    says(p, &f.search)
+    words.keeps(p)
 }
 
-/// Whether a paper holds every word of what was typed into a search box, somewhere in its record; nothing typed matches every paper.
+/// Whether a paper holds every word of what was typed into a search box (`Words`); nothing typed matches every paper.
 pub fn says(p: &Paper, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() { return true }
-    let hay = haystack(p);
-    query.split_whitespace().all(|word| hay.contains(word))
+    Words::of(query).keeps(p)
 }
+
+/// The part of a record a word of the search box may be kept to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Author,
+    Journal,
+    Title,
+}
+
+/// The names a field is asked for by, before the colon (`:` or `：`), case aside.
+const FIELDS: [(&str, Field); 7] = [("作者", Field::Author), ("authors", Field::Author), ("author", Field::Author), ("期刊", Field::Journal), ("journal", Field::Journal), ("题目", Field::Title), ("title", Field::Title)];
+
+#[derive(Clone, Debug, PartialEq)]
+enum Term {
+    /// Somewhere in the record (`haystack`).
+    Any(String),
+    /// In that field alone.
+    In(Field, String),
+}
+
+/// What was typed into a search box, lowercased and read once for a whole list. A paper must hold every term of it.
+/// A term is a word, looked for anywhere in the record; words between double quotes (`"single cell"`), looked for
+/// as they stand; or either of the two after a field's name and a colon (`作者:张锋`, `journal:"nature methods"`,
+/// `题目：图谱`), looked for in that field alone. A field's name with nothing after its colon asks for nothing, so a
+/// list is not emptied while the name is being typed. A colon after anything else is part of a word, as before.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Words(Vec<Term>);
+
+impl Words {
+    pub fn of(query: &str) -> Self {
+        let lower = query.to_lowercase();
+        let mut rest = lower.trim_start();
+        let mut terms = vec![];
+        while !rest.is_empty() {
+            let named = FIELDS.iter().find_map(|(name, field)| Some((*field, rest.strip_prefix(name)?.strip_prefix([':', '：'])?)));
+            let (field, from) = named.map_or((None, rest), |(field, from)| (Some(field), from));
+            let (value, after) = match from.strip_prefix(QUOTES) {
+                Some(quoted) => quoted.split_once(QUOTES).unwrap_or((quoted, "")),
+                None => from.split_once(char::is_whitespace).unwrap_or((from, "")),
+            };
+            let value = value.trim();
+            if !value.is_empty() { terms.push(field.map_or_else(|| Term::Any(value.to_string()), |field| Term::In(field, value.to_string()))) }
+            rest = after.trim_start();
+        }
+        Words(terms)
+    }
+
+    /// Whether a term is kept to a field: such words are not what a search of the full texts looks for.
+    pub fn fielded(&self) -> bool {
+        self.0.iter().any(|term| matches!(term, Term::In(..)))
+    }
+
+    pub fn keeps(&self, p: &Paper) -> bool {
+        // Made for the first term that looks through the whole record, and not at all where every term names a field.
+        let mut hay: Option<String> = None;
+        self.0.iter().all(|term| match term {
+            Term::Any(word) => hay.get_or_insert_with(|| haystack(p)).contains(word.as_str()),
+            Term::In(Field::Title, value) => p.title.to_lowercase().contains(value.as_str()),
+            Term::In(Field::Journal, value) => p.journal.to_lowercase().contains(value.as_str()),
+            // One author holds every word asked for, in any order: `zhang feng` is `Feng Zhang` and `Zhang, Feng`.
+            Term::In(Field::Author, value) => p.authors.to_lowercase().split(';').any(|name| value.split_whitespace().all(|word| name.contains(word))),
+        })
+    }
+}
+
+/// The signs words of the search box are held together by: the straight double quote and the curly ones.
+const QUOTES: [char; 3] = ['"', '“', '”'];
 
 /// The key and direction of a sort value; anything unknown is "newest".
 pub fn sort_parts(sort: &str) -> (&str, bool) {
@@ -333,8 +397,8 @@ fn sunk<T: PartialOrd>(a: Option<T>, b: Option<T>, desc: bool) -> Ordering {
 /// The indices of the papers that pass the filters, in display order.
 pub fn filter_papers(papers: &[Paper], f: &Filters, now_ms: i64) -> Vec<usize> {
     let (key, desc) = sort_parts(&f.sort);
-    let chosen = Chosen::of(f);
-    let mut found: Vec<usize> = (0..papers.len()).filter(|&i| matches_in(&papers[i], f, &chosen, now_ms)).collect();
+    let (chosen, words) = (Chosen::of(f), Words::of(&f.search));
+    let mut found: Vec<usize> = (0..papers.len()).filter(|&i| matches_in(&papers[i], f, &chosen, &words, now_ms)).collect();
     // Stable: equal keys keep the library's newest-first order.
     found.sort_by(|&a, &b| compare(&papers[a], &papers[b], key, desc));
     found
@@ -374,10 +438,10 @@ impl Counts {
 
 pub fn counts(papers: &[Paper], f: &Filters, now_ms: i64) -> Counts {
     let rest = Filters { view: View::All, tags: vec![], not_tags: vec![], ..f.clone() };
-    let (chosen, none) = (Chosen::of(f), Chosen::default());
+    let (chosen, none, words) = (Chosen::of(f), Chosen::default(), Words::of(&f.search));
     let mut counts = Counts::default();
     let mut keys: Vec<String> = vec![];
-    for p in papers.iter().filter(|p| matches_in(p, &rest, &none, now_ms)) {
+    for p in papers.iter().filter(|p| matches_in(p, &rest, &none, &words, now_ms)) {
         keys.clear();
         keys.extend(p.tags.iter().map(|tag| branch_key(tag)));
         let held = chosen.held.iter().all(|branch| keys.iter().any(|key| key_under(key, branch)));
@@ -745,6 +809,30 @@ mod tests {
         let papers = library();
         assert!(says(&papers[0], "  FISH atlas ") && says(&papers[0], "danio 2021") && says(&papers[0], ""));
         assert!(!says(&papers[0], "fish maize") && !says(&papers[1], "atlas"));
+    }
+
+    #[test]
+    fn a_word_after_a_fields_name_is_looked_for_in_that_field_alone() {
+        let mut a = paper("Prime editing in rice", Some(2023), "2026-01-01T00:00:00.000Z");
+        (a.authors, a.journal, a.abstract_text) = ("Zhang, Feng; Li X".into(), "Nature Methods".into(), "As Nature intended, after Anzalone.".into());
+        let mut b = paper("Nature of the single cell atlas", Some(2024), "2026-01-02T00:00:00.000Z");
+        (b.authors, b.journal, b.abstract_text) = ("Anzalone AV; Feng Zhang-Li".into(), "Cell".into(), "Zhang and colleagues, in Nature Methods.".into());
+        let found = |query: &str| (says(&a, query), says(&b, query));
+        // Anywhere in the record, both are found; in the field, the one that has it there.
+        assert_eq!((found("nature"), found("期刊:Nature"), found("journal:nature")), ((true, true), (true, false), (true, false)));
+        assert_eq!((found("题目:nature"), found("title：NATURE"), found("anzalone"), found("作者:anzalone")), ((false, true), (false, true), (true, true), (false, true)));
+        // The words asked of an author are one author's, in any order; two fields are both asked for, and words beside them too.
+        assert_eq!((found("author:\"feng zhang\""), found("作者:\"zhang li\""), found("authors:li")), ((true, true), (false, true), (true, true)));
+        assert_eq!((found("作者:zhang 期刊:nature"), found("作者:zhang 期刊:cell atlas"), found("作者:zhang 2023")), ((true, false), (false, true), (true, false)));
+        // Words between quotes are looked for as they stand, in a field or anywhere; a quote left open reaches to the end.
+        assert_eq!((found("\"single cell\""), found("cell single"), found("\"cell single\""), found("题目:“single cell” 2024"), found("期刊:\"nature met")), ((false, true), (false, true), (false, false), (false, true), (true, false)));
+        // A name with nothing after its colon asks for nothing; a colon after anything else is part of the word.
+        assert_eq!((found("作者:"), found("作者: zhang"), found("期刊:\"\" rice"), found("subtitle:nature"), found("年份:2023")), ((true, true), (true, true), (true, false), (false, false), (false, false)));
+        assert!(Words::of("rice 作者:zhang").fielded() && !Words::of("rice \"prime editing\" 作者:").fielded());
+        // In a list, as one paper is asked.
+        let papers = vec![a.clone(), b.clone()];
+        assert_eq!(titles(&papers, &Filters { search: "期刊:nature 作者:zhang".into(), ..Default::default() }), ["Prime editing in rice"]);
+        assert_eq!(counts(&papers, &Filters { search: "作者:anzalone".into(), ..Default::default() }, 0).view(View::All), 1);
     }
 
     fn titles(papers: &[Paper], f: &Filters) -> Vec<String> {

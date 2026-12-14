@@ -947,7 +947,9 @@ impl Workspace {
         let filtered = f.active() > 0 || !f.search.trim().is_empty();
         // What a search and the filters left can be given a tag where it stands (#338): the filters are for now, the tag
         // is what keeps these papers. The row's last word, at its right end, with the number of papers it would tag.
-        let tagging = (filtered && !lib.shown.is_empty() && !lib.finding.open).then(|| tn!("给这 {n} 篇加标签…", "Tag these {n}…", lib.shown.len(), "paper"));
+        // While the places found in the whole library are on show, the papers are the ones those places are in.
+        let batch = lib.tag_batch_len();
+        let tagging = (filtered && batch > 0).then(|| tn!("给这 {n} 篇加标签…", "Tag these {n}…", batch, "paper"));
         let tag_shown = |label: &str, worded: bool, this: &Self, cx: &mut Context<Self>| {
             let button = ui::ghost_button("f-tag-shown", Some("tag"), worded.then(|| label.to_string().into())).h(text_px(26.)).on_click(this.on(Cmd::TagShown, cx));
             [div().flex_1().into_any_element(), if worded { button.into_any_element() } else { button.tooltip(ui::tip(label.to_string())).into_any_element() }]
@@ -1140,7 +1142,7 @@ impl Workspace {
                 ui::empty_state("search", t("没有匹配的文献"), t("调整搜索词或筛选条件。"))
                     .child(div().flex().gap(px(8.)).child(ui::secondary_button("empty-clear", t("清空筛选")).on_click(self.on(Cmd::ClearFilters, cx)))
                         // The words may be in a paper's text or marks rather than its record.
-                        .when(!f.search.trim().is_empty(), |d| d.child(ui::secondary_button("empty-find", t("在全文和标注里找")).on_click(self.on(Cmd::LibraryFind(crate::library_find::Do::Open), cx)))))
+                        .when(!f.search.trim().is_empty() && !filter::Words::of(&f.search).fielded(), |d| d.child(ui::secondary_button("empty-find", t("在全文和标注里找")).on_click(self.on(Cmd::LibraryFind(crate::library_find::Do::Open), cx)))))
                     .into_any_element()
             }
         } else {
@@ -1204,7 +1206,8 @@ impl Workspace {
                             .bg(Theme::bg_sunken())
                             .border_1()
                             .border_color(if lib.search.focus_handle(cx).is_focused(window) { Theme::accent() } else { Theme::bg_sunken() })
-                            .child(ui::icon("search", 15., Theme::text_tertiary()))
+                            // How the box reads what is typed is said on its mark, for whoever looks for it.
+                            .child(div().id("search-how").flex_none().child(ui::icon("search", 15., Theme::text_tertiary())).tooltip(ui::tip(t("每个词都要有，顺序不限；引号里的几个词按原样找。只在一栏里找：作者:张锋、期刊:Nature、题目:图谱，英文写 author:、journal:、title:。"))))
                             .child(lib.search.clone())
                             .children(self.find_offer(width, cx)),
                     )

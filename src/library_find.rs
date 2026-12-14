@@ -106,6 +106,13 @@ pub(crate) struct Fetched {
     pub untagged: Option<String>,
 }
 
+impl Finding {
+    /// The papers the places on show are in, once the search has ended: what 给这 N 篇加标签 is about while they are on show.
+    pub(crate) fn papers(&self) -> impl Iterator<Item = &String> {
+        self.found.iter().filter(|_| !self.running).flat_map(|found| found.counts.keys())
+    }
+}
+
 impl Workspace {
     pub(crate) fn run_find(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
@@ -113,6 +120,8 @@ impl Workspace {
             Do::Open => {
                 let query = lib.search.read(cx).text().trim().to_string();
                 if query.is_empty() { return lib.search.read(cx).focus(window) }
+                // Words kept to a field (`作者:张锋`) are the list's: a full text has no such fields to look in.
+                if wisp_core::filter::Words::of(&query).fielded() { return }
                 self.turn_page(Page::Papers, None, window, cx);
                 let Some(lib) = self.lib.as_mut() else { return };
                 // Enter on a row the arrows chose goes there; else the words are looked for (again).
@@ -367,7 +376,8 @@ impl Workspace {
     /// The offer at the end of the search box: look for its words in the full texts and the marks too.
     pub(crate) fn find_offer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let lib = self.lib.as_ref()?;
-        if lib.finding.open || lib.search.read(cx).text().trim().is_empty() { return None }
+        let typed = lib.search.read(cx).text();
+        if lib.finding.open || typed.trim().is_empty() || wisp_core::filter::Words::of(typed).fielded() { return None }
         let words = width >= f32::from(text_px(520.));
         let tip = t("在全文、附件、标注和笔记里逐字查找这个词（Enter）");
         Some(

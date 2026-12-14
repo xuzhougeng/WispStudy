@@ -171,9 +171,21 @@ You can make a single library, put everything in it and tell the papers apart by
 
 It is organised as one library, one topic: the topic description, the inclusion criteria, the saved queries and the custom fields all belong to a library, and the assistant goes by them when it drafts queries, screens and answers. With several directions mixed in one library, the topic cannot be specific and the criteria cannot be settled: a paper one project should include, another may need to exclude, and a paper has only one inclusion decision in a library.
 
-The saved searches people rely on in a big library (papers already in it, gathered by a set of conditions) are not here, and there are no plans for them at present. The sorting is done as papers come in: each library looks for new papers in the databases with its own queries, on a schedule if you like, and what they bring is screened before it joins the list. When a question spans several libraries, give it to the assistant on the home page.
+The saved searches people rely on in a big library (papers already in it, gathered by a set of conditions) are not here; the next question says why. When a question spans several libraries, give it to the assistant on the home page.
 
 This is a trade-off, not a verdict on big libraries. Time is limited, and it goes into doing this one way well. If one big library is how you work, Zotero suits you better, and the two can be used together: keep your everyday papers in Zotero and, once a project takes shape, import the collections it needs into Wisp Study as a library.
+
+### Why are there no saved searches (smart filters)?
+
+There are two ways to mark out a set of papers: name them, which is a tag, or state a rule, which is a search with filters. A saved search is a rule that stays. One big library cannot do without it: the library has no topic of its own and papers keep arriving, so it takes saved searches to cut out an author, a journal or a direction.
+
+In Wisp Study the library is that rule: one library, one topic, and what belongs here is said by the library's queries and inclusion criteria. New papers do not arrive by themselves either: what a query brings waits in Screening for your decision. What a saved search could still save here is a few clicks, at the price of one more kind of thing in the sidebar and of remembering which of them changes by itself. So there are two things only: a search and its filters are for now, a tag stays.
+
+What it would have been used for has its own way:
+
+- **Following an author, a group or a journal.** Save a query on the Search page (in PubMed an author is `Zhang F[au]`, a journal `Nature[ta]`) and turn on automatic updates. A saved search inside the library cannot do this: it only regroups papers already imported, while a query brings in what was published since.
+- **Keeping a set you narrowed down.** After a search and filters, press “Tag these N…” at the right end of the filter row. The same goes for a set found in the full texts: press Enter in the search box to look through full texts and marks, and the same button tags the papers found.
+- **Seeing one author's or one journal's papers.** Type `author:Zhang`, `journal:Nature` or `title:atlas` in the search box to look in that field only, without the papers whose abstract merely mentions the word.
 
 ### Will a large library burn tokens and give worse answers? How should I set up my libraries?
 
