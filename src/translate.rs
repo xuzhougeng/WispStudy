@@ -122,6 +122,13 @@ impl Workspace {
     /// any case and keeps the answer in place of what was kept: the person
     /// chose another model for this text once (a passage selected in the PDF).
     pub(crate) fn translate_text(&mut self, text: &str, profile: &Profile, prompt: &str, retry: bool, again: bool, cx: &mut Context<Self>) {
+        self.translate_text_as(text, profile, prompt, retry, again, false, cx)
+    }
+
+    /// `translate_text`, for a manuscript's title or a section's name when `name` (asked for under
+    /// `bilingual::name_prompt_for`): an answer that is no name (`bilingual::name_said`: the model wrote on, an
+    /// article under the heading) is not kept, and the text stands as one that failed, for 重试.
+    pub(crate) fn translate_text_as(&mut self, text: &str, profile: &Profile, prompt: &str, retry: bool, again: bool, name: bool, cx: &mut Context<Self>) {
         if text.trim().is_empty() { return }
         let Some(lib) = self.lib.as_mut() else { return };
         let key = translation_key(text, ai::translation_prompt(prompt));
@@ -154,8 +161,9 @@ impl Workspace {
         let ask = *ask;
         let (session, protocol, author, library) = (lib.translation_session.clone(), profile.protocol, profile.labelled(), lib.info.id.clone());
         let work = cx.background_executor().spawn(async move { wisp_net::complete(request, protocol) });
+        let source = text.trim().to_string();
         cx.spawn(async move |this, cx| {
-            let translated = work.await;
+            let translated = work.await.and_then(|said| if name { wisp_core::bilingual::name_said(&source, &said).ok_or_else(|| t("模型没有只译这个标题，接着写了正文，这个回答没有留下。点「重试」再问一次，或自己写。").to_string()) } else { Ok(said) });
             // The library on show, or one left while a run of translations went on (`in_library`).
             this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
                 // Even closing and reopening the same library creates a new session.

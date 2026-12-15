@@ -334,6 +334,7 @@
   "原来那段已经改动，找不到了：可以复制结果，自己放进去。": "The original passage has changed and can no longer be located. Copy the result and place it manually.",
   "原文": "Original",
   "没有译成": "Not translated",
+  "模型没有只译这个标题，接着写了正文，这个回答没有留下。点「重试」再问一次，或自己写。": "The model did not keep to this heading and wrote a text under it; that answer was not kept. Retry to ask again, or write it yourself.",
   "译文对照：开。再点一下收起译文，只看原文": "Side-by-side translation: on. Click again to put the translation away and read the manuscript alone",
   "译文对照与翻译：预览全文，每一段的译文排在它旁边；保留成译稿后可以修改，并跟着原文变": "Side-by-side translation: preview the manuscript with each paragraph's translation beside it; kept as a version, the translation can be edited and follows the manuscript",
   "译文对照：开。再点一下收起译文，回到这一节写": "Side-by-side translation: on. Click again to put the translation away and go back to writing this section",

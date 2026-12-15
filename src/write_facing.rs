@@ -88,13 +88,14 @@ enum Beside {
     Failed(String),
 }
 
-/// A text's instructions for 译文对照 (`bilingual::prompt_for`) and the key its translation is kept under, kept for
-/// the next frame (`memo.rs`): every text on show is looked up by it before every frame and as it is drawn.
-fn facing_key(code: &str, text: &str, pairs: &[(String, String)], requirement: &str) -> Rc<(String, String)> {
+/// A text's instructions for 译文对照 (`bilingual::prompt_for`; the title's and a section's name's, `name`, are
+/// `bilingual::name_prompt_for`) and the key its translation is kept under, kept for the next frame (`memo.rs`):
+/// every text on show is looked up by it before every frame and as it is drawn.
+fn facing_key(code: &str, text: &str, name: bool, pairs: &[(String, String)], requirement: &str) -> Rc<(String, String)> {
     crate::memo!(KEYS: Rc<(String, String)>, 1024);
     KEYS.with(|memo| {
-        memo.get(crate::memo::key((code, text, pairs, requirement)), || {
-            let prompt = bilingual::prompt_for(code, text, pairs, requirement);
+        memo.get(crate::memo::key((code, text, name, pairs, requirement)), || {
+            let prompt = if name { bilingual::name_prompt_for(code, text, pairs, requirement) } else { bilingual::prompt_for(code, text, pairs, requirement) };
             let key = translation_key(text, &prompt);
             Rc::new((prompt, key))
         })
@@ -182,7 +183,7 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() { lib.writing.translate.alone = false }
             }
             Cmd::WriteFacingRetry => {
-                let failed: Vec<String> = self.facing_wanted().into_iter().map(|(_, _, key)| key).collect();
+                let failed: Vec<String> = self.facing_wanted().into_iter().map(|(_, _, key, _)| key).collect();
                 if let Some(lib) = self.lib.as_mut() { lib.translations.retain(|key, state| !(matches!(state, Translated::Failed(_)) && failed.contains(key))) }
             }
             _ => {}
@@ -325,23 +326,23 @@ impl Workspace {
     /// What of the manuscript on show is translated, each text with its instructions and the key its translation is
     /// kept under: the title, each section's name, and each block that says something (`bilingual::blocks`), in the
     /// order read; over a section, only what it holds. A text's instructions carry the glossary's terms it holds
-    /// (`bilingual::prompt_for`).
-    fn facing_wanted(&self) -> Vec<(String, String, String)> {
+    /// (`bilingual::prompt_for`); last, whether it is the title or a name, asked for as one (`translate_text_as`).
+    fn facing_wanted(&self) -> Vec<(String, String, String, bool)> {
         let Some(writing) = self.lib.as_ref().map(|lib| &lib.writing) else { return vec![] };
         let Some(manuscript) = writing.current() else { return vec![] };
         let code = self.write_facing_language();
         let (pairs, requirement) = self.facing_rules();
-        let mut wanted: Vec<String> = vec![];
-        if writing.facing_holds("") && !manuscript.title.trim().is_empty() { wanted.push(manuscript.title.trim().to_string()) }
+        let mut wanted: Vec<(String, bool)> = vec![];
+        if writing.facing_holds("") && !manuscript.title.trim().is_empty() { wanted.push((manuscript.title.trim().to_string(), true)) }
         for section in &manuscript.sections[writing.facing_sections()] {
-            if !section.name.trim().is_empty() { wanted.push(section.name.trim().to_string()) }
-            wanted.extend(crate::memo::blocks(&section.body).iter().map(|block| block.sent.clone()).filter(|sent| !sent.is_empty()));
+            if !section.name.trim().is_empty() { wanted.push((section.name.trim().to_string(), true)) }
+            wanted.extend(crate::memo::blocks(&section.body).iter().map(|block| (block.sent.clone(), false)).filter(|(sent, _)| !sent.is_empty()));
         }
         wanted
             .into_iter()
-            .map(|text| {
-                let (prompt, key) = (*facing_key(code, &text, &pairs, &requirement)).clone();
-                (text, prompt, key)
+            .map(|(text, name)| {
+                let (prompt, key) = (*facing_key(code, &text, name, &pairs, &requirement)).clone();
+                (text, prompt, key, name)
             })
             .collect()
     }
@@ -354,12 +355,12 @@ impl Workspace {
         let profile = self.settings.profile_for_or_default(Task::Translate);
         let workers = self.settings.translate_workers.max(1);
         let state = |this: &Self, key: &str| this.lib.as_ref().and_then(|lib| lib.translations.get(key)).map(|state| matches!(state, Translated::Busy));
-        let mut busy = wanted.iter().filter(|(_, _, key)| state(self, key) == Some(true)).count();
-        for (text, prompt, key) in &wanted {
+        let mut busy = wanted.iter().filter(|(_, _, key, _)| state(self, key) == Some(true)).count();
+        for (text, prompt, key, name) in &wanted {
             if busy >= workers { break }
             if state(self, key).is_some() { continue }
             // Kept by an earlier look at this manuscript: read, not asked for.
-            self.translate_text(text, &profile, prompt, false, false, cx);
+            self.translate_text_as(text, &profile, prompt, false, false, *name, cx);
             if state(self, key) == Some(true) { busy += 1 }
         }
     }
@@ -376,10 +377,10 @@ impl Workspace {
         let (pairs, requirement) = self.facing_rules();
         let (side, half, whole) = measures(width, !self.settings.write_facing_interleaved);
         let mut tally = Tally::default();
-        let mut look = |sent: &str| -> Beside {
+        let mut look = |sent: &str, name: bool| -> Beside {
             if sent.trim().is_empty() { return Beside::Nothing }
             tally.asked += 1;
-            match lib.translations.get(&facing_key(code, sent, &pairs, &requirement).1) {
+            match lib.translations.get(&facing_key(code, sent, name, &pairs, &requirement).1) {
                 None => Beside::Waiting,
                 Some(Translated::Busy) => Beside::Busy,
                 Some(Translated::Done(text)) => {
@@ -405,7 +406,7 @@ impl Workspace {
         let named = |size: f32, line: f32, text: String| div().text_size(text_px(size)).line_height(text_px(line)).font_weight(FontWeight::SEMIBOLD).child(text);
 
         let title = whole_shown.then(|| {
-            let beside = look(&manuscript.title);
+            let beside = look(&manuscript.title, true);
             let right = match &beside {
                 Beside::Done(text) => Some(named(24., 32., ui::one_line(text)).into_any_element()),
                 other => standing("write-face-title".into(), other),
@@ -427,7 +428,7 @@ impl Workspace {
                 // A long name wraps in its own column: without `min_w_0` a text in a row is as wide as its line and runs on into the translation's.
                 .child(named(20., 28., section.name.clone()).min_w_0().text_color(Theme::text()).hover(|s| s.text_color(Theme::accent())))
                 .when(section.kind != "other", |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label(&SECTIONS, &section.kind).to_string())));
-            let beside = look(&section.name);
+            let beside = look(&section.name, true);
             let print = crate::memo::key((common, 'h', &section.name, &section.kind, said(&beside)));
             let mut rows = vec![page_rows.row(scroll, crate::memo::key(("face", &section.id, "heading")), print, false, Some(&recording), || {
                 let translated = match &beside {
@@ -441,7 +442,7 @@ impl Workspace {
             let pictures = crate::memo::picture_lines(&section.body);
             for (b, block) in blocks.iter().enumerate() {
                 let id = format!("write-face-{n}-{b}");
-                let beside = look(&block.sent);
+                let beside = look(&block.sent, false);
                 match block.kind {
                     Kind::Picture => {
                         // The picture over its caption at the left; at the right the caption alone, at the caption's height.
