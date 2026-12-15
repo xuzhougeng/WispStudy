@@ -320,7 +320,8 @@ mod tests {
     /// The browser plugin of the repository (`plugins/browser/`, `wisp_core::browser`), run as the app runs it against
     /// a page served from here: the page opened and read, a link that is a PDF followed, a button clicked as a person
     /// clicks it, a field filled, the browser still there after the run that started it ended with its group, tabs
-    /// closed by the tool that closes them and not by a script, and a page that asks for a human left alone.
+    /// closed by the tool that closes them and not by a script, a page that asks for a human left alone, a journal the
+    /// school does not take told from one that wants a sign-in, and a PDF held against the paper whose page it came from.
     /// Needs Python 3 and Chrome, Edge or another Chromium, and opens a browser window that it closes again:
     /// `cargo test -p wisp_net -- --ignored browser_plugin`.
     #[test]
@@ -331,10 +332,23 @@ mod tests {
         const PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>测试页</title></head><body><h1>一篇文献</h1><a href=\"/paper.pdf\">全文 PDF</a><button onclick=\"document.getElementById('o').textContent='已求助 '+event.isTrusted\">求助</button><input name=\"q\" placeholder=\"搜索\"><input type=\"password\" name=\"p\"><p id=\"o\"></p></body></html>";
         // A page that is a check of whether its visitor is a person, as Cloudflare's is, with a button a script could press.
         const WALL: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Just a moment...</title><script>window._cf_chl_opt = {}</script></head><body><p>Verify you are human by completing the action below.</p><button onclick=\"document.title='pressed'\">Verify</button></body></html>";
+        // An article's page: the paper named in its meta tags, `more` the rest of what it shows.
+        fn article(more: &str) -> Vec<u8> {
+            format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>An article</title><meta name=\"citation_doi\" content=\"10.1000/root.12\"><meta name=\"citation_title\" content=\"Cell identity along the root tip of a model plant\"></head><body><h1>Cell identity along the root tip of a model plant</h1>{more}</body></html>").into_bytes()
+        }
+        // A PDF of one page that says `text`, uncompressed, as little as a reader needs.
+        fn pdf(text: &str) -> Vec<u8> {
+            let content = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
+            format!("%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>\nendobj\n4 0 obj\n<</Length {}>>\nstream\n{content}\nendstream\nendobj\n5 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n", content.len()).into_bytes()
+        }
+        const ENGLISH: &str = "The journal and the readers of the journal: information on the submission and the handling of manuscripts, and on the payment of charges. ";
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
+        // The school's own sign-in stands on another host than the publisher.
+        let (publisher, school) = (site.clone(), site.replace("127.0.0.1", "localhost"));
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
+                let (publisher, school) = (publisher.clone(), school.clone());
                 // A thread a connection: a browser opens some it sends nothing on.
                 std::thread::spawn(move || {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -343,14 +357,26 @@ mod tests {
                     if reader.read_line(&mut first).unwrap_or(0) == 0 { return }
                     let mut header = String::new();
                     while reader.read_line(&mut header).unwrap_or(0) > 2 { header.clear() }
-                    let (status, kind, body): (&str, &str, &[u8]) = match first.split(' ').nth(1) {
-                        Some("/") => ("200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
-                        Some("/paper.pdf") => ("200 OK", "application/pdf", b"%PDF-1.4\n%%EOF\n"),
-                        Some("/wall") => ("200 OK", "text/html; charset=utf-8", WALL.as_bytes()),
-                        _ => ("404 Not Found", "text/plain", b"none"),
+                    let html = "text/html; charset=utf-8";
+                    let (status, kind, body): (&str, &str, Vec<u8>) = match first.split(' ').nth(1) {
+                        Some("/") => ("200 OK", html, PAGE.into()),
+                        Some("/paper.pdf") => ("200 OK", "application/pdf", b"%PDF-1.4\n%%EOF\n".into()),
+                        Some("/wall") => ("200 OK", html, WALL.into()),
+                        // Walled with nobody recognised, recognised and walled, and recognised with the text there.
+                        Some("/walled") => ("200 OK", html, article("<button>Purchase PDF</button><a href=\"/wayf\">Access through your institution</a>")),
+                        Some("/named") => ("200 OK", html, article("<p>Access provided by: Example University</p><button>Purchase PDF</button>")),
+                        Some("/taken") => ("200 OK", html, article("<p>Access provided by: Example University</p><a href=\"/right.pdf\">Download PDF</a><a href=\"/wrong.pdf\">Guide</a><a href=\"/art-mmc1.pdf\">Data</a><a href=\"/paper.pdf\">Scan</a>")),
+                        Some("/open") => ("200 OK", html, article("<p>Open access</p><p>Brought to you by Example University</p><h2>Get access</h2>")),
+                        // The way round a sign-in: the publisher's chooser, the school's page, and the chooser again.
+                        Some(path) if path.starts_with("/wayf") => ("200 OK", html, format!("<!doctype html><title>Find your institution</title><p>Choose</p><a href=\"{school}/idp/profile/SAML2/Redirect/SSO\">Example University</a>").into_bytes()),
+                        Some("/idp/profile/SAML2/Redirect/SSO") => ("200 OK", html, format!("<!doctype html><title>Sign in</title><input type=\"password\"><button onclick=\"location.href='{publisher}/wayf?back=1'\">Sign in</button>").into_bytes()),
+                        Some("/right.pdf") => ("200 OK", "application/pdf", pdf(&format!("Cell identity along the root tip of a model plant. {}", ENGLISH.repeat(4)))),
+                        Some("/wrong.pdf") => ("200 OK", "application/pdf", pdf(&ENGLISH.repeat(5))),
+                        Some("/art-mmc1.pdf") => ("200 OK", "application/pdf", pdf(&ENGLISH.repeat(5))),
+                        _ => ("404 Not Found", "text/plain", b"none".into()),
                     };
                     let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                    let _ = stream.write_all(body);
+                    let _ = stream.write_all(&body);
                 });
             }
         });
@@ -393,6 +419,29 @@ mod tests {
             assert!(refused.contains("人机验证") && refused.contains("这一步没有做"), "{tool}: {refused}");
         }
         assert!(call("browser_read", json!({})).unwrap().contains("Just a moment..."));
+        // A wall alone is a sign-in that is wanted: nothing is concluded. With the school recognised, or after its
+        // sign-in led back to the choosing of a school, it is a journal the school does not take.
+        const NOT_TAKEN: &str = "学校多半没有订阅这一篇";
+        let walled = call("browser_open", json!({"url": format!("{site}/walled")})).unwrap();
+        assert!(walled.contains("Purchase PDF") && !walled.contains(NOT_TAKEN), "{walled}");
+        let chooser = call("browser_follow", json!({"ref": 2})).unwrap();
+        assert!(chooser.contains("Find your institution") && !chooser.contains(NOT_TAKEN), "{chooser}");
+        let school = call("browser_follow", json!({"ref": 1})).unwrap();
+        assert!(school.contains("/idp/profile/") && !school.contains(NOT_TAKEN), "{school}");
+        let back = call("browser_click", json!({"ref": 2, "text": "Sign in"})).unwrap();
+        assert!(back.contains("/wayf?back=1") && back.contains(NOT_TAKEN) && back.contains("localhost"), "{back}");
+        let named = call("browser_open", json!({"url": format!("{site}/named")})).unwrap();
+        assert!(named.contains(NOT_TAKEN) && named.contains("「Example University」") && named.contains("「Purchase PDF」"), "{named}");
+        for page in ["open", "taken"] {
+            let read = call("browser_open", json!({"url": format!("{site}/{page}")})).unwrap();
+            assert!(read.contains("Example University") && !read.contains(NOT_TAKEN), "{read}");
+        }
+        // What was downloaded is held against the paper of the page: the paper, another file, its supplement, and one
+        // with nothing in it to read, which is not called wrong.
+        for (link, said) in [(1, "核对过了：文件里的题目对得上，是《Cell identity along the root tip of a model plant》（DOI 10.1000/root.12）"), (2, "核对没有通过"), (3, "的补充材料，不是正文"), (4, "没能核对")] {
+            let got = call("browser_follow", json!({"ref": link})).unwrap();
+            assert!(got.contains("下载了文件") && got.contains(said), "{link}: {got}");
+        }
         // A script cannot close a tab, and is told what can. Closing the tab worked on goes back to the one before it;
         // the last tab is emptied, not closed, so the window stays.
         let scripted = call("browser_js", json!({"code": "window.close()"})).unwrap_err();

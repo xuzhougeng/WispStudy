@@ -4109,7 +4109,8 @@ pub(crate) mod tests {
     fn libraries_and_status() {
         let (root, _) = sample();
         let listed = call(&root, "list_libraries", &json!({})).unwrap();
-        assert_eq!((listed["libraries"][0]["name"].as_str(), listed["libraries"][0]["papers"].as_u64()), (Some("根"), Some(2)));
+        // Counted as 全部文献 counts: the sample's irrelevant paper is not in it. The status below tells the two apart.
+        assert_eq!((listed["libraries"][0]["name"].as_str(), listed["libraries"][0]["papers"].as_u64()), (Some("根"), Some(1)));
         // The only library needs no name; by name or id it is the same one.
         let status = call(&root, "library_status", &json!({})).unwrap();
         assert_eq!(call(&root, "library_status", &json!({"library": "根"})).unwrap(), status);
@@ -5092,10 +5093,10 @@ pub(crate) mod tests {
         let path = root.join("根.wispstudy");
         assert!(call(&root, "export_library", &json!({"path": root.join("根.zip")})).unwrap_err().contains(".wispstudy"));
         let exported = call(&root, "export_library", &json!({"path": path, "attachments": false})).unwrap();
-        assert_eq!((exported["papers"].as_u64(), exported["attachments"].as_bool()), (Some(2), Some(false)));
+        assert_eq!((exported["papers"].as_u64(), exported["attachments"].as_bool()), (Some(1), Some(false)));
         assert!(call(&root, "export_library", &json!({"path": path})).unwrap_err().contains("不会覆盖"));
         let imported = call(&root, "import_library", &json!({"path": path})).unwrap();
-        assert_eq!((imported["name"].as_str(), imported["papers"].as_u64()), (Some("根 (2)"), Some(2)));
+        assert_eq!((imported["name"].as_str(), imported["papers"].as_u64()), (Some("根 (2)"), Some(1)));
         let (here, there) = (call(&root, "list_papers", &json!({"library": "根"})).unwrap(), call(&root, "list_papers", &json!({"library": imported["id"]})).unwrap());
         assert_eq!((here["total"].as_u64(), here["papers"][0]["title"].as_str()), (there["total"].as_u64(), there["papers"][0]["title"].as_str()));
         std::fs::remove_dir_all(root).ok();

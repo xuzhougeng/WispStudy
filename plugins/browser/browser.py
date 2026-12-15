@@ -18,6 +18,7 @@
 """
 
 import base64
+import html
 import json
 import os
 import re
@@ -27,7 +28,10 @@ import struct
 import subprocess
 import sys
 import time
+import unicodedata
+import urllib.parse
 import urllib.request
+import zlib
 
 WINDOWS = os.name == "nt"
 MAC = sys.platform == "darwin"
@@ -558,6 +562,38 @@ GATE = r"""(() => {
 
 SNAPSHOT = SNAPSHOT.replace("__GATE__", GATE)
 
+# 这一页是哪篇文献的（出版商写在 meta 里的 DOI 和题目），和它给不给看全文：named 是网站认出的机构，wall 是要人买的
+# 按钮或标题，open 是说可以看的话，told 是明说机构没有权限的话，chooser 是让人选学校的一页。只认写得明白的。
+ACCESS = r"""((notes) => {
+  const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
+  const metas = Array.from(document.querySelectorAll('meta[name], meta[property]'));
+  const meta = (...names) => { for (const name of names) for (const m of metas) if ((m.getAttribute('name') || m.getAttribute('property') || '').toLowerCase() === name && m.content.trim()) return m.content.trim(); return ''; };
+  let doi = '';
+  for (const name of ['citation_doi', 'prism.doi', 'bepress_citation_doi', 'dc.identifier']) { const found = meta(name).match(/10\.\d{4,9}\/\S+/); if (found) { doi = found[0]; break; } }
+  const title = meta('citation_title', 'bepress_citation_title') || (doi ? meta('dc.title', 'og:title') : '');
+  const all = document.body ? document.body.innerText : '';
+  const edges = all.length > 12000 ? all.slice(0, 8000) + '\n' + all.slice(-4000) : all;
+  // 「Access provided by 某某大学」：像一个机构的名字，或用户的说明里提到过的，才算。
+  let named = '';
+  for (const found of edges.matchAll(/(?:access (?:is )?(?:provided|brought to you)|brought to you) by[ \t]*:?\s*([^\n]{2,120})/gi)) {
+    const name = clip(found[1], 80);
+    if (/your (institution|organi[sz]ation|library)/i.test(name)) continue;
+    if (/univers|college|institut|school|academy|librar|hospital|cent(er|re)|laborator|consorti|大学|学院|学校|研究|医院|图书馆|科学院/i.test(name) || (name.length > 2 && notes.toLowerCase().includes(name.toLowerCase()))) { named = name; break; }
+  }
+  const seen = (el) => { const box = el.getBoundingClientRect(), style = getComputedStyle(el); return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'; };
+  const ASKS = /^(purchase (pdf|access|instant access|(this |the )?(article|chapter))|buy (now|pdf|article|chapter|(this |the )?(article|chapter))|get (full )?access|rent (or buy|this article)|add to cart|access this article|购买(本文|全文|文章|单篇|pdf))/i;
+  let wall = '';
+  for (const el of document.querySelectorAll('a, button, [role=button], input[type=submit], h1, h2, h3, h4, h5')) {
+    const text = clip(el.innerText || el.value, 80);
+    if (text.length < 80 && ASKS.test(text) && seen(el)) { wall = text; break; }
+  }
+  const main = document.querySelector('main, [role=main], article');
+  const open = /^\s*(you have (full |complete |free )?access.*|full text access|full access|free access|free to read|open access|开放获取)\s*$/im.test(main ? main.innerText : all);
+  const no = all.match(/(?<!\b(?:if|whether|when) )\b(?:your|this) (?:institution|organi[sz]ation|library) (?:currently )?(?:does not|doesn['’]t|do not) (?:currently )?(?:have (?:access|a subscription)|subscribe)[^\n.]{0,80}|\bnot (?:included in|covered by|part of) your (?:institution|organi[sz]ation|library)['’]?s?[^\n.]{0,60}|(?<!如果|若|如)(?:您|你|贵)?(?:所在)?的?(?:机构|学校|单位)(?:没有|尚未|暂未|未)(?:订阅|购买|订购|开通)[^\n。]{0,40}/i);
+  const chooser = /access through your (institution|organi[sz]ation)|(find|select|choose|search for) your (institution|organi[sz]ation)|institutional (login|log in|sign in)|选择(您|你)?(所在)?的?(机构|学校)/i.test(document.title) || /(^|[\/.])(wayf|ssostart|institution-?login|institutional-?login|find-?institution|wayfinder|shibboleth\/ds)([\/.?]|$)/i.test(location.host + location.pathname);
+  return {doi: doi, title: clip(title, 400), named: named, wall: wall, open: open, told: no ? clip(no[0], 160) : '', chooser: chooser, secret: Array.from(document.querySelectorAll('input[type=password]')).some(seen)};
+})(__NOTES__)"""
+
 # 按编号找元素，说出它是什么。其余在页面里做的事都从这里开始。
 FIND = r"""
 const __el = (n) => {
@@ -652,6 +688,289 @@ def within(script, *args):
 HUMAN = "插件不点、不填、不绕过人机验证：到这里停下，请用户在那个浏览器窗口里自己把它做完（要让他们看到是哪一页，用 browser_screenshot），这个标签页留着别关。用户说做完了，再用 browser_read 读这一页，验证不在了才接着做。"
 
 STEADY = "[location.href, document.readyState, document.body ? document.body.innerText.length : 0].join(' ')"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 下载的 PDF 是不是要的那一篇
+
+# 只为核对读一份 PDF：前两页上的字、文件自己说的题目和 DOI。标准库里没有读 PDF 的东西，这里只认核对用得着的那些；
+# 加密的、扫描的、字体没有说明自己是什么字的读不出来，那就是「没能核对」，不是「对不上」。
+PDF_LIMIT = 80 * 1024 * 1024
+STREAM_LIMIT = 8 * 1024 * 1024
+REF = re.compile(rb"\s*(\d+)\s+\d+\s+R\b")
+SHOWN = re.compile(rb"/([^\s/<>\[\]()]+)\s+[-\d.]+\s+Tf\b|\(((?:[^\\()]|\\.|\((?:[^\\()]|\\.)*\))*)\)|<([0-9A-Fa-f\s]*)>|/([^\s/<>\[\]()]+)\s+Do\b|(-\d{3,}(?:\.\d+)?)(?=\s*[(<])|\b(T\*|T[dDm]|ET)\b", re.S)
+ESCAPED = re.compile(rb"\\([0-7]{1,3}|\r\n|.)", re.S)
+
+
+class Pdf:
+    def __init__(self, data):
+        self.data, self.objects = data, {}
+        begins, at = re.compile(rb"(?<!\d)(\d{1,9})\s+\d{1,5}\s+obj\b"), 0
+        ends = re.compile(rb"\bendobj\b|\bstream(\r\n|\n|\r)")
+        while True:
+            begun = begins.search(data, at)
+            ended = begun and ends.search(data, begun.end())
+            if not ended:
+                break
+            head, body, at = data[begun.end():ended.start()], None, ended.end()
+            if ended.group(1):
+                size = re.search(rb"/Length\s+(\d+)(?!\s+\d+\s+R)", head)
+                stop = ended.end() + int(size.group(1)) if size else -1
+                if stop < 0 or not data[stop:stop + 12].strip().startswith(b"endstr"):
+                    stop = data.find(b"endstream", ended.end())
+                stop = len(data) if stop < 0 else stop
+                body, at = (ended.end(), stop), stop
+            self.objects[int(begun.group(1))] = (head, body)
+        self.locked = any(b"/Encrypt" in part for part in [data[-4096:], data[:4096]] + [head for head, body in self.objects.values() if b"/XRef" in head]) or bool(re.search(rb"trailer\s*<<[^>]*/Encrypt", data))
+        # 压在一起的小对象。
+        for head, body in list(self.objects.values()):
+            if body and re.search(rb"/Type\s*/ObjStm\b", head):
+                text, first = self.stream(head, body), re.search(rb"/First\s+(\d+)", head)
+                if not first:
+                    continue
+                first = int(first.group(1))
+                table = [int(number) for number in re.findall(rb"\d+", text[:first])]
+                places = list(zip(table[::2], table[1::2]))
+                for i, (number, offset) in enumerate(places):
+                    end = first + places[i + 1][1] if i + 1 < len(places) else len(text)
+                    self.objects.setdefault(number, (text[first + offset:end], None))
+
+    def stream(self, head, body):
+        if not body:
+            return b""
+        raw = self.data[body[0]:body[1]]
+        filters = re.search(rb"/Filter\s*(\[[^\]]*\]|/\w+)", head)
+        if not filters:
+            return raw[:STREAM_LIMIT]
+        if re.findall(rb"/(\w+)", filters.group(1)) not in ([b"FlateDecode"], [b"Fl"]):
+            return b""
+        try:
+            return zlib.decompressobj().decompress(raw, STREAM_LIMIT)
+        except zlib.error:
+            return b""
+
+    def value(self, head, key):
+        """字典里一个键的值：（它的字，它的流）。值是另一个对象时，是那个对象。"""
+        found = re.search(rb"/" + key + rb"(?![\w.+-])\s*", head)
+        if not found:
+            return b"", None
+        rest = head[found.end():]
+        ref = REF.match(rest)
+        if ref:
+            return self.objects.get(int(ref.group(1)), (b"", None))
+        if rest.startswith(b"<<"):
+            depth = 0
+            for mark in re.finditer(rb"<<|>>", rest):
+                depth += 1 if mark.group() == b"<<" else -1
+                if depth == 0:
+                    return rest[:mark.end()], None
+        if rest.startswith(b"["):
+            return rest[:rest.find(b"]") + 1], None
+        return rest, None
+
+    def pages(self, most=2):
+        """前几页：（这一页的字典，它用的资源）。"""
+        found, seen = [], set()
+
+        def walk(number, resources):
+            if len(found) >= most or number in seen or len(seen) > 5000:
+                return
+            seen.add(number)
+            head = self.objects.get(number, (b"", None))[0]
+            resources = self.value(head, b"Resources")[0] or resources
+            kids = self.value(head, b"Kids")[0]
+            if kids:
+                for kid in REF.finditer(kids):
+                    walk(int(kid.group(1)), resources)
+            elif re.search(rb"/Type\s*/Page\b", head):
+                found.append((head, resources))
+
+        for head, _ in list(self.objects.values()):
+            root = re.search(rb"/Type\s*/Catalog\b", head) and re.search(rb"/Pages" + REF.pattern, head)
+            if root:
+                walk(int(root.group(1)), b"")
+        if not found:
+            found = [(head, self.value(head, b"Resources")[0]) for _, (head, _) in sorted(self.objects.items()) if re.search(rb"/Type\s*/Page\b", head)][:most]
+        return found
+
+    def fonts(self, resources):
+        fonts = {}
+        for name, number in re.findall(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R", self.value(resources, b"Font")[0]):
+            head = self.objects.get(int(number), (b"", None))[0]
+            given = self.value(head, b"ToUnicode")
+            if given[1]:
+                fonts[name] = letters(self.stream(*given))
+            else:
+                # 没有说明的：普通字体按西文读，按字形编号的读不了。
+                fonts[name] = None if re.search(rb"/Type0\b", head) else (1, None)
+        return fonts
+
+    def shown(self, content, resources, depth=0):
+        """一段页面内容里写出来的字。"""
+        fonts, font, out = self.fonts(resources), (1, None), []
+        for name, literal, coded, form, gap, move in SHOWN.findall(content):
+            if name:
+                font = fonts.get(name, (1, None))
+            elif form:
+                inner = re.search(rb"/" + re.escape(form) + REF.pattern, self.value(resources, b"XObject")[0])
+                head, body = self.objects.get(int(inner.group(1)), (b"", None)) if inner else (b"", None)
+                if depth < 3 and re.search(rb"/Subtype\s*/Form\b", head):
+                    out.append(" " + self.shown(self.stream(head, body), self.value(head, b"Resources")[0] or resources, depth + 1) + " ")
+            elif gap or move:
+                out.append(" ")
+            elif font:
+                out.append(spelled(unescaped(literal) if literal else unhexed(coded), font))
+        return "".join(out)
+
+    def text(self):
+        said = []
+        for head, resources in self.pages():
+            given = self.value(head, b"Contents")
+            parts = [given] if given[1] else [self.objects.get(int(ref.group(1)), (b"", None)) for ref in REF.finditer(given[0])]
+            said.append(self.shown(b"\n".join(self.stream(*part) for part in parts), resources))
+        return "\n".join(said)
+
+    def about(self):
+        """文件自己说的：题目、DOI 所在的那些字（文档信息、XMP），和第一页上的链接。"""
+        said = []
+        for head, body in self.objects.values():
+            if body and re.search(rb"/Subtype\s*/XML\b", head) and re.search(rb"/Type\s*/Metadata\b", head):
+                xmp = self.stream(head, body)
+                # 图片也可以带着自己的 XMP：里面没有文献的 DOI 和题目，读了也不碍事。
+                said.append(html.unescape(re.sub(r"<[^>]*>", " ", xmp.decode("utf-8", "replace"))) + " " + " ".join(re.findall(r'="([^"]*)"', xmp.decode("utf-8", "replace"))))
+        if not self.locked:
+            for number in re.findall(rb"/Info\s+(\d+)\s+\d+\s+R", self.data[-4096:] + self.data[:4096] + b" ".join(head for head, _ in self.objects.values() if b"/XRef" in head)):
+                head = self.objects.get(int(number), (b"", None))[0]
+                for literal, coded in re.findall(rb"\(((?:[^\\()]|\\.|\((?:[^\\()]|\\.)*\))*)\)|<([0-9A-Fa-f\s]+)>", head):
+                    raw = unescaped(literal) if literal else unhexed(coded)
+                    said.append(raw[2:].decode("utf-16-be", "replace") if raw[:2] == b"\xfe\xff" else raw.decode("latin-1"))
+            for head, _ in self.pages(1):
+                notes = self.value(head, b"Annots")[0]
+                for part in [notes] + [self.objects.get(int(ref.group(1)), (b"", None))[0] for ref in REF.finditer(notes)]:
+                    action = self.value(part, b"A")[0] or part
+                    said += [urllib.parse.unquote(unescaped(link).decode("latin-1")) for link in re.findall(rb"/URI\s*\(((?:[^\\()]|\\.)*)\)", action)]
+        return "\n".join(said)
+
+
+def unescaped(literal):
+    plain_ones = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"", b"f": b"", b"\n": b"", b"\r": b"", b"\r\n": b""}
+    return ESCAPED.sub(lambda m: bytes([int(m.group(1), 8) & 255]) if m.group(1)[:1].isdigit() and m.group(1)[:1] < b"8" else plain_ones.get(m.group(1), m.group(1)), literal)
+
+
+def unhexed(coded):
+    digits = re.sub(rb"\s", b"", coded)
+    return bytes.fromhex((digits + b"0" * (len(digits) % 2)).decode("ascii"))
+
+
+def letters(cmap):
+    """字体里编号对应的字（ToUnicode）：（一个编号几个字节，{编号: 字}）。"""
+    def said(code):
+        return unhexed(code).decode("utf-16-be", "replace")
+
+    table, wide = {}, 1
+    for block in re.findall(rb"beginbfchar(.*?)endbfchar", cmap, re.S):
+        for code, to in re.findall(rb"<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]*)>", block):
+            wide = max(wide, len(unhexed(code)))
+            table[int.from_bytes(unhexed(code), "big")] = said(to)
+    for block in re.findall(rb"beginbfrange(.*?)endbfrange", cmap, re.S):
+        for low, high, to, many in re.findall(rb"<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]+)>\s*(?:<([0-9A-Fa-f\s]*)>|\[([^\]]*)\])", block):
+            wide = max(wide, len(unhexed(low)))
+            begin, end = int.from_bytes(unhexed(low), "big"), int.from_bytes(unhexed(high), "big")
+            listed = [said(code) for code in re.findall(rb"<([0-9A-Fa-f\s]*)>", many)]
+            first = said(to) if to else ""
+            for i in range(min(end - begin + 1, 65536)):
+                if many:
+                    if i < len(listed):
+                        table[begin + i] = listed[i]
+                elif first and ord(first[-1]) + i < 0x110000:
+                    table[begin + i] = first[:-1] + chr(ord(first[-1]) + i)
+    return wide, table
+
+
+def spelled(raw, font):
+    wide, table = font
+    if table is None:
+        return raw.decode("cp1252", "replace")
+    return "".join(table.get(int.from_bytes(raw[i:i + wide], "big"), "") for i in range(0, len(raw), wide))
+
+
+def squeezed(text):
+    """只留字母、数字和汉字，连在一起：断行、连字、空格和重音不碍事。"""
+    text = unicodedata.normalize("NFKD", str(text or "")).lower()
+    return "".join(letter for letter in text if letter.isalnum())
+
+
+def holds_doi(text, doi):
+    """这段字里有没有这个 DOI。它后面还跟着数字的是另一个更长的 DOI。"""
+    return bool(doi) and bool(re.search(re.escape(re.sub(r"\s", "", doi).lower()) + r"(?!\d)", re.sub(r"\s", "", text).lower()))
+
+
+def telling(title):
+    """题目够不够长，能凭它认出一篇文献：「Deep learning」这样的，同一个领域的哪一篇里都有。"""
+    whole = squeezed(title)
+    return len(whole) >= (8 if re.search(r"[\u4e00-\u9fff]", whole) else 24)
+
+
+def holds_title(text, title):
+    """这段字里有没有这个题目：相邻的两个词（汉字是相邻的四个字）连着出现的够多。只看单个的词，同一个领域的另一篇也有。"""
+    title = re.sub(r"<[^>]*>", "", html.unescape(str(title or "")))
+    text, whole = squeezed(text), squeezed(title)
+    if telling(title) and whole in text:
+        return True
+    if re.search(r"[\u4e00-\u9fff]", whole):
+        pairs = [whole[i:i + 4] for i in range(len(whole) - 3)]
+    else:
+        words = [squeezed(word) for word in re.findall(r"\w+", title)]
+        pairs = [a + b for a, b in zip(words, words[1:])]
+    return len(pairs) >= 4 and sum(pair in text for pair in pairs) >= 0.7 * len(pairs)
+
+
+def legible(text):
+    """读出来的是不是真的字：不说明编码的字体读出来是乱的，那不能拿来说「对不上」。"""
+    joined = squeezed(text)
+    if len(re.findall(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]", joined)) >= 100:
+        return True
+    return len(joined) >= 400 and sum(joined.count(part) >= 2 for part in ("the", "and", "tion", "ing", "ment", "der", "que", "ent")) >= 4
+
+
+# 出版商给补充材料起的网址和文件名。
+SUPPLEMENT = re.compile(r"suppl?_?file|suppdata|supporting[-_ ]?info|supplement|[-_]mmc\d|_moesm\d|[-_]si[-_]?\d*\.pdf", re.I)
+
+
+def doi_in(url):
+    """网址里写着的 DOI，没有就是空的。"""
+    found = re.search(r"10\.\d{4,9}/[^\s?#&]+", urllib.parse.unquote(url))
+    return re.sub(r"(/(full|abstract|pdf|epdf|html?)|\.(pdf|full|html?))+$", "", found.group(0), flags=re.I) if found else ""
+
+
+def checked(path, url, paper):
+    """下载的这份 PDF 是不是最近打开的那一篇，说给助手。没有可以对照的文献时是空的。"""
+    doi, title = str(paper.get("doi") or ""), str(paper.get("title") or "")
+    if not doi and not title:
+        return ""
+    which = "%s%s" % ("《%s》" % title[:120] if title else "", ("（DOI %s）" if title else "DOI %s") % doi if doi else "")
+    try:
+        if os.path.getsize(path) > PDF_LIMIT:
+            raise ValueError
+        with open(path, "rb") as file:
+            pdf = Pdf(file.read())
+        about, text = pdf.about(), "" if pdf.locked else pdf.text()
+    except Exception:
+        # 写坏了的 PDF 什么样的都有：读不了就是没能核对，不能让这次下载也跟着没了。
+        about, text = "", ""
+    opening = re.sub(r"\s+", " ", text).strip()
+    if SUPPLEMENT.search(urllib.parse.unquote(url)) or SUPPLEMENT.search(os.path.basename(path)) or re.match(r"(supplementa(ry|l)|supporting) (information|material|data|figure|table|method|appendi|text)|补充材料", opening, re.I):
+        return "核对：它看着是%s的补充材料，不是正文。要的是全文时不要用它，回到文章页找正文的 PDF。" % which
+    for said in (about, text):
+        if holds_doi(said, doi):
+            return "核对过了：文件里写着这篇文献的 DOI，是%s。" % which
+        if holds_title(said, title):
+            return "核对过了：文件里的题目对得上，是%s。" % which
+    if title and not telling(title) and squeezed(title) in squeezed(text):
+        return "没能核对：前两页里有%s的题目，但题目太短，别的文章里也会有这几个字，文件里又没有找到它的 DOI。它的开头是「%s」，自己看看是不是这一篇，拿不准时问用户。" % (which, opening[:160])
+    if title and legible(text):
+        return "核对没有通过：前两页里没有找到%s的%s。它的开头是「%s」。先不要用 import_pdf 把它附到这篇文献上：回到文章页看看是不是下载错了（期刊的宣传页、整期目录、别的文章）；拿不准时把文件的路径和这里说的告诉用户，由他打开看了再定。你要的本来就是另一篇时，按那一篇的题目自己对一下。" % (which, " DOI 和题目" if doi else "题目", opening[:160])
+    return "没能核对：这份 PDF 的字读不出来（扫描的、加密的，或字体没有说明），不知道是不是%s。导入前请用户打开看一眼，或导入后看读出的题目对不对。" % which
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -809,6 +1128,9 @@ class Browser:
         said = "下载了文件：%s（%s，%s）。" % (target, kind, size_said(os.path.getsize(target)))
         if kind == "PDF":
             said += "要把它放进文献库，用 import_pdf：path 填这个路径，是已有文献的全文时带上 paperId。"
+            about = checked(target, url, self.state.get("paper") or {})
+            if about:
+                said += "\n" + about
         elif kind == "网页":
             said += "它是一个网页而不是 PDF，多半是登录页或验证页，不要当全文导入。"
         return said
@@ -876,6 +1198,21 @@ class Page:
                 if attempt == 2:
                     raise
                 self.cdp.pump(0.5)
+
+    def access(self):
+        """这一页是哪篇文献、给不给看全文（ACCESS）。读不到时是空的。"""
+        try:
+            return self.js(ACCESS.replace("__NOTES__", json.dumps(str(self.browser.config.get("notes") or ""), ensure_ascii=False)), timeout=10) or {}
+        except Failure:
+            return {}
+
+    def trail(self):
+        """这个标签页走到现在经过的网址，最后一个是现在这一页。"""
+        try:
+            kept = self.call("Page.getNavigationHistory", timeout=5)
+            return [entry.get("url", "") for entry in kept.get("entries", [])[: kept.get("currentIndex", -1) + 1]]
+        except Failure:
+            return []
 
     def gate(self):
         """这一页是不是人机验证：{"wall": 整页都是, "captcha": 页面里嵌着一个}，说的是它的名字。"""
@@ -963,6 +1300,59 @@ def tab_lines(browser, pages):
     return lines
 
 
+# 学校的统一登录常用的域名开头和路径。出版商和各家联盟中转登录的网站不是学校的。
+SIGN_IN_HOST = re.compile(r"^(idp|sso|cas|ids?|iam|uis|login|auth|authserver|passport)\d*\.", re.I)
+SIGN_IN_PATH = re.compile(r"/(idp|cas|adfs|authserver|saml2?|shibboleth)(/|$)", re.I)
+RELAYS = {"openathens.net", "seamlessaccess.org", "liblynx.com", "semcs.net", "atypon.com", "elsevier.com", "sciencedirect.com", "doi.org"}
+
+
+def domain(url):
+    """一个网址是谁家的：www.a.com 和 sso.a.com 都是 a.com，lib.b.edu.cn 是 b.edu.cn。"""
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if re.match(r"^[\d.]+$", host) or "." not in host:
+        return host
+    labels = host.split(".")
+    return ".".join(labels[-3:] if len(labels[-1]) == 2 and labels[-2] in ("com", "edu", "ac", "org", "net", "gov", "co") else labels[-2:])
+
+
+def bare(url):
+    return re.sub(r"^https?://(www\.)?", "", url.split("#")[0].split("?")[0], flags=re.I).rstrip("/").lower()
+
+
+def signed_in(trail, paper):
+    """从这篇文献的页面出发，去过学校的登录页，又回到了别的网站：是哪个登录页，没有就是空的。"""
+    if len(trail) < 3 or not paper:
+        return ""
+    doi, home = str(paper.get("doi") or "").lower(), bare(str(paper.get("url") or ""))
+    begun = next((i for i, url in enumerate(trail) if (doi and doi in urllib.parse.unquote(url).lower()) or (home and bare(url) == home)), None)
+    if begun is None:
+        return ""
+    ours = {domain(trail[-1]), domain(trail[begun]), domain(str(paper.get("url") or ""))}
+    for url in reversed(trail[begun + 1:-1]):
+        parts = urllib.parse.urlsplit(url)
+        if domain(url) not in ours | RELAYS and (SIGN_IN_HOST.match(parts.hostname or "") or SIGN_IN_PATH.search(parts.path)):
+            return parts.hostname or ""
+    return ""
+
+
+def unsubscribed(page, access, paper):
+    """学校多半没有订这一篇的证据，说成一句话；没有把握时是空的。"""
+    if access.get("secret") or access.get("open"):
+        return ""
+    if access.get("told"):
+        return "页面上写着「%s」" % access["told"]
+    if access.get("wall") and access.get("named"):
+        return "网站已经认出了机构「%s」，这一页却仍然要购买（「%s」）" % (access["named"], access["wall"])
+    if access.get("wall") or access.get("chooser"):
+        school = signed_in(page.trail(), paper)
+        if school:
+            return "在学校的登录页（%s）登录过又回来了，网站却%s" % (school, "仍然要购买（「%s」）" % access["wall"] if access.get("wall") else "又让选一遍学校")
+    return ""
+
+
+UNSUBSCRIBED = "学校多半没有订阅这一篇：%s。到这里停下：不要再走一遍机构登录，也不要请用户再登录一次。把这个结论和依据告诉用户，由他决定要不要走别的途径（文献求助、图书馆的文献传递、向作者要）。网站认出的机构不是用户的学校时，是网络的问题（多半走了代理），照实说。页面上明明有这一篇的 PDF 链接时可以试一次。"
+
+
 def report(browser, page, lead=(), start=0, most=PAGE_CHARS, find=None):
     seen = page.snapshot() or {}
     # Cloudflare 的那一页常常几秒钟就自己过去了：等一等，过去了读的就是真正的页面。
@@ -989,6 +1379,14 @@ def report(browser, page, lead=(), start=0, most=PAGE_CHARS, find=None):
         lines.append(note)
     if not find:
         lines.append("带编号 [n] 的是能点、能填的元素，共 %d 个；编号以这次读到的为准。" % seen.get("refs", 0))
+    if not gate.get("wall"):
+        access = page.access()
+        # 记住这是哪一篇：之后下载的 PDF 拿它来核对，登录转了一圈回来也知道是为了哪一篇。
+        if access.get("doi") or access.get("title"):
+            browser.state["paper"] = {"doi": access.get("doi", ""), "title": access.get("title", ""), "url": seen.get("url", ""), "at": time.time()}
+        why = unsubscribed(page, access, browser.state.get("paper") or {}) if seen.get("ready") == "complete" else ""
+        if why:
+            lines.append(UNSUBSCRIBED % why)
     if gate.get("wall"):
         lines.append("这一页是人机验证（%s）。%s" % (gate["wall"], HUMAN))
     elif gate.get("captcha"):
@@ -1083,11 +1481,21 @@ def tool_tabs(args, browser):
         lines.append("下载文件夹里最近的文件（用户自己在这个窗口里点的下载也在这里）：")
         for entry in files:
             lines.append("    %s（%s，%s）" % (entry.path, size_said(entry.stat().st_size), time.strftime("%m-%d %H:%M", time.localtime(entry.stat().st_mtime))))
+        # 用户自己点的下载没有经过我们的手：最近的那一份若是打开那篇文献之后下的，在这里核对。
+        paper = browser.state.get("paper") or {}
+        if files[0].name.lower().endswith(".pdf") and files[0].stat().st_mtime > float(paper.get("at") or 0):
+            about = checked(files[0].path, "", paper)
+            if about:
+                lines.append("最近的那一份，" + about)
     print("\n".join(lines))
 
 
 def tool_open(args, browser):
     url = address(args.get("url"))
+    # 网址里写着 DOI 时，要的就是这一篇：打开的是 PDF 本身、看不到文章页的时候，也有东西可以核对。
+    asked, known = doi_in(url), browser.state.get("paper") or {}
+    if asked and asked.lower() != str(known.get("doi") or "").lower():
+        browser.state["paper"] = {"doi": asked, "title": "", "url": url, "at": time.time()}
     before = {page["targetId"] for page in browser.pages()}
     page = browser.page(args.get("tab"), new=bool(args.get("new_tab")))
     before.add(page.target)

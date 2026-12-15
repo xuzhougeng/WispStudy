@@ -868,13 +868,15 @@ impl Store {
         &self.root
     }
 
-    /// How many papers the database at `path` holds outside the trash and the inbox,
-    /// without creating or changing anything; 0 when it cannot be read.
+    /// How many papers the database at `path` has in 全部文献 (`filter::view_count`): those outside the trash and the
+    /// inbox but the ones judged irrelevant, so a library's card says the number the library itself does. Nothing is
+    /// created or changed; 0 when it cannot be read.
     pub fn count_papers(path: &Path) -> usize {
         let Ok(db) = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return 0 };
         let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).map(|n| n as usize);
         // A database no build of this kind has opened since has no inbox.
-        count(&format!("SELECT count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND NOT {INBOX}")).or_else(|_| count("SELECT count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers)")).unwrap_or(0)
+        let listed = "SELECT count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND screening_status <> 'irrelevant'";
+        count(&format!("{listed} AND NOT {INBOX}")).or_else(|_| count(listed)).unwrap_or(0)
     }
 
     /// The papers a library made out of this one takes when it takes all (`derive`): those of the list but the ones
@@ -2914,6 +2916,37 @@ mod tests {
         store.delete_field(&species.id).unwrap();
         assert_eq!(store.get_paper(&p.id).unwrap().fields.len(), 1);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_library_is_counted_from_outside_as_its_list_counts_it() {
+        let dir = temp_dir("card-count");
+        let mut store = Store::open(&dir).unwrap();
+        let mut papers: Vec<Paper> = (1..=5).map(|n| store.add_paper(paper(&format!("Paper {n}"), &format!("10.1000/{n}"))).unwrap()).collect();
+        let both = |store: &Store| (Store::count_papers(&dir.join(DB_FILE)), crate::filter::view_count(&store.list_papers().unwrap(), crate::filter::View::All, 0));
+        assert_eq!(both(&store), (5, 5));
+        // Judged irrelevant, a paper is out of sight in the library and out of its count; the other decisions keep it.
+        for (paper, decision) in papers.iter_mut().zip(["included", "uncertain", "irrelevant"]) {
+            paper.decide(decision, "");
+            store.save_paper(paper).unwrap();
+        }
+        assert_eq!(both(&store), (4, 4));
+        store.trash_paper(&papers[3].id).unwrap();
+        assert_eq!(both(&store), (3, 3));
+        // Irrelevant and in the trash, it is not taken off twice; decided anew, a paper counts again.
+        store.trash_paper(&papers[2].id).unwrap();
+        assert_eq!(both(&store), (3, 3));
+        store.restore_paper(&papers[2].id).unwrap();
+        papers[2] = store.get_paper(&papers[2].id).unwrap();
+        papers[2].decide("included", "");
+        store.save_paper(&mut papers[2]).unwrap();
+        assert_eq!(both(&store), (4, 4));
+        // A database of a build before the inbox is counted by the same rule.
+        papers[2].decide("irrelevant", "");
+        store.save_paper(&mut papers[2]).unwrap();
+        store.db.execute_batch("DROP TABLE inbox_papers").unwrap();
+        assert_eq!(Store::count_papers(&dir.join(DB_FILE)), 3);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
