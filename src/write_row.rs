@@ -69,7 +69,7 @@ impl Workspace {
             // What is inside the pane's line.
             let inner = width - if first { 0. } else { 1. };
             let (pane, ground) = match name {
-                "outline" => (line(frame(width, Theme::bg_window()), first).child(self.render_outline(inner, Some(first), cx)), Theme::bg_window()),
+                "outline" => (line(frame(width, Theme::bg_window()), first).child(self.render_outline(inner, Some(first), window, cx)), Theme::bg_window()),
                 "chat" => {
                     let chat = self.render_chat(Talk::Write, window, cx);
                     // A width in pixels: a conversation that shares a row is measured wider than it is drawn.

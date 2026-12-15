@@ -939,6 +939,8 @@ pub enum Cmd {
     CompareModel(Task, String),
     /// 术语: the glossary and the manuscript's requirement (`glossary.rs`).
     Glossary(crate::glossary::Do),
+    /// The card under the manuscript's title over the outline (`write_about.rs`).
+    About(crate::write_about::Do),
     /// 配引用's card: tick a paper, show more, write the ticked citations (write_cite.rs).
     WriteCited(crate::write_cite::Do),
     /// The list of what the assistant changed in the section on show (`revise.rs`).
@@ -1026,7 +1028,8 @@ impl Workspace {
     }
 
     pub fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
+        // The card under the manuscript's title stays open under its own buttons.
+        if !matches!(cmd, Cmd::About(_)) && let Some(menu) = self.menu.take() && menu.kind == crate::menus::MenuKind::ManuscriptAbout { self.about_close(window, cx) }
         // Anything else than a key ends the wait for a shortcut's new key.
         if !matches!(cmd, Cmd::RecordShortcut(_)) { self.stop_recording(cx) }
         cx.notify();
@@ -1642,6 +1645,7 @@ impl Workspace {
             Cmd::WriteAssistRecord => self.assist_record(cx),
             Cmd::CompareModel(task, id) => self.compare_toggle(task, id, cx),
             Cmd::Glossary(what) => self.run_glossary(what, window, cx),
+            Cmd::About(what) => self.run_about(what, window, cx),
             Cmd::WriteCited(what) => self.cite_do(what, window, cx),
             Cmd::Revise(what) => self.run_revise(what, cx),
             Cmd::Track(what) => self.run_track(what, cx),
@@ -2913,7 +2917,8 @@ impl Workspace {
     }
 
     pub fn dismiss(&mut self, action: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() {
+        if let Some(menu) = self.menu.take() {
+            if menu.kind == crate::menus::MenuKind::ManuscriptAbout { self.about_close(window, cx) }
         } else if self.bell.open {
             self.bell.open = false;
             cx.notify();

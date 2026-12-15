@@ -83,6 +83,8 @@ pub enum MenuKind {
     Section(String),
     ManuscriptExport,
     WriteLanguage,
+    /// The card under the manuscript's title: the title, its requirement and the memories 写作 is given (`write_about.rs`).
+    ManuscriptAbout,
     /// What the bar over a manuscript has no room for in a narrow column (`manuscripts::BAR_NO_TOOLS`).
     ManuscriptMore,
     /// 小游戏: what a double click on the researcher offers (`play.rs`).
@@ -441,7 +443,7 @@ impl Workspace {
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));
                 items.push(item(t("手动录入…"), Cmd::AddManual));
             }
-            MenuKind::Manuscripts | MenuKind::Section(_) | MenuKind::ManuscriptExport | MenuKind::WriteLanguage | MenuKind::ManuscriptMore => (items, breaks) = self.manuscript_menu(&kind, cx),
+            MenuKind::Manuscripts | MenuKind::Section(_) | MenuKind::ManuscriptExport | MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::ManuscriptMore => (items, breaks) = self.manuscript_menu(&kind, cx),
             MenuKind::WriteFacingLanguage => (items, breaks) = self.translate_facing_menu(),
             MenuKind::TranslateLanguage => (items, breaks) = self.translate_language_menu(),
             MenuKind::TranslateExport => (items, breaks) = self.translate_export_menu(),
@@ -802,7 +804,7 @@ impl Workspace {
                 }
             }
         }
-        if items.is_empty() && menu_kind != MenuKind::WriteLanguage { return }
+        if items.is_empty() && !matches!(menu_kind, MenuKind::WriteLanguage | MenuKind::ManuscriptAbout) { return }
         let mut menu = Menu { kind: menu_kind, at, from: None, items, breaks, active: None, paper, filter, scroll: ScrollHandle::new() };
         if let Some(at) = reading { menu.open_at(at) }
         self.menu = Some(menu);

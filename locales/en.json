@@ -4507,6 +4507,15 @@
   "先选要带去的文献：名称和主题是从它们归纳的。": "Choose the papers to take first: the name and topic are drawn from them.",
   "让模型从带去的文献归纳名称和主题（会发送它们的题目、摘要和标签）": "Have the model draw a name and topic from the papers to take (their titles, abstracts and tags are sent)",
   "按现在的搜索和筛选": "By the current search and filters",
+  "写作时带上的记忆": "Memories used when writing",
+  "加一条，例如：数字和单位之间留一个空格": "Add one, e.g. a space between numbers and units",
+  "这个文献库": "This library",
+  "写作时不再带上。这条记忆还在，设置 › 记忆 里可以再勾上。": "Stop using it when writing. The memory stays: tick it again in Settings › Memory.",
+  "记忆已关掉，写作时不带。": "Memory is off: none are used when writing.",
+  "在设置里打开": "Turn on in Settings",
+  "管理记忆": "Manage memories",
+  "按回车记下，这个文献库里的稿件都照做；只管这一份的，写进上面的要求。": "Press Enter to keep it for every manuscript in this library; what is only for this one goes in the requirements above.",
+  "翻译、换个说法、润色和仿写这份稿件时都照这个来。": "Followed whenever this manuscript is translated, rephrased, polished or modelled on others.",
   "下一节": "Next section",
   "到底后继续往下滚，也到下一节；到顶后继续往上滚，回到上一节": "Scrolling on past the end goes there too; scrolling back past the top goes to the section before"
 }

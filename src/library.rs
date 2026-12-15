@@ -704,7 +704,7 @@ impl Workspace {
 
     fn render_sidebar(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // While writing, the tags and counts are of no use: the manuscript's outline takes their place.
-        if self.outline_shown() { return self.render_outline(width, None, cx) }
+        if self.outline_shown() { return self.render_outline(width, None, window, cx) }
         let lib = self.lib.as_ref().unwrap();
         let nav = |id: &'static str, icon: &'static str, label: &'static str, count: Option<usize>, active: bool, cmd: Cmd, this: &Self, cx: &mut Context<Self>| {
             div()
