@@ -157,6 +157,33 @@ pub fn prompt_for(code: &str, sent: &str, terms: &[(String, String)], requiremen
     crate::glossary::instructions(&prompt(code), &crate::glossary::occurring(sent, terms), requirement)
 }
 
+/// The instructions the manuscript's title or a section's name is translated with, into the language of `code`: it
+/// is said to be a heading, and one line. Sent with nothing round it under a block's instructions (「一段论文稿件」,
+/// Markdown kept), `Perspective` was to some models the heading of a text to write: `# 观点` and an article after it.
+pub fn name_prompt(code: &str) -> String {
+    let language = if code == "zh" { "简体中文" } else { model::label(&manuscript::LANGUAGES, code) };
+    format!(
+        "你是翻译助手。用户给出的是一篇论文稿件的题目，或者其中一节的标题：只有这一行，没有正文。把这一行译成{language}，用这个领域的学术论文惯用的说法，不逐字直译；公式、数字、基因名和物种学名原样。\n\
+         只输出译出的这一行：不加 #、不加粗、不加引号、不加解释，不要接着写正文。"
+    )
+}
+
+/// The instructions a title or a name (`sent`) is translated with: `name_prompt`, and after it what `prompt_for`
+/// puts after a block's, the glossary's terms the name holds and the manuscript's requirement.
+pub fn name_prompt_for(code: &str, sent: &str, terms: &[(String, String)], requirement: &str) -> String {
+    crate::glossary::instructions(&name_prompt(code), &crate::glossary::occurring(sent, terms), requirement)
+}
+
+/// A model's answer to a title or a name (`sent`) as it is kept: without the `#` it put before it where the source
+/// has none. `None` when the answer is no heading, more than one line or far longer than what it translates (four
+/// times its bytes and a few words, which a Chinese name in any language of `manuscript::LANGUAGES` stays within):
+/// the model wrote on, and nothing of that is kept.
+pub fn name_said(sent: &str, answer: &str) -> Option<String> {
+    let (sent, mut said) = (sent.trim(), answer.trim());
+    if !sent.starts_with('#') { said = said.trim_start_matches('#').trim_start() }
+    (!said.contains('\n') && said.len() <= sent.len() * 4 + 60).then(|| said.to_string())
+}
+
 /// The language a manuscript written in `written` is set beside, a code of `manuscript::LANGUAGES`: the one
 /// the person chose (`chosen`), else the reader's own (`reader`: the interface's); when that is the language it
 /// is written in, English for a Chinese manuscript and Chinese for any other.
@@ -228,5 +255,25 @@ mod tests {
         let held = prompt_for("en", "干细胞微环境 [@1]。", &terms, "");
         assert!(held.starts_with(&prompt("en")) && held.ends_with("- 微环境 → niche") && !held.contains("根毛"));
         assert!(prompt_for("en", "叶片变黄。", &terms, "American spelling").ends_with("这份稿件的要求：American spelling"));
+    }
+
+    #[test]
+    fn a_name_is_asked_for_as_a_name_and_kept_only_as_one() {
+        // Its own instructions, with what a block's carry after them.
+        let terms = vec![("微环境".to_string(), "niche".to_string())];
+        assert!(name_prompt("zh").contains("译成简体中文") && name_prompt("de").contains("译成德文") && name_prompt("en") != prompt("en"));
+        assert_eq!(name_prompt_for("en", "讨论", &terms, ""), name_prompt("en"));
+        let held = name_prompt_for("en", "干细胞微环境", &terms, "American spelling");
+        assert!(held.starts_with(&name_prompt("en")) && held.contains("- 微环境 → niche") && held.ends_with("这份稿件的要求：American spelling"));
+        // The answer, without the heading's mark a model put before it.
+        assert_eq!(name_said("Perspective", " 观点\n").as_deref(), Some("观点"));
+        assert_eq!(name_said("Biotic Interactions", "# 生物相互作用").as_deref(), Some("生物相互作用"));
+        assert_eq!(name_said("## Root hairs", "## 根毛").as_deref(), Some("## 根毛"));
+        // A name in another language is longer, and still a name.
+        assert_eq!(name_said("展望", "Perspectives and Future Directions").as_deref(), Some("Perspectives and Future Directions"));
+        assert_eq!(name_said("根的生长", "Wurzelwachstum in verdichteten Böden unter Trockenstress").as_deref(), Some("Wurzelwachstum in verdichteten Böden unter Trockenstress"));
+        // The model wrote on: an article under the name, or all of it on one line.
+        assert_eq!(name_said("Perspective", "# 观点\n\n传染病建模中的结构与行为异质性\n\n**摘要** 传染病的传播由异质性驱动。"), None);
+        assert_eq!(name_said("Perspective", &format!("# 观点 {}", "传染病的传播由异质性驱动。".repeat(8))), None);
     }
 }

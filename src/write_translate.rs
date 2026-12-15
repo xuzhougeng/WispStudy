@@ -24,7 +24,7 @@ use crate::write_facing::{GUTTER, PAD};
 use crate::write_seek::Holder;
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -262,6 +262,8 @@ pub struct Run {
     pub language: String,
     /// Each job's instructions, by its key: a block's carry the glossary's terms it holds.
     pub prompts: HashMap<String, String>,
+    /// The keys of the jobs that are the title or a section's name: asked for as names (`translate_text_as`).
+    pub names: HashSet<String>,
     pub run: TranslationRun,
     /// 全部重译: every job asked of the model, not taken from what is kept, and its answer written over the model's
     /// translation of the block even where that is up to date. A stop ends it: what came stays, the rest as it was.
@@ -454,6 +456,12 @@ impl Translating {
     pub(crate) fn run_batch(&self) -> Option<&Batch> {
         self.run.as_ref().map(|run| &run.run.batch)
     }
+}
+
+/// Whether a unit is the manuscript's title or a section's name: translated as a name (`bilingual::name_prompt_for`),
+/// and kept only when the answer is one (`bilingual::name_said`).
+fn named(unit: &Unit) -> bool {
+    unit.part != Part::Text
 }
 
 /// A number standing for a text, for element ids made of what a row shows.
@@ -678,17 +686,18 @@ impl Workspace {
         (glossary::pairs(&lib.glossary.terms, &manuscript.language, code), manuscript.requirement.trim().to_string())
     }
 
-    /// The instructions a block is translated with: 译文对照's (`bilingual::prompt_for`), the glossary's terms the
-    /// block holds and the manuscript's requirement after them, so a block 译文对照 has read is kept under the same key.
-    fn translate_prompt(code: &str, sent: &str, rules: &(Vec<(String, String)>, String)) -> String {
-        bilingual::prompt_for(code, sent.trim(), &rules.0, &rules.1)
+    /// The instructions a unit is translated with: 译文对照's (`bilingual::prompt_for`; the title's and a section's
+    /// name's, `name`, are `bilingual::name_prompt_for`), the glossary's terms the unit holds and the manuscript's
+    /// requirement after them, so what 译文对照 has read is kept under the same key.
+    fn translate_prompt(code: &str, sent: &str, name: bool, rules: &(Vec<(String, String)>, String)) -> String {
+        if name { bilingual::name_prompt_for(code, sent.trim(), &rules.0, &rules.1) } else { bilingual::prompt_for(code, sent.trim(), &rules.0, &rules.1) }
     }
 
-    /// The key a block's translation is kept under in the library's translations.
+    /// The key a unit's translation is kept under in the library's translations.
     /// Kept for the next frame (`memo.rs`): every unit on show is looked up by it with every frame.
-    fn translate_key(code: &str, sent: &str, rules: &(Vec<(String, String)>, String)) -> String {
+    fn translate_key(code: &str, sent: &str, name: bool, rules: &(Vec<(String, String)>, String)) -> String {
         crate::memo!(KEYS: String, 512);
-        KEYS.with(|memo| memo.get(crate::memo::key((code, sent, rules)), || translation_key(sent.trim(), ai::translation_prompt(&Self::translate_prompt(code, sent, rules)))))
+        KEYS.with(|memo| memo.get(crate::memo::key((code, sent, name, rules)), || translation_key(sent.trim(), ai::translation_prompt(&Self::translate_prompt(code, sent, name, rules)))))
     }
 
     /// The versions read from the library once it is open, and again after a change to them.
@@ -766,17 +775,18 @@ impl Workspace {
         let translate = &lib.writing.translate;
         if translate.paused || translate.run.as_ref().is_some_and(|run| run.run.batch.running()) { return }
         let Some(version) = translate.kept.get(&(id.to_string(), language.to_string())) else { return };
-        let asked = |sent: &str| lib.translations.get(&Self::translate_key(language, sent, &rules));
-        let mut texts: Vec<String> = follow::wanted(&version.kept, &version.pairs).into_iter().map(|u| version.units[u].sent.clone()).filter(|sent| !matches!(asked(sent), Some(Translated::Failed(_)))).collect();
+        let asked = |unit: &Unit| lib.translations.get(&Self::translate_key(language, &unit.sent, named(unit), &rules));
+        let mut texts: Vec<(String, bool)> = follow::wanted(&version.kept, &version.pairs).into_iter().map(|u| &version.units[u]).filter(|unit| !matches!(asked(unit), Some(Translated::Failed(_)))).map(|unit| (unit.sent.clone(), named(unit))).collect();
         for &u in lacking(version, &rules.0).iter() {
-            let (sent, kept) = (&version.units[u].sent, version.pairs[u].map(|k| version.kept[k].text.trim()));
+            let (unit, kept) = (&version.units[u], version.pairs[u].map(|k| version.kept[k].text.trim()));
             // Not asked yet under these instructions, or answered with what the unit does not hold yet.
-            let again = match asked(sent) {
+            let again = match asked(unit) {
                 None => true,
                 Some(Translated::Done(text)) => Some(text.trim()) != kept,
                 Some(_) => false,
             };
-            if again && !texts.contains(sent) { texts.push(sent.clone()) }
+            let one = (unit.sent.clone(), named(unit));
+            if again && !texts.contains(&one) { texts.push(one) }
         }
         if texts.is_empty() { return }
         self.translate_start(id, language, texts, false, self.settings.profile_for_or_default(Task::Translate), cx);
@@ -792,7 +802,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let translate = &mut lib.writing.translate;
         let Some(version) = translate.kept.get(&(id.clone(), language.clone())) else { return };
-        let texts: Vec<String> = follow::models(&version.kept, &version.pairs).into_iter().map(|u| version.units[u].sent.clone()).collect();
+        let texts: Vec<(String, bool)> = follow::models(&version.kept, &version.pairs).into_iter().map(|u| (version.units[u].sent.clone(), named(&version.units[u]))).collect();
         let theirs = version.pairs.iter().filter(|k| k.is_some_and(|k| version.kept[k].edited)).count();
         if let Some(run) = translate.run.as_mut() { run.run.batch.stop() }
         translate.paused = false;
@@ -802,23 +812,25 @@ impl Workspace {
         self.say(if theirs == 0 { tf!("正在用 {name} 重译 {blocks} 段", "Retranslating {blocks} blocks with {name}") } else { tf!("正在用 {name} 重译 {blocks} 段；你改过或审校过的 {theirs} 段不动", "Retranslating {blocks} blocks with {name}; the {theirs} you edited or reviewed stay as they are") }, cx);
     }
 
-    /// A run over these texts of a version by `profile`, as many in flight as 设置 › AI › 任务 says; `again` asks each
-    /// of the model past what is kept (`Run::again`).
-    fn translate_start(&mut self, id: &str, language: &str, texts: Vec<String>, again: bool, profile: ai::Profile, cx: &mut Context<Self>) {
+    /// A run over these texts of a version (each with whether it is the title or a name) by `profile`, as many in
+    /// flight as 设置 › AI › 任务 says; `again` asks each of the model past what is kept (`Run::again`).
+    fn translate_start(&mut self, id: &str, language: &str, texts: Vec<(String, bool)>, again: bool, profile: ai::Profile, cx: &mut Context<Self>) {
         let rules = self.translate_rules(id, language);
         let workers = self.settings.translate_workers.max(1);
         let Some(lib) = self.lib.as_mut() else { return };
         let mut batch = Batch::texts(std::iter::empty::<&str>(), "");
         let mut prompts: HashMap<String, String> = HashMap::new();
-        for text in texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty()) {
-            let prompt = Self::translate_prompt(language, text, &rules);
+        let mut names: HashSet<String> = HashSet::new();
+        for (text, name) in texts.iter().map(|(text, name)| (text.trim(), *name)).filter(|(text, _)| !text.is_empty()) {
+            let prompt = Self::translate_prompt(language, text, name, &rules);
             let key = translation_key(text, ai::translation_prompt(&prompt));
+            if name { names.insert(key.clone()); }
             if prompts.insert(key.clone(), prompt).is_some() { continue }
             batch.total += 1;
             batch.jobs.push_back(Job { key, text: text.to_string(), papers: 1 });
         }
         let prompt = bilingual::prompt(language);
-        lib.writing.translate.run = Some(Run { manuscript: id.to_string(), language: language.to_string(), prompts, run: TranslationRun { batch, model: profile.labelled(), profile, prompt, workers }, again });
+        lib.writing.translate.run = Some(Run { manuscript: id.to_string(), language: language.to_string(), prompts, names, run: TranslationRun { batch, model: profile.labelled(), profile, prompt, workers }, again });
         self.translate_follow_next(cx);
     }
 
@@ -826,31 +838,34 @@ impl Workspace {
     pub(crate) fn translate_follow_next(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(run) = lib.writing.translate.run.as_mut() else { return };
-        let settled: Vec<(String, String, Result<String, String>)> = run
+        let settled: Vec<(String, String, bool, Result<String, String>)> = run
             .run
             .batch
             .working
             .iter()
-            .filter_map(|job| match lib.translations.get(&job.key) {
-                Some(Translated::Busy) => None,
-                Some(Translated::Done(text)) => Some((job.key.clone(), job.text.clone(), Ok(text.clone()))),
-                Some(Translated::Failed(error)) => Some((job.key.clone(), job.text.clone(), Err(error.clone()))),
-                None => Some((job.key.clone(), job.text.clone(), Err(t("没有取得译文，请重试。").into()))),
+            .filter_map(|job| {
+                let result = match lib.translations.get(&job.key) {
+                    Some(Translated::Busy) => return None,
+                    Some(Translated::Done(text)) => Ok(text.clone()),
+                    Some(Translated::Failed(error)) => Err(error.clone()),
+                    None => Err(t("没有取得译文，请重试。").into()),
+                };
+                Some((job.key.clone(), job.text.clone(), run.names.contains(&job.key), result))
             })
             .collect();
         let (id, language, again) = (run.manuscript.clone(), run.language.clone(), run.again);
-        for (key, text, result) in settled {
+        for (key, text, name, result) in settled {
             if let Some(run) = self.lib.as_mut().and_then(|lib| lib.writing.translate.run.as_mut()) {
                 run.run.batch.finish(&key, result.clone().map(|_| ()), false)
             }
-            if let Ok(translated) = result { self.translate_put(&id, &language, &text, &translated, again, cx) }
+            if let Ok(translated) = result { self.translate_put(&id, &language, &text, name, &translated, again, cx) }
         }
         loop {
             let Some(run) = self.lib.as_mut().and_then(|lib| lib.writing.translate.run.as_mut()) else { return };
             if run.run.batch.working.len() >= run.run.workers { break }
             let Some(job) = run.run.batch.take() else { break };
-            let (profile, prompt) = (run.run.profile.clone(), run.prompts.get(&job.key).cloned().unwrap_or_else(|| run.run.prompt.clone()));
-            self.translate_text(&job.text, &profile, &prompt, true, again, cx);
+            let (profile, prompt, name) = (run.run.profile.clone(), run.prompts.get(&job.key).cloned().unwrap_or_else(|| run.run.prompt.clone()), run.names.contains(&job.key));
+            self.translate_text_as(&job.text, &profile, &prompt, true, again, name, cx);
             let Some(lib) = self.lib.as_mut() else { return };
             let done = match lib.translations.get(&job.key) {
                 Some(Translated::Busy) => continue,
@@ -861,22 +876,23 @@ impl Workspace {
             if let Some(run) = lib.writing.translate.run.as_mut() {
                 run.run.batch.finish(&job.key, done.clone().map(|_| ()), true)
             }
-            if let Ok(translated) = done { self.translate_put(&id, &language, &job.text, &translated, again, cx) }
+            if let Ok(translated) = done { self.translate_put(&id, &language, &job.text, name, &translated, again, cx) }
         }
         cx.notify();
     }
 
-    /// A model's translation of `sent` written into every unit of the version that says it and follows by itself:
-    /// one not yet translated, one whose source changed, one whose translation leaves out a term of the glossary,
-    /// and under 全部重译 (`again`) any the model made.
-    fn translate_put(&mut self, id: &str, language: &str, sent: &str, translated: &str, again: bool, cx: &mut Context<Self>) {
+    /// A model's translation of `sent` written into every unit of the version that says it (the title and the
+    /// names when it was asked for as one, `name`, the blocks when not) and follows by itself: one not yet
+    /// translated, one whose source changed, one whose translation leaves out a term of the glossary, and under
+    /// 全部重译 (`again`) any the model made.
+    fn translate_put(&mut self, id: &str, language: &str, sent: &str, name: bool, translated: &str, again: bool, cx: &mut Context<Self>) {
         self.translate_settled(id, language, cx);
         let terms = self.translate_rules(id, language).0;
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(version) = lib.writing.translate.kept.get_mut(&(id.to_string(), language.to_string())) else { return };
         let mut failed = None;
         for u in 0..version.units.len() {
-            if version.units[u].sent.trim() != sent.trim() { continue }
+            if version.units[u].sent.trim() != sent.trim() || named(&version.units[u]) != name { continue }
             let made = follow::made(&version.units[u], translated);
             let one = match version.pairs[u] {
                 Some(k) if version.kept[k].edited => continue,
@@ -1192,7 +1208,7 @@ impl Workspace {
                 let Some(lib) = self.lib.as_mut() else { return };
                 lib.writing.translate.paused = false;
                 if let Some(version) = lib.writing.translate.kept.get(&(id, language.clone())) {
-                    let keys: Vec<String> = version.units.iter().map(|unit| Self::translate_key(&language, &unit.sent, &rules)).collect();
+                    let keys: Vec<String> = version.units.iter().map(|unit| Self::translate_key(&language, &unit.sent, named(unit), &rules)).collect();
                     lib.translations.retain(|key, state| !(matches!(state, Translated::Failed(_)) && keys.contains(key)));
                 }
             }
@@ -1328,7 +1344,7 @@ impl Workspace {
         }, cx);
         if let Some(lib) = self.lib.as_mut() { lib.writing.translate.paused = false }
         let busy = self.lib.as_ref().and_then(|lib| lib.writing.translate.run.as_ref()).is_some_and(|run| run.run.batch.running());
-        if !busy { self.translate_start(&id, &language, vec![unit.sent], false, self.settings.profile_for_or_default(Task::Translate), cx) }
+        if !busy { self.translate_start(&id, &language, vec![(unit.sent.clone(), named(&unit))], false, self.settings.profile_for_or_default(Task::Translate), cx) }
     }
 
     /// 只带改动: the model is given the source then and now and the person's translation, and gives that
@@ -1552,7 +1568,7 @@ impl Workspace {
             None if !later && !placing.loose && written.trim().is_empty() => {
                 // Not translated yet: it is first, and the version is put in when it comes (`translate_put`).
                 if let Some(lib) = self.lib.as_mut() { lib.writing.translate.placing = Some(placing.clone()) }
-                if !self.translate_soon(&id, &language, &unit.sent, cx) {
+                if !self.translate_soon(&id, &language, &unit.sent, named(&unit), cx) {
                     if let Some(lib) = self.lib.as_mut() { lib.writing.translate.placing = None }
                     return self.translate_open_placing(placing, u, &unit, &written, cx);
                 }
@@ -1590,11 +1606,11 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The paragraph saying `sent` of a version translated before what else waits: put first in the run going, or
-    /// asked for alone. `false` when another version's run is going.
-    fn translate_soon(&mut self, id: &str, language: &str, sent: &str, cx: &mut Context<Self>) -> bool {
+    /// The unit saying `sent` of a version (the title or a name when `name`) translated before what else waits: put
+    /// first in the run going, or asked for alone. `false` when another version's run is going.
+    fn translate_soon(&mut self, id: &str, language: &str, sent: &str, name: bool, cx: &mut Context<Self>) -> bool {
         let rules = self.translate_rules(id, language);
-        let key = Self::translate_key(language, sent, &rules);
+        let key = Self::translate_key(language, sent, name, &rules);
         let Some(lib) = self.lib.as_mut() else { return false };
         // A translation that failed is asked for again, as 重试 does.
         if matches!(lib.translations.get(&key), Some(Translated::Failed(_))) { lib.translations.remove(&key); }
@@ -1605,7 +1621,8 @@ impl Workspace {
                 let job = match run.run.batch.jobs.iter().position(|job| job.key == key) {
                     Some(at) => run.run.batch.jobs.remove(at).unwrap(),
                     None => {
-                        run.prompts.insert(key.clone(), Self::translate_prompt(language, sent, &rules));
+                        run.prompts.insert(key.clone(), Self::translate_prompt(language, sent, name, &rules));
+                        if name { run.names.insert(key.clone()); }
                         run.run.batch.total += 1;
                         Job { key, text: sent.trim().to_string(), papers: 1 }
                     }
@@ -1615,7 +1632,7 @@ impl Workspace {
             }
             Some(_) => false,
             None => {
-                self.translate_start(id, language, vec![sent.to_string()], false, self.settings.profile_for_or_default(Task::Translate), cx);
+                self.translate_start(id, language, vec![(sent.to_string(), name)], false, self.settings.profile_for_or_default(Task::Translate), cx);
                 true
             }
         }
@@ -2130,7 +2147,7 @@ impl Workspace {
         page_rows.frame();
         let common = crate::memo::key((crate::rows::look(), half.to_bits(), whole.to_bits(), side, alone, &id, &code, &rules));
         let at: HashMap<(&str, Part, usize), usize> = version.units.iter().enumerate().map(|(u, unit)| ((unit.section.as_str(), unit.part, unit.block), u)).collect();
-        let busy = |sent: &str| lib.translations.get(&Self::translate_key(&code, sent, &rules)).cloned();
+        let busy = |unit: &Unit| lib.translations.get(&Self::translate_key(&code, &unit.sent, named(unit), &rules)).cloned();
         let named = |size: f32, line: f32, text: String| div().text_size(text_px(size)).line_height(text_px(line)).font_weight(FontWeight::SEMIBOLD).child(text);
         // What an assistant changed in a unit in answer to the question in hand, while its words are still the assistant's.
         let assisted = |u: usize| version.kept_at(u).filter(|kept| kept.assisted).and_then(|kept| translate.assisted.get(&(id.clone(), code.clone(), kept.id)).map(|assisted| (kept, assisted)));
@@ -2140,7 +2157,7 @@ impl Workspace {
             let unit = &version.units[u];
             let kept = version.kept_at(u).map(|k| (k.id, &k.section, &k.anchor, &k.source, &k.text, &k.cites, k.edited, k.assisted, &k.gone));
             let carry = version.kept_at(u).and_then(|k| translate.carry.get(&k.id)).map(|carry| match carry { Carry::Busy => (0, ""), Carry::Ready(text) => (1, text.as_str()), Carry::Failed(error) => (2, error.as_str()) });
-            let asked = busy(&unit.sent).map(|asked| match asked { Translated::Busy => (0, String::new()), Translated::Done(_) => (1, String::new()), Translated::Failed(error) => (2, error) });
+            let asked = busy(unit).map(|asked| match asked { Translated::Busy => (0, String::new()), Translated::Done(_) => (1, String::new()), Translated::Failed(error) => (2, error) });
             let change = assisted(u).map(|(_, change)| (change.before.as_ref().map(|before| (&before.text, &before.cites)), change.aside));
             crate::memo::key((&unit.sent, &unit.cites, kept, carry, asked, change))
         };
@@ -2240,7 +2257,7 @@ impl Workspace {
             }
             let wants = matches!(state, State::Untranslated) || (state == State::Changed && kept.is_some_and(|k| k.edited)) || kept.is_some_and(|k| !follow::cites_kept(&unit.sent, &k.text));
             let shown: Option<AnyElement> = kept.filter(|k| !k.text.trim().is_empty()).map(|k| drawn(&k.text));
-            let asked = busy(&unit.sent);
+            let asked = busy(unit);
             let spinner = |id: String| div().flex().items_center().h(theme::body_line(24.)).child(ui::spinner(SharedString::from(id), 13., Theme::text_tertiary())).into_any_element();
             let group_id = SharedString::from(format!("{key}-grp"));
             let mut column = div().relative().group(group_id.clone()).flex().flex_col().gap(px(6.)).child(track_all).child(self.seek_holder(Holder::Unit(u)));

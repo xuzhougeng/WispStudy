@@ -393,7 +393,15 @@ pub fn settle(kept: Vec<Kept>, units: &[Unit], pairs: &[Option<usize>], now: &st
         match slot[k] {
             Some(u) => {
                 let unit = &units[u];
-                let text = renumbered(&one.text, &one.cites, &unit.cites);
+                // A model's translation of the title or of a name that is none (`bilingual::name_said`: it wrote on) is
+                // not kept: the unit is asked for again, as one never translated.
+                let said = if unit.part == Part::Text || one.edited { Some(one.text.clone()) } else { bilingual::name_said(&unit.sent, &one.text) };
+                let Some(said) = said else {
+                    if one.id != 0 { settled.dropped.push(one.id) }
+                    settled.changed = true;
+                    continue;
+                };
+                let text = renumbered(&said, &one.cites, &unit.cites);
                 let was = (one.anchor.clone(), one.section.clone(), one.position, one.gone.clone(), one.text.clone());
                 one.anchor = unit.sent.clone();
                 one.section = unit.section.clone();
@@ -1044,6 +1052,28 @@ mod tests {
         assert_eq!(state(Some(one)), State::Changed);
         // Made by a model: it follows by itself.
         assert_eq!(wanted(&settled.kept, &settled.pairs), vec![3]);
+    }
+
+    #[test]
+    fn a_name_the_model_wrote_on_from_is_asked_for_again() {
+        let m = manuscript(vec![section("S1", "展望", P1), section("S2", "结果", P2), section("S3", "讨论", P3)]);
+        let (units, mut kept) = translated(&m);
+        let article = "# Perspective\n\nStructural heterogeneity in models of infectious disease\n\n**Abstract** Transmission is driven by heterogeneity [@1].";
+        // The units: the title, then each section's name and its paragraph.
+        for (n, one) in kept.iter_mut().enumerate() { one.id = n as i64 + 1 }
+        (kept[1].text, kept[3].text, kept[5].text) = (article.into(), "# Results".into(), article.into());
+        // The third is the person's: whatever it says, it stays.
+        kept[5].edited = true;
+        let pairs = align(&kept, &units);
+        let settled = settle(kept, &units, &pairs, "t");
+        assert!(settled.changed);
+        assert_eq!(settled.dropped, vec![2]);
+        assert_eq!(settled.pairs[1], None);
+        assert_eq!(wanted(&settled.kept, &settled.pairs), vec![1]);
+        let text = |u: usize| settled.kept[settled.pairs[u].unwrap()].text.as_str();
+        assert_eq!((text(3), text(5)), ("Results", article));
+        // A paragraph is no name: it is as long as it is.
+        assert_eq!(text(2), format!("<{}>", units[2].sent));
     }
 
     #[test]
