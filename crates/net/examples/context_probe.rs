@@ -12,7 +12,9 @@
 //! 筛选), not the person's own, since its records are sent to the service. `--context` is the window the settings
 //! would say of the model (none: guessed by its name, `compact::window`); `--whole` gives every model the whole of
 //! `ai::Budget::WHOLE` whatever its window, which is what builds before the budget followed the window sent.
-//! `--dry` sends nothing and prints how the papers were shared out and the bytes of each part. `--parts` sends
+//! `--dry` sends nothing and prints how the papers were shared out and the bytes of each part; with it or without,
+//! a line says how long the full text took to read and the context to build, which the window does on its own
+//! thread before a first question goes (build with `--release` for that number). `--parts` sends
 //! the request four more times with one part less each time (no tools; no full-text pages; no title list either;
 //! no documents), so that the difference of two lines is that part's tokens as the service counts them.
 //!
@@ -76,7 +78,10 @@ fn probe() -> Result<(), String> {
     let ask = take("ask").ok_or("--ask is the question")?;
     let info = libraries::list(&root).into_iter().next().ok_or("no library under --home")?;
     let store = Store::open(&info.dir).map_err(said)?;
-    let (papers, fulltext, fields, waiting) = (store.list_papers().map_err(said)?, store.all_fulltext().map_err(said)?, store.list_fields().map_err(said)?, store.inbox().map_err(said)?.len());
+    let began = std::time::Instant::now();
+    let fulltext = store.all_fulltext().map_err(said)?;
+    let read_ms = began.elapsed().as_millis();
+    let (papers, fields, waiting) = (store.list_papers().map_err(said)?, store.list_fields().map_err(said)?, store.inbox().map_err(said)?.len());
     let catalog = tools::library_catalog();
     println!("library: {} papers, {} with full text ({} pages), {} waiting in 筛选; {} tools", papers.len(), fulltext.len(), fulltext.values().map(|(_, pages)| pages.len()).sum::<usize>(), waiting, catalog.len());
 
@@ -90,12 +95,16 @@ fn probe() -> Result<(), String> {
     for model in models.split(',') {
         let profile = Profile { protocol, base_url: base_url.clone(), model: model.into(), api_key: api_key.clone(), effort: take("effort").unwrap_or_default(), proxy: if local { "direct".into() } else { String::new() }, context, ..Default::default() };
         let room = if has("whole") { Budget::WHOLE } else { compact::budget(&profile) };
+        let began = std::time::Instant::now();
         let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &fields, &fulltext, &[], &Scope::Library, &ask, &[], waiting, &room);
+        let built_ms = began.elapsed().as_millis();
         ctx.add_sources(&papers);
         let records = before(before(&ctx.documents, PAGES), TITLES).len();
         let titles = before(&ctx.documents, PAGES).len() - records;
         println!("\n{model}: window {}, limit {}, room for {} + {} + {} bytes", compact::window(&profile), compact::limit(&profile), room.records, room.titles, room.pages);
         println!("  given {} records ({records} bytes), {} titles ({titles} bytes), {} omitted, {} pages ({} bytes); instructions {} bytes", ctx.full, ctx.titles_only, ctx.omitted, ctx.pages, ctx.documents.len() - records - titles, ctx.instructions.len());
+        // What the person waits for before a first question goes: the full text read from the database, the context made of it.
+        println!("  full text read in {read_ms} ms, context built in {built_ms} ms ({} words of the question matched)", wisp_core::fulltext::terms(&ask).len());
         if has("dry") { continue }
         // Each variant: its name, the documents it keeps, whether the tools go with it.
         let whole = ctx.documents.clone();

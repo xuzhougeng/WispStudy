@@ -383,6 +383,7 @@ const STOP_WORDS: [&str; 44] = [
 ];
 
 /// How well a text answers the terms: each term counts once, plus a little for repeats.
+/// One text against the terms; many texts against them are a `Scorer`'s, which says the same.
 pub fn score(text_lower: &str, terms: &[String]) -> f32 {
     let mut total = 0.;
     for term in terms {
@@ -390,6 +391,53 @@ pub fn score(text_lower: &str, terms: &[String]) -> f32 {
         if hits > 0 { total += 1. + (hits as f32).ln() * 0.3 }
     }
     total
+}
+
+/// The terms of a question (`terms`) held against many texts, each read through once for all of them: `score` reads
+/// a text once for every term. A question that is a letter pasted in has two hundred terms and a library's full text is
+/// tens of megabytes, which term by term was seconds, spent where the window waits (the first question of a conversation).
+pub struct Scorer {
+    terms: Vec<String>,
+    /// All the terms as one machine; none when they are too many to make one of, and the text is read term by term.
+    found: Option<aho_corasick::AhoCorasick>,
+}
+
+impl Scorer {
+    pub fn new(terms: &[String]) -> Scorer {
+        // Capitals of the alphabet are matched as they stand, so a text all in it is not written out again in lowercase.
+        // As a table (twice as fast here as the kind the builder picks for two hundred terms), or as the builder can.
+        let machine = |kind| aho_corasick::AhoCorasick::builder().ascii_case_insensitive(true).kind(kind).build(terms).ok();
+        let found = if terms.is_empty() { None } else { machine(Some(aho_corasick::AhoCorasickKind::DFA)).or_else(|| machine(None)) };
+        Scorer { terms: terms.to_vec(), found }
+    }
+
+    /// What `score` says of the text in lowercase: the text is given as it is written.
+    pub fn score(&self, text: &str) -> f32 {
+        if self.terms.is_empty() { return 0. }
+        let Some(found) = &self.found else { return score(&text.to_lowercase(), &self.terms) };
+        let lower;
+        let text = if text.is_ascii() {
+            text
+        } else {
+            lower = text.to_lowercase();
+            &lower
+        };
+        // Each term's finds counted as `str::matches` counts them: one that begins inside the one before it is none.
+        let mut counted: Vec<(usize, usize)> = vec![(0, 0); self.terms.len()];
+        for hit in found.find_overlapping_iter(text) {
+            let (hits, end) = &mut counted[hit.pattern().as_usize()];
+            if hit.start() >= *end {
+                *hits += 1;
+                *end = hit.end();
+            }
+        }
+        // Added up in the terms' order, as `score` adds them: the same number to the last bit, so the same order of pages.
+        let mut total = 0.;
+        for (hits, _) in counted {
+            if hits > 0 { total += 1. + (hits as f32).ln() * 0.3 }
+        }
+        total
+    }
 }
 
 /// A PDF made by hand for tests: one page per text, a line of the page per line of the text, in Helvetica.
@@ -499,6 +547,33 @@ mod tests {
         let t = terms("root stem cells");
         assert!(score("the root of root stem cells", &t) > score("stem only", &t));
         assert_eq!(score("nothing here", &t), 0.);
+    }
+
+    /// A text read through once says what it says read once for each term, to the bit: the pages a question is handed
+    /// are chosen by these numbers.
+    #[test]
+    fn one_reading_scores_as_many() {
+        let questions = ["root stem cells", "What is the role of WOX5 in root 干细胞?", "aa aaa cell cells single-cell 单细胞测序 tgfβ ÉCOLE", "", "的 a"];
+        let texts = [
+            "the root of root stem cells",
+            "The Root of ROOT Stem Cells: WOX5 keeps the stem-cell niche.",
+            "aaaaaaa aa a aaa",
+            "Single-cell and single-nucleus profiling of cells; CELLS, Cells, cell.",
+            "单细胞测序揭示了根干细胞的命运，干细胞细胞细胞。",
+            "TGFΒ and tgfβ signalling at the École: ÉCOLE, école",
+            "nothing here",
+            "",
+        ];
+        for question in questions {
+            let words = terms(question);
+            let scorer = Scorer::new(&words);
+            for text in texts {
+                assert_eq!(scorer.score(text).to_bits(), score(&text.to_lowercase(), &words).to_bits(), "{question:?} in {text:?}");
+            }
+        }
+        // A term found inside itself counts as far as it is found apart.
+        assert_eq!(Scorer::new(&["aa".into()]).score("aaaaa"), score("aaaaa", &["aa".into()]));
+        assert!(Scorer::new(&terms("root stem cells")).score("Root STEM") > 0.);
     }
 
     #[test]

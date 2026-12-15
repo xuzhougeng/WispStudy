@@ -9,7 +9,7 @@
 //! itself; a turn that ends in tool calls is answered with their results
 //! and the conversation goes on.
 
-use crate::fulltext::{bare, score, terms};
+use crate::fulltext::{bare, terms, Scorer};
 use crate::model::{FieldDef, PUBLICATION_STATUSES, Paper, PaperFile, READINGS, SCREENINGS, label};
 use crate::reflist;
 use crate::skill::{self, Skill};
@@ -544,13 +544,16 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
             ctx.sources.retain(|s| ids.contains(&s.paper_id));
         }
         Scope::Library => {
+            // Every record and every page of full text is read once for all the question's words (`Scorer`): this runs
+            // where the window waits, and a long question against a large library was seconds a word at a time.
+            let scorer = Scorer::new(&words);
             // Most relevant first; without any match the list keeps its order.
             let mut order: Vec<(f32, usize)> = papers
                 .iter()
                 .enumerate()
                 .map(|(i, p)| {
-                    let hay = format!("{} {} {} {} {}", p.title, p.abstract_text, p.tags.join(" "), p.notes, p.fields.values().flatten().cloned().collect::<Vec<_>>().join(" ")).to_lowercase();
-                    (score(&hay, &words), i)
+                    let hay = format!("{} {} {} {} {}", p.title, p.abstract_text, p.tags.join(" "), p.notes, p.fields.values().flatten().cloned().collect::<Vec<_>>().join(" "));
+                    (scorer.score(&hay), i)
                 })
                 .collect();
             order.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
@@ -594,7 +597,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                 for p in papers {
                     let Some((_, pages)) = fulltext.get(&p.id) else { continue };
                     for (n, page) in pages.iter().enumerate() {
-                        let s = score(&page.to_lowercase(), &words);
+                        let s = scorer.score(page);
                         if s > 0. { hits.push((s, p.id.as_str(), n, page.as_str())) }
                     }
                 }
@@ -611,7 +614,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                 .filter_map(|(s, id, n, page)| {
                     if reflist::entries(page).is_empty() { return Some((s, id, n, Cow::Borrowed(page))) }
                     let body = bodies.entry(id).or_insert_with(|| reflist::body(&fulltext[id].1).pages)[n].clone();
-                    let s = score(&body.to_lowercase(), &words);
+                    let s = scorer.score(&body);
                     (s > 0.).then_some((s, id, n, Cow::Owned(body)))
                 })
                 .collect();

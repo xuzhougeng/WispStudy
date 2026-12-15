@@ -8873,6 +8873,7 @@ dependencies = [
 name = "wisp_core"
 version = "0.39.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "chacha20poly1305",
  "chrono",
