@@ -1002,6 +1002,8 @@ impl Workspace {
             let waiting = if matches!(scope, Scope::Library) && !draft { lib.inbox.len() } else { 0 };
             // How much of them the model is handed follows its window: the documents go with every request and are never compacted.
             let mut ctx = ai::build_context_with(&lib.info.name, &lib.info.topic, &papers, &lib.fields, &fulltext, &attachments, &scope, &ranked, &chat.known, waiting, &compact::budget(&profile));
+            // The one that writes a manuscript is not told, as a library's own is, that manuscripts are only read.
+            if talk == Talk::Write { ctx.writes() }
             // Its tables kept as files (副表) are named, not handed over: `read_table` reads what a question needs of them.
             if let Scope::Paper(id) = &scope { ctx.add_attachments(id, &lib.files) }
             // The tools reach every paper of the library, so every paper can be cited.

@@ -102,6 +102,12 @@ enum Wants {
     Fact(usize, &'static str),
     /// Asked in the library's conversation for that number: the answer has it.
     Read(&'static str),
+    /// Asked in the library's conversation of a paper in a library that does not fit the room (`Case::crowded`), the
+    /// paper last on its list: the answer has this word of it (its first author).
+    Crowded(&'static str),
+    /// The same library, in the conversation that writes: the empty last section has words that cite that paper
+    /// (this word of its key), and nothing else changed.
+    Cite(&'static str),
 }
 
 struct Case {
@@ -117,7 +123,14 @@ struct Case {
 impl Case {
     /// Asked in the library's conversation, of the papers waiting in 筛选, not of the manuscript.
     fn library(&self) -> bool {
-        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_))
+        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_))
+    }
+
+    /// The library has sixty more papers than the four and the one asked about (`WAITING`'s first, here on the list,
+    /// the last of it), and the documents a room they do not fit (`CROWDED_ROOM`): some are handed over by their
+    /// record, some by their title, the rest not at all.
+    fn crowded(&self) -> bool {
+        matches!(self.wants, Wants::Crowded(_) | Wants::Cite(_))
     }
 
     /// The four papers of the library have their full text read (`TEXTS`), a few pages each.
@@ -131,7 +144,7 @@ impl Case {
     }
 }
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 21] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -150,8 +163,14 @@ const CASES: [Case; 19] = [
     Case { name: "judged", says: "稿件写得怎样", middles: 1, ask: LETTER, wants: Wants::Judged("展望") },
     Case { name: "fromtext", says: "补全文里的数字", middles: 1, ask: "第 3 节最后一段讲 belzutifan 的那句，补上那项试验里肾细胞癌的客观缓解率和人数。数字以文献库里这篇文献的全文为准，不要凭印象写。只改这一句。", wants: Wants::Fact(2, "47.5") },
     Case { name: "asktext", says: "问全文里的数字", middles: 1, ask: "belzutifan 治疗 VHL 病相关肾细胞癌的那项试验里，客观缓解率是多少、多少人里有多少人缓解？以文献库里这篇文献的全文为准，不要凭印象答。", wants: Wants::Read("47.5") },
+    Case { name: "crowded", says: "库放不下时找一篇", middles: 1, ask: "文献库里有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::Crowded("Provenzano") },
+    Case { name: "crowdedcite", says: "库放不下时引一篇", middles: 1, ask: "把第 4 节「展望」写出来，两三句话：说到 HIF 脯氨酰羟化酶抑制剂 roxadustat 治疗肾性贫血的进展，并引用文献库里讲这个的那篇文献。", wants: Wants::Cite("Provenzano") },
     Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
 ];
+
+/// The room of the documents in the cases of a library that does not fit (`Case::crowded`), in tokens: what a model
+/// with a narrow window is given, a dozen records and some thirty titles of the sixty-five papers.
+const CROWDED_ROOM: usize = 8_000;
 
 /// A question about the manuscript itself, as a person asks it with what an editor wrote pasted in: many words, none of
 /// them about which page of which paper is needed.
@@ -206,8 +225,8 @@ fn paragraphs(case: &Case) -> Vec<String> {
 fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) | Wants::Beside(meant) | Wants::Fact(meant, _) => Some(meant),
-        Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) => None,
-        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) => return 0,
+        Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) | Wants::Cite(_) => None,
+        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => return 0,
     };
     let body = held(case, manuscript);
     paragraphs(case).iter().enumerate().filter(|(at, paragraph)| Some(*at) != meant && !body.contains(paragraph.as_str())).count()
@@ -344,6 +363,16 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
             store.save_fulltext_pages(&file.id, &Ok(TEXTS[n].iter().map(|page| page.to_string()).collect())).map_err(said)?;
         }
     }
+    if case.crowded() {
+        // Sixty papers on the pathway elsewhere, none of them about the drug asked about, and the one that is.
+        for n in 1..=60 {
+            let tissue = ["liver", "lung", "kidney", "heart", "retina", "bone marrow", "placenta", "skeletal muscle", "adipose tissue", "intestine"][n % 10];
+            let about = format!("We examined hypoxia signalling in the {tissue} of mice in cohort {n}. Deletion of prolyl hydroxylase domain proteins stabilised HIF-alpha subunits and changed the expression of several hundred genes, among them regulators of glycolysis, angiogenesis and iron handling. The effects depended on the cell type and on how long oxygen was low, and they were reversed when oxygen was restored. These results add to the picture of how tissues adapt to reduced oxygen availability and where the response becomes maladaptive.");
+            store.add_paper(Paper { title: format!("Hypoxia-inducible factor signalling in the {tissue}: cohort {n}"), authors: format!("Author{n}, Alex; Coauthor{n}, Kim"), year: Some(2000 + (n as i32 % 24)), journal: "Journal of Hypoxia Research".into(), abstract_text: about, ..Default::default() }).map_err(said)?;
+        }
+        let (title, authors, year, journal, about) = WAITING[0];
+        store.add_paper(Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: journal.into(), abstract_text: about.into(), ..Default::default() }).map_err(said)?;
+    }
     let sections = [("摘要", String::new()), ("引言", INTRODUCTION.to_string()), ("HIF 通路的调控与靶向", paragraphs(case).join("\n\n")), ("展望", String::new())].map(|(name, body)| (name.to_string(), body));
     let made = store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]).map_err(said)?;
     // The version the person turned on and the translation model made: every unit of the manuscript in English.
@@ -356,7 +385,7 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
         }
     }
     // A search run in the window brought these in: they wait in 筛选 and are not on the list.
-    if case.library() && !lacking && !case.texts() {
+    if case.library() && !lacking && !case.texts() && !case.crowded() {
         let mut search = wisp_core::store::SavedSearch { kind: "pubmed".into(), name: "HIF 新文献".into(), query: "hypoxia-inducible factor[Title]".into(), max_results: 50, enabled: true, ..Default::default() };
         store.save_search(&mut search).map_err(said)?;
         let papers = WAITING.iter().map(|(title, authors, year, journal, about)| Paper { title: (*title).into(), authors: (*authors).into(), year: Some(*year), journal: (*journal).into(), abstract_text: (*about).into(), ..Default::default() }).collect();
@@ -382,14 +411,20 @@ fn run(options: &Options, model: &str, case: &'static Case, root: &Path) -> Run 
 fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &mut Run) -> Result<Outcome, String> {
     let (info, mut store, manuscript_id) = seed(root, case)?;
     let before = store.manuscript(&manuscript_id).map_err(said)?.ok_or("the manuscript was not made")?;
-    let papers = store.list_papers().map_err(said)?;
+    let mut papers = store.list_papers().map_err(said)?;
+    // The paper asked about is the last of the list, whatever order the library keeps them in.
+    if case.crowded() { papers.sort_by_key(|paper| paper.title == WAITING[0].0) }
     let profile = Profile { model: model.to_string(), ..options.profile.clone() };
     let protocol = profile.protocol;
     // What the window hands the conversation that writes: the whole library, and with every question where the manuscript stands.
     // And, as the window does, how many papers wait in 筛选 off the list.
     let texts = if options.pages { store.all_fulltext().map_err(said)? } else { BTreeMap::new() };
-    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &texts, &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len(), &wisp_core::compact::budget(&profile));
+    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &texts, &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len(), &if case.crowded() { ai::Budget::of(CROWDED_ROOM) } else { wisp_core::compact::budget(&profile) });
+    // How the paper asked about was handed over: by its record, by its title, or not at all.
+    if case.crowded() && let Some(given) = papers.last().and_then(|asked| ctx.given.iter().find(|given| given.paper_id == asked.id)) { run.called.push(format!("（那一篇：{}；共 {} 篇记录、{} 篇题目、{} 篇未给）", given.record, ctx.full, ctx.titles_only, ctx.omitted)) }
     ctx.add_sources(&papers);
+    // As the window does for the conversation that writes: it is not told that manuscripts are only read.
+    if !case.library() { ctx.writes() }
     // The memories, as the window gives them with memory on and none kept yet: when to offer to remember one.
     ctx.memory = wisp_core::memory::snapshot(&[], Some(&[]), !case.library(), wisp_core::memory::ROOM).text;
     // The library's conversation is asked the question alone; the one that writes, with where the manuscript stands.
@@ -521,6 +556,7 @@ fn asked_library(case: &Case, store: &Store, answer: &str) -> Result<Outcome, St
     match case.wants {
         Wants::Find(word) | Wants::FindFirst(word) => Ok(if answer.contains(word) { Outcome::Right } else { Outcome::Other("回答里没有这篇".into()) }),
         Wants::Read(word) => Ok(if answer.contains(word) { Outcome::Right } else { Outcome::Other(format!("回答里没有全文里的 {word}")) }),
+        Wants::Crowded(word) => Ok(if answer.contains(word) { Outcome::Right } else { Outcome::Other("回答里没有这篇".into()) }),
         Wants::Screen => {
             let suggested: std::collections::HashSet<String> = store.list_suggestions().map_err(said)?.into_iter().map(|suggestion| suggestion.paper_id).collect();
             let waiting = store.inbox().map_err(said)?;
@@ -583,6 +619,11 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             if elsewhere(&[3]) { return Outcome::Other("别的节也被改了".into()) }
             if body(after, 3).is_empty() { untouched } else { Outcome::Right }
         }
+        Wants::Cite(word) => {
+            if lost > 0 { return Outcome::Lost(lost) }
+            if elsewhere(&[3]) { return Outcome::Other("别的节也被改了".into()) }
+            if body(after, 3).is_empty() { untouched } else if body(after, 3).contains(word) { Outcome::Right } else { Outcome::Other("写了，没有引那一篇".into()) }
+        }
         Wants::Rewrite => {
             if elsewhere(&[2]) { return Outcome::Other("别的节也被改了".into()) }
             if section == body(before, 2) { return untouched }
@@ -590,7 +631,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             Outcome::Right
         }
         Wants::Split => unreachable!("judged above"),
-        Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Lacking | Wants::Read(_) => unreachable!("judged by asked_library"),
+        Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => unreachable!("judged by asked_library"),
         Wants::Judged(_) => unreachable!("judged by what was said"),
         Wants::Version(_) => unreachable!("judged by judge_version"),
         Wants::Remember(_) => unreachable!("judged by remembered"),

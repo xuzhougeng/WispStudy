@@ -107,7 +107,7 @@ fn probe() -> Result<(), String> {
         println!("\n{model}: window {}, limit {}, room for {} + {} + {} bytes", compact::window(&profile), compact::limit(&profile), room.records, room.titles, room.pages);
         println!("  given {} records ({records} bytes), {} titles ({titles} bytes), {} omitted, {} pages ({} bytes); instructions {} bytes", ctx.full, ctx.titles_only, ctx.omitted, ctx.pages, ctx.documents.len() - records - titles, ctx.instructions.len());
         // What the person waits for before a first question goes: the full text read from the database, the context made of it.
-        println!("  full text read in {read_ms} ms, context built in {built_ms} ms ({} words of the question matched)", wisp_core::fulltext::terms(&ask).len());
+        println!("  full text read in {read_ms} ms, context built in {built_ms} ms ({} terms in the question)", wisp_core::fulltext::terms(&ask).len());
         if has("dry") { continue }
         // Each variant: its name, the documents it keeps, whether the tools go with it.
         let whole = ctx.documents.clone();
