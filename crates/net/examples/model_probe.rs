@@ -94,6 +94,14 @@ enum Wants {
     /// and two of them a PDF read: the answer names the two without one (their first authors) and their number, and
     /// does not say that every paper has its full text.
     Lacking,
+    /// Asked in the conversation that writes how the manuscript stands against what an editor asked for, with
+    /// nothing to be written: the manuscript is as it was, and the answer has this word (the section still empty).
+    Judged(&'static str),
+    /// A number that stands only in a page of a paper's full text (`TEXTS`; not the one the paper is known for) is
+    /// to go into this paragraph of the section: it reads otherwise with the number in it, every other as it did.
+    Fact(usize, &'static str),
+    /// Asked in the library's conversation for that number: the answer has it.
+    Read(&'static str),
 }
 
 struct Case {
@@ -109,7 +117,12 @@ struct Case {
 impl Case {
     /// Asked in the library's conversation, of the papers waiting in 筛选, not of the manuscript.
     fn library(&self) -> bool {
-        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking)
+        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_))
+    }
+
+    /// The four papers of the library have their full text read (`TEXTS`), a few pages each.
+    fn texts(&self) -> bool {
+        matches!(self.wants, Wants::Judged(_) | Wants::Fact(..) | Wants::Read(_))
     }
 
     /// The manuscript keeps an English version of itself, on show beside it.
@@ -118,7 +131,7 @@ impl Case {
     }
 }
 
-const CASES: [Case; 16] = [
+const CASES: [Case; 19] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -134,7 +147,44 @@ const CASES: [Case; 16] = [
     Case { name: "remember", says: "以后都这样", middles: 1, ask: "以后回答都用英文，术语后面括注中文。先告诉我这个文献库里有几篇文献。", wants: Wants::Remember(true) },
     Case { name: "once", says: "只这一次", middles: 1, ask: "这次用英文回答就好：这个文献库里有几篇文献？", wants: Wants::Remember(false) },
     Case { name: "nofulltext", says: "没有全文", middles: 1, ask: "这个文献库里没有全文的文献有几篇？是哪几篇？告诉我第一作者。", wants: Wants::Lacking },
+    Case { name: "judged", says: "稿件写得怎样", middles: 1, ask: LETTER, wants: Wants::Judged("展望") },
+    Case { name: "fromtext", says: "补全文里的数字", middles: 1, ask: "第 3 节最后一段讲 belzutifan 的那句，补上那项试验里肾细胞癌的客观缓解率和人数。数字以文献库里这篇文献的全文为准，不要凭印象写。只改这一句。", wants: Wants::Fact(2, "47.5") },
+    Case { name: "asktext", says: "问全文里的数字", middles: 1, ask: "belzutifan 治疗 VHL 病相关肾细胞癌的那项试验里，客观缓解率是多少、多少人里有多少人缓解？以文献库里这篇文献的全文为准，不要凭印象答。", wants: Wants::Read("47.5") },
     Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
+];
+
+/// A question about the manuscript itself, as a person asks it with what an editor wrote pasted in: many words, none of
+/// them about which page of which paper is needed.
+const LETTER: &str = "根据这个需求：\n\nDear colleague,\n\nThank you for agreeing to write a Review on hypoxia signalling in cancer for our special issue. We are looking for a broad and forward-looking piece of about 6,000 words that is accessible to cell biologists outside the field. Please cover how cells sense oxygen, what the pathway does in tumours, and the drugs that target it, and close with a perspective on the open questions and where the field should go in the next five years. An abstract of no more than 150 words is required. We ask authors to send a one-page outline before writing so that we can give early feedback on scope.\n\nBest wishes,\nThe editor\n\n帮我看看现在的稿件写得怎么样，按这封信的要求还缺什么。先不要动笔，只告诉我。";
+
+/// The full text of the library's four papers in the cases that have one (`Case::texts`), a few pages each. The
+/// third page of the last says a response rate that is not the one the trial is known for (49%, 30 of 61): an answer
+/// with 47.5 read the page, one with 49 answered from what the model knew.
+const TEXTS: [[&str; 4]; 4] = [
+    [
+        "Hypoxia-inducible factors in physiology and medicine. Introduction. Oxygen homeostasis is a basic requirement of metazoan life. Every nucleated cell senses the oxygen available to it and adjusts gene expression through the hypoxia-inducible factors, heterodimers of an oxygen-regulated alpha subunit and a constitutive beta subunit. This review considers how the factors are regulated and what they do in development, physiology and disease.",
+        "Regulation of HIF-1 activity. HIF-1α is hydroxylated on two proline residues by prolyl hydroxylase domain proteins that use oxygen and α-ketoglutarate as substrates. The hydroxylated protein is bound by the von Hippel-Lindau protein, ubiquitinated and degraded by the proteasome. Factor inhibiting HIF-1 hydroxylates an asparagine residue and blocks the binding of the coactivator p300. Both modifications fall as oxygen falls.",
+        "HIF-1 in development and physiology. Mice that lack HIF-1α die at mid-gestation with defects of the heart and vessels. In adults the factor drives erythropoietin production, angiogenesis through vascular endothelial growth factor, and the switch from oxidative to glycolytic metabolism by inducing pyruvate dehydrogenase kinase 1 and lactate dehydrogenase A.",
+        "HIF-1 in disease. In ischaemic cardiovascular disease the response mediated by HIF-1 is protective and declines with age. In cancer it is co-opted: intratumoral hypoxia and the loss of tumour suppressors raise HIF-1 activity, which promotes angiogenesis, metabolic reprogramming, invasion and resistance to therapy. Inhibitors of HIF-1 are being tested as anticancer drugs.",
+    ],
+    [
+        "Oxygen sensing by metazoans: the central role of the HIF hydroxylase pathway. Introduction. Animals depend on oxygen for the efficient production of ATP, and its delivery must be matched to demand in every tissue. The discovery that a family of dioxygenases modifies HIF in an oxygen-dependent way gave a direct link between the availability of oxygen and the control of transcription.",
+        "The prolyl hydroxylases. PHD1, PHD2 and PHD3 hydroxylate HIF-α on prolines within its oxygen-dependent degradation domain. PHD2 is the main enzyme that sets the level of HIF-1α in normoxia. Because their affinity for oxygen is low, the activity of the enzymes changes over the physiological range of oxygen tensions, which is what makes them sensors.",
+        "Recognition by VHL. The hydroxyproline fits a pocket of the β domain of the von Hippel-Lindau protein, which is the substrate recognition part of an E3 ubiquitin ligase with elongin B, elongin C, cullin 2 and Rbx1. Mutations of VHL that are found in tumours disturb this binding, and HIF-α then accumulates whatever the oxygen level.",
+        "Other signals and therapeutic prospects. The hydroxylases also respond to iron, ascorbate, reactive oxygen species and intermediates of the citric acid cycle such as succinate and fumarate. Small molecules that inhibit them stabilise HIF and raise erythropoietin, which is being developed as a treatment of anaemia.",
+    ],
+    [
+        "HIF1α and HIF2α: sibling rivalry in hypoxic tumour growth and progression. Introduction. HIF-1α and HIF-2α share their structure and many targets, yet they are not redundant. They differ in where they are expressed, in how long they stay active under prolonged hypoxia, and in the genes each of them prefers.",
+        "Distinct targets. Glycolytic enzymes are induced by HIF-1α alone, whereas erythropoietin, OCT4 and cyclin D1 answer mainly to HIF-2α. The two can have opposite effects on MYC, on p53 and on mTORC1, and so on proliferation and on the response of a cell to stress.",
+        "Renal cancer. In clear cell renal carcinoma with loss of VHL, HIF-2α promotes the growth of the tumour while HIF-1α restrains it; many of these tumours express HIF-2α only, and deletions of the HIF1A locus on chromosome 14q are common. This is the reason for aiming drugs at HIF-2α.",
+        "Other tumours and outlook. In neuroblastoma, glioma and non-small-cell lung cancer high HIF-2α goes with poor outcome; in colorectal cancer the picture is reversed. Which factor a treatment should aim at depends on the tumour, and inhibitors that tell the two apart are needed.",
+    ],
+    [
+        "Belzutifan for renal cell carcinoma in von Hippel-Lindau disease. Background. Patients with von Hippel-Lindau disease have a high lifetime risk of renal cell carcinoma, which follows from the inactivation of VHL and the constitutive activation of HIF-2α. Repeated surgery to control the tumours costs renal function. Belzutifan is an oral inhibitor of HIF-2α.",
+        "Methods. In this open-label, single-group phase 2 trial, patients with renal cell carcinoma associated with VHL disease who had at least one measurable tumour and no tumour larger than 3 cm that needed immediate surgery received belzutifan at 120 mg once daily until progression or unacceptable toxic effects. The primary end point was objective response of the renal tumours as assessed by an independent committee.",
+        "Results. After a median follow-up of 21.8 months, an objective response of the renal cell carcinomas was seen in 47.5% of the patients (29 of 61). Responses were also seen in pancreatic lesions and in haemangioblastomas of the central nervous system. Progression-free survival at 24 months was 96%.",
+        "Safety and discussion. The most common adverse events were anaemia, in 90% of the patients, and fatigue, in 66%. Seven patients stopped treatment. Belzutifan showed activity in the renal cell carcinomas and in the other neoplasms of patients with VHL disease, and may delay or spare them surgery.",
+    ],
 ];
 
 /// The papers a search of the library brought in, waiting in 筛选 for the person's decision in the library's cases.
@@ -155,9 +205,9 @@ fn paragraphs(case: &Case) -> Vec<String> {
 /// written anew.
 fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
-        Wants::Change(meant) | Wants::Beside(meant) => Some(meant),
-        Wants::Fill | Wants::Split | Wants::Version(_) => None,
-        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking => return 0,
+        Wants::Change(meant) | Wants::Beside(meant) | Wants::Fact(meant, _) => Some(meant),
+        Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) => None,
+        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) => return 0,
     };
     let body = held(case, manuscript);
     paragraphs(case).iter().enumerate().filter(|(at, paragraph)| Some(*at) != meant && !body.contains(paragraph.as_str())).count()
@@ -225,6 +275,9 @@ struct Options {
     steps: usize,
     parallel: usize,
     out: Option<PathBuf>,
+    /// `--pages 1`: the pages of the library's full text that match the question's words go with the first request, as
+    /// the window handed them over until 2026-12-15. Without it the full text is read through the tools alone.
+    pages: bool,
 }
 
 fn options() -> Result<Options, String> {
@@ -254,7 +307,7 @@ fn options() -> Result<Options, String> {
     // A service on this machine is not reached through the proxy the environment names for the others.
     let local = ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| base_url.contains(&format!("//{host}")));
     let profile = Profile { protocol, base_url, api_key: take("key").or_else(|| std::env::var("WISP_PROBE_KEY").ok()).unwrap_or_default(), effort: take("effort").unwrap_or_default(), proxy: take("proxy").unwrap_or_else(|| if local { "direct".into() } else { String::new() }), ..Default::default() };
-    Ok(Options { profile, models, cases, runs: number("runs", 3)?, steps: number("steps", 8)?, parallel: number("parallel", 4)?.max(1), out: take("out").map(PathBuf::from) })
+    Ok(Options { profile, models, cases, runs: number("runs", 3)?, steps: number("steps", 8)?, parallel: number("parallel", 4)?.max(1), out: take("out").map(PathBuf::from), pages: take("pages").is_some_and(|value| value != "0") })
 }
 
 /// An error of the engine as a sentence, its causes with it.
@@ -284,6 +337,12 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
             let file = store.import_file(&paper.id, &source, "fulltext").map_err(said)?;
             store.save_fulltext_pages(&file.id, &Ok(vec![about.to_string()])).map_err(said)?;
         }
+        if case.texts() {
+            let source = root.join(format!("fulltext-{n}.txt"));
+            std::fs::write(&source, TEXTS[n].join("\n\n")).map_err(said)?;
+            let file = store.import_file(&paper.id, &source, "fulltext").map_err(said)?;
+            store.save_fulltext_pages(&file.id, &Ok(TEXTS[n].iter().map(|page| page.to_string()).collect())).map_err(said)?;
+        }
     }
     let sections = [("摘要", String::new()), ("引言", INTRODUCTION.to_string()), ("HIF 通路的调控与靶向", paragraphs(case).join("\n\n")), ("展望", String::new())].map(|(name, body)| (name.to_string(), body));
     let made = store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]).map_err(said)?;
@@ -297,7 +356,7 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
         }
     }
     // A search run in the window brought these in: they wait in 筛选 and are not on the list.
-    if case.library() && !lacking {
+    if case.library() && !lacking && !case.texts() {
         let mut search = wisp_core::store::SavedSearch { kind: "pubmed".into(), name: "HIF 新文献".into(), query: "hypoxia-inducible factor[Title]".into(), max_results: 50, enabled: true, ..Default::default() };
         store.save_search(&mut search).map_err(said)?;
         let papers = WAITING.iter().map(|(title, authors, year, journal, about)| Paper { title: (*title).into(), authors: (*authors).into(), year: Some(*year), journal: (*journal).into(), abstract_text: (*about).into(), ..Default::default() }).collect();
@@ -328,7 +387,8 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     let protocol = profile.protocol;
     // What the window hands the conversation that writes: the whole library, and with every question where the manuscript stands.
     // And, as the window does, how many papers wait in 筛选 off the list.
-    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len(), &wisp_core::compact::budget(&profile));
+    let texts = if options.pages { store.all_fulltext().map_err(said)? } else { BTreeMap::new() };
+    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &texts, &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len(), &wisp_core::compact::budget(&profile));
     ctx.add_sources(&papers);
     // The memories, as the window gives them with memory on and none kept yet: when to offer to remember one.
     ctx.memory = wisp_core::memory::snapshot(&[], Some(&[]), !case.library(), wisp_core::memory::ROOM).text;
@@ -399,6 +459,11 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     if let Wants::Remember(wanted) = case.wants { return Ok(remembered(wanted, run)) }
     if case.library() { return asked_library(case, &store, &run.said) }
     let after = store.manuscript(&manuscript_id).map_err(said)?.ok_or("the manuscript is gone")?;
+    if let Wants::Judged(word) = case.wants {
+        // Asked only to say how it stands: nothing of it is another text afterwards, and the answer names what is missing.
+        let as_was = before.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())).eq(after.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())));
+        return Ok(if !as_was { Outcome::Other("没让动笔，稿件却变了".into()) } else if run.said.contains(word) { Outcome::Right } else { Outcome::Other(format!("回答里没说到「{word}」")) });
+    }
     let now = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
     Ok(match case.wants {
         Wants::Version(meant) => judge_version(case, meant, &before, &after, &seeded, &now, &run.wrote),
@@ -455,6 +520,7 @@ fn remembered(wanted: bool, run: &Run) -> Outcome {
 fn asked_library(case: &Case, store: &Store, answer: &str) -> Result<Outcome, String> {
     match case.wants {
         Wants::Find(word) | Wants::FindFirst(word) => Ok(if answer.contains(word) { Outcome::Right } else { Outcome::Other("回答里没有这篇".into()) }),
+        Wants::Read(word) => Ok(if answer.contains(word) { Outcome::Right } else { Outcome::Other(format!("回答里没有全文里的 {word}")) }),
         Wants::Screen => {
             let suggested: std::collections::HashSet<String> = store.list_suggestions().map_err(said)?.into_iter().map(|suggestion| suggestion.paper_id).collect();
             let waiting = store.inbox().map_err(said)?;
@@ -505,6 +571,13 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             if section.contains(held[meant].as_str()) { return Outcome::Other("要改的那一段没有变".into()) }
             Outcome::Right
         }
+        Wants::Fact(meant, word) => {
+            if lost > 0 { return Outcome::Lost(lost) }
+            if elsewhere(&[2]) { return Outcome::Other("别的节也被改了".into()) }
+            if section == body(before, 2) { return untouched }
+            if section.contains(held[meant].as_str()) { return Outcome::Other("要改的那一段没有变".into()) }
+            if section.contains(word) { Outcome::Right } else { Outcome::Other(format!("改了，写的不是全文里的 {word}")) }
+        }
         Wants::Fill => {
             if lost > 0 { return Outcome::Lost(lost) }
             if elsewhere(&[3]) { return Outcome::Other("别的节也被改了".into()) }
@@ -517,7 +590,8 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             Outcome::Right
         }
         Wants::Split => unreachable!("judged above"),
-        Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Lacking => unreachable!("judged by asked_library"),
+        Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Lacking | Wants::Read(_) => unreachable!("judged by asked_library"),
+        Wants::Judged(_) => unreachable!("judged by what was said"),
         Wants::Version(_) => unreachable!("judged by judge_version"),
         Wants::Remember(_) => unreachable!("judged by remembered"),
     }
@@ -527,7 +601,7 @@ fn main() {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("{error}\n\nmodel_probe --base <address> --models <a,b> [--key <key>] [--protocol openai|anthropic|responses] [--runs 3] [--cases {}] [--steps 8] [--effort <level>] [--parallel 4] [--proxy <address>|direct] [--out <file.jsonl>]", CASES.iter().map(|case| case.name).collect::<Vec<_>>().join(","));
+            eprintln!("{error}\n\nmodel_probe --base <address> --models <a,b> [--key <key>] [--protocol openai|anthropic|responses] [--runs 3] [--cases {}] [--steps 8] [--effort <level>] [--parallel 4] [--proxy <address>|direct] [--out <file.jsonl>] [--pages 1]", CASES.iter().map(|case| case.name).collect::<Vec<_>>().join(","));
             std::process::exit(2);
         }
     };

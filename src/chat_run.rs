@@ -952,7 +952,17 @@ impl Workspace {
                 (Talk::Library, _) if !chat.whole.is_empty() => Scope::Cited(chat.whole.clone()),
                 _ => Scope::Library,
             };
-            let fulltext = match lib.store.all_fulltext() {
+            // A conversation about the library, the one that writes a manuscript among them, is handed records and no pages
+            // of full text: the pages the first question's words happened to match went with every request after it, a
+            // letter pasted as the question matched on its courtesies, and what a question needs of a paper's text the
+            // assistant reads through its tools. Only the papers a conversation is about are read whole, and only theirs
+            // is read from the database: the window waits for this, and a library's full text is tens of megabytes.
+            let read = match &scope {
+                Scope::Library => Ok(Default::default()),
+                Scope::Paper(id) => lib.store.fulltext_of(std::slice::from_ref(id)),
+                Scope::Papers(ids) | Scope::Cited(ids) => lib.store.fulltext_of(ids),
+            };
+            let fulltext = match read {
                 Ok(fulltext) => fulltext,
                 Err(err) => {
                     chat.error = format!("{err:#}");

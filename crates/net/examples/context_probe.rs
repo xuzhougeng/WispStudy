@@ -1,11 +1,12 @@
 //! What does the first question of a conversation about a real library weigh? The library under `--home` is read
-//! as the window reads it: its papers and their full text (`ai::build_context_with`, with the room the model's
-//! window leaves, `compact::budget`), the library's tool table, `ai::chat_request_with`. Each model is sent that
+//! as the window reads it: its papers (`ai::build_context_with`, with the room the model's window leaves,
+//! `compact::budget`; no pages of full text, which a library's conversation reads through its tools: `--pages` hands
+//! over those that match the question, as the window did until 2026-12-15), the library's tool table, `ai::chat_request_with`. Each model is sent that
 //! one request and says how many tokens it read (`usage::Usage`); nothing is written to the library.
 //!
 //!     cargo run -p wisp_net --example context_probe -- --home <data folder> --ask "…"
 //!         --base http://127.0.0.1:3425/v1 --models a,b [--protocol openai|anthropic|responses] [--key …]
-//!         [--effort low] [--context 200000] [--whole] [--parts] [--dry]
+//!         [--effort low] [--context 200000] [--whole] [--parts] [--dry] [--pages]
 //!
 //! `--home` is a data folder as `WISP_STUDY_HOME` names one, and its first library is asked: make one for the
 //! purpose (`wisp create_library`, `save_search --max-results 1000`, `run_search`, and the papers taken out of
@@ -78,12 +79,14 @@ fn probe() -> Result<(), String> {
     let ask = take("ask").ok_or("--ask is the question")?;
     let info = libraries::list(&root).into_iter().next().ok_or("no library under --home")?;
     let store = Store::open(&info.dir).map_err(said)?;
+    // A library's conversation is handed records and no pages of full text, and the window reads none for it (since
+    // 2026-12-15). `--pages` is what it did before: every page read and held against the question's words.
     let began = std::time::Instant::now();
-    let fulltext = store.all_fulltext().map_err(said)?;
+    let fulltext = if has("pages") { store.all_fulltext().map_err(said)? } else { std::collections::BTreeMap::new() };
     let read_ms = began.elapsed().as_millis();
     let (papers, fields, waiting) = (store.list_papers().map_err(said)?, store.list_fields().map_err(said)?, store.inbox().map_err(said)?.len());
     let catalog = tools::library_catalog();
-    println!("library: {} papers, {} with full text ({} pages), {} waiting in 筛选; {} tools", papers.len(), fulltext.len(), fulltext.values().map(|(_, pages)| pages.len()).sum::<usize>(), waiting, catalog.len());
+    println!("library: {} papers, {} waiting in 筛选; {} tools; full text read of {} papers ({} pages)", papers.len(), waiting, catalog.len(), fulltext.len(), fulltext.values().map(|(_, pages)| pages.len()).sum::<usize>());
 
     let base_url = if has("dry") { String::new() } else { take("base").ok_or("--base is the service's address, e.g. http://127.0.0.1:3425/v1")? };
     // A service on this machine is not reached through the proxy the environment names for the others, and asks for no key.
@@ -132,7 +135,7 @@ fn probe() -> Result<(), String> {
 
 fn main() {
     if let Err(error) = probe() {
-        eprintln!("{error}\n\ncontext_probe --home <data folder> --ask <question> --base <address> --models <a,b> [--protocol openai|anthropic|responses] [--key <key>] [--effort <level>] [--context <tokens>] [--whole] [--parts] [--dry]");
+        eprintln!("{error}\n\ncontext_probe --home <data folder> --ask <question> --base <address> --models <a,b> [--protocol openai|anthropic|responses] [--key <key>] [--effort <level>] [--context <tokens>] [--whole] [--parts] [--dry] [--pages]");
         std::process::exit(1);
     }
 }

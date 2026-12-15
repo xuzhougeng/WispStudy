@@ -250,8 +250,10 @@ impl Context {
     }
 }
 
-/// Room for a context's documents, in bytes: a library's conversation has its paper records, the bare title list and
-/// the full-text pages that match the question; one paper read in full, or several side by side, has `paper`.
+/// Room for a context's documents, in bytes: a library's conversation has its paper records and the bare title list,
+/// and `pages` for the full-text pages that match the question where it is handed any (the window hands it none
+/// since 2026-12-15, and that share of the room is the conversation's: `build_context_with`); one paper read in
+/// full, or several side by side, has `paper`.
 /// The documents go with every request of a conversation and are never compacted, so what they take the
 /// conversation cannot have: how much a model is given follows its window (`compact::budget`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -591,7 +593,10 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                 }
                 documents.push('\n');
             }
-            // Full-text pages that match the question.
+            // Full-text pages that match the question, where the caller hands the library's full text over. The window
+            // does not (`send_question`): the pages were chosen by the first question's words alone and went with every
+            // request after it, and a conversation reads what it needs through `search_fulltext` and `read_fulltext`.
+            // The probes can still hand it over, to hold the two against one another (`model_probe --pages 1`).
             let mut hits: Vec<(f32, &str, usize, &str)> = vec![];
             if !words.is_empty() {
                 for p in papers {
