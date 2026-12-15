@@ -4515,5 +4515,7 @@
   "在设置里打开": "Turn on in Settings",
   "管理记忆": "Manage memories",
   "按回车记下，这个文献库里的稿件都照做；只管这一份的，写进上面的要求。": "Press Enter to keep it for every manuscript in this library; what is only for this one goes in the requirements above.",
-  "翻译、换个说法、润色和仿写这份稿件时都照这个来。": "Followed whenever this manuscript is translated, rephrased, polished or modelled on others."
+  "翻译、换个说法、润色和仿写这份稿件时都照这个来。": "Followed whenever this manuscript is translated, rephrased, polished or modelled on others.",
+  "下一节": "Next section",
+  "到底后继续往下滚，也到下一节；到顶后继续往上滚，回到上一节": "Scrolling on past the end goes there too; scrolling back past the top goes to the section before"
 }

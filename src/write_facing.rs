@@ -526,6 +526,8 @@ impl Workspace {
                 .when(side, |d| d.child(div().flex().flex_none().items_center().w(px(half)).child(small(t("原文")))).child(divider()))
                 .child(translation),
         );
+        // Over one section, what comes after it (write_turn.rs).
+        let turn = if lib.writing.facing_section() { self.render_turn(whole, cx) } else { None };
         let sheet = div()
             .id("write-facing-view")
             .flex_1()
@@ -535,7 +537,7 @@ impl Workspace {
             // No frame, like the preview: one line under it, where the text scrolls away.
             .border_b_1()
             .border_color(Theme::line())
-            .child(div().flex().justify_center().px(px(PAD)).pb(px(24.)).child(div().relative().flex().flex_col().flex_none().gap(px(30.)).w(px(whole)).pt(px(12.)).text_color(Theme::text()).when(side, |d| d.child(divider())).children(title).children(sections).children(references)));
+            .child(div().flex().justify_center().px(px(PAD)).pb(px(24.)).child(div().relative().flex().flex_col().flex_none().gap(px(30.)).w(px(whole)).pt(px(12.)).text_color(Theme::text()).when(side, |d| d.child(divider())).children(title).children(sections).children(references))).children(turn);
         div().flex().flex_col().flex_1().min_h_0().child(head).child(sheet).into_any_element()
     }
 }

@@ -2500,6 +2500,8 @@ impl Workspace {
                 .when(side, |d| d.child(div().flex().flex_none().items_center().gap(px(6.)).w(px(half)).child(small(t("主稿"))).child(small(&primary_name))).child(divider()))
                 .child(head),
         );
+        // Over one section, what comes after it (write_turn.rs).
+        let turn = if lib.writing.facing_section() { self.render_turn(whole, cx) } else { None };
         // A press on the page outside the field puts the editing away; one inside the editing block stops propagation.
         let sheet = div()
             .id("write-translate-view")
@@ -2510,7 +2512,7 @@ impl Workspace {
             .border_b_1()
             .border_color(Theme::line())
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.translate_letgo(cx)))
-            .child(div().flex().justify_center().px(px(PAD)).pb(px(24.)).child(div().relative().flex().flex_col().flex_none().gap(px(30.)).w(px(whole)).pt(px(12.)).text_color(Theme::text()).when(side, |d| d.child(divider())).children(title).children(sections).children(references)));
+            .child(div().flex().justify_center().px(px(PAD)).pb(px(24.)).child(div().relative().flex().flex_col().flex_none().gap(px(30.)).w(px(whole)).pt(px(12.)).text_color(Theme::text()).when(side, |d| d.child(divider())).children(title).children(sections).children(references))).children(turn);
         div().flex().flex_col().flex_1().min_h_0().child(head).child(sheet).into_any_element()
     }
 
