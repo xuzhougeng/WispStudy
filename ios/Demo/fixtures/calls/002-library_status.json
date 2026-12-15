@@ -41,7 +41,7 @@
    "read": "已精读"
   },
   "fulltext": {
-   "missing": "无全文",
+   "missing": "无链接",
    "linked": "有链接",
    "stored": "已存 PDF",
    "textless": "PDF 无文字"
