@@ -1023,7 +1023,7 @@ impl Workspace {
     /// comments wait in it. A section's row opens it; the one written in has its menu.
     /// `pane`: as a pane of the page's row (`write_row.rs`), and whether it is the first there. The corner's buttons
     /// are then drawn over the row and only their room is left here; the manuscript's title is what the pane is held by.
-    pub(crate) fn render_outline(&self, width: f32, pane: Option<bool>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_outline(&self, width: f32, pane: Option<bool>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
         let Some(manuscript) = writing.current() else { return div().into_any_element() };
@@ -1148,22 +1148,21 @@ impl Workspace {
             .child(
                 div()
                     .flex()
-                    .items_start()
-                    .gap(px(6.))
-                    .pl(px(8.))
-                    .pr(px(2.))
+                    .flex_col()
+                    .gap(px(1.))
+                    // The title has the pane's whole width, two lines at most; a click on it changes it and what goes with it (write_about.rs).
+                    .child(self.render_outline_title(crate::i18n::manuscript_title(manuscript), width - 20., window, cx))
                     .child(
-                        self.held_by(div().id("outline-title"), crate::carry::Held::Pane("outline"), true, cx)
+                        div()
                             .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(3.))
-                            .child(div().text_size(text_px(15.)).font_weight(FontWeight::SEMIBOLD).line_height(text_px(21.)).text_color(Theme::text()).child(crate::i18n::manuscript_title(manuscript).to_string()))
-                            .child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(about.join(" · "))),
-                    )
-                    // Who writes: the person, or the assistant in a conversation beside the manuscript.
-                    .child(self.render_mode_switch(cx)),
+                            .items_center()
+                            .gap(px(6.))
+                            .pl(px(8.))
+                            .pr(px(2.))
+                            .child(self.held_by(div().id("outline-about"), crate::carry::Held::Pane("outline"), true, cx).flex_1().min_w_0().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(about.join(" · ")))
+                            // Who writes: the person, or the assistant in a conversation beside the manuscript.
+                            .child(self.render_mode_switch(cx)),
+                    ),
             )
             .child(
                 div()

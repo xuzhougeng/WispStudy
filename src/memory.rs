@@ -106,7 +106,7 @@ impl Workspace {
     }
 
     /// What 记忆 is told that needs no window: a field's Enter and Esc come here too.
-    fn memory_change(&mut self, what: Do, cx: &mut Context<Self>) {
+    pub(crate) fn memory_change(&mut self, what: Do, cx: &mut Context<Self>) {
         match what {
             Do::Edit(..) | Do::Go(_) => return,
             Do::Switch => {
@@ -123,14 +123,7 @@ impl Workspace {
             Do::Save => {
                 let Some((scope, id, input)) = self.settings_view.as_ref().and_then(|view| view.memory.as_ref()).and_then(|fields| fields.editing.clone()) else { return };
                 let text = input.read(cx).text().to_string();
-                let saved = match scope {
-                    Scope::Me => memory::set_mine_text(&self.memory_dir(), &id, &text),
-                    Scope::Library => match self.lib.as_mut() {
-                        Some(lib) => lib.store.set_memory_text(&id, &text),
-                        None => return,
-                    },
-                };
-                if let Err(err) = saved { return self.fail(format!("{err:#}"), cx) }
+                if !self.memory_reword(scope, &id, &text, cx) { return }
                 if let Some(fields) = self.settings_view.as_mut().and_then(|view| view.memory.as_mut()) { fields.editing = None }
                 self.tend_memories(cx);
             }
@@ -201,6 +194,22 @@ impl Workspace {
             }
         }
         cx.notify();
+    }
+
+    /// A memory's words changed where it is kept; false, with the reason said, when they were not.
+    pub(crate) fn memory_reword(&mut self, scope: Scope, id: &str, text: &str, cx: &mut Context<Self>) -> bool {
+        let saved = match scope {
+            Scope::Me => memory::set_mine_text(&self.memory_dir(), id, text),
+            Scope::Library => match self.lib.as_mut() {
+                Some(lib) => lib.store.set_memory_text(id, text),
+                None => return false,
+            },
+        };
+        if let Err(err) = saved {
+            self.fail(format!("{err:#}"), cx);
+            return false;
+        }
+        true
     }
 
     /// Where a card of a conversation was said: the conversation and the last of its items.
