@@ -204,6 +204,13 @@ pub fn parent(sections: &[Section], at: usize) -> Option<usize> {
     sections[..at].iter().rposition(|section| section.level < level)
 }
 
+/// The section read on to from the one at `at`, or back to. On, it is the first after all that is under it: a section
+/// is shown with its subsections, which have been read by its end. Back, it is the one right before it in the order,
+/// which for a first subsection is the section it is under.
+pub fn turn(sections: &[Section], at: usize, forward: bool) -> Option<usize> {
+    if forward { Some(under(sections, at).end).filter(|&next| next < sections.len()) } else { at.checked_sub(1) }
+}
+
 /// The section beside the one at `at` under the same section and as deep, before it or after it: what it changes places with.
 pub fn sibling(sections: &[Section], at: usize, after: bool) -> Option<usize> {
     let level = sections[at].level;
@@ -3401,6 +3408,9 @@ mod tests {
         assert_eq!((under(&sections, 1), under(&sections, 3), under(&sections, 6)), (1..5, 3..5, 6..7));
         assert_eq!((parent(&sections, 4), parent(&sections, 2), parent(&sections, 0)), (Some(3), Some(1), None));
         assert_eq!((sibling(&sections, 1, true), sibling(&sections, 1, false), sibling(&sections, 2, false), sibling(&sections, 2, true), sibling(&sections, 3, true)), (Some(5), Some(0), None, Some(3), None));
+        // Read on: 方法 goes on to 结果, its methods having been read under it; 2.2 is past with its 2.2.1.
+        assert_eq!([0, 1, 2, 3, 4, 5, 6].map(|at| turn(&sections, at, true)), [Some(1), Some(5), Some(3), Some(5), Some(5), None, None]);
+        assert_eq!([0, 2, 5].map(|at| turn(&sections, at, false)), [None, Some(1), Some(4)]);
         // A level skipped counts as the first of it.
         assert_eq!(numbers(&outline_of(&[1, 3])), ["1", "1.1.1"]);
     }

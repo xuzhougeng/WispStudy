@@ -162,6 +162,8 @@ impl Workspace {
         // An earlier version of the section, looked at in its place.
         let version = writing.agent.versions.shown().filter(|version| agent && proposal.is_none() && version.section_id == writing.section_id);
         let editing = !writing.reading && version.is_none() && proposal.is_none();
+        // One section is on show, not the whole manuscript: the wheel turned on past its end goes on to the next (write_turn.rs).
+        let facing_section = facing && writing.facing_section();
         // What is selected can be quoted to the assistant: the line says how.
         let picked = if agent && editing { text_length(writing.editor.read(cx).selected()).0 } else { 0 };
         // What the assistant changed in this section in answer to the last question: each change to go to or take back, in either mode.
@@ -224,7 +226,7 @@ impl Workspace {
             .children(note)
             .children(seek)
             .child(
-                div().flex().flex_col().flex_1().min_h_0().px(px(16.)).pb(px(8.)).when(version.is_some() || proposal.is_some(), |d| d.pt(px(12.))).child(if translating { self.render_translating(inner - 32., window, cx) } else if facing { self.render_manuscript_facing(inner - 32., window, cx) } else if writing.reading { self.render_manuscript_reading(window, cx) } else if let Some(proposal) = proposal { self.render_proposal(proposal, inner - 32., cx) } else if let Some(version) = version { self.render_version(version, inner - 32., cx) } else {
+                div().relative().flex().flex_col().flex_1().min_h_0().px(px(16.)).pb(px(8.)).when(version.is_some() || proposal.is_some(), |d| d.pt(px(12.))).when(editing || facing_section, |d| d.child(Self::turn_listener(cx))).child(if translating { self.render_translating(inner - 32., window, cx) } else if facing { self.render_manuscript_facing(inner - 32., window, cx) } else if writing.reading { self.render_manuscript_reading(window, cx) } else if let Some(proposal) = proposal { self.render_proposal(proposal, inner - 32., cx) } else if let Some(version) = version { self.render_version(version, inner - 32., cx) } else {
                     // A width in pixels: as `w_full().max_w(…)` in the wider sheet the words were measured at the sheet's width and drawn
                     // at the page's, in more lines than were counted, and the scroll stopped short of a long section's last paragraphs.
                     let page = div().relative().w(px((inner - 32.).min(f32::from(theme::manuscript_width())).max(0.))).mx_auto().pl(px(18.)).pr(px(if markers.is_empty() { 18. } else { MARGIN })).py(px(14.)).text_size(text_px(15.)).line_height(theme::body_line(26.)).text_color(Theme::text());
@@ -240,7 +242,7 @@ impl Workspace {
                         // No frame of its own: the column's lines already say where the manuscript is. One line under it, where the text scrolls away.
                         .border_b_1()
                         .border_color(Theme::line())
-                        .child(div().flex().flex_col().w_full().child(page.child(crate::input::with_selection_toolbar(&writing.editor, if agent { self.render_quote_bar(cx) } else { self.render_assist_bar(cx) })).children(markers).children(signed).children(bars).children(track_bars)).children(under))
+                        .child(div().flex().flex_col().w_full().child(page.child(crate::input::with_selection_toolbar(&writing.editor, if agent { self.render_quote_bar(cx) } else { self.render_assist_bar(cx) })).children(markers).children(signed).children(bars).children(track_bars)).children(under).children(self.render_turn(f32::from(theme::manuscript_width()) - 36., cx)))
                         .into_any_element()
                 }),
             )

@@ -297,6 +297,8 @@ pub struct Writing {
     pub comments: crate::comments::Commenting,
     /// Where the manuscript's editor is scrolled to.
     pub editor_scroll: ScrollHandle,
+    /// The wheel turned on past the end of the section on show, which goes on to the next (`write_turn.rs`).
+    pub turn: crate::write_turn::Push,
     /// Which page the panel beside the manuscript shows.
     pub side: Side,
     /// Whether that panel is open where it stands under the manuscript, in a page too narrow for both side by side: folded to its tabs until asked for.
@@ -1572,7 +1574,7 @@ impl Workspace {
         subscriptions.extend(heard);
         let seek = crate::write_seek::Seek::new(&mut subscriptions, cx);
         let translate = crate::write_translate::Translating::new(&mut subscriptions, cx);
-        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), cite_notes: HashMap::new(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false, others_seen: store.others_mark().unwrap_or_default() };
+        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), cite_notes: HashMap::new(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), turn: Default::default(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false, others_seen: store.others_mark().unwrap_or_default() };
         let citing = crate::cite::Citing::new(&store, &writing.manuscript, &mut subscriptions, cx);
         let glossary = crate::glossary::Glossary::new(&mut subscriptions, window, cx);
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);

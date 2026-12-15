@@ -4506,5 +4506,7 @@
   "这段对话还不是文献库：先把它建成文献库，再从它延伸。": "This conversation is not a library yet: make it one first.",
   "先选要带去的文献：名称和主题是从它们归纳的。": "Choose the papers to take first: the name and topic are drawn from them.",
   "让模型从带去的文献归纳名称和主题（会发送它们的题目、摘要和标签）": "Have the model draw a name and topic from the papers to take (their titles, abstracts and tags are sent)",
-  "按现在的搜索和筛选": "By the current search and filters"
+  "按现在的搜索和筛选": "By the current search and filters",
+  "下一节": "Next section",
+  "到底后继续往下滚，也到下一节；到顶后继续往上滚，回到上一节": "Scrolling on past the end goes there too; scrolling back past the top goes to the section before"
 }
