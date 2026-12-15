@@ -330,7 +330,7 @@ pub fn catalog() -> Vec<ToolDef> {
                 "journal": {"type": "string", "description": "发表在这种期刊：刊名整个相同才算（Cell 不含 Plant Cell、Cell Reports），大小写不拘，全称和 PubMed 式缩写都认（Nat Commun）。query 是在整条记录里找词，刊名是常用词时用这个。"},
                 "screening": {"type": "string", "enum": keys(&SCREENINGS), "description": "收录判断。"},
                 "reading": {"type": "string", "enum": keys(&READINGS), "description": "阅读状态。"},
-                "fulltext": {"type": "string", "enum": keys(&FULLTEXTS), "description": "全文状态：stored 表示已保存 PDF 并读出了文字，textless 表示有 PDF 但没有读出文字。"},
+                "fulltext": {"type": "string", "enum": keys(&FULLTEXTS), "description": "全文状态：stored 存了全文文件并读出了文字；textless 存了全文文件，没读出文字；linked 没有全文文件，只是记录里有 DOI、PMID 或网址（文献的网页，不是 PDF）；missing 没有全文文件，连这些也没有。没有全文的文献是 linked 和 missing 两种。"},
                 "tag": {"type": "string", "description": "带有这个标签。"},
                 "tags": {"type": "array", "items": {"type": "string"}, "description": "这几个标签都要有（与 tag 一起时也算上 tag）。"},
                 "notTags": {"type": "array", "items": {"type": "string"}, "description": "带有其中任何一个标签的文献不返回。"},

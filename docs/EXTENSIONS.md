@@ -145,7 +145,7 @@ wisp version
 | 字段 | 含义 |
 |---|---|
 | `paper.screening` | 收录判断：`pending`（待判断）、`included`（纳入）、`uncertain`（不确定）、`irrelevant`（排除）。判断永远由用户本人做。 |
-| `paper.fulltext` | `stored`（有全文文件且读出了文字）、`textless`（有全文文件但没读出文字）、`linked`（只有链接）、`missing`。 |
+| `paper.fulltext` | `stored`（有全文文件且读出了文字）、`textless`（有全文文件但没读出文字）、`linked`（没有全文文件，只有 DOI、PMID 或网址）、`missing`（没有全文文件，也没有这些）。 |
 | `paper.inInbox` | 在「筛选」里等待判断，还不在文献列表里（检索刚带进来的）。 |
 | `paper.inTrash` | 在回收站里。 |
 | `matchedBy` | `doi`、`pmid` 或 `title`。 |

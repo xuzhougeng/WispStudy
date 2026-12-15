@@ -61,7 +61,9 @@ pub fn screening_now(stored: &str) -> &str {
 }
 pub const READINGS: [(&str, &str); 3] = [("unread", "未读"), ("skimmed", "已浏览"), ("read", "已精读")];
 /// `textless`: a full text is stored, and no text could be had from it.
-pub const FULLTEXTS: [(&str, &str); 4] = [("missing", "无全文"), ("linked", "有链接"), ("stored", "已存 PDF"), ("textless", "PDF 无文字")];
+/// Neither `missing` nor `linked` has a full-text file: `linked` only has a DOI, PMID or web address to look one up by.
+/// No label says 无全文 alone, or a model takes it for the one state without full text (and a person too).
+pub const FULLTEXTS: [(&str, &str); 4] = [("missing", "无链接"), ("linked", "有链接"), ("stored", "已存 PDF"), ("textless", "PDF 无文字")];
 pub const PUBLICATION_STATUSES: [(&str, &str); 4] = [("unknown", "尚未确认"), ("preprint", "预印本"), ("published", "正式发表"), ("unpublished", "未发表")];
 
 /// The display label of a stored value; the value itself when unknown.

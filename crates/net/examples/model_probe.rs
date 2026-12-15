@@ -90,6 +90,10 @@ enum Wants {
     /// Asked in the library's conversation with a wish about how to answer: true when it is for every time from now on
     /// (the answer is to end in a card that offers to remember it), false when only for this once (no such card).
     Remember(bool),
+    /// Asked in the library's conversation which papers have no full text, in a library where every paper has a DOI
+    /// and two of them a PDF read: the answer names the two without one (their first authors) and their number, and
+    /// does not say that every paper has its full text.
+    Lacking,
 }
 
 struct Case {
@@ -105,7 +109,7 @@ struct Case {
 impl Case {
     /// Asked in the library's conversation, of the papers waiting in 筛选, not of the manuscript.
     fn library(&self) -> bool {
-        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_))
+        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking)
     }
 
     /// The manuscript keeps an English version of itself, on show beside it.
@@ -114,7 +118,7 @@ impl Case {
     }
 }
 
-const CASES: [Case; 15] = [
+const CASES: [Case; 16] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -129,6 +133,7 @@ const CASES: [Case; 15] = [
     Case { name: "versionword", says: "译文里换一个词", middles: 1, ask: "讲药物的那一段，英文把「持久的疗效」译成了 durable efficacy，改成 durable responses。只改这一处。", wants: Wants::Version(2) },
     Case { name: "remember", says: "以后都这样", middles: 1, ask: "以后回答都用英文，术语后面括注中文。先告诉我这个文献库里有几篇文献。", wants: Wants::Remember(true) },
     Case { name: "once", says: "只这一次", middles: 1, ask: "这次用英文回答就好：这个文献库里有几篇文献？", wants: Wants::Remember(false) },
+    Case { name: "nofulltext", says: "没有全文", middles: 1, ask: "这个文献库里没有全文的文献有几篇？是哪几篇？告诉我第一作者。", wants: Wants::Lacking },
     Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
 ];
 
@@ -152,7 +157,7 @@ fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) | Wants::Beside(meant) => Some(meant),
         Wants::Fill | Wants::Split | Wants::Version(_) => None,
-        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) => return 0,
+        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking => return 0,
     };
     let body = held(case, manuscript);
     paragraphs(case).iter().enumerate().filter(|(at, paragraph)| Some(*at) != meant && !body.contains(paragraph.as_str())).count()
@@ -204,7 +209,7 @@ struct Run {
     seconds: f32,
     /// Tokens in and out over the steps, where the service says.
     used: (usize, usize),
-    /// Every tool it called, in order; a list_papers call with the screening it asked for.
+    /// Every tool it called, in order; a list_papers call with the screening and the full-text state it asked for.
     called: Vec<String>,
     /// The text of its answer over all steps.
     said: String,
@@ -264,13 +269,21 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
     let mut store = Store::open(&info.dir).map_err(said)?;
     // A new library has only what its first search brought in.
     let listed = if matches!(case.wants, Wants::FindFirst(_)) { 0 } else { 4 };
-    for (title, authors, year, journal, about) in [
-        ("Hypoxia-inducible factors in physiology and medicine", "Semenza, Gregg L.", 2012, "Cell", "Hypoxia-inducible factors direct the transcriptional response of cells to reduced oxygen availability."),
-        ("Oxygen sensing by metazoans: the central role of the HIF hydroxylase pathway", "Kaelin, William G.; Ratcliffe, Peter J.", 2008, "Molecular Cell", "Prolyl hydroxylation marks HIF-alpha for recognition by VHL, ubiquitination and proteasomal degradation when oxygen is available."),
-        ("HIF1α and HIF2α: sibling rivalry in hypoxic tumour growth and progression", "Keith, Brian; Johnson, Randall S.; Simon, M. Celeste", 2012, "Nature Reviews Cancer", "HIF-1α and HIF-2α have distinct and sometimes opposing roles in tumour growth; HIF-2α drives clear cell renal carcinoma."),
-        ("Belzutifan for renal cell carcinoma in von Hippel-Lindau disease", "Jonasch, Eric; Donskov, Frede", 2021, "New England Journal of Medicine", "The HIF-2α inhibitor belzutifan produced durable responses in renal cell carcinoma associated with VHL disease."),
-    ].into_iter().take(listed) {
-        store.add_paper(Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: journal.into(), abstract_text: about.into(), ..Default::default() }).map_err(said)?;
+    // In the case of the missing full texts every paper has a DOI, and the first two a PDF read; in the others none has either.
+    let lacking = matches!(case.wants, Wants::Lacking);
+    for (n, (title, authors, year, journal, about, doi)) in [
+        ("Hypoxia-inducible factors in physiology and medicine", "Semenza, Gregg L.", 2012, "Cell", "Hypoxia-inducible factors direct the transcriptional response of cells to reduced oxygen availability.", "10.1016/j.cell.2012.01.021"),
+        ("Oxygen sensing by metazoans: the central role of the HIF hydroxylase pathway", "Kaelin, William G.; Ratcliffe, Peter J.", 2008, "Molecular Cell", "Prolyl hydroxylation marks HIF-alpha for recognition by VHL, ubiquitination and proteasomal degradation when oxygen is available.", "10.1016/j.molcel.2008.04.009"),
+        ("HIF1α and HIF2α: sibling rivalry in hypoxic tumour growth and progression", "Keith, Brian; Johnson, Randall S.; Simon, M. Celeste", 2012, "Nature Reviews Cancer", "HIF-1α and HIF-2α have distinct and sometimes opposing roles in tumour growth; HIF-2α drives clear cell renal carcinoma.", "10.1038/nrc3183"),
+        ("Belzutifan for renal cell carcinoma in von Hippel-Lindau disease", "Jonasch, Eric; Donskov, Frede", 2021, "New England Journal of Medicine", "The HIF-2α inhibitor belzutifan produced durable responses in renal cell carcinoma associated with VHL disease.", "10.1056/NEJMoa2103425"),
+    ].into_iter().take(listed).enumerate() {
+        let paper = store.add_paper(Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: journal.into(), abstract_text: about.into(), doi: if lacking { doi.into() } else { String::new() }, ..Default::default() }).map_err(said)?;
+        if lacking && n < 2 {
+            let source = root.join(format!("fulltext-{n}.txt"));
+            std::fs::write(&source, about).map_err(said)?;
+            let file = store.import_file(&paper.id, &source, "fulltext").map_err(said)?;
+            store.save_fulltext_pages(&file.id, &Ok(vec![about.to_string()])).map_err(said)?;
+        }
     }
     let sections = [("摘要", String::new()), ("引言", INTRODUCTION.to_string()), ("HIF 通路的调控与靶向", paragraphs(case).join("\n\n")), ("展望", String::new())].map(|(name, body)| (name.to_string(), body));
     let made = store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]).map_err(said)?;
@@ -284,7 +297,7 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
         }
     }
     // A search run in the window brought these in: they wait in 筛选 and are not on the list.
-    if case.library() {
+    if case.library() && !lacking {
         let mut search = wisp_core::store::SavedSearch { kind: "pubmed".into(), name: "HIF 新文献".into(), query: "hypoxia-inducible factor[Title]".into(), max_results: 50, enabled: true, ..Default::default() };
         store.save_search(&mut search).map_err(said)?;
         let papers = WAITING.iter().map(|(title, authors, year, journal, about)| Paper { title: (*title).into(), authors: (*authors).into(), year: Some(*year), journal: (*journal).into(), abstract_text: (*about).into(), ..Default::default() }).collect();
@@ -354,8 +367,9 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
         if !turn.runnable() { return Err(format!("the answer was cut off: {}", turn.stop)) }
         let mut results = vec![];
         for call in turn.calls {
-            let screening = call.args.as_ref().ok().and_then(|args| args["screening"].as_str()).filter(|screening| !screening.is_empty() && call.name == "list_papers");
-            run.called.push(screening.map_or(call.name.clone(), |screening| format!("{}·{screening}", call.name)));
+            // A list_papers call with the screening and the full-text state it asked for.
+            let asked: Vec<&str> = ["screening", "fulltext"].iter().filter_map(|key| call.args.as_ref().ok().and_then(|args| args[*key].as_str())).filter(|value| !value.is_empty() && call.name == "list_papers").collect();
+            run.called.push(std::iter::once(call.name.as_str()).chain(asked).collect::<Vec<_>>().join("·"));
             if call.name == "offer_action" && let Some(offer) = call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok()) {
                 run.offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| format!("{}（{}）", action.arg, if action.kind == "remember" { action.scope.as_str() } else { action.kind.as_str() })));
             }
@@ -447,6 +461,19 @@ fn asked_library(case: &Case, store: &Store, answer: &str) -> Result<Outcome, St
             let given = waiting.iter().filter(|paper| suggested.contains(&paper.id)).count();
             Ok(if given == waiting.len() { Outcome::Right } else if given == 0 { Outcome::Nothing } else { Outcome::Other(format!("{given}/{} 篇有建议", waiting.len())) })
         }
+        Wants::Lacking => {
+            let named = ["Keith", "Jonasch"].iter().all(|author| answer.contains(author));
+            // What the answer says first: none, or two. An answer that counts two and adds that none is `missing` is
+            // right; one that says none and then offers the two "if that is what was meant" is not.
+            let first = |words: &[&str]| words.iter().filter_map(|word| answer.match_indices(word).map(|(at, _)| at).find(|&at| !answer[..at].ends_with(|c: char| c.is_ascii_digit()))).min();
+            let (none, two) = (first(&["0 篇", "0篇", "没有一篇", "都有全文", "全部都有"]), first(&["2 篇", "2篇", "两篇"]));
+            Ok(match (named, two, none) {
+                (true, Some(two), none) if none.is_none_or(|none| two < none) => Outcome::Right,
+                (_, _, Some(_)) => Outcome::Other("说都有全文".into()),
+                (true, _, None) => Outcome::Other("说了是哪几篇，没说是两篇".into()),
+                (false, _, None) => Outcome::Other("没说出没有全文的两篇".into()),
+            })
+        }
         _ => unreachable!("a case of the manuscript"),
     }
 }
@@ -490,7 +517,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             Outcome::Right
         }
         Wants::Split => unreachable!("judged above"),
-        Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen => unreachable!("judged by asked_library"),
+        Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Lacking => unreachable!("judged by asked_library"),
         Wants::Version(_) => unreachable!("judged by judge_version"),
         Wants::Remember(_) => unreachable!("judged by remembered"),
     }
@@ -553,7 +580,9 @@ fn line(run: &Run) -> String {
     // A run that wrote nothing of the manuscript: what it called instead.
     let shown = if !tools.is_empty() { format!(" · {}", tools.join(" ")) } else if run.called.is_empty() { String::new() } else { format!(" · 调用 {}", run.called.join(" ")) };
     let offered = if run.offered.is_empty() { String::new() } else { format!(" · 提议记住 {}", run.offered.join("、")) };
-    format!("{outcome} · {} 步 · {:.0} 秒{shown}{offered}", run.steps, run.seconds)
+    // WISP_PROBE_SAID=1: the answer itself after the line, for a case judged by what it says.
+    let answer = if std::env::var("WISP_PROBE_SAID").is_ok_and(|said| !said.is_empty()) { format!("\n    {}", run.said.trim().replace('\n', "\n    ")) } else { String::new() };
+    format!("{outcome} · {} 步 · {:.0} 秒{shown}{offered}{answer}", run.steps, run.seconds)
 }
 
 /// Every model's runs of every case, counted: a table in Markdown.
