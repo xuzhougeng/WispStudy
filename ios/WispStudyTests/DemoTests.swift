@@ -118,7 +118,7 @@ final class DemoTests: XCTestCase {
         XCTAssertNil(router.withoutPDF)
 
         let bare = try XCTUnwrap(fixtures.calls.first { $0.tool == "get_paper" && !$0.answer["files"].array.contains { $0["format"].text == "pdf" } })
-        let link = OpenLink(library: bare.args["library"]?.text ?? "", paper: bare.args["id"]?.text ?? "", page: 3)
+        let link = OpenLink(library: bare.args["library"]?.text ?? "", paper: bare.args["paperId"]?.text ?? "", page: 3)
         let empty = Router(peer: DemoPeer(pace: 0))
         await empty.openFirstPDF(link)
         XCTAssertEqual(empty.path, [])
