@@ -1442,9 +1442,11 @@ impl Workspace {
         if chat.ctx.is_none() { return false }
         // The tools of a kind of work beside reading come in when the conversation names one of them (`tools::table`): the one
         // that writes a manuscript and a conversation of the home page, which collects papers, have theirs from the start.
-        let open: &[&str] = if talk == Talk::Write { &["writing", "citing"] } else if draft { &["import"] } else { &[] };
+        let mut open = if talk == Talk::Write { vec!["writing", "citing"] } else if draft { vec!["import"] } else { vec![] };
+        // A paper with Word files beside it: its documents name them and the tools that read them.
+        if chat.ctx.as_ref().is_some_and(|ctx| ctx.names_files()) { open.push("files") }
         let said = serde_json::to_string(&chat.wire).unwrap_or_default();
-        let mut table = tools::table(&catalog_of(lib.info.draft, talk), open, &said);
+        let mut table = tools::table(&catalog_of(lib.info.draft, talk), &open, &said);
         table.retain(|tool| (searches || tool.name != "web_search") && (reads || tool.name != "ocr_pdf"));
         // What is on offer is looked at when a question is asked, not at every step of its answer: a connector that comes up or
         // drops out in the middle of one would have the service read the whole request anew (`ai::Table`). A tool the answer has

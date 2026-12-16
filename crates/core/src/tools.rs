@@ -324,27 +324,27 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "list_papers",
             "查询文献",
-            "查询文献库中的文献，返回简要记录和匹配总数。每篇默认是简要记录：作者在三位以上时 authors 只写第一位加「等」（文献库里存着全部作者，authorCount 是人数），也不带摘要；要全部作者、摘要、笔记、词条或全文的某一部分，用 include 点名。要统计很多文献（谁发得多、各年各刊各有多少、按词条分组）时不要逐篇 get_paper：能运行代码时（execute_code）在代码里调用 wisp list_papers 并带上 --all 一次取全（不带时只有前 50 篇），再在代码里算；不能时先用年份、分区等条件缩小范围，用 include 翻页读，文献太多读不完就如实告诉用户，并说明在「设置 › 自定义 › 插件」打开 execute_code 后可以统计整个文献库，不要拿简写的 authors 或前几页当成全部来统计。规则与界面上的列表相同：不指定 screening 时不包含判为「排除」的文献，回收站中的文献不返回；检索或共享新带来、还在「筛选」里等用户判断的文献也不在列表里，screening 为 pending（待判断）或 uncertain（不确定，留到下一轮筛选）时才和列表里同一状态的一起返回（inbox 为 true）。",
+            "查询文献库中的文献，返回简要记录和匹配总数。简要记录里作者在三位以上时只写第一位加「等」（authorCount 是人数），也不带摘要；要更多用 include 点名。要统计很多文献（谁发得多、各年各刊各有多少、按词条分组）时不要逐篇 get_paper：能运行代码时（execute_code）在代码里调用 wisp list_papers --all 一次取全再算；不能时用条件缩小范围、翻页读，读不完就如实告诉用户，并说明在「设置 › 自定义 › 插件」打开 execute_code 后可以统计整个文献库，不要拿简写的 authors 或前几页当成全部。不指定 screening 时不含判为「排除」的文献，也不含检索或共享新带来、还在「筛选」里等用户判断的：后者把 screening 设为 pending（待判断）或 uncertain（不确定，留到下一轮）才返回（inbox 为 true）。",
             json!({
-                "query": {"type": "string", "description": "在题目、作者、DOI、期刊、摘要、标签、词条和笔记中搜索；空格分开的每个词都必须出现。"},
-                "author": {"type": "string", "description": "作者里有这个人：只看作者，摘要里提到的不算。姓和名的先后、连字符、大小写都不拘（Zhou-Geng Xu、Xu Zhougeng、Xu ZG 是同一个人），只写姓是所有姓这个的人；名按写出来的比，库里只写了 Xu Z 的不当作 Zhou-Geng Xu。"},
-                "journal": {"type": "string", "description": "发表在这种期刊：刊名整个相同才算（Cell 不含 Plant Cell、Cell Reports），大小写不拘，全称和 PubMed 式缩写都认（Nat Commun）。query 是在整条记录里找词，刊名是常用词时用这个。"},
+                "query": {"type": "string", "description": "在题目、作者、DOI、期刊、摘要、标签、词条和笔记中搜索；空格分开的每个词都要出现。"},
+                "author": {"type": "string", "description": "作者里有这个人（摘要里提到的不算）。姓名先后、连字符、大小写、名的缩写都认（Zhou-Geng Xu、Xu ZG）；只写姓是所有姓这个的人；库里只写了 Xu Z 的不当作 Zhou-Geng Xu。"},
+                "journal": {"type": "string", "description": "发表在这种期刊：整个刊名相同才算（Cell 不含 Cell Reports），全称和 PubMed 式缩写都认（Nat Commun）。"},
                 "screening": {"type": "string", "enum": keys(&SCREENINGS), "description": "收录判断。"},
                 "reading": {"type": "string", "enum": keys(&READINGS), "description": "阅读状态。"},
-                "fulltext": {"type": "string", "enum": keys(&FULLTEXTS), "description": "全文状态：stored 存了全文文件并读出了文字；textless 存了全文文件，没读出文字；linked 没有全文文件，只是记录里有 DOI、PMID 或网址（文献的网页，不是 PDF）；missing 没有全文文件，连这些也没有。没有全文的文献是 linked 和 missing 两种。"},
+                "fulltext": {"type": "string", "enum": keys(&FULLTEXTS), "description": "stored 有全文文件并读出了文字；textless 有文件但没读出文字；linked 没有文件，只有 DOI、PMID 或网址；missing 连这些也没有。没有全文的文献是 linked 和 missing 两种。"},
                 "tag": {"type": "string", "description": "带有这个标签。"},
-                "tags": {"type": "array", "items": {"type": "string"}, "description": "这几个标签都要有（与 tag 一起时也算上 tag）。"},
-                "notTags": {"type": "array", "items": {"type": "string"}, "description": "带有其中任何一个标签的文献不返回。"},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "这几个标签都要有。"},
+                "notTags": {"type": "array", "items": {"type": "string"}, "description": "带有其中任何一个标签的不返回。"},
                 "year": {"type": "integer", "description": "发表年份。"},
-                "yearFrom": {"type": "integer", "description": "发表年份不早于这一年；与 yearTo 合成一个区间，两头可以只给一头。不与 year 同用。"},
-                "yearTo": {"type": "integer", "description": "发表年份不晚于这一年。"},
-                "minImpact": {"type": "number", "description": "期刊影响因子不低于这个数，例如 10。期刊不在随应用附带的表里（见 journal_metrics）的文献不返回。"},
-                "zone": {"type": "string", "description": "期刊分区，写成「分区表:最后一区」：cas 中科院、xr 新锐、jcr JCR；cas:1 是中科院 1 区，cas:2 是 1–2 区，jcr:1 是 Q1。期刊在这张表里没有分区的文献不返回。"},
+                "yearFrom": {"type": "integer", "description": "不早于这一年，可以和 yearTo 合成区间；不与 year 同用。"},
+                "yearTo": {"type": "integer", "description": "不晚于这一年。"},
+                "minImpact": {"type": "number", "description": "期刊影响因子不低于这个数；查不到影响因子的不返回。"},
+                "zone": {"type": "string", "description": "期刊分区，写成「分区表:最后一区」：cas 中科院、xr 新锐、jcr JCR；cas:2 是 1–2 区，jcr:1 是 Q1。没有分区的不返回。"},
                 "sort": {"type": "string", "description": "newest（默认），或 title / year / journal / authors 加上 -asc、-desc，例如 year-desc。"},
-                "include": {"type": "array", "items": {"type": "string", "enum": keys(&INCLUDE).into_iter().chain(keys(&crate::structure::READ)).collect::<Vec<_>>()}, "description": "每篇另外带上哪几项：authors 全部作者（「; 」分隔，与 get_paper 的相同；同一个人在不同文献里的写法可能不同，如 Zhang, Tian-Qi 和 Zhang TQ）、abstract 摘要、notes 笔记、fields 词条（按词条名），以及全文的一个部分整段给出：introduction 导言、methods 方法、results 结果、discussion 讨论、other 其他正文、legends 图注和表注（没有全文或没认出这一部分的文献不带；这些很长，适合在代码里成批处理，只读一两篇时用 read_fulltext_section）。"},
-                "limit": {"type": "integer", "description": "最多返回多少篇，默认 50，没有上限；0 是只要总数（total）。"},
-                "all": {"type": "boolean", "description": "填 true 时给出符合条件的全部文献，不分页，limit 不再起作用。在代码里统计时用它。"},
-                "offset": {"type": "integer", "description": "跳过前多少篇，用于翻页；结果里有 next 时后面还有，把它填进来接着读。"},
+                "include": {"type": "array", "items": {"type": "string", "enum": keys(&INCLUDE).into_iter().chain(keys(&crate::structure::READ)).collect::<Vec<_>>()}, "description": "每篇另外带上：authors 全部作者（「; 」分隔；同一个人的写法可能不同，如 Zhang, Tian-Qi 和 Zhang TQ）、abstract 摘要、notes 笔记、fields 词条，以及全文的一个部分整段给出：introduction、methods、results、discussion、other 其他正文、legends 图注和表注（很长，适合在代码里成批处理，只读一两篇时用 read_fulltext_section）。"},
+                "limit": {"type": "integer", "description": "最多多少篇，默认 50，没有上限；0 是只要总数（total）。"},
+                "all": {"type": "boolean", "description": "true 时给出全部、不分页。在代码里统计时用。"},
+                "offset": {"type": "integer", "description": "跳过前多少篇；结果里有 next 时后面还有，把它填进来接着读。"},
             }),
             &[],
         ),
@@ -416,13 +416,13 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_table",
             "读取表格",
-            "读一个表格文件里的行：文献的表格附件（副表、补充表格，Table S1 之类），或本机的一个表格文件；.xlsx（里面每个 sheet 是一个表）、.csv、.tsv。resourceId 和 path 给一个。返回文件里有哪些表（sheets）、读的这个表到第几行、有几列（rowCount、columnCount）、表头（header：猜出的列名那一行，表的开头常有一行标题，列名不一定在第 1 行）和一批行（rows：row 是表里的行号，cells 按列从左到右，空单元格是空字符串）。表很大时不要一批批翻到底：用 find 只取含某个词的行（基因名、样本号、化合物名），用 columns 只取要的几列。内容多时返回的行会少于要的，结果里的 next 是接着读的行号。数字是单元格里存的值（不是显示出来的四舍五入），日期写成 年-月-日，公式只有算出的结果。表里没有的数值不要编。只读，不改文件。",
+            "读一个表格文件里的行：文献的表格附件（副表、补充表格，Table S1 之类），或本机的一个表格文件；.xlsx、.csv、.tsv。resourceId 和 path 给一个。返回文件里有哪些表（sheets）、这个表有几行几列、表头（header：猜出的列名那一行）和一批行（rows：row 是表里的行号，cells 按列从左到右）。表很大时不要一批批翻到底：用 find 只取含某个词的行（基因名、样本号），用 columns 只取要的几列；next 是接着读的行号。数字是单元格里存的值，公式只有算出的结果。表里没有的数值不要编。",
             json!({
-                "resourceId": {"type": "string", "description": "文献的表格附件的 ID，见 get_paper 的 files（format 是 xlsx、csv、tsv 的那些）。"},
-                "path": {"type": "string", "description": "本机表格文件的路径（.xlsx、.csv、.tsv，或用制表符分列的 .txt），建议用绝对路径。"},
-                "sheet": {"type": "string", "description": "读 .xlsx 里的哪个表：表的名称，或它是第几个（从 1 起）。省略时读第一个。"},
-                "find": {"type": "string", "description": "只返回含这段文字的行（任何一列，不分大小写），例如一个基因名。结果里的 matches 是全表有多少行含它。"},
-                "columns": {"type": "array", "items": {"type": "string"}, "description": "只要这几列：表头里的列名，或列的字母（A、B、AA）。省略时给所有列。"},
+                "resourceId": {"type": "string", "description": "文献的表格附件的 ID，见 get_paper 的 files。"},
+                "path": {"type": "string", "description": "本机表格文件的绝对路径（也可以是用制表符分列的 .txt）。"},
+                "sheet": {"type": "string", "description": ".xlsx 里的哪个表：名称，或第几个（从 1 起）；默认第一个。"},
+                "find": {"type": "string", "description": "只返回含这段文字的行（任何一列，不分大小写）；matches 是全表有多少行含它。"},
+                "columns": {"type": "array", "items": {"type": "string"}, "description": "只要这几列：列名，或列的字母（A、B、AA）。"},
                 "from": {"type": "integer", "description": "从表里的第几行读起，默认 1。"},
                 "rows": {"type": "integer", "description": "最多读几行，默认 50，最大 500。"},
             }),
@@ -894,12 +894,12 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_manuscript",
             "读取稿件",
-            "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。每节的 words 是这一节有多长（中文按字、英文按词，和写作页大纲显示的一样），最外层的 words 是全稿的；paragraphWords 是这一节各段的长度，第 n 个是第 n 段的：稿件多长、有没有超过字数限制、各段各主题的篇幅是否均衡，看这几项，不用自己数，也不用为此运行代码。稿件太长、一次放不下时，只返回放得下的前几节，note 说明情况，left 列出没读到的节：用 section 一节一节接着读；一节自己就太长时只返回它的前几段，nextParagraph 是下一段的编号，接着读把 fromParagraph 设为它。稿件里的引用写作 [@Key]，Key 对应文献库里的一篇文献；每节的 passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。从 Word 文件导入的稿件，body 只有文字和几种标记（^上标^、~下标~、~~删除线~~）；每节的 inWord 数出原文件在这一节里还有什么（表格、脚注、公式、文本框、图片、着色或高亮的文字、斜体、修订…），要看这些时带 word 再读这一节。",
+            "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。words 是长度（中文按字、英文按词，和写作页大纲显示的一样；最外层的是全稿的），paragraphWords 依次是这一节各段的长度：稿件多长、有没有超过字数限制、篇幅是否均衡，看这两项，不用自己数，也不用为此运行代码。稿件太长时只返回放得下的前几节，left 列出没读到的节，用 section 一节一节接着读；一节太长时只返回前几段，接着读把 fromParagraph 设为 nextParagraph。引用写作 [@Key]，Key 对应文献库里的一篇文献；passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。从 Word 文件导入的稿件，body 只有文字和几种标记（^上标^、~下标~、~~删除线~~），inWord 数出原文件在这一节里还有什么（表格、脚注、公式、图片、着色的文字、修订…），要看这些时带 word 再读这一节。",
             json!({
                 "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
                 "section": {"type": "string", "description": "只读这一节：节的 ID 或名称。省略时返回所有写了内容的节。"},
-                "fromParagraph": {"type": "integer", "description": "和 section 一起用：从这一节的第几段读起（从 1 数起，和 read_translation 的 paragraph 是同一个编号）。只在上一次读这一节没读完、结果里有 nextParagraph 时用。"},
-                "word": {"type": "boolean", "description": "为 true 时每节多返回 word：这一节在原 Word 文件里的 XML，只去掉了版式、字体和修订编号，没有改写（脚注的内容接在它的标记里，链接带着地址）。它是文件导入时的样子，body 才是稿件现在的文字。"},
+                "fromParagraph": {"type": "integer", "description": "和 section 一起用：从这一节的第几段读起，从 1 数起。只在结果里有 nextParagraph 时用。"},
+                "word": {"type": "boolean", "description": "为 true 时每节多返回 word：这一节在原 Word 文件里的 XML（去掉了版式、字体和修订编号，脚注的内容接在它的标记里）。它是导入时的样子，body 才是稿件现在的文字。"},
             }),
             &[],
         ),
@@ -1250,7 +1250,7 @@ pub struct Group {
     pub tools: &'static [&'static str],
 }
 
-pub const GROUPS: [Group; 9] = [
+pub const GROUPS: [Group; 11] = [
     Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
     Group { key: "citecheck", title: "核查引用", about: "逐条核查一篇文献或写作页的一份稿件里的引用是否合理：取出每一处引用和被引文献里最贴近的原文，把还不在文献库的被引文献收进来", tools: &["read_citations", "read_manuscript_citations", "import_cited_works"] },
@@ -1259,6 +1259,10 @@ pub const GROUPS: [Group; 9] = [
     Group { key: "notes", title: "笔记导出", about: "检索授权的 Obsidian 笔记，把文献笔记和问答保存到 Obsidian、Notion 或本地", tools: &["search_obsidian", "list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save"] },
     Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
     Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
+    // Both come in without being asked for where there is something to read: a pasted text and a picked excerpt name the tool
+    // in the question, `get_paper` beside a Word attachment (`readWith`), and a paper's own open `files` (`ai::Context::names_files`).
+    Group { key: "files", title: "Word 附件与本机文本", about: "读文献的 Word 附件（补充材料的图注、方法），读取、检索本机的文本文件", tools: &["read_text_file", "search_text_file"] },
+    Group { key: "collections", title: "收藏的图片与摘录", about: "查用户自己收藏的图片（图片库）、实验方法（方法库）和引言段落（导言库），不是文献里有哪些图", tools: &["list_figures", "list_methods", "list_introductions"] },
     // The shelf from inside a library (`tools/shelf.rs`). A conversation of the home page reads it with `library` (`ACROSS`) and has neither.
     Group { key: "shelf", title: "别的文献库", about: "用户书架上别的文献库：在其中按词找文献，找到的可以照常读全文和引用，把其中的文献复制到这个文献库。用户问到别的文献库、所有文献库里有没有什么，或要从别处拿文献过来时取用", tools: &["search_shelf", "copy_papers"] },
 ];
@@ -2435,6 +2439,9 @@ fn get_paper(store: &mut Store, args: &Value) -> Result<Value> {
             _ => Value::Null,
         };
         let mut row = json!({"id": file.id, "kind": file.kind, "title": file.title, "format": file.format, "sizeBytes": file.size_bytes, "path": store.file_path(&file).display().to_string(), "textPages": pages});
+        // The tool that reads a Word file. Naming it brings it into the window's table (`table`), so a paper's supplement is
+        // read without asking `more_tools` for the group.
+        if file.format.eq_ignore_ascii_case("docx") { row["readWith"] = json!("read_text_file") }
         // What the person noted about the file (备注), only where there is a note: a file without one reads as before.
         if !file.note.is_empty() { row["note"] = json!(file.note) }
         files.push(row);
@@ -5598,13 +5605,13 @@ pub(crate) mod tests {
 
     #[test]
     fn the_window_brings_a_group_of_tools_in_when_the_conversation_names_one() {
-        // Every tool of a group is a tool, in one group only, and none of those that read papers is in one.
+        // Every tool of a group is a tool, in one group only, and none of those that read a paper's record or text is in one.
         let all = catalog();
         for group in GROUPS {
             for name in group.tools {
                 assert!(all.iter().any(|tool| tool.name == *name), "{name}");
                 assert_eq!(GROUPS.iter().filter(|other| other.tools.contains(name)).count(), 1, "{name}");
-                assert!(!ACROSS.contains(name), "{name}");
+                assert!(!ACROSS.contains(name) || group.key == "collections", "{name}");
             }
         }
         let library = library_catalog();
@@ -5629,6 +5636,12 @@ pub(crate) mod tests {
         let more = more_tools(&library);
         assert!(more.description.contains("slides（幻灯片）") && more.description.contains("make_slides") && !more.description.contains("share_folder"));
         assert!(std::ptr::eq(more.description, more_tools(&library).description), "the description is kept once");
+        // What stands in the table whatever is asked keeps to a size: what a reading conversation does without goes in a group,
+        // and a description says what a model needs to choose and fill in a call (docs/dev/core.md, measured 2026-12-16).
+        for catalog in [library_catalog(), draft_catalog()] {
+            let resident = compact_tokens(&table(&catalog, &[], ""));
+            assert!(resident < 12_000, "the tools of no group come to {resident} tokens");
+        }
         // On the home page `more_tools` also offers what only it has.
         assert!(more_tools(&draft_catalog()).description.contains("share_folder"));
     }

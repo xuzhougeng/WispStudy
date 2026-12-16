@@ -11,15 +11,15 @@ use serde_json::{Value, json};
 /// of a memory that said the same thing or the opposite (`replace_memory`: a kind of its own, with the memory it
 /// replaces required, not `remember` told apart by an optional argument).
 pub const KINDS: [(&str, &str); 9] = [
-    ("reply", "替用户说一句话：按下后把 text 作为用户的下一句发出，用来给出几个可选的下一步"),
-    ("glossary_term", "记进术语表：用户要一个术语以后都这样译。zh 是中文的一边，other 是另一种语言的一边（只在文献库里）"),
-    ("manuscript_requirement", "记成这份稿件的要求：用户对正在写的这份稿件提出以后一直照做的要求。text 是一句要求（只在写稿件的对话里）"),
-    ("screening_criteria", "加进筛选标准：用户说这个文献库收什么、不收什么。text 是一句标准（只在文献库里）"),
-    ("remember", "记住：用户要你以后一直照做、又不属于上面三处的事。text 是一句以后照做的话，scope 是 me（关于用户本人）或 library（只关于这个文献库）"),
-    ("replace_memory", "替换一条记忆：用户这次说的和已有的一条记忆是同一件事或正相反。replaces 照抄那一条，text 是替换后的一句"),
-    ("promote_library", "建成文献库：打开把这次对话建成文献库的对话框（只在还没有建文献库的对话里）"),
-    ("find_pdfs", "找全文：为还没有全文的文献找开放获取的 PDF（只在文献库里）"),
-    ("open_page", "打开文献库的一个页面：page 是 screen（筛选）、write（写作）、figures（图片库）、extract（提取）、sources（检索）或 papers（文献列表）（只在文献库里）"),
+    ("reply", "按下后把 text 作为用户的下一句发出，用来给出几个可选的下一步"),
+    ("glossary_term", "记进术语表：用户要一个术语以后都这样译，zh 是中文，other 是另一种语言（只在文献库里）"),
+    ("manuscript_requirement", "记成这份稿件的要求：用户对正在写的这份稿件提出以后一直照做的要求，text 是一句要求（只在写稿件的对话里）"),
+    ("screening_criteria", "加进筛选标准：用户说这个文献库收什么、不收什么，text 是一句标准（只在文献库里）"),
+    ("remember", "记住：用户要你以后一直照做、又不属于上面三处的事，text 是一句以后照做的话"),
+    ("replace_memory", "替换一条记忆：用户这次说的和已有的一条记忆是同一件事或正相反"),
+    ("promote_library", "打开把这次对话建成文献库的对话框（只在还没有建文献库的对话里）"),
+    ("find_pdfs", "为还没有全文的文献找开放获取的 PDF（只在文献库里）"),
+    ("open_page", "打开文献库的一个页面：screen 筛选、write 写作、figures 图片库、extract 提取、sources 检索、papers 文献列表（只在文献库里）"),
 ];
 
 /// The kinds that keep something for every time from now on: the card has 「只这一次」 beside them.
@@ -70,20 +70,20 @@ pub fn properties() -> Value {
     let kinds: Vec<&str> = KINDS.iter().map(|(kind, _)| *kind).collect();
     let described: Vec<String> = KINDS.iter().map(|(kind, what)| format!("{kind}：{what}")).collect();
     json!({
-        "text": {"type": "string", "description": "卡片上的一句话：说明为什么请用户决定，例如「这次对话收进了 126 篇文献，建成文献库后会出现在首页。」"},
+        "text": {"type": "string", "description": "卡片上的一句话：为什么请用户决定。"},
         "actions": {
             "type": "array",
             "description": format!("1 到 {MOST} 个按钮，最推荐的放第一个。kind 只能是：{}。", described.join("；")),
             "items": {"type": "object", "properties": {
                 "kind": {"type": "string", "enum": kinds},
-                "label": {"type": "string", "description": "按钮上的字，四五个字；省略时用这种按钮的默认名称。"},
-                "text": {"type": "string", "description": "reply 时按下后发出的那句话，用用户的口吻；remember、replace_memory、manuscript_requirement、screening_criteria 时要记下的那一句。"},
-                "scope": {"type": "string", "enum": ["me", "library"], "description": "remember 时这条记忆关于谁：me 是用户本人（在所有文献库里照做），library 是这个文献库。"},
-                "replaces": {"type": "string", "description": "replace_memory 时被替换的那条记忆，照抄。"},
-                "writing": {"type": "boolean", "description": "remember、replace_memory 时：这是写作上的习惯，写作里润色、换个说法、译成…时也照做。"},
-                "zh": {"type": "string", "description": "glossary_term 时术语的中文。"},
-                "other": {"type": "string", "description": "glossary_term 时它在另一种语言里的说法。"},
-                "page": {"type": "string", "enum": PAGES, "description": "open_page 时要打开的页面。"}
+                "label": {"type": "string", "description": "按钮上的字，四五个字；可以省略。"},
+                "text": {"type": "string", "description": "reply 是用用户的口吻说的那句话；remember、replace_memory、manuscript_requirement、screening_criteria 是要记下的那一句。"},
+                "scope": {"type": "string", "enum": ["me", "library"], "description": "remember 用：me 关于用户本人（在所有文献库里照做），library 只关于这个文献库。"},
+                "replaces": {"type": "string", "description": "replace_memory 用：照抄被替换的那条记忆。"},
+                "writing": {"type": "boolean", "description": "remember、replace_memory 用：这是写作上的习惯，写作里润色、换个说法、译成…时也照做。"},
+                "zh": {"type": "string", "description": "术语的中文。"},
+                "other": {"type": "string", "description": "它在另一种语言里的说法。"},
+                "page": {"type": "string", "enum": PAGES}
             }, "required": ["kind"]}
         }
     })
