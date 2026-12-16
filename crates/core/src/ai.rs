@@ -435,8 +435,8 @@ pub fn manuscript_review_note(manuscripts: &[(&crate::manuscript::Manuscript, Op
 pub fn manuscript_writing_note(manuscript: &crate::manuscript::Manuscript) -> String {
     let mut out = format!("【写作】用户在首页开始写一篇稿件，还没有绑定文献库，显示在对话右边：《{}》（ID {}），正文用{}写。\n各节（节 ID · 名称 · 现有字数）：\n", manuscript.shown_title(), manuscript.id, language_name(&manuscript.language));
     for (n, section) in manuscript.sections.iter().enumerate() {
-        let length = section.body.chars().filter(|c| !c.is_whitespace()).count();
-        out.push_str(&format!("{}. {} · {}{} · {}\n", n + 1, section.id, section.name, if section.bare { "（没有标题，稿件的正文就写在这里）" } else { "" }, if length == 0 { "未写".to_string() } else { format!("{length} 字") }));
+        let length = if section.body.trim().is_empty() { "未写".to_string() } else { crate::manuscript::length_said(&section.body) };
+        out.push_str(&format!("{}. {} · {}{} · {length}\n", n + 1, section.id, section.name, if section.bare { "（没有标题，稿件的正文就写在这里）" } else { "" }));
     }
     out.push_str("做法：\n\
 - 用户让你写、续写或修改时，稿件只通过工具改动：edit_section 逐处修改一节，write_section 写出一节的全文（只用于空的一节，或用户明确要整节重写的一节），set_outline 调整各节和题目；每次改动用户会在窗口里确认。稿件还没有题目时，写完用 set_outline 给它起一个，题目不要写进正文。动笔前先用 read_manuscript 读它现在的文字，用户可能刚亲手改过；edit_section 的 old 要从中逐字摘出。要写进稿件的正文不要贴在对话里：对话里用几句话说明做了什么，让用户去右边看稿。\n\

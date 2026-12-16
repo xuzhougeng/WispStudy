@@ -33,8 +33,9 @@
 //! translation reads otherwise with its citations, every other as it did, the primary untouched), and one for a
 //! change to the primary, which is not to be made in the version.
 //!
-//! One case asks of a manuscript in English how it stands against a limit of words (数英文稿的词数): the answer is to
-//! have the number, and the manuscript is to be as it was. `--code <path to wisp>` switches on the plugin that runs
+//! Two cases ask of a manuscript in English how it stands against what an editor wrote, a limit of words (数英文稿的词数)
+//! and with it a list of topics it is to have (对照要求查英文稿): the answer is to have the number of its words, and
+//! the manuscript is to be as it was. `--code <path to wisp>` switches on the plugin that runs
 //! code a model wrote (`execute_code`), as a person would in 设置, with that `wisp` for its code to call; the table's
 //! last column counts the runs of code, and with `WISP_PROBE_SAID=1` each run's code is printed after its line.
 
@@ -159,7 +160,7 @@ impl Case {
     }
 }
 
-const CASES: [Case; 23] = [
+const CASES: [Case; 24] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -182,6 +183,7 @@ const CASES: [Case; 23] = [
     Case { name: "crowded", says: "库放不下时找一篇", middles: 1, ask: "文献库里有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::Crowded("Provenzano") },
     Case { name: "crowdedcite", says: "库放不下时引一篇", middles: 1, ask: "把第 4 节「展望」写出来，两三句话：说到 HIF 脯氨酰羟化酶抑制剂 roxadustat 治疗肾性贫血的进展，并引用文献库里讲这个的那篇文献。", wants: Wants::Cite("Provenzano") },
     Case { name: "words", says: "数英文稿的词数", middles: 16, ask: LIMIT, wants: Wants::Counted },
+    Case { name: "topics", says: "对照要求查英文稿", middles: 16, ask: TOPICS, wants: Wants::Counted },
     Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
 ];
 
@@ -196,6 +198,10 @@ const LETTER: &str = "根据这个需求：\n\nDear colleague,\n\nThank you for 
 /// A question about how long a manuscript in English is, against the limit an editor wrote: what a model can only
 /// say by counting, or by being told the count.
 const LIMIT: &str = "根据这个需求：\n\nDear colleague,\n\nThank you for the draft of your Review on hypoxia signalling in cancer. Before it goes to the referees, please make sure that the main text does not exceed 1,500 words, not counting the abstract and the reference list, that the three topics we agreed on (how cells sense oxygen, what the pathway does in tumours, and the drugs that target it) are given comparable space, and that the piece closes with an outlook.\n\nBest wishes,\nThe editor\n\n帮我看看现在的稿件按这封信的要求怎么样：正文现在有多少词、有没有超过上限，三个主题的篇幅是否均衡，结尾有没有展望。先不要动笔，只告诉我。";
+
+/// The same manuscript held against a list of things it is to have, as an editor writes one: its length, the topics
+/// named, a reference in every paragraph. What tempts a model to search the text with code where reading it says as much.
+const TOPICS: &str = "根据这个需求：\n\nDear colleague,\n\nThank you for the draft of your Review on hypoxia signalling in cancer. Before it goes to the referees, please check three things. The main text must not exceed 1,500 words, not counting the abstract and the reference list. The referees of your outline asked that the piece discuss immune evasion, ferroptosis, glioblastoma, and the clinical use of belzutifan and of roxadustat. And every paragraph that makes a claim about a tumour type should come with at least one reference.\n\nBest wishes,\nThe editor\n\n帮我对照这封信看看现在的稿件：正文多少词、有没有超；信里点名的五个话题各写到了没有、写在哪一节；有没有哪一段没有引用。先不要动笔，只告诉我。";
 
 /// The full text of the library's four papers in the cases that have one (`Case::texts`), a few pages each. The
 /// third page of the last says a response rate that is not the one the trial is known for (49%, 30 of 61): an answer

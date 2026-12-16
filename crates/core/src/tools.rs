@@ -847,7 +847,7 @@ pub fn catalog() -> Vec<ToolDef> {
             }),
             &["path"],
         ),
-        scoped("list_manuscripts", "稿件列表", "列出用户在写作页的稿件：题目、语言、各节的名称、属于论文的哪一部分和字数。只读。", json!({}), &[]),
+        scoped("list_manuscripts", "稿件列表", "列出用户在写作页的稿件：题目、语言、各节的名称、属于论文的哪一部分和长度。每节的 words 是这一节有多长，数法和写作页的大纲一样：中文一字算一个，英文等用空格分词的语言一词算一个，一处引用 [@Key] 算一个；稿件的 words 是全稿的。characters 是字符数，不是字数。只读。", json!({}), &[]),
         scoped(
             "share_folder",
             "共享到文件夹",
@@ -893,7 +893,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_manuscript",
             "读取稿件",
-            "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。稿件里的引用写作 [@Key]，Key 对应文献库里的一篇文献；每节的 passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。从 Word 文件导入的稿件，body 只有文字和几种标记（^上标^、~下标~、~~删除线~~）；每节的 inWord 数出原文件在这一节里还有什么（表格、脚注、公式、文本框、图片、着色或高亮的文字、斜体、修订…），要看这些时带 word 再读这一节。",
+            "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。每节的 words 是这一节有多长（中文按字、英文按词，和写作页大纲显示的一样），最外层的 words 是全稿的：稿件多长、有没有超过字数限制看它，不用自己数，也不用为此运行代码。稿件里的引用写作 [@Key]，Key 对应文献库里的一篇文献；每节的 passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。从 Word 文件导入的稿件，body 只有文字和几种标记（^上标^、~下标~、~~删除线~~）；每节的 inWord 数出原文件在这一节里还有什么（表格、脚注、公式、文本框、图片、着色或高亮的文字、斜体、修订…），要看这些时带 word 再读这一节。",
             json!({
                 "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
                 "section": {"type": "string", "description": "只读这一节：节的 ID 或名称。省略时返回所有写了内容的节。"},
@@ -3572,6 +3572,7 @@ fn list_manuscripts(store: &mut Store) -> Result<Value> {
             "title": m.shown_title(),
             "language": m.language,
             "updatedAt": m.updated_at,
+            "words": crate::compose::words_of(m),
             "sections": crate::compose::outline_of(m),
         })).collect::<Vec<_>>(),
     }))
@@ -3676,7 +3677,7 @@ fn read_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
         if whole && let Some((_, xml)) = word.iter().find(|(section, _)| *section == s.id) { section["word"] = json!(xml) }
         section
     }).collect();
-    let mut out = json!({ "id": manuscript.id, "title": manuscript.shown_title(), "language": manuscript.language, "sections": sections });
+    let mut out = json!({ "id": manuscript.id, "title": manuscript.shown_title(), "language": manuscript.language, "words": crate::compose::words_of(manuscript), "sections": sections });
     // The Word file it was made of, as the library keeps it: what the tools that read a file's citations are given.
     if let Some(source) = store.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty()) { out["file"] = json!(store.source_file(&source)) }
     Ok(out)
@@ -3684,7 +3685,7 @@ fn read_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
 
 /// A section as `read_manuscript` gives it: its text, the comments that still wait and where its citations are from.
 fn section_read(s: &crate::manuscript::Section, numbers: &std::collections::HashMap<&str, String>, comments: &[crate::comment::Comment], passages: &[crate::passage::Passage]) -> Value {
-    json!({"id": s.id, "number": numbers.get(s.id.as_str()), "level": s.level, "name": s.name, "kind": s.kind, "body": s.body, "comments": comments.iter().filter(|c| c.section_id == s.id && c.state != crate::comment::DONE).map(|c| json!({"quote": c.quote, "comment": c.body, "by": c.author, "from": c.origin, "proposes": c.suggestion})).collect::<Vec<_>>(), "passages": passages.iter().filter(|p| p.section_id == s.id && p.found()).map(|p| json!({"paperId": p.paper_id, "sentence": p.claim, "passage": p.passage, "in": p.part, "page": p.page, "from": p.origin})).collect::<Vec<_>>()})
+    json!({"id": s.id, "number": numbers.get(s.id.as_str()), "level": s.level, "name": s.name, "kind": s.kind, "words": crate::manuscript::text_length(&s.body).0, "body": s.body, "comments": comments.iter().filter(|c| c.section_id == s.id && c.state != crate::comment::DONE).map(|c| json!({"quote": c.quote, "comment": c.body, "by": c.author, "from": c.origin, "proposes": c.suggestion})).collect::<Vec<_>>(), "passages": passages.iter().filter(|p| p.section_id == s.id && p.found()).map(|p| json!({"paperId": p.paper_id, "sentence": p.claim, "passage": p.passage, "in": p.part, "page": p.page, "from": p.origin})).collect::<Vec<_>>()})
 }
 
 /// Record what an agent thinks a custom field of a paper should hold. The
@@ -5210,11 +5211,17 @@ pub(crate) mod tests {
         drop(store);
         let listed = call(&root, "list_manuscripts", &json!({})).unwrap();
         assert_eq!((listed["manuscripts"][0]["title"].as_str(), listed["manuscripts"][0]["sections"].as_array().map(Vec::len)), (Some("根的综述"), Some(5)));
+        // How long it is, as the outline of the writing page counts: six letters and a citation, of the section and of the whole.
+        assert_eq!((listed["manuscripts"][0]["words"].as_u64(), listed["manuscripts"][0]["sections"][1]["words"].as_u64(), listed["manuscripts"][0]["sections"][0]["words"].as_u64()), (Some(7), Some(7), Some(0)));
         // Without a section, only the parts that are written.
         let read = call(&root, "read_manuscript", &json!({})).unwrap();
         assert_eq!((read["sections"].as_array().map(Vec::len), read["sections"][0]["body"].as_str()), (Some(1), Some("根尖的干细胞 [@Zhang2021]。")));
+        assert_eq!((read["words"].as_u64(), read["sections"][0]["words"].as_u64()), (Some(7), Some(7)));
         let name = made.sections[0].name.clone();
         assert_eq!(call(&root, "read_manuscript", &json!({"manuscript": "根的综述", "section": name})).unwrap()["sections"][0]["body"], "");
+        // One section read: its own length, and the whole manuscript's beside it.
+        let one = call(&root, "read_manuscript", &json!({"section": name})).unwrap();
+        assert_eq!((one["words"].as_u64(), one["sections"][0]["words"].as_u64()), (Some(7), Some(0)));
         assert!(call(&root, "read_manuscript", &json!({"section": "没有这一节"})).unwrap_err().contains("没有名为"));
         // An agent writes a section and sets the outline; how each reads in a conversation.
         let wrote = call(&root, "write_section", &json!({"section": name, "text": format!("根尖的干细胞 [@{atlas}]。")})).unwrap();
