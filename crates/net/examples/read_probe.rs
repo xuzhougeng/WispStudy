@@ -213,10 +213,11 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
             while let Ok(event) = heard.try_recv() {
                 match event {
                     ChatEvent::Done(done) => turn = Some(done),
-                    ChatEvent::Used(counted) => used = Some(counted),
+                    // A step asked for again reads all of itself from the cache: the first count is the step's.
+                    ChatEvent::Used(counted) => used = used.or(Some(counted)),
                     ChatEvent::Error(error) => return Err(error),
                     ChatEvent::Text(more) => text.push_str(&more),
-                    ChatEvent::Retrying(..) => {}
+                    ChatEvent::Retrying(_, why) => println!("    (asked again: {why})"),
                 }
             }
             let turn = turn.ok_or("the stream ended without a turn")?;

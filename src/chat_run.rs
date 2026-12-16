@@ -1565,7 +1565,12 @@ impl Workspace {
                                 true
                             }
                             ChatEvent::Retrying(attempt, why) => {
-                                chat.note = tf!("模型服务暂时没有回应（{why}），正在重试，第 {attempt} 次…", "The model service has not responded ({why}). Retrying, attempt {attempt}…");
+                                chat.note = if why == ai::HOLLOW_AGAIN {
+                                    // It did answer, only without the call it spoke of (`ai::Turn::hollow`).
+                                    tf!("模型说要调用工具，却没有发来调用，正在重试，第 {attempt} 次…", "The model said it would call a tool and sent no call. Retrying, attempt {attempt}…")
+                                } else {
+                                    tf!("模型服务暂时没有回应（{why}），正在重试，第 {attempt} 次…", "The model service has not responded ({why}). Retrying, attempt {attempt}…")
+                                };
                                 true
                             }
                             ChatEvent::Used(used) => {

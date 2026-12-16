@@ -740,9 +740,9 @@ impl Chat {
         self.checks.clear();
     }
 
-    /// An answer piece that never got any text leaves no empty bubble behind.
+    /// An answer piece that never got any text, or blanks only, leaves no empty bubble behind.
     pub(crate) fn drop_empty_answer(&mut self) {
-        if matches!(self.messages.last(), Some(ChatItem::Answer(text)) if text.is_empty()) { self.messages.pop(); }
+        if matches!(self.messages.last(), Some(ChatItem::Answer(text)) if text.trim().is_empty()) { self.messages.pop(); }
     }
 
     /// What was said from this place on is gone. The model's turns in
