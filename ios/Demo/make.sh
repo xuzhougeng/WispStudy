@@ -71,7 +71,7 @@ for library in libraries:
     papers = call("list_papers", {"library": lib, "limit": 200})["papers"]
     conversations = [c["id"] for c in call("list_note_sources", {"library": lib})["conversations"]]
     for paper in papers:
-        record = call("get_paper", {"library": lib, "id": paper["id"]})
+        record = call("get_paper", {"library": lib, "paperId": paper["id"]})
         call("list_pdf_annotations", {"library": lib, "paperId": paper["id"], "limit": 200})
         conversations += [c["id"] for c in call("list_note_sources", {"library": lib, "paperId": paper["id"]})["conversations"]]
         if any(f.get("format") == "pdf" for f in record.get("files", [])):

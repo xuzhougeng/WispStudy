@@ -77,19 +77,19 @@ class OfflineShelfTest {
         val shelf = OfflineShelf(root, "3333333333333333cccccccccccccccc")
         KeptList(libraries = setOf("L-1")).write(shelf)
         val big = "x".repeat(4000)
-        for (n in 0 until 5) shelf.keep("get_paper", jsonOf("id" to n), jsonOf("text" to big))
+        for (n in 0 until 5) shelf.keep("get_paper", jsonOf("paperId" to n), jsonOf("text" to big))
         // The first two read long ago, the list older still.
         for (n in 0 until 2) assertTrue(File(shelf.folder, nameOf(n)).setLastModified(1_000_000))
         File(shelf.folder, OfflineShelf.KEPT_NAME).setLastModified(1)
         OfflineShelf.trim(root, OfflineShelf.size(root) - 5000)
-        assertNull(shelf.kept("get_paper", jsonOf("id" to 0)))
-        assertNull(shelf.kept("get_paper", jsonOf("id" to 1)))
-        assertNotNull(shelf.kept("get_paper", jsonOf("id" to 4)))
+        assertNull(shelf.kept("get_paper", jsonOf("paperId" to 0)))
+        assertNull(shelf.kept("get_paper", jsonOf("paperId" to 1)))
+        assertNotNull(shelf.kept("get_paper", jsonOf("paperId" to 4)))
         assertEquals("the list of what was kept is never taken by the cap", setOf("L-1"), KeptList.read(shelf).libraries)
     }
 
     private fun nameOf(n: Int): String {
-        val key = OfflineShelf.canonical(jsonOf("tool" to "get_paper", "args" to jsonOf("id" to n))).encoded()
+        val key = OfflineShelf.canonical(jsonOf("tool" to "get_paper", "args" to jsonOf("paperId" to n))).encoded()
         return hex(java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray())) + ".json"
     }
 
@@ -98,26 +98,26 @@ class OfflineShelfTest {
     @Test
     fun aFreshAnswerIsKeptAndTheKeptOneGivenWhenTheRequestFailsSo() = test {
         val shelf = OfflineShelf(root, "4444444444444444dddddddddddddddd")
-        val fresh = shelf.answer("get_paper", jsonOf("id" to "P-1"), { Presence.HERE }) { CallAnswer(jsonOf("title" to "根尖")) }
+        val fresh = shelf.answer("get_paper", jsonOf("paperId" to "P-1"), { Presence.HERE }) { CallAnswer(jsonOf("title" to "根尖")) }
         assertEquals("根尖", fresh.json.at("title").text)
         var served = 0
         val listening = launch { shelf.served.collect { served++ } }
         delay(50)
-        val kept = shelf.answer("get_paper", jsonOf("id" to "P-1"), { Presence.CONNECTING }) { throw PeerError(PeerError.Code.OFFLINE) }
+        val kept = shelf.answer("get_paper", jsonOf("paperId" to "P-1"), { Presence.CONNECTING }) { throw PeerError(PeerError.Code.OFFLINE) }
         assertEquals("根尖", kept.json.at("title").text)
         delay(50)
         assertEquals(1, served)
         listening.cancel()
         // What the computer refused is not covered over by the kept answer.
         try {
-            shelf.answer("get_paper", jsonOf("id" to "P-1"), { Presence.HERE }) { throw PeerError(PeerError.Code.NOT_FOUND) }
+            shelf.answer("get_paper", jsonOf("paperId" to "P-1"), { Presence.HERE }) { throw PeerError(PeerError.Code.NOT_FOUND) }
             fail()
         } catch (e: PeerError) {
             assertEquals(PeerError.Code.NOT_FOUND, e.code)
         }
         // Nothing kept: the failure is the screen's.
         try {
-            shelf.answer("get_paper", jsonOf("id" to "P-2"), { Presence.OFFLINE }) { throw PeerError(PeerError.Code.OFFLINE) }
+            shelf.answer("get_paper", jsonOf("paperId" to "P-2"), { Presence.OFFLINE }) { throw PeerError(PeerError.Code.OFFLINE) }
             fail()
         } catch (e: PeerError) {
             assertEquals(PeerError.Code.OFFLINE, e.code)
@@ -162,7 +162,7 @@ class OfflineShelfTest {
         assertEquals("根尖的细胞", peer.call("list_papers", jsonOf("library" to "L-1", "limit" to 200)).json.at("papers").at(0).at("title").text)
         // Never seen: the screen is told why.
         try {
-            peer.call("get_paper", jsonOf("library" to "L-1", "id" to "P-1"))
+            peer.call("get_paper", jsonOf("library" to "L-1", "paperId" to "P-1"))
             fail()
         } catch (e: PeerError) {
             assertEquals(PeerError.Code.OFFLINE, e.code)

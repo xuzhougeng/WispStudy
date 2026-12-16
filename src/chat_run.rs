@@ -1762,6 +1762,9 @@ impl Workspace {
                 if composes && let Some(about) = &about && args["manuscript"].as_str().is_none_or(|named| named.trim().is_empty()) && args.is_object() { args["manuscript"] = Value::String(about.clone()) }
                 args
             });
+            // Read as the tool will read them before anything is asked: a call that will be refused asks nothing, and the
+            // card says what one that will run does (a list a model wrote as a string was nothing to the card, and ran unasked).
+            let args = args.and_then(|args| tools::fitted(&call.name, &args));
             // In the conversation that writes a manuscript the pen was handed over: writing that manuscript is not asked about again.
             // So was the pen of its versions (`facing`): what is written there is marked in the version and taken back there.
             let handed = about.as_ref().is_some_and(|about| (tools::MANUSCRIPT.contains(&call.name.as_str()) || versed) && args.as_ref().is_ok_and(|args| args["manuscript"].as_str() == Some(about)));
@@ -1772,7 +1775,7 @@ impl Workspace {
             if proposal.is_none() { proposal = offered }
             // A call that cannot run as written has nothing to ask about: it fails by itself. Nor has one that writes a
             // new file (a Word file cited anew, slides): the person says where it goes in the save dialog, which is their yes (`place_outputs`).
-            let asks = args.is_ok() && tool.is_some_and(|t| t.confirm) && !handed && !PLACED.contains(&call.name.as_str());
+            let asks = args.as_ref().is_ok_and(|args| tool.is_some_and(|tool| tools::asks(tool, args))) && !handed && !PLACED.contains(&call.name.as_str());
             // What it would change, for the card that asks; one that would be refused anyway is not asked about.
             let details = match &args {
                 // A manuscript's lines count the text as the manuscript will have it, its citations without the sentences their labels quote.

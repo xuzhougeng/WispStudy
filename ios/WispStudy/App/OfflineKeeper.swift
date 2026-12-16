@@ -147,7 +147,7 @@ final class OfflineKeeper {
     /// One paper: what its screen asks (so that it opens offline), its first PDF and its podcast's sound and script, fetched and
     /// pinned. The names pinned, the sounds' as `sound:<id>`.
     nonisolated static func keepPaper(library: String, paper: String, peer: any Peer) async throws -> [String] {
-        let record = try await peer.call("get_paper", ["library": .string(library), "id": .string(paper)]).json
+        let record = try await peer.call("get_paper", ["library": .string(library), "paperId": .string(paper)]).json
         _ = try? await peer.call("list_pdf_annotations", ["library": .string(library), "paperId": .string(paper), "limit": 200])
         _ = try? await peer.call("list_note_sources", ["library": .string(library), "paperId": .string(paper)])
         let scope = peer.cacheScope

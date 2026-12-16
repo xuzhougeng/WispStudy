@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(json("version"), json!({"appVersion": env!("CARGO_PKG_VERSION"), "contract": wisp_core::extension::CONTRACT}));
 
         assert!(run(&root, &[]).unwrap().contains("search_fulltext"));
-        assert!(run(&root, &words("get_paper --help")).unwrap().starts_with("wisp get_paper <id>"));
+        assert!(run(&root, &words("get_paper --help")).unwrap().starts_with("wisp get_paper <paper-id>"));
         assert!(run(&root, &words("get_paper P-none")).unwrap_err().contains("文献不存在"));
         assert!(run(&root, &words("frobnicate")).unwrap_err().contains("wisp help"));
         std::fs::remove_dir_all(root).ok();

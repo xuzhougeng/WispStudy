@@ -78,8 +78,8 @@ pub fn parse(args: &Value) -> Result<Vec<Change>, String> {
     if list.len() > MAX_CHANGES { return Err(format!("一次最多改 {MAX_CHANGES} 篇文献，这次是 {} 篇。分几次调用。", list.len())) }
     let mut changes = vec![];
     for item in list {
-        let id = item["id"].as_str().or_else(|| item["paperId"].as_str()).map(str::trim).unwrap_or("");
-        if id.is_empty() { return Err("changes 的每一项都要有 id（文献的 ID 或标签）。".into()) }
+        let id = item["paperId"].as_str().map(str::trim).unwrap_or("");
+        if id.is_empty() { return Err("changes 的每一项都要有 paperId（文献的 ID 或标签）。".into()) }
         if !item["screening"].is_null() { return Err("organise_papers 不能改收录判断：用 suggest_screening 提出建议，由用户确认。".into()) }
         let reading = match &item["reading"] {
             Value::Null => None,
@@ -331,17 +331,17 @@ mod tests {
 
     #[test]
     fn a_call_is_read_and_refused_for_what_it_lacks() {
-        let changes = parse(&json!({"changes": [{"id": "a", "addTags": ["根", " 根 ", "叶"], "removeTags": "旧, 更旧", "starred": true, "reading": "read", "note": " 值得重读 "}]})).unwrap();
+        let changes = parse(&json!({"changes": [{"paperId": "a", "addTags": ["根", " 根 ", "叶"], "removeTags": "旧, 更旧", "starred": true, "reading": "read", "note": " 值得重读 "}]})).unwrap();
         assert_eq!(changes, vec![Change { id: "a".into(), add_tags: vec!["根".into(), "叶".into()], remove_tags: vec!["旧".into(), "更旧".into()], starred: Some(true), reading: Some("read".into()), note: "值得重读".into() }]);
         // The command line hands the list over as text.
-        assert_eq!(parse(&json!({"changes": "[{\"id\":\"a\",\"starred\":false}]"})).unwrap()[0].starred, Some(false));
+        assert_eq!(parse(&json!({"changes": "[{\"paperId\":\"a\",\"starred\":false}]"})).unwrap()[0].starred, Some(false));
         assert!(parse(&json!({})).unwrap_err().contains("changes"));
         assert!(parse(&json!({"changes": []})).unwrap_err().contains("空"));
-        assert!(parse(&json!({"changes": [{"id": "a"}]})).unwrap_err().contains("至少给一项"));
-        assert!(parse(&json!({"changes": [{"addTags": ["x"]}]})).unwrap_err().contains("id"));
-        assert!(parse(&json!({"changes": [{"id": "a", "reading": "done"}]})).unwrap_err().contains("阅读状态"));
+        assert!(parse(&json!({"changes": [{"paperId": "a"}]})).unwrap_err().contains("至少给一项"));
+        assert!(parse(&json!({"changes": [{"addTags": ["x"]}]})).unwrap_err().contains("paperId"));
+        assert!(parse(&json!({"changes": [{"paperId": "a", "reading": "done"}]})).unwrap_err().contains("阅读状态"));
         // The decision is the person's.
-        assert!(parse(&json!({"changes": [{"id": "a", "screening": "included"}]})).unwrap_err().contains("suggest_screening"));
+        assert!(parse(&json!({"changes": [{"paperId": "a", "screening": "included"}]})).unwrap_err().contains("suggest_screening"));
     }
 
     #[test]
@@ -518,9 +518,9 @@ mod tests {
     #[test]
     fn the_preview_says_what_would_happen_and_writes_nothing() {
         let (store, a, b) = library();
-        let lines = preview(&store, &json!({"changes": [{"id": a, "addTags": ["综述"], "starred": true}, {"id": b, "reading": "unread"}]}));
+        let lines = preview(&store, &json!({"changes": [{"paperId": a, "addTags": ["综述"], "starred": true}, {"paperId": b, "reading": "unread"}]}));
         assert_eq!(lines.unwrap(), ["《Root atlas》：加标签「综述」；加星标", "《Leaf atlas》：已经是这样，不改"]);
         assert_eq!(store.get_paper(&a).unwrap().tags, ["scRNA"]);
-        assert!(preview(&store, &json!({"changes": [{"id": "nowhere", "starred": true}]})).unwrap_err().contains("没有找到"));
+        assert!(preview(&store, &json!({"changes": [{"paperId": "nowhere", "starred": true}]})).unwrap_err().contains("没有找到"));
     }
 }

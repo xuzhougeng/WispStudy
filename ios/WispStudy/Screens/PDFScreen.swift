@@ -394,7 +394,7 @@ private struct PDFOpen: View {
             var file = target.file
             if file.isEmpty {
                 // A citation without a file: the paper's first PDF.
-                let record = try await peer.call("get_paper", ["library": .string(target.library), "id": .string(target.paper)]).json
+                let record = try await peer.call("get_paper", ["library": .string(target.library), "paperId": .string(target.paper)]).json
                 guard let pdf = record["files"].array.first(where: { $0["format"].text == "pdf" }) else {
                     state = .failed(PeerError(code: .notFound, message: String(localized: "这篇文献没有 PDF。")))
                     return

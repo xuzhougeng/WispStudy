@@ -26,7 +26,7 @@ class DemoTest {
         val papers = peer.call("list_papers", jsonOf("library" to library, "limit" to 200)).json.at("papers").list
         assertTrue(papers.isNotEmpty())
         val demo = assertNotNull(fixtures.demoPaper).let { fixtures.demoPaper!! }
-        val paper = peer.call("get_paper", jsonOf("library" to demo.library, "id" to demo.paper)).json
+        val paper = peer.call("get_paper", jsonOf("library" to demo.library, "paperId" to demo.paper)).json
         assertEquals(demo.title, paper.at("title").text)
         val parts = peer.file(demo.library, demo.paper, demo.file, 0).toList()
         val whole = parts.fold(ByteArray(0)) { all, part -> all + part.bytes }

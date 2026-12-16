@@ -294,12 +294,12 @@ mod tests {
         assert!(names.contains(&"search_fulltext") && listed["result"]["tools"][0]["inputSchema"]["type"] == "object");
         assert!(tools::OUTSIDE.iter().all(|name| names.contains(name)));
 
-        let called = ask(json!({"id": 4, "method": "tools/call", "params": {"name": "get_paper", "arguments": {"id": id}}})).unwrap();
+        let called = ask(json!({"id": 4, "method": "tools/call", "params": {"name": "get_paper", "arguments": {"paperId": id}}})).unwrap();
         assert_eq!((called["result"]["isError"].as_bool(), called["result"]["structuredContent"]["title"].as_str()), (Some(false), Some("Root stem cell niche")));
         assert!(called["result"]["content"][0]["text"].as_str().unwrap().contains("Root stem cell niche"));
         // No arguments at all is an empty object.
         assert_eq!(ask(json!({"id": 5, "method": "tools/call", "params": {"name": "list_libraries"}})).unwrap()["result"]["structuredContent"]["libraries"][0]["name"], "根");
-        let failed = ask(json!({"id": 6, "method": "tools/call", "params": {"name": "get_paper", "arguments": {"id": "P-none"}}})).unwrap();
+        let failed = ask(json!({"id": 6, "method": "tools/call", "params": {"name": "get_paper", "arguments": {"paperId": "P-none"}}})).unwrap();
         assert_eq!(failed["result"]["isError"], true);
         assert!(failed["result"]["content"][0]["text"].as_str().unwrap().contains("文献不存在"));
 

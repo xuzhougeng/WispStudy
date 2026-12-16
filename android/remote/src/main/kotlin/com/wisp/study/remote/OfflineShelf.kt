@@ -195,7 +195,7 @@ val Peer.offlineShelf: OfflineShelf? get() = (this as? RelayPeer)?.shelf
  * fetched into their caches and pinned there. Gives the names pinned, the sound's as `sound:<id>`.
  */
 suspend fun keepPaperOffline(library: String, paper: String, peer: Peer, pdfs: PdfCache, sounds: PodcastCache): List<String> {
-    val record = peer.call("get_paper", jsonOf("library" to library, "id" to paper)).json
+    val record = peer.call("get_paper", jsonOf("library" to library, "paperId" to paper)).json
     for ((tool, args) in listOf(
         "list_pdf_annotations" to jsonOf("library" to library, "paperId" to paper, "limit" to 200),
         "list_note_sources" to jsonOf("library" to library, "paperId" to paper),

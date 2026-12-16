@@ -286,7 +286,7 @@ pub fn catalog() -> Vec<ToolDef> {
             json!({
                 "query": {"type": "string", "description": "在图号、图注、标签、备注，以及所属文献的题目、作者、期刊和年份中搜索；空格分开的每个词都必须出现。"},
                 "tag": {"type": "string", "description": "只返回带这个图片标签的图片。"},
-                "paper": {"type": "string", "description": "只返回这篇文献（ID）的图片。"},
+                "paperId": {"type": "string", "description": "只返回这篇文献（ID）的图片。"},
                 "limit": {"type": "integer", "description": "最多返回多少张，默认 50，最多 500。"},
                 "offset": {"type": "integer", "description": "跳过前面多少张，用于翻页。"},
             }),
@@ -348,8 +348,8 @@ pub fn catalog() -> Vec<ToolDef> {
             &[],
         ),
         scoped("journal_metrics", "查期刊分区与影响因子", "查一种期刊的影响因子和分区：JCR 影响因子与最佳分区（Q1–Q4）、中科院分区表升级版大类分区与是否 Top、新锐期刊分区表分区，以及预警名单。数据随应用附带，不联网。给 journal（刊名，全称或 PubMed 式缩写，或 ISSN），或 paperId（用这篇文献的期刊）。查不到时 found 为 false。", json!({"journal": {"type": "string", "description": "刊名或 ISSN，例如 Nature Communications、Nat Commun、2041-1723。"}, "paperId": {"type": "string", "description": "文献 ID；不给 journal 时用这篇文献的期刊。"}}), &[]),
-        scoped("mind_map", "读取思维导图", "读取一篇文献的思维导图：读者自己做的，或让模型起草后改过的。返回大纲（Markdown 嵌套列表），节点后面的方括号是它的出处：页码和原文里的那一小段。还没有导图时 nodes 为 0。", json!({"id": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["id"]),
-        scoped("get_paper", "读取文献", "按 ID 读取一篇文献的完整记录：书目信息、摘要、笔记、标签、自定义词条和附件。存了全文时，sections 是全文认出的各个部分（导言、方法、结果……）各在哪几页、多少字，用 read_fulltext_section 读其中一个。", json!({"id": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["id"]),
+        scoped("mind_map", "读取思维导图", "读取一篇文献的思维导图：读者自己做的，或让模型起草后改过的。返回大纲（Markdown 嵌套列表），节点后面的方括号是它的出处：页码和原文里的那一小段。还没有导图时 nodes 为 0。", json!({"paperId": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["paperId"]),
+        scoped("get_paper", "读取文献", "按 ID 读取一篇文献的完整记录：书目信息、摘要、笔记、标签、自定义词条和附件。存了全文时，sections 是全文认出的各个部分（导言、方法、结果……）各在哪几页、多少字，用 read_fulltext_section 读其中一个。", json!({"paperId": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["paperId"]),
         scoped(
             "search_fulltext",
             "检索全文",
@@ -673,27 +673,27 @@ pub fn catalog() -> Vec<ToolDef> {
             "提出收录建议",
             "为一篇文献提出收录判断的建议，供用户在筛选页确认。这不会改变文献的收录判断：判断只由用户本人做出。同一篇文献的新建议会替换旧的。按文献库的筛选目标判断（library_status 的 screeningGoal；为空时按主题 topic）。建议前先读这篇文献的记录（get_paper），有全文时读全文（read_fulltext）。",
             json!({
-                "id": {"type": "string", "description": "文献 ID。"},
+                "paperId": {"type": "string", "description": "文献 ID。"},
                 "verdict": {"type": "string", "enum": ["included", "irrelevant", "uncertain"], "description": "included：可以确定符合筛选目标，应当纳入；irrelevant：可以确定不符合，不该纳入（与主题沾边但不是这个文献库要收的也算）；uncertain：凭现有信息定不了，留给用户下一轮再看。"},
                 "reason": {"type": "string", "description": "1 到 3 句理由，说出文中的具体依据。"},
                 "excerpt": {"type": "string", "description": "支持判断的一段原文，逐字摘自摘要或全文。不在原文中的引文不会被保存。"},
                 "confidence": {"type": "number", "description": "对这个判断的把握，0 到 1。"},
                 "author": {"type": "string", "description": "提出建议的是谁，例如模型或 agent 的名字。"},
             }),
-            &["id", "verdict", "reason"],
+            &["paperId", "verdict", "reason"],
         ),
         scoped(
             "suggest_field",
             "提出词条取值",
             "为一篇文献的一个自定义词条提出取值，供用户在提取页确认。这不会改动词条：词条只由用户本人写入。同一篇文献同一词条的新建议会替换旧的。词条的名称、类型、说明和选项见 library_status 的 fields。提出前先读这篇文献的记录（get_paper），有全文时读全文（read_fulltext）；只依据文中写明的内容，文中没有说明时 value 留空。",
             json!({
-                "id": {"type": "string", "description": "文献 ID。"},
+                "paperId": {"type": "string", "description": "文献 ID。"},
                 "field": {"type": "string", "description": "词条的名称或 ID。"},
                 "value": {"type": "string", "description": "取值。多值词条的几个值用分号隔开；单选词条必须是它的选项之一；留空表示文中没有说明。"},
                 "excerpt": {"type": "string", "description": "支持这个取值的一句原文，逐字摘自摘要或全文。不在原文中的引文不会被保存，没有原文依据的取值不会默认勾选。"},
                 "author": {"type": "string", "description": "提出建议的是谁，例如模型或 agent 的名字。"},
             }),
-            &["id", "field"],
+            &["paperId", "field"],
         ),
         scoped(
             "organise_papers",
@@ -706,14 +706,14 @@ pub fn catalog() -> Vec<ToolDef> {
                     "items": {
                         "type": "object",
                         "properties": {
-                            "id": {"type": "string", "description": "文献 ID。"},
+                            "paperId": {"type": "string", "description": "文献 ID。"},
                             "addTags": {"type": "array", "items": {"type": "string"}, "description": "要加上的标签。优先用文献库里已有的标签（library_status 的 tags），不要为同一个意思另造一个。"},
                             "removeTags": {"type": "array", "items": {"type": "string"}, "description": "要去掉的标签。"},
                             "starred": {"type": "boolean", "description": "true 加星标，false 取消。"},
                             "reading": {"type": "string", "enum": keys(&READINGS), "description": "阅读状态：未读、已浏览、已精读。这是用户自己的阅读记录，只在用户说明时修改。"},
                             "note": {"type": "string", "description": "追加到「我的笔记」末尾的一段话。"},
                         },
-                        "required": ["id"],
+                        "required": ["paperId"],
                     },
                 },
             }),
@@ -1387,7 +1387,8 @@ pub fn beyond(own: &Path, name: &str, args: &Value, within: &[PathBuf], given: &
 }
 
 /// The arguments of a call as the tool's schema reads them: a name the tool does not have and one it needs are
-/// said, and a value a model wrote another way than its parameter is read is taken as what it plainly means (`fit`).
+/// said, in an item of a list as in the call itself (`itemised`), and a value a model wrote another way than its
+/// parameter is read is taken as what it plainly means (`fit`).
 /// Models differ in how they fill a call in; what a tool does must not depend on it.
 pub fn fitted(name: &str, args: &Value) -> Result<Value, String> {
     let Some(tool) = catalog().into_iter().find(|t| t.name == name) else { return Err(format!("没有这个工具：{name}")) };
@@ -1402,12 +1403,33 @@ pub fn fitted(name: &str, args: &Value) -> Result<Value, String> {
             names.sort_unstable();
             return Err(format!("{name} 没有参数 {key}。可用：{}", names.join("、")));
         };
-        out.insert(key.clone(), fit(value, wanted));
+        out.insert(key.clone(), itemised(name, key, fit(value, wanted), wanted)?);
     }
     if let Some(missing) = tool.input_schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|key| out.get(*key).is_none_or(Value::is_null)) {
         return Err(format!("{name} 需要参数 {missing}。"));
     }
     Ok(Value::Object(out))
+}
+
+/// The items of a list held to the schema of one, as `fitted` holds the call: passed over, a name an item does not have
+/// and one it lacks did something else than was meant, and the result said it was done (`edits` with the new words
+/// under another name took the old ones out). What is no list of objects is left for the tool to speak of.
+fn itemised(name: &str, key: &str, value: Value, wanted: &Value) -> Result<Value, String> {
+    let (Value::Array(items), Some(properties)) = (&value, wanted["items"]["properties"].as_object()) else { return Ok(value) };
+    for (n, item) in items.iter().enumerate() {
+        let at = format!("{name} 的 {key} 第 {} 项", n + 1);
+        let mut names: Vec<&str> = properties.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        let Some(given) = item.as_object() else { return Err(format!("{at}应为对象，可用的参数：{}", names.join("、"))) };
+        // A decision handed to 整理 is refused by the tool itself, which says what to use instead (`organise::parse`).
+        if let Some(unknown) = given.keys().find(|key| !properties.contains_key(*key) && !(name == "organise_papers" && *key == "screening")) { return Err(format!("{at}没有参数 {unknown}。可用：{}", names.join("、"))) }
+        // A kept section of an outline may be named by its id alone (`compose::outline`).
+        let lacks = |key: &&str| given.get(*key).is_none_or(Value::is_null) && !(name == "set_outline" && *key == "name" && given.contains_key("id"));
+        if let Some(missing) = wanted["items"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str).find(lacks) {
+            return Err(format!("{at}缺少参数 {missing}{}。", if properties[missing]["type"] == "string" { "（要留空时写成空字符串）" } else { "" }));
+        }
+    }
+    Ok(value)
 }
 
 /// A value as the parameter `wanted` describes reads it, where a model wrote it another way and what it meant is
@@ -1740,6 +1762,9 @@ pub fn call_in(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, 
 
 pub fn call_in_with(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fetch: Fetch, download: Download, reach: Reach) -> Result<Value, String> {
     let args = &fitted(name, args)?;
+    // A paper the library does not have is said, whatever the tool: 「nothing found」 in one (a label a model got wrong)
+    // reads as what the paper says.
+    if let Some(id) = args["paperId"].as_str().map(str::trim).filter(|id| !id.is_empty()) { store.get_paper(id).map_err(|e| format!("{e:#}"))?; }
     if name == "save_note_to_notion" {
         return reach.publish.ok_or("此运行环境没有提供 Notion MCP；请使用桌面应用或 wisp 命令。")?(store, info, args);
     }
@@ -2241,7 +2266,7 @@ fn included(args: &Value) -> Result<Vec<String>> {
 }
 
 fn list_figures(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Value> {
-    let (words, tag, paper) = (crate::figure::search_words(text(args, "query")?), text(args, "tag")?, text(args, "paper")?);
+    let (words, tag, paper) = (crate::figure::search_words(text(args, "query")?), text(args, "tag")?, text(args, "paperId")?);
     let (limit, offset) = (number(args, "limit", 50, 500)?, number(args, "offset", 0, usize::MAX)?);
     let papers = store.list_papers()?;
     let by_id: BTreeMap<&str, &Paper> = papers.iter().map(|p| (p.id.as_str(), p)).collect();
@@ -2405,7 +2430,7 @@ fn journal_metrics(store: &mut Store, args: &Value) -> Result<Value> {
 
 /// A paper's mind map as the reader left it: its outline, a passage after a node's words where it has one.
 fn mind_map(store: &mut Store, args: &Value) -> Result<Value> {
-    let paper = store.get_paper(text(args, "id")?)?;
+    let paper = store.get_paper(text(args, "paperId")?)?;
     Ok(match store.mind_map(&paper.id)? {
         Some(map) => json!({"paperId": paper.id, "title": paper.title, "nodes": map.count(), "outline": map.outline()}),
         None => json!({"paperId": paper.id, "title": paper.title, "nodes": 0, "outline": "", "note": "这篇文献还没有思维导图。"}),
@@ -2413,7 +2438,7 @@ fn mind_map(store: &mut Store, args: &Value) -> Result<Value> {
 }
 
 fn get_paper(store: &mut Store, args: &Value) -> Result<Value> {
-    let paper = store.get_paper(text(args, "id")?)?;
+    let paper = store.get_paper(text(args, "paperId")?)?;
     let mut out = serde_json::to_value(&paper)?;
     // Custom fields by the name a person gave them, in the library's order.
     let (mut fields, mut proposed) = (Map::new(), vec![]);
@@ -3208,19 +3233,50 @@ fn screening_signals(store: &mut Store) -> Result<Value> {
     Ok(out)
 }
 
-fn save_search(store: &mut Store, args: &Value) -> Result<Value> {
+/// The saved search a call of `save_search` would leave, and the one it changes as it is now; None for a new one.
+fn searched(store: &Store, args: &Value) -> Result<(Option<SavedSearch>, SavedSearch)> {
     let id = text(args, "id")?;
+    let mut now = None;
     let mut search = if id.is_empty() {
         if text(args, "source")?.is_empty() || text(args, "query")?.is_empty() { bail!("新建检索式需要 source 和 query。") }
         SavedSearch { max_results: 50, enabled: true, ..Default::default() }
     } else {
-        store.list_searches()?.into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("检索式不存在：{id}"))?
+        now = Some(store.list_searches()?.into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("检索式不存在：{id}"))?);
+        now.clone().unwrap_or_default()
     };
     if !args["source"].is_null() { search.kind = text(args, "source")?.into() }
     if !args["query"].is_null() { search.query = text(args, "query")?.into() }
     if !args["name"].is_null() { search.name = text(args, "name")?.into() }
     search.max_results = number(args, "maxResults", search.max_results, usize::MAX)?;
     search.enabled = truth(args, "enabled", search.enabled)?;
+    Ok((now, search))
+}
+
+/// Whether the person is asked before a call runs: a tool that is always asked about (`CONFIRMING`), and `save_search`
+/// where it changes a search that is there. That one may be the person's, and a library that updates itself runs it
+/// as it then stands, with nothing asked; a new one brings nothing in before `run_search`, which asks.
+pub fn asks(tool: &ToolDef, args: &Value) -> bool {
+    tool.confirm || tool.name == "save_search" && args["id"].as_str().is_some_and(|id| !id.trim().is_empty())
+}
+
+/// What a call of `save_search` would change of a search that is there, for the card that asks: each thing as it is and as it would be.
+fn save_search_preview(store: &Store, args: &Value) -> Result<Vec<String>> {
+    let (Some(now), mut then) = searched(store, args)? else { return Ok(vec![]) };
+    store.check_search(&mut then)?;
+    let source = |kind: &str| sources::KINDS.iter().find(|(key, _)| *key == kind).map_or(kind.to_string(), |(_, name)| name.to_string());
+    let named = if now.name.trim().is_empty() { source(&now.kind) } else { now.name.trim().to_string() };
+    let mut lines = vec![];
+    if then.kind != now.kind { lines.push(format!("《{named}》的来源：{} → {}", source(&now.kind), source(&then.kind))) }
+    if then.query != now.query { lines.push(format!("《{named}》的检索式：{} → {}", now.query, then.query)) }
+    if then.name != now.name { lines.push(format!("《{named}》的名称改为：{}", then.name)) }
+    if then.max_results != now.max_results { lines.push(format!("《{named}》每次取回的篇数：{} → {}", now.max_results, then.max_results)) }
+    if then.enabled != now.enabled { lines.push(format!("《{named}》{}", if then.enabled { "改为启用：参与「全部运行」和定时更新" } else { "改为停用：不再参与「全部运行」和定时更新" })) }
+    if lines.is_empty() { lines.push(format!("《{named}》：已经是这样，不改")) }
+    Ok(lines)
+}
+
+fn save_search(store: &mut Store, args: &Value) -> Result<Value> {
+    let (_, mut search) = searched(store, args)?;
     store.save_search(&mut search)?;
     Ok(serde_json::to_value(&search)?)
 }
@@ -3384,7 +3440,7 @@ fn sync_searches(root: &Path, args: &Value, fetch: Fetch, now_ms: i64) -> Result
 /// decision itself is the person's and is not touched here; a quotation the
 /// paper's text does not hold is not kept as evidence.
 fn suggest_screening(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Value> {
-    let paper = store.get_paper(text(args, "id")?)?;
+    let paper = store.get_paper(text(args, "paperId")?)?;
     extract_missing(store, Some(&paper.id))?;
     let pages = store.paper_pages(&paper.id)?;
     let quote = text(args, "excerpt")?;
@@ -3438,6 +3494,7 @@ pub fn preview_call(store: &Store, name: &str, args: &Value) -> Result<Vec<Strin
             };
             Ok(vec![format!("《{title}》：{detail}")])
         }
+        "save_search" => save_search_preview(store, args).map_err(|e| format!("{e:#}")),
         "save_note_to_obsidian" => {
             let info = std::fs::read_to_string(store.root().join(libraries::INFO_FILE)).ok().and_then(|s| serde_json::from_str::<LibraryInfo>(&s).ok()).map(|info| LibraryInfo { dir: store.root().to_path_buf(), ..info }).ok_or("这个文献库的信息读不出来。")?;
             let config = crate::obsidian::configured(&info).map_err(|e| e.to_string())?;
@@ -3635,7 +3692,7 @@ fn section_read(s: &crate::manuscript::Section, numbers: &std::collections::Hash
 /// quotation the paper's text does not hold is not kept as evidence, and a
 /// Select field is proposed one of its options or nothing.
 fn suggest_field(store: &mut Store, args: &Value) -> Result<Value> {
-    let paper = store.get_paper(text(args, "id")?)?;
+    let paper = store.get_paper(text(args, "paperId")?)?;
     let wanted = text(args, "field")?;
     let fields = store.list_fields()?;
     let Some(field) = fields.iter().find(|f| f.id == wanted || f.name == wanted) else {
@@ -3853,7 +3910,7 @@ pub(crate) mod tests {
         std::fs::write(&source, crate::table::tests::workbook(&[("DEGs", rows), ("Primers", vec![vec!["Name", "Sequence"], vec!["FLC-F", "ATGGGA"]])])).unwrap();
         let file = store.import_file(&paper, &source, "supplement").unwrap();
         // The paper's record names it; a first call reads from the top and says how far the table goes.
-        let listed = call(&root, "get_paper", &json!({"id": paper})).unwrap();
+        let listed = call(&root, "get_paper", &json!({"paperId": paper})).unwrap();
         assert!(listed["files"].as_array().unwrap().iter().any(|f| f["id"] == file.id.as_str() && f["format"] == "xlsx" && f["kind"] == "supplement"));
         let top = call(&root, "read_table", &json!({"resourceId": file.id})).unwrap();
         assert_eq!((top["file"].as_str(), top["paperId"].as_str(), top["sheet"].as_str(), top["rowCount"].as_u64(), top["columnCount"].as_u64()), (Some("Table S1.xlsx"), Some(paper.as_str()), Some("DEGs"), Some(302), Some(4)));
@@ -3918,7 +3975,7 @@ pub(crate) mod tests {
         assert_eq!((&listed["total"], &listed["podcasts"][0]["paperId"], &listed["podcasts"][0]["sound"]["file"], &listed["podcasts"][0]["sound"]["seconds"], &listed["podcasts"][0]["script"]),
             (&json!(1), &json!(paper), &json!(sound.id), &json!(2.0), &json!(script.id)));
         assert_eq!(call(&root, "list_podcasts", &json!({"limit": 0})).unwrap()["podcasts"], json!([]));
-        assert_eq!(call(&root, "list_podcasts", &json!({"paperId": "missing"})).unwrap()["total"], 0);
+        assert!(call(&root, "list_podcasts", &json!({"paperId": "missing"})).unwrap_err().contains("文献不存在"));
         let read = call(&root, "read_podcast", &json!({"paperId": paper})).unwrap();
         let said = read["turns"].as_array().unwrap();
         assert_eq!((said.len(), &said[0]["name"], &said[1]["text"], &said[0]["start"], &said[1]["end"]), (2, &json!("小星"), &json!("今天聊根的干细胞。"), &json!(0.0), &json!(2.0)));
@@ -3990,7 +4047,7 @@ pub(crate) mod tests {
         // The counts stay those of every kind, for the switch; the words are found in the paper's record too.
         assert_eq!(marked["counts"]["notes"], 1);
         assert_eq!(call(&root, "list_notes", &json!({"query": "zhang 图"})).unwrap()["total"], 2);
-        assert_eq!(call(&root, "list_notes", &json!({"paperId": "missing"})).unwrap()["total"], 0);
+        assert!(call(&root, "list_notes", &json!({"paperId": "missing"})).unwrap_err().contains("文献不存在"));
         assert_eq!(call(&root, "list_notes", &json!({"offset": 2, "limit": 5})).unwrap()["notes"].as_array().unwrap().len(), 1);
         assert!(call(&root, "list_notes", &json!({"kind": "boxes"})).unwrap_err().contains("notes、comments"));
         // A page for a front end: it reads, and neither assistant of the window is given it.
@@ -4013,7 +4070,7 @@ pub(crate) mod tests {
         store.add_pdf_annotation(&paper, &file.id, 2, Kind::Highlight, "Cell identity", &[[10., 40., 100., 50.]]).unwrap();
         let all = call(&root, "list_pdf_annotations", &json!({"paperId": paper})).unwrap();
         assert_eq!(all["total"], 2);
-        assert_eq!(call(&root, "get_paper", &json!({"id": paper})).unwrap()["pdfAnnotationCount"], 2);
+        assert_eq!(call(&root, "get_paper", &json!({"paperId": paper})).unwrap()["pdfAnnotationCount"], 2);
         let found = call(&root, "list_pdf_annotations", &json!({"query": "growth wox5", "resourceId": file.id})).unwrap();
         assert_eq!(found["total"], 1);
         assert_eq!(found["annotations"][0]["note"], "Compare WOX5 expression");
@@ -4031,7 +4088,8 @@ pub(crate) mod tests {
         let highlights = call(&root, "list_pdf_annotations", &json!({"kind": "highlight", "page": 2})).unwrap();
         assert_eq!((&highlights["total"], &highlights["annotations"][0]["color"]), (&json!(1), &json!("blue")));
         assert_eq!(call(&root, "list_pdf_annotations", &json!({"offset": 1, "limit": 1})).unwrap()["annotations"][0]["page"], 2);
-        for args in [json!({"paperId": "missing"}), json!({"resourceId": "missing"}), json!({"page": 3})] {
+        assert!(call(&root, "list_pdf_annotations", &json!({"paperId": "missing"})).unwrap_err().contains("文献不存在"));
+        for args in [json!({"resourceId": "missing"}), json!({"page": 3})] {
             assert_eq!(call(&root, "list_pdf_annotations", &args).unwrap()["total"], 0);
         }
         assert!(call(&root, "list_pdf_annotations", &json!({"page": 0})).is_err());
@@ -4068,7 +4126,7 @@ pub(crate) mod tests {
         assert!(Path::new(figure["file"].as_str().unwrap()).is_file());
         let western = call(&root, "list_figures", &json!({"tag": "western"})).unwrap();
         assert_eq!((western["total"].as_u64(), western["figures"][0]["page"].is_null()), (Some(1), true));
-        assert_eq!(call(&root, "list_figures", &json!({"paper": "nobody"})).unwrap()["total"], 0);
+        assert_eq!(call(&root, "list_figures", &json!({"paperId": "nobody"})).unwrap_err(), "文献不存在：nobody");
         assert_eq!(call(&root, "list_figures", &json!({"limit": 1, "offset": 1})).unwrap()["figures"].as_array().unwrap().len(), 1);
         std::fs::remove_dir_all(root).ok();
     }
@@ -4313,14 +4371,14 @@ pub(crate) mod tests {
         assert_eq!((call(&root, "list_papers", &json!({"limit": 0, "journal": "cell"})).unwrap()["total"].as_u64(), by(json!({"journal": "Plant Cell"})), by(json!({"author": "zhou-geng xu", "journal": "Cell"})), by(json!({"author": "Wang J"}))), (Some(30), Some(30), Some(30), Some(0)));
         assert_eq!(call(&root, "list_papers", &json!({"limit": 1000})).unwrap()["papers"].as_array().map(Vec::len), Some(61));
 
-        let paper = call(&root, "get_paper", &json!({"id": id})).unwrap();
+        let paper = call(&root, "get_paper", &json!({"paperId": id})).unwrap();
         assert_eq!((paper["doi"].as_str(), paper["fields"]["物种"][0].as_str(), paper["link"].as_str()), (Some("10.1000/root"), Some("Arabidopsis"), Some("https://doi.org/10.1000/root")));
         assert_eq!((paper["files"][0]["title"].as_str(), paper["files"][0]["textPages"].as_u64()), (Some("root.txt"), Some(2)));
         assert!(Path::new(paper["files"][0]["path"].as_str().unwrap()).exists());
 
         for (name, args, message) in [
-            ("get_paper", json!({"id": "P-none"}), "文献不存在"),
-            ("get_paper", json!({}), "需要参数 id"),
+            ("get_paper", json!({"paperId": "P-none"}), "文献不存在"),
+            ("get_paper", json!({}), "需要参数 paperId"),
             ("list_papers", json!({"screening": "maybe"}), "pending"),
             ("list_papers", json!({"limit": "ten"}), "非负整数"),
             ("list_papers", json!({"year": 2021, "yearTo": 2024}), "不能同时给"),
@@ -4440,7 +4498,7 @@ pub(crate) mod tests {
         store.save_fulltext_pages(&file.id, &Ok(pages)).unwrap();
 
         // The record says which parts the text has, in the paper's order, where each stands and how long it is; no text.
-        let record = call(&root, "get_paper", &json!({"id": id})).unwrap();
+        let record = call(&root, "get_paper", &json!({"paperId": id})).unwrap();
         let sections = record["sections"].as_array().unwrap();
         assert_eq!(sections.iter().map(|s| s["section"].as_str().unwrap()).collect::<Vec<_>>(), ["introduction", "results", "discussion", "methods", "legends"]);
         assert_eq!(sections[1], json!({"section": "results", "firstPage": 1, "lastPage": 2, "paragraphs": 5, "chars": FOUND.chars().count() + MORE.chars().count() + 27 + 20 + 25}));
@@ -4467,7 +4525,7 @@ pub(crate) mod tests {
         assert!(call(&root, "read_fulltext_section", &json!({"paperId": id})).unwrap_err().contains("section"));
         let leaf = Store::open(&info.dir).unwrap().list_papers().unwrap().into_iter().find(|p| p.title == "Leaf development").unwrap().id;
         assert!(call(&root, "read_fulltext_section", &json!({"paperId": leaf, "section": "methods"})).unwrap_err().contains("没有保存全文"));
-        assert!(call(&root, "get_paper", &json!({"id": leaf})).unwrap().get("sections").is_none());
+        assert!(call(&root, "get_paper", &json!({"paperId": leaf})).unwrap().get("sections").is_none());
 
         // A long part comes in pieces of whole paragraphs, each call saying where the next begins.
         let long: Vec<String> = (0..30).map(|n| format!("Sample {n} was grown in the dark. {}", "It was measured again and again. ".repeat(27))).collect();
@@ -4488,7 +4546,7 @@ pub(crate) mod tests {
 
         // A review a model sorted: the parts are its reading, as the kept sentences have them.
         store.save_fulltext_pages(&file.id, &Ok(vec![format!("A review of roots\n\nZhang Wei, Li Na\n\n{INTRO} {MEANS}\n\nRoot hairs\n\n{FOUND} {MORE}")])).unwrap();
-        let parts = |root: &Path| call(root, "get_paper", &json!({"id": id})).unwrap()["sections"].as_array().unwrap().iter().map(|s| s["section"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let parts = |root: &Path| call(root, "get_paper", &json!({"paperId": id})).unwrap()["sections"].as_array().unwrap().iter().map(|s| s["section"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(parts(&root), ["introduction", "other"]);
         let kept: Vec<structure::Sentence> = store.section_sentences("", &id).unwrap().into_iter().map(|kept| structure::Sentence { section: if kept.sentence.section == "other" { "results".into() } else { kept.sentence.section.clone() }, ..kept.sentence }).collect();
         store.save_model_structure(&file.id, "m", &kept).unwrap();
@@ -4512,7 +4570,11 @@ pub(crate) mod tests {
         let loose = call(&root, "search_fulltext", &json!({"query": "WOX5 Arabidopsis"})).unwrap();
         assert_eq!((loose["total"].as_u64(), loose["hits"][0]["exact"].as_bool()), (Some(2), Some(false)));
         assert_eq!(call(&root, "search_fulltext", &json!({"query": "wox5 auxin gradient cytokinin"})).unwrap()["total"], 0);
-        assert_eq!(call(&root, "search_fulltext", &json!({"query": "chromium", "paperId": "P-other"})).unwrap()["total"], 0);
+        // A paper that is not here is said to be none: 「0 处」 would read as what the paper says.
+        for name in ["search_fulltext", "list_methods", "list_introductions", "read_fulltext"] {
+            let args = if name == "search_fulltext" { json!({"query": "chromium", "paperId": "P-other"}) } else { json!({"paperId": " P-other "}) };
+            assert_eq!(call(&root, name, &args).unwrap_err(), "文献不存在：P-other", "{name}");
+        }
         assert!(call(&root, "search_fulltext", &json!({"query": "  "})).is_err());
 
         // The pages that answer a question, whole: the one with the word, under its paper and page.
@@ -4580,7 +4642,7 @@ pub(crate) mod tests {
         drop(store);
         let looked = find(json!({"paperId": soil.id, "lookOnly": true})).unwrap();
         assert_eq!(looked["papers"][0]["candidates"].as_array().unwrap().iter().map(|c| c["source"].as_str().unwrap()).collect::<Vec<_>>(), ["Springer", "OpenAlex"]);
-        assert_eq!(call(&root, "get_paper", &json!({"id": soil.id})).unwrap()["fulltext"], "linked");
+        assert_eq!(call(&root, "get_paper", &json!({"paperId": soil.id})).unwrap()["fulltext"], "linked");
         let found = find(json!({})).unwrap();
         assert_eq!((found["checked"].as_u64(), found["saved"].as_u64(), found["notFound"].as_u64(), found["failed"].as_u64()), (Some(2), Some(1), Some(1), Some(0)));
         let saved = found["papers"].as_array().unwrap().iter().find(|row| row["paperId"] == soil.id.as_str()).unwrap();
@@ -4857,6 +4919,17 @@ pub(crate) mod tests {
         let renamed = online("save_search", json!({"id": search, "name": "根", "enabled": false})).unwrap();
         assert_eq!((renamed["name"].as_str(), renamed["query"].as_str(), renamed["enabled"].as_bool()), (Some("根"), Some("root[Title]"), Some(false)));
 
+        // A new search is saved unasked; one that is there is changed once the person read what of it changes.
+        let tool = catalog().into_iter().find(|t| t.name == "save_search").unwrap();
+        assert!(!super::asks(&tool, &json!({"source": "pubmed", "query": "x"})) && !super::asks(&tool, &json!({"id": " ", "query": "x"})) && super::asks(&tool, &json!({"id": search, "query": "x"})));
+        let card = |args: Value| preview_call(&Store::open(&find_library(&root, "").unwrap().dir).unwrap(), "save_search", &args);
+        assert_eq!(card(json!({"id": search, "query": "cancer", "enabled": true, "maxResults": 500})).unwrap(), ["《根》的检索式：root[Title] → cancer", "《根》每次取回的篇数：10 → 500", "《根》改为启用：参与「全部运行」和定时更新"]);
+        assert_eq!(card(json!({"id": search, "source": "arxiv", "name": "茎"})).unwrap(), ["《根》的来源：PubMed → arXiv", "《根》的名称改为：茎"]);
+        assert_eq!(card(json!({"id": search, "name": "根"})).unwrap(), ["《根》：已经是这样，不改"]);
+        // What would be refused has no card: it fails by itself.
+        assert!(card(json!({"id": search, "maxResults": 0})).is_err() && card(json!({"id": "S-none", "query": "x"})).is_err());
+        assert_eq!(online("list_searches", json!({})).unwrap()["searches"][0]["query"], "root[Title]");
+
         let run = online("run_search", json!({"id": search})).unwrap();
         assert_eq!((run["total"].as_u64(), run["fetched"].as_u64(), run["added"].as_u64(), run["skipped"].as_u64()), (Some(88), Some(2), Some(1), Some(1)));
         assert_eq!(run["addedPapers"][0]["title"], "A new root atlas");
@@ -4874,10 +4947,10 @@ pub(crate) mod tests {
         let status = call(&root, "library_status", &json!({})).unwrap();
         // The sample's two papers, the one judged irrelevant among them, and the new one apart.
         assert_eq!((status["papers"].as_u64(), status["inbox"].as_u64()), (Some(2), Some(1)));
-        let paper = call(&root, "get_paper", &json!({"id": added["papers"][0]["id"]})).unwrap();
+        let paper = call(&root, "get_paper", &json!({"paperId": added["papers"][0]["id"]})).unwrap();
         assert_eq!(paper["inbox"], true);
         // An agent may suggest a decision about it; only the person lets it in.
-        let suggested = call(&root, "suggest_screening", &json!({"id": added["papers"][0]["id"], "verdict": "uncertain", "reason": "only a title"})).unwrap();
+        let suggested = call(&root, "suggest_screening", &json!({"paperId": added["papers"][0]["id"], "verdict": "uncertain", "reason": "only a title"})).unwrap();
         assert!(suggested.is_object());
         assert_eq!(call(&root, "library_status", &json!({})).unwrap()["inbox"], 1);
         // A failed run is on the record of the search.
@@ -4950,21 +5023,21 @@ pub(crate) mod tests {
     #[test]
     fn suggestions_are_not_decisions() {
         let (root, id) = sample();
-        let said = call(&root, "suggest_screening", &json!({"id": id, "verdict": "included", "reason": "用了 10x 平台", "excerpt": "prepared with 10x Genomics Chromium", "confidence": 0.8, "author": "codex"})).unwrap();
+        let said = call(&root, "suggest_screening", &json!({"paperId": id, "verdict": "included", "reason": "用了 10x 平台", "excerpt": "prepared with 10x Genomics Chromium", "confidence": 0.8, "author": "codex"})).unwrap();
         assert_eq!((said["excerptKept"].as_bool(), said["page"].as_u64(), said["screening"].as_str()), (Some(true), Some(2), Some("pending")));
-        let paper = call(&root, "get_paper", &json!({"id": id})).unwrap();
+        let paper = call(&root, "get_paper", &json!({"paperId": id})).unwrap();
         assert_eq!((paper["screening"].as_str(), paper["suggestion"]["verdict"].as_str(), paper["suggestion"]["author"].as_str(), paper["suggestion"]["basis"].as_str()), (Some("pending"), Some("included"), Some("codex"), Some("fulltext")));
         assert_eq!(call(&root, "list_papers", &json!({})).unwrap()["papers"][0]["suggested"], "included");
         // An invented quotation is dropped, and the caller is told.
-        let invented = call(&root, "suggest_screening", &json!({"id": id, "verdict": "irrelevant", "reason": "r", "excerpt": "This paper is about leaves only."})).unwrap();
+        let invented = call(&root, "suggest_screening", &json!({"paperId": id, "verdict": "irrelevant", "reason": "r", "excerpt": "This paper is about leaves only."})).unwrap();
         assert_eq!(invented["excerptKept"], false);
-        assert_eq!(call(&root, "get_paper", &json!({"id": id})).unwrap()["suggestion"]["excerpt"], "");
-        for (args, message) in [(json!({"id": id, "verdict": "pending", "reason": "r"}), "建议应为"), (json!({"id": id, "verdict": "included"}), "需要参数 reason"), (json!({"id": id, "verdict": "included", "reason": "r", "confidence": "high"}), "confidence"), (json!({"id": "P-none", "verdict": "included", "reason": "r"}), "文献不存在")] {
+        assert_eq!(call(&root, "get_paper", &json!({"paperId": id})).unwrap()["suggestion"]["excerpt"], "");
+        for (args, message) in [(json!({"paperId": id, "verdict": "pending", "reason": "r"}), "建议应为"), (json!({"paperId": id, "verdict": "included"}), "需要参数 reason"), (json!({"paperId": id, "verdict": "included", "reason": "r", "confidence": "high"}), "confidence"), (json!({"paperId": "P-none", "verdict": "included", "reason": "r"}), "文献不存在")] {
             let error = call(&root, "suggest_screening", &args).unwrap_err();
             assert!(error.contains(message), "{error}");
         }
         let schema = &catalog().into_iter().find(|t| t.name == "suggest_screening").unwrap().input_schema;
-        assert_eq!(cli_args(schema, &["P-1".into(), "included".into(), "理由".into(), "--confidence".into(), "0.7".into()]).unwrap(), json!({"id": "P-1", "verdict": "included", "reason": "理由", "confidence": 0.7}));
+        assert_eq!(cli_args(schema, &["P-1".into(), "included".into(), "理由".into(), "--confidence".into(), "0.7".into()]).unwrap(), json!({"paperId": "P-1", "verdict": "included", "reason": "理由", "confidence": 0.7}));
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -4978,24 +5051,24 @@ pub(crate) mod tests {
         let status = call(&root, "library_status", &json!({})).unwrap();
         assert_eq!((status["fields"][1]["name"].as_str(), status["fields"][1]["hint"].as_str(), status["fields"][1]["options"][1].as_str()), (Some("方法"), Some("测序方法"), Some("snRNA-seq")));
         // An option in another spelling is taken as that option; the quotation is found on its page.
-        let said = call(&root, "suggest_field", &json!({"id": id, "field": "方法", "value": "ScRNA seq", "excerpt": "Libraries were prepared with 10x Genomics Chromium", "author": "codex"})).unwrap();
+        let said = call(&root, "suggest_field", &json!({"paperId": id, "field": "方法", "value": "ScRNA seq", "excerpt": "Libraries were prepared with 10x Genomics Chromium", "author": "codex"})).unwrap();
         assert_eq!((said["values"][0].as_str(), said["excerptKept"].as_bool(), said["page"].as_u64(), said["current"].as_array().map(Vec::len)), (Some("scRNA-seq"), Some(true), Some(2), Some(0)));
         // The field is as it was; the proposal waits beside it.
-        let paper = call(&root, "get_paper", &json!({"id": id})).unwrap();
+        let paper = call(&root, "get_paper", &json!({"paperId": id})).unwrap();
         assert!(paper["fields"]["方法"].is_null());
         assert_eq!((paper["fieldProposals"][0]["field"].as_str(), paper["fieldProposals"][0]["values"][0].as_str(), paper["fieldProposals"][0]["author"].as_str()), (Some("方法"), Some("scRNA-seq"), Some("codex")));
         // What the field holds already does not wait; an invented quotation is dropped; nothing found is kept as that.
-        let held = call(&root, "suggest_field", &json!({"id": id, "field": "物种", "value": "Arabidopsis", "excerpt": "This paper is about leaves only."})).unwrap();
+        let held = call(&root, "suggest_field", &json!({"paperId": id, "field": "物种", "value": "Arabidopsis", "excerpt": "This paper is about leaves only."})).unwrap();
         assert_eq!((held["excerptKept"].as_bool(), held["current"][0].as_str()), (Some(false), Some("Arabidopsis")));
-        assert_eq!(call(&root, "get_paper", &json!({"id": id})).unwrap()["fieldProposals"].as_array().map(Vec::len), Some(1));
-        assert_eq!(call(&root, "suggest_field", &json!({"id": id, "field": "方法"})).unwrap()["values"], json!([]));
-        assert_eq!(call(&root, "get_paper", &json!({"id": id})).unwrap()["fieldProposals"], json!([]));
-        for (args, message) in [(json!({"id": id, "field": "方法", "value": "Smart-seq2"}), "单选词条"), (json!({"id": id, "field": "产地", "value": "x"}), "没有名为「产地」的词条"), (json!({"id": id, "value": "x"}), "需要参数 field"), (json!({"id": "P-none", "field": "物种", "value": "x"}), "文献不存在")] {
+        assert_eq!(call(&root, "get_paper", &json!({"paperId": id})).unwrap()["fieldProposals"].as_array().map(Vec::len), Some(1));
+        assert_eq!(call(&root, "suggest_field", &json!({"paperId": id, "field": "方法"})).unwrap()["values"], json!([]));
+        assert_eq!(call(&root, "get_paper", &json!({"paperId": id})).unwrap()["fieldProposals"], json!([]));
+        for (args, message) in [(json!({"paperId": id, "field": "方法", "value": "Smart-seq2"}), "单选词条"), (json!({"paperId": id, "field": "产地", "value": "x"}), "没有名为「产地」的词条"), (json!({"paperId": id, "value": "x"}), "需要参数 field"), (json!({"paperId": "P-none", "field": "物种", "value": "x"}), "文献不存在")] {
             let error = call(&root, "suggest_field", &args).unwrap_err();
             assert!(error.contains(message), "{error}");
         }
         let schema = &catalog().into_iter().find(|t| t.name == "suggest_field").unwrap().input_schema;
-        assert_eq!(cli_args(schema, &["P-1".into(), "物种".into(), "--value".into(), "拟南芥；水稻".into()]).unwrap(), json!({"id": "P-1", "field": "物种", "value": "拟南芥；水稻"}));
+        assert_eq!(cli_args(schema, &["P-1".into(), "物种".into(), "--value".into(), "拟南芥；水稻".into()]).unwrap(), json!({"paperId": "P-1", "field": "物种", "value": "拟南芥；水稻"}));
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -5102,10 +5175,10 @@ pub(crate) mod tests {
         let tools = catalog();
         let schema = |name: &str| &tools.iter().find(|t| t.name == name).unwrap().input_schema;
         let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
-        assert_eq!(cli_args(schema("get_paper"), &words("P-1 -l 根")).unwrap(), json!({"id": "P-1", "library": "根"}));
+        assert_eq!(cli_args(schema("get_paper"), &words("P-1 -l 根")).unwrap(), json!({"paperId": "P-1", "library": "根"}));
         assert_eq!(cli_args(schema("search_fulltext"), &words("chromium --paper-id P-1 --limit=5")).unwrap(), json!({"query": "chromium", "paperId": "P-1", "limit": 5}));
         assert_eq!(cli_args(schema("list_papers"), &[]).unwrap(), json!({}));
-        for (name, line, message) in [("list_papers", "stray", "多余的参数"), ("list_papers", "--limit ten", "应为整数"), ("list_papers", "--limit", "需要一个值"), ("list_papers", "--colour red", "没有参数 --colour"), ("get_paper", "--paper-id 1", "可用：--id --library")] {
+        for (name, line, message) in [("list_papers", "stray", "多余的参数"), ("list_papers", "--limit ten", "应为整数"), ("list_papers", "--limit", "需要一个值"), ("list_papers", "--colour red", "没有参数 --colour"), ("get_paper", "--id 1", "没有参数 --id。可用：")] {
             let error = cli_args(schema(name), &words(line)).unwrap_err();
             assert!(error.contains(message), "{line}: {error}");
         }
@@ -5116,18 +5189,18 @@ pub(crate) mod tests {
     #[test]
     fn papers_are_organised_and_manuscripts_read() {
         let (root, atlas) = sample();
-        let done = call(&root, "organise_papers", &json!({"changes": [{"id": atlas, "addTags": ["综述"], "starred": true, "note": "再读一遍方法"}]})).unwrap();
+        let done = call(&root, "organise_papers", &json!({"changes": [{"paperId": atlas, "addTags": ["综述"], "starred": true, "note": "再读一遍方法"}]})).unwrap();
         assert_eq!((done["changed"].as_u64(), done["papers"][0]["changed"].as_array().map(Vec::len)), (Some(1), Some(3)));
-        let paper = call(&root, "get_paper", &json!({"id": atlas})).unwrap();
+        let paper = call(&root, "get_paper", &json!({"paperId": atlas})).unwrap();
         assert!(paper.to_string().contains("综述") && paper.to_string().contains("助手所记"));
         // The decision stays the person's, whatever the call says.
-        assert!(call(&root, "organise_papers", &json!({"changes": [{"id": atlas, "screening": "included"}]})).unwrap_err().contains("suggest_screening"));
-        assert_eq!(describe_call("organise_papers", &json!({"changes": [{"id": "a"}, {"id": "b"}]})), "整理文献：2 篇");
+        assert!(call(&root, "organise_papers", &json!({"changes": [{"paperId": atlas, "screening": "included"}]})).unwrap_err().contains("suggest_screening"));
+        assert_eq!(describe_call("organise_papers", &json!({"changes": [{"paperId": "a"}, {"paperId": "b"}]})), "整理文献：2 篇");
         assert_eq!(describe_result(&Ok(done)), "改了 1 篇");
         // The command line writes the list as JSON.
         let tool = catalog().into_iter().find(|tool| tool.name == "organise_papers").unwrap();
-        let args = cli_args(&tool.input_schema, &["[{\"id\":\"a\",\"starred\":true}]".to_string()]).unwrap();
-        assert_eq!(args, json!({"changes": [{"id": "a", "starred": true}]}));
+        let args = cli_args(&tool.input_schema, &["[{\"paperId\":\"a\",\"starred\":true}]".to_string()]).unwrap();
+        assert_eq!(args, json!({"changes": [{"paperId": "a", "starred": true}]}));
 
         assert!(call(&root, "read_manuscript", &json!({})).unwrap_err().contains("还没有稿件"));
         let info = libraries::list(&root).remove(0);
@@ -5260,6 +5333,19 @@ pub(crate) mod tests {
         assert_eq!(fitted("list_papers", &json!({"limit": "ten", "notTags": [1]})).unwrap(), json!({"limit": "ten", "notTags": [1]}));
         // A section's whole text has a tool of its own: the one for changes does not take it, and says what it takes.
         assert_eq!(fitted("edit_section", &json!({"section": "导言", "text": "错误：应使用 edits 参数"})).unwrap_err(), "edit_section 没有参数 text。可用：edits、manuscript、section");
+        // An item of a list is held to its schema as the call is: the new words under another name took the old ones out,
+        // and tags under another name were left off, with both said to be done.
+        let edits = |one: Value| fitted("edit_section", &json!({"section": "导言", "edits": [{"old": "a", "new": "b"}, one]})).unwrap_err();
+        assert_eq!(edits(json!({"old": "c", "replacement": "d"})), "edit_section 的 edits 第 2 项没有参数 replacement。可用：new、old");
+        assert_eq!(edits(json!({"old": "c"})), "edit_section 的 edits 第 2 项缺少参数 new（要留空时写成空字符串）。");
+        assert!(edits(json!({"old": "c", "new": null})).contains("缺少参数 new") && edits(json!("c")).contains("应为对象"));
+        assert!(fitted("edit_translation", &json!({"section": "x", "edits": [{"old": "a"}]})).unwrap_err().contains("缺少参数 new"));
+        assert!(fitted("edit_section", &json!({"section": "x", "edits": [{"old": "a", "new": ""}, {"old": "", "new": "b"}]})).is_ok());
+        assert!(fitted("make_slides", &json!({"title": "t", "slides": [{"title": "a", "content": ["b"]}]})).unwrap_err().contains("没有参数 content"));
+        assert!(fitted("organise_papers", &json!({"changes": [{"paperId": "P1", "tags": ["a"]}]})).unwrap_err().contains("没有参数 tags。可用：addTags"));
+        // A paper is `paperId` in every tool, and a kept section of an outline is named by its id alone.
+        assert_eq!(fitted("get_paper", &json!({"id": "P1"})).unwrap_err(), "get_paper 没有参数 id。可用：paperId");
+        assert!(fitted("set_outline", &json!({"sections": [{"id": "S-1"}]})).is_ok() && fitted("set_outline", &json!({"sections": [{"kind": "methods"}]})).unwrap_err().contains("缺少参数 name"));
         assert!(fitted("no_such_tool", &json!({})).unwrap_err().contains("没有这个工具") && fitted("list_papers", &json!([1])).unwrap_err().contains("JSON 对象"));
     }
 
@@ -5750,7 +5836,7 @@ pub(crate) mod tests {
         let failed = lent(json!({"engine": "model"})).unwrap();
         assert_eq!((failed["files"][0]["outcome"].as_str(), failed["files"][0]["error"].as_str(), failed["remaining"].as_u64()), (Some("failed"), Some("这里画不出页面"), Some(0)));
         assert_eq!(describe_result(&Ok(failed)), "读出了 0 个文件的文字，1 个没有读成");
-        assert_eq!(call(&root, "get_paper", &json!({"id": leaf})).unwrap()["fulltext"], "textless");
+        assert_eq!(call(&root, "get_paper", &json!({"paperId": leaf})).unwrap()["fulltext"], "textless");
         // Read: the text page by page, who read it, and what the engine answered kept as it came.
         let done = lent(json!({})).unwrap();
         let row = &done["files"][0];
@@ -5764,7 +5850,7 @@ pub(crate) mod tests {
         assert_eq!((info.text_by.as_str(), info.pages_read, info.page_count), ("DeepSeek OCR", 3, 3));
         let (engine, raw) = store.ocr_pages(&file.id).unwrap().unwrap();
         assert!(engine == "deepseek" && raw.len() == 3 && raw[0].starts_with("<｜ref｜>"));
-        assert_eq!(call(&root, "get_paper", &json!({"id": leaf})).unwrap()["fulltext"], "stored");
+        assert_eq!(call(&root, "get_paper", &json!({"paperId": leaf})).unwrap()["fulltext"], "stored");
         assert!(call(&root, "read_fulltext", &json!({"paperId": leaf})).unwrap()["pages"][0]["text"].as_str().unwrap().starts_with("Leaves grow"));
         // Read, the library is left alone, though a page came back empty.
         assert_eq!(lent(json!({})).unwrap()["files"], json!([]));
@@ -5827,7 +5913,7 @@ pub(crate) mod tests {
         let by_paper = call(&root, "journal_metrics", &json!({"paperId": id})).unwrap();
         assert_eq!((by_paper["found"].as_bool(), by_paper["journal"]["quartile"].as_str()), (Some(true), Some("Q1")));
         assert_eq!(call(&root, "journal_metrics", &json!({"journal": "2041-1723"})).unwrap()["journal"], by_paper["journal"]);
-        assert_eq!(call(&root, "get_paper", &json!({"id": id})).unwrap()["journalMetrics"], by_paper["journal"]);
+        assert_eq!(call(&root, "get_paper", &json!({"paperId": id})).unwrap()["journalMetrics"], by_paper["journal"]);
         assert_eq!(call(&root, "journal_metrics", &json!({"journal": "Journal of Nothing At All Whatsoever"})).unwrap()["found"], false);
         assert!(call(&root, "journal_metrics", &json!({})).unwrap_err().contains("需要参数 journal"));
         std::fs::remove_dir_all(root).ok();

@@ -1635,8 +1635,8 @@ impl Store {
         Ok(searches)
     }
 
-    /// Create (empty id) or update a saved search.
-    pub fn save_search(&mut self, search: &mut SavedSearch) -> Result<()> {
+    /// A saved search as it is kept (its words trimmed, its name its source's when it has none), or why it cannot be.
+    pub fn check_search(&self, search: &mut SavedSearch) -> Result<()> {
         search.query = search.query.trim().to_string();
         search.name = search.name.trim().to_string();
         let Some((_, kind_name)) = crate::sources::KINDS.iter().find(|(key, _)| *key == search.kind) else { bail!("不支持的来源：{}", search.kind) };
@@ -1646,6 +1646,12 @@ impl Store {
         let most = crate::sources::ceiling(&search.kind);
         if !(1..=most).contains(&search.max_results) { bail!("{kind_name} 每次取回的篇数应在 1 到 {most} 之间。") }
         if search.name.is_empty() { search.name = kind_name.to_string() }
+        Ok(())
+    }
+
+    /// Create (empty id) or update a saved search.
+    pub fn save_search(&mut self, search: &mut SavedSearch) -> Result<()> {
+        self.check_search(search)?;
         if search.id.is_empty() {
             search.id = new_id("S");
             search.created_at = now_iso();

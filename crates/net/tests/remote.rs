@@ -241,7 +241,7 @@ fn reads_a_library(relay: Far) -> Far {
     // The tools that read.
     let (listed, _) = phone.call("list_papers", json!({"library": library})).unwrap();
     assert_eq!(listed["papers"][0]["title"], "Roots sense water");
-    let (record, _) = phone.call("get_paper", json!({"library": library, "id": paper})).unwrap();
+    let (record, _) = phone.call("get_paper", json!({"library": library, "paperId": paper})).unwrap();
     let file = record["files"][0]["id"].as_str().unwrap().to_string();
     // A tool that writes is refused, by its code.
     let refused = phone.call("import_pdf", json!({"library": library, "path": "/tmp/a.pdf"})).unwrap_err();
@@ -694,7 +694,7 @@ fn a_phone_takes_the_computers_own_relay_and_falls_back_to_the_far_one() {
     assert_eq!(phone.relay(), far.url());
     assert_eq!(phone.moved.last().map(String::as_str), Some(format!("now through {}", far.url()).as_str()));
     // Reads are answered by the far one from now on.
-    let (record, _) = phone.call("get_paper", json!({"library": library, "id": paper})).unwrap();
+    let (record, _) = phone.call("get_paper", json!({"library": library, "paperId": paper})).unwrap();
     assert_eq!(record["files"].as_array().map(Vec::len), Some(1), "{record}");
     // A computer that runs no relay of its own says so, and the phone forgets the near one.
     desk.set_near(None);
@@ -847,7 +847,7 @@ fn paired(size: usize, each: Duration) -> (Far, Desk, PhoneSide, PathBuf, String
 fn what_a_screen_asks_at_once_waits_its_turn() {
     let (_relay, _desk, mut phone, root, library, paper) = paired(1_000, Duration::from_millis(300));
     // A paper's screen asks four things and the PDF beside it a fifth, before the first is answered; and twice that.
-    let asked: Vec<String> = (0..10).map(|_| phone.send(json!({"do": "call", "tool": "get_paper", "args": {"library": library, "id": paper}})).unwrap()).collect();
+    let asked: Vec<String> = (0..10).map(|_| phone.send(json!({"do": "call", "tool": "get_paper", "args": {"library": library, "paperId": paper}})).unwrap()).collect();
     for id in &asked {
         let answer = phone.answer(id, Duration::from_secs(20)).unwrap();
         assert_eq!(answer.head["ok"]["title"], "Roots sense water", "{}", answer.head);
@@ -860,7 +860,7 @@ fn a_file_the_phone_wants_no_more_of_is_not_sent_to_its_end() {
     // More than the relay keeps for a phone that fetches nothing: the desk is in the middle of it when the phone stops it.
     let size = wisp_core::relay::QUEUE_MOST + (8 << 20);
     let (_relay, _desk, mut phone, root, library, paper) = paired(size, Duration::ZERO);
-    let (record, _) = phone.call("get_paper", json!({"library": library, "id": paper})).unwrap();
+    let (record, _) = phone.call("get_paper", json!({"library": library, "paperId": paper})).unwrap();
     let file = record["files"][0]["id"].clone();
     let wait = Duration::from_secs(30);
     // As many as are sent at once, and one that waits its turn: calls are answered beside them all the same.
@@ -870,7 +870,7 @@ fn a_file_the_phone_wants_no_more_of_is_not_sent_to_its_end() {
         let stop = phone.send(json!({"do": "stop", "ask": id})).unwrap();
         assert_eq!(phone.answer(&stop, wait).unwrap().head["ok"], json!({}));
     }
-    phone.call("get_paper", json!({"library": library, "id": paper})).unwrap();
+    phone.call("get_paper", json!({"library": library, "paperId": paper})).unwrap();
     for id in &files {
         while let Ok(frame) = phone.next(id, Duration::from_millis(500)) {
             assert!(frame.head.get("error").is_none(), "{}", frame.head);

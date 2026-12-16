@@ -32,7 +32,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584952-bf20fad1a5f60eeb"
+    "paperId": "P-1796978584952-bf20fad1a5f60eeb"
    },
    "file": "calls/005-get_paper.json"
   },
@@ -57,7 +57,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584953-51a4bd4155710b6a"
+    "paperId": "P-1796978584953-51a4bd4155710b6a"
    },
    "file": "calls/008-get_paper.json"
   },
@@ -82,7 +82,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584953-5b36516661598a4a"
+    "paperId": "P-1796978584953-5b36516661598a4a"
    },
    "file": "calls/011-get_paper.json"
   },
@@ -107,7 +107,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584953-6e4da82dc8638170"
+    "paperId": "P-1796978584953-6e4da82dc8638170"
    },
    "file": "calls/014-get_paper.json"
   },
@@ -132,7 +132,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584953-7422e8cbb770ad9f"
+    "paperId": "P-1796978584953-7422e8cbb770ad9f"
    },
    "file": "calls/017-get_paper.json"
   },
@@ -157,7 +157,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584954-0f2c700021c10647"
+    "paperId": "P-1796978584954-0f2c700021c10647"
    },
    "file": "calls/020-get_paper.json"
   },
@@ -182,7 +182,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584954-37cae96818d545aa"
+    "paperId": "P-1796978584954-37cae96818d545aa"
    },
    "file": "calls/023-get_paper.json"
   },
@@ -207,7 +207,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584954-9953280059e1e4d2"
+    "paperId": "P-1796978584954-9953280059e1e4d2"
    },
    "file": "calls/026-get_paper.json"
   },
@@ -232,7 +232,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584954-e1bb9d942fd4f994"
+    "paperId": "P-1796978584954-e1bb9d942fd4f994"
    },
    "file": "calls/029-get_paper.json"
   },
@@ -257,7 +257,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584955-47908fd5c4ab1b29"
+    "paperId": "P-1796978584955-47908fd5c4ab1b29"
    },
    "file": "calls/032-get_paper.json"
   },
@@ -282,7 +282,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584933-b882fd5f45408991",
-    "id": "P-1796978584955-9dbfff6986de2c2a"
+    "paperId": "P-1796978584955-9dbfff6986de2c2a"
    },
    "file": "calls/035-get_paper.json"
   },
@@ -344,7 +344,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584881-0fe462409d015ed9",
-    "id": "P-1796978584903-adcab84abeb4aa32"
+    "paperId": "P-1796978584903-adcab84abeb4aa32"
    },
    "file": "calls/043-get_paper.json"
   },
@@ -369,7 +369,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584881-0fe462409d015ed9",
-    "id": "P-1796978688248-48118481c264913b"
+    "paperId": "P-1796978688248-48118481c264913b"
    },
    "file": "calls/046-get_paper.json"
   },
@@ -476,7 +476,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584842-04c35ff06a3b69ac",
-    "id": "P-1796978584879-11385ed40f7aa888"
+    "paperId": "P-1796978584879-11385ed40f7aa888"
    },
    "file": "calls/059-get_paper.json"
   },
@@ -501,7 +501,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584842-04c35ff06a3b69ac",
-    "id": "P-1796978584879-d64904b9b429edf6"
+    "paperId": "P-1796978584879-d64904b9b429edf6"
    },
    "file": "calls/062-get_paper.json"
   },
@@ -526,7 +526,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584842-04c35ff06a3b69ac",
-    "id": "P-1796978584880-988b27559b34c186"
+    "paperId": "P-1796978584880-988b27559b34c186"
    },
    "file": "calls/065-get_paper.json"
   },
@@ -551,7 +551,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584842-04c35ff06a3b69ac",
-    "id": "P-1796978584880-7948c40c912610fd"
+    "paperId": "P-1796978584880-7948c40c912610fd"
    },
    "file": "calls/068-get_paper.json"
   },
@@ -576,7 +576,7 @@
    "tool": "get_paper",
    "args": {
     "library": "L-1796978584842-04c35ff06a3b69ac",
-    "id": "P-1796978584880-22a53dcbffce4ac7"
+    "paperId": "P-1796978584880-22a53dcbffce4ac7"
    },
    "file": "calls/071-get_paper.json"
   },

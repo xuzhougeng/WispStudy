@@ -1943,7 +1943,7 @@ mod tests {
         let read = webpage::article(page, "https://mp.weixin.qq.com/s/abc");
         let row = add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read), false, "").unwrap();
         assert_eq!((row["outcome"].as_str(), row["kind"].as_str(), row["title"].as_str()), (Some("added"), Some("article"), Some("读博第三年的一点体会")));
-        let paper = tools::call(&root, "get_paper", &json!({"library": library, "id": row["paperId"]}), &fetch, &download).unwrap();
+        let paper = tools::call(&root, "get_paper", &json!({"library": library, "paperId": row["paperId"]}), &fetch, &download).unwrap();
         assert_eq!((paper["journal"].as_str(), paper["year"].as_i64()), (Some("实验室日常"), Some(2024)));
         let text = tools::call(&root, "read_fulltext", &json!({"library": library, "paperId": row["paperId"]}), &fetch, &download).unwrap();
         assert!(text.to_string().contains("写给刚开始做实验的人"), "{text}");
@@ -1977,14 +1977,14 @@ mod tests {
         let row = add(&desk, &library, url, Some(&read), true, "知识库").unwrap();
         assert_eq!((row["outcome"].as_str(), row["kind"].as_str(), row["whole"].as_bool(), row["tag"].as_str()), (Some("added"), Some("article"), Some(true), Some("知识库")));
         assert_eq!(row["papers"].as_array().map(Vec::len), Some(1));
-        let paper = tools::call(&root, "get_paper", &json!({"library": library, "id": row["paperId"]}), &fetch, &download).unwrap();
+        let paper = tools::call(&root, "get_paper", &json!({"library": library, "paperId": row["paperId"]}), &fetch, &download).unwrap();
         assert_eq!((paper["source"].as_str(), paper["tags"].clone()), (Some("网页文章"), json!(["知识库"])));
         let text = tools::call(&root, "read_fulltext", &json!({"library": library, "paperId": row["paperId"]}), &fetch, &download).unwrap();
         assert!(text.to_string().contains("值得一读"), "{text}");
         // Again, the tag written another way: held, and the tag the library has is not put twice.
         let again = add(&desk, &library, url, Some(&read), true, " ＃知识库").unwrap();
         assert_eq!((again["outcome"].as_str(), again["paperId"].clone()), (Some("held"), row["paperId"].clone()));
-        let paper = tools::call(&root, "get_paper", &json!({"library": library, "id": row["paperId"]}), &fetch, &download).unwrap();
+        let paper = tools::call(&root, "get_paper", &json!({"library": library, "paperId": row["paperId"]}), &fetch, &download).unwrap();
         assert_eq!(paper["tags"], json!(["知识库"]));
         let _ = std::fs::remove_dir_all(&root);
     }

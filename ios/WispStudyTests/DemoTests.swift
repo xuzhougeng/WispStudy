@@ -65,12 +65,12 @@ final class DemoTests: XCTestCase {
         let paper = try XCTUnwrap(fixtures.demoPaper)
         let papers = try await peer.call("list_papers", ["library": .string(paper.library), "query": "root tip"]).json
         XCTAssertEqual(papers["papers"].array.map { $0["id"].text }, [paper.paper])
-        let record = try await peer.call("get_paper", ["library": .string(paper.library), "id": .string(paper.paper)]).json
+        let record = try await peer.call("get_paper", ["library": .string(paper.library), "paperId": .string(paper.paper)]).json
         XCTAssertEqual(record["title"].text, paper.title)
         let marks = try await peer.call("list_pdf_annotations", ["library": .string(paper.library), "paperId": .string(paper.paper), "limit": 50]).json
         XCTAssertEqual(marks["annotations"].array.count, 4)
         do {
-            _ = try await peer.call("get_paper", ["library": .string(paper.library), "id": "P-none"])
+            _ = try await peer.call("get_paper", ["library": .string(paper.library), "paperId": "P-none"])
             XCTFail("a paper that is not there")
         } catch let error as PeerError {
             XCTAssertEqual(error.code, .notFound)
@@ -118,7 +118,7 @@ final class DemoTests: XCTestCase {
         XCTAssertNil(router.withoutPDF)
 
         let bare = try XCTUnwrap(fixtures.calls.first { $0.tool == "get_paper" && !$0.answer["files"].array.contains { $0["format"].text == "pdf" } })
-        let link = OpenLink(library: bare.args["library"]?.text ?? "", paper: bare.args["id"]?.text ?? "", page: 3)
+        let link = OpenLink(library: bare.args["library"]?.text ?? "", paper: bare.args["paperId"]?.text ?? "", page: 3)
         let empty = Router(peer: DemoPeer(pace: 0))
         await empty.openFirstPDF(link)
         XCTAssertEqual(empty.path, [])

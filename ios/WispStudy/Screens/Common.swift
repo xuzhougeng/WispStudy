@@ -576,7 +576,7 @@ final class Router {
         resolving = true
         defer { resolving = false }
         var target = PDFTarget(library: link.library, paper: link.paper, file: "", page: link.page, quote: link.quote)
-        if let peer, let record = try? await peer.call("get_paper", ["library": .string(link.library), "id": .string(link.paper)]).json {
+        if let peer, let record = try? await peer.call("get_paper", ["library": .string(link.library), "paperId": .string(link.paper)]).json {
             guard let pdf = record["files"].array.first(where: { $0["format"].text == "pdf" }) else {
                 withoutPDF = link
                 return

@@ -52,16 +52,16 @@ final class OfflineShelfTests: XCTestCase {
         list.libraries = ["L-1"]
         list.write(shelf)
         let big = JSON.string(String(repeating: "x", count: 4000))
-        for n in 0..<5 { shelf.keep("get_paper", ["id": .number(Double(n))], ["text": big]) }
+        for n in 0..<5 { shelf.keep("get_paper", ["paperId": .number(Double(n))], ["text": big]) }
         shelf.settle()
         // The first two read long ago, and the list older still.
-        for n in 0..<2 { try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: fileOf(shelf, ["id": .number(Double(n))]).path) }
+        for n in 0..<2 { try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: fileOf(shelf, ["paperId": .number(Double(n))]).path) }
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: KeptList.url(shelf).path)
         OfflineShelf.trim(root: root, cap: OfflineShelf.size(root: root) - 5000)
-        XCTAssertNil(shelf.kept("get_paper", ["id": 0]))
-        XCTAssertNil(shelf.kept("get_paper", ["id": 1]))
-        XCTAssertNotNil(shelf.kept("get_paper", ["id": 2]))
-        XCTAssertNotNil(shelf.kept("get_paper", ["id": 4]))
+        XCTAssertNil(shelf.kept("get_paper", ["paperId": 0]))
+        XCTAssertNil(shelf.kept("get_paper", ["paperId": 1]))
+        XCTAssertNotNil(shelf.kept("get_paper", ["paperId": 2]))
+        XCTAssertNotNil(shelf.kept("get_paper", ["paperId": 4]))
         XCTAssertEqual(KeptList.read(shelf).libraries, ["L-1"], "the list of what was kept is never taken by the cap")
     }
 
@@ -80,22 +80,22 @@ final class OfflineShelfTests: XCTestCase {
 
     func testAFreshAnswerIsKeptAndTheKeptOneGivenWhenTheRequestFailsSo() async throws {
         let shelf = OfflineShelf(room: "4444444444444444dddddddddddddddd", root: root)
-        let fresh = try await shelf.answer("get_paper", ["id": "P-1"], presence: { .here }) { CallAnswer(json: ["title": "根尖"]) }
+        let fresh = try await shelf.answer("get_paper", ["paperId": "P-1"], presence: { .here }) { CallAnswer(json: ["title": "根尖"]) }
         XCTAssertEqual(fresh.json["title"].text, "根尖")
         let served = expectation(forNotification: OfflineShelf.served, object: shelf)
-        let kept = try await shelf.answer("get_paper", ["id": "P-1"], presence: { .connecting }) { throw PeerError.offline() }
+        let kept = try await shelf.answer("get_paper", ["paperId": "P-1"], presence: { .connecting }) { throw PeerError.offline() }
         XCTAssertEqual(kept.json["title"].text, "根尖")
         await fulfillment(of: [served], timeout: 2)
         // What the computer refused is not covered over by the kept answer.
         do {
-            _ = try await shelf.answer("get_paper", ["id": "P-1"], presence: { .here }) { throw PeerError(code: .notFound, message: "没有") }
+            _ = try await shelf.answer("get_paper", ["paperId": "P-1"], presence: { .here }) { throw PeerError(code: .notFound, message: "没有") }
             XCTFail()
         } catch let error as PeerError {
             XCTAssertEqual(error.code, .notFound)
         }
         // Nothing kept: the failure is the screen's.
         do {
-            _ = try await shelf.answer("get_paper", ["id": "P-2"], presence: { .offline }) { throw PeerError.offline() }
+            _ = try await shelf.answer("get_paper", ["paperId": "P-2"], presence: { .offline }) { throw PeerError.offline() }
             XCTFail()
         } catch let error as PeerError {
             XCTAssertEqual(error.code, .offline)
@@ -159,7 +159,7 @@ final class OfflineShelfTests: XCTestCase {
         let papers = try await peer.call("list_papers", ["library": "L-1", "limit": 200]).json
         XCTAssertEqual(papers["papers"][0]["title"].text, "根尖的细胞")
         // Never seen: the screen is told why.
-        do { _ = try await peer.call("get_paper", ["library": "L-1", "id": "P-1"]); XCTFail() } catch let error as PeerError { XCTAssertEqual(error.code, .offline) }
+        do { _ = try await peer.call("get_paper", ["library": "L-1", "paperId": "P-1"]); XCTFail() } catch let error as PeerError { XCTAssertEqual(error.code, .offline) }
         // Kept under this pairing's room, and the PDFs and podcasts named by it.
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(relay.keys.room).path))
         XCTAssertEqual(peer.cacheScope, String(relay.keys.room.prefix(12)) + "-")
