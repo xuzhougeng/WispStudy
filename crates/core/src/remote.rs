@@ -618,6 +618,14 @@ impl Request {
     }
 }
 
+/// A call's arguments under the names phones of earlier versions sent: `get_paper` named the paper `id` until 0.40.0
+/// (PR 810 made it `paperId` in every tool), and a phone not yet updated still sends that. Kept so an update of the
+/// computer does not stop such a phone from opening papers.
+fn earlier_names(tool: &str, mut args: Value) -> Value {
+    if tool == "get_paper" && args.get("paperId").is_none() && let Some(map) = args.as_object_mut() && let Some(paper) = map.remove("id") { map.insert("paperId".into(), paper); }
+    args
+}
+
 /// The request a frame's head holds. `Err(Some(answer))` for one that names itself and cannot be answered (a newer
 /// version, an unknown `do`), `Err(None)` for one without an id, which nothing can answer.
 pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
@@ -631,7 +639,7 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
     }
     Ok(match head["do"].as_str().unwrap_or_default() {
         "hello" => Request::Hello { id, device: serde_json::from_value(head["device"].clone()).unwrap_or_default() },
-        "call" => Request::Call { id, tool: words("tool"), args: if head["args"].is_object() { head["args"].clone() } else { json!({}) } },
+        "call" => { let tool = words("tool"); let args = earlier_names(&tool, if head["args"].is_object() { head["args"].clone() } else { json!({}) }); Request::Call { id, tool, args } }
         "reading" => Request::Reading { id },
         "readingFile" => Request::ReadingFile { id, file: words("file"), from: head["from"].as_u64().unwrap_or(0) },
         "received" => Request::Received { id, file: words("file") },
@@ -1804,6 +1812,18 @@ mod tests {
         assert_eq!(tag, "知识库");
         let head = json!({"v": 1, "id": "p1", "do": "podcast", "library": "L", "paper": "P"});
         assert_eq!(request(&head), Ok(Request::Podcast { id: "p1".into(), library: "L".into(), paper: "P".into() }));
+    }
+
+    #[test]
+    fn a_phone_of_an_earlier_version_still_opens_a_paper() {
+        // Before 0.40.0 a phone named the paper of get_paper `id`.
+        let head = json!({"v": 1, "id": "c1", "do": "call", "tool": "get_paper", "args": {"library": "L", "id": "P-1"}});
+        assert_eq!(request(&head), Ok(Request::Call { id: "c1".into(), tool: "get_paper".into(), args: json!({"library": "L", "paperId": "P-1"}) }));
+        // The name of now is left as it is, and other tools are not read anew.
+        let head = json!({"v": 1, "id": "c2", "do": "call", "tool": "get_paper", "args": {"library": "L", "paperId": "P-2", "id": "x"}});
+        assert_eq!(request(&head), Ok(Request::Call { id: "c2".into(), tool: "get_paper".into(), args: json!({"library": "L", "paperId": "P-2", "id": "x"}) }));
+        let head = json!({"v": 1, "id": "c3", "do": "call", "tool": "list_figures", "args": {"library": "L", "id": "P-3"}});
+        assert_eq!(request(&head), Ok(Request::Call { id: "c3".into(), tool: "list_figures".into(), args: json!({"library": "L", "id": "P-3"}) }));
     }
 
     #[test]
