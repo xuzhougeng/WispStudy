@@ -34,9 +34,9 @@ const IMAGE_TOKENS: usize = 1_500;
 /// The room Claude is asked to keep for its answer (`max_tokens` of `ai::chat_request`).
 const ANSWER_ROOM: usize = 64_000;
 /// What the instructions and the tool table of a conversation come to before any document. A library's conversation
-/// is given the tools of no group (`tools::table`): with its instructions, 19,500 tokens as Claude Haiku 5.5 counts
-/// them and 10,400 as DeepSeek does, 12,400 by `tokens` (measured 2026-12-03, `cache_probe`; all 64 tools were 36,800
-/// and 21,500). The one that writes a manuscript has two groups more, some 5,000 by `tokens`.
+/// is given the tools of no group (`tools::table`): with its instructions, 13,100 by `tokens` (2026-12-16). The one that
+/// writes a manuscript has two groups more and comes to 17,400, one of the home page has `import` and comes to 18,300.
+/// A test of `tools` holds the tools of no group to a size, since this room is what they are to stay in.
 const FIXED_ROOM: usize = 20_000;
 /// The turns before the one being answered whose tool results are left whole by the first layer.
 pub const RECENT_TURNS: usize = 3;

@@ -222,6 +222,12 @@ impl Context {
         self.instructions = self.instructions.replace(READS_MANUSCRIPTS, WRITES_MANUSCRIPT);
     }
 
+    /// Whether the documents name Word files of the paper (`add_attachments`), which a tool of the group `files` reads:
+    /// the window then has the group in the conversation's table from the start (`tools::table`).
+    pub fn names_files(&self) -> bool {
+        self.documents.contains(WORD_FILES)
+    }
+
     /// 副表: the attachments of the paper being read that are tables, named with the ids `read_table` reads them
     /// by. Their rows are not among the documents: a table of twenty thousand genes is read for what is asked.
     /// Its Word files (a supplement's legends and methods, #567) are named by the path `read_text_file` reads them by.
@@ -236,7 +242,8 @@ impl Context {
         }
         let words: Vec<&PaperFile> = ours().filter(|file| file.format.eq_ignore_ascii_case("docx")).collect();
         if !words.is_empty() {
-            self.documents.push_str("\n## Word 附件\n这篇文献还有下面的 Word 文件作附件（补充材料之类），内容没有放在这里：问题涉及其中的图注、补充方法、补充表格时，用 read_text_file 按 path 读取，或先用 search_text_file 找词。\n");
+            self.documents.push_str(WORD_FILES);
+            self.documents.push_str("这篇文献还有下面的 Word 文件作附件（补充材料之类），内容没有放在这里：问题涉及其中的图注、补充方法、补充表格时，用 read_text_file 按 path 读取，或先用 search_text_file 找词。\n");
             for file in words {
                 self.documents.push_str(&format!("- {}（path: {}，{}）\n", file.title, file.local_path, crate::model::file_size(file.size_bytes)));
             }
@@ -313,6 +320,9 @@ fn record(label_text: &str, p: &Paper, fields: &[FieldDef]) -> String {
     out
 }
 
+/// The heading under which a context names a paper's Word files (`Context::add_attachments`).
+const WORD_FILES: &str = "\n## Word 附件\n";
+
 /// How the assistant answers about a library's papers: what every conversation's instructions end with.
 /// The rule of `RULES` on the person's manuscripts, for a conversation that reads them and writes none.
 const READS_MANUSCRIPTS: &str = "- list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript（在 more_tools 的 writing 一组里）把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。";
@@ -333,7 +343,7 @@ const RULES: &str = "回答时遵循：\n\
 - search_online 可以在 PubMed、Europe PMC、Crossref、arXiv 里试检索，不写入文献库。保存或删除检索式、运行导入、撤销导入会改动文献库：只在用户明确要求时使用，并说明做了什么。收录判断由用户本人做出：你可以用 suggest_screening 提出建议，它会出现在筛选页等用户确认。自定义词条也一样由用户写入：你可以用 suggest_field 为一篇文献的一个词条提出取值和原文依据，它会出现在提取页等用户确认。\n\
 - 用户要求整理文献（打标签、加星标、改阅读状态、记一段笔记）时用 organise_papers，一次调用写全所有要改的文献；用户会先看到每一篇要改什么再决定是否允许。标签优先用文献库已有的。没有被要求时不要整理。\n\
 - list_pdf_annotations 读取用户在 PDF 上的下划线、高亮、方框、便签、文本框和笔记；用户提到划线、标注、阅读重点时主动读取。quote 是用户选中的原文，note 是用户自己的理解，不能把笔记当作论文结论。用 resourceId 区分同一文献的不同附件，页码属于该附件；引用前核对原文上下文。\n\
-- read_table 读文献的表格附件（副表、补充表格：.xlsx、.csv、.tsv），附件的 ID 见 get_paper 的 files。用户问到补充表格、附表里的数据（某个基因的表达量、引物序列、样本信息）时主动去读，不要只凭正文里对它的描述作答；表很大时用 find 只取含某个词的行。说到表里的数据时写明出自哪个附件的哪个表和第几行，后面照常跟文献标签；表里没有的数值不要编。Word 的 .docx 附件（补充材料的图注、方法、表格）用 read_text_file 读，path 见 get_paper 的 files；图片本身读不到，只读得到它在哪里和图注。\n\
+- read_table 读文献的表格附件（副表、补充表格：.xlsx、.csv、.tsv），附件的 ID 见 get_paper 的 files。用户问到补充表格、附表里的数据（某个基因的表达量、引物序列、样本信息）时主动去读，不要只凭正文里对它的描述作答；表很大时用 find 只取含某个词的行。说到表里的数据时写明出自哪个附件的哪个表和第几行，后面照常跟文献标签；表里没有的数值不要编。Word 的 .docx 附件（补充材料的图注、方法、表格）用 read_text_file 读（工具表里没有它时用 more_tools 取 files 一组），path 见 get_paper 的 files；图片本身读不到，只读得到它在哪里和图注。\n\
 - 文献的图和表：你读得到图注（read_fulltext_section 的 legends）和正文里的描述，看不到图片本身；图注和正文没写的图中细节不要断言。说到某张图或表时照文献的写法写出图号，后面跟文献标签，如「Fig. 2b [P3 p.5]」：窗口里图号可以点，点了就在 PDF 里打开那张图。所以用户要看某张图时，写出图号并告诉他点它即可，不需要他截图或收藏，也不用为此查 list_figures（它查的是图片库：用户收藏、上传、生成的图片，不是文献里有哪些图；那里没有不等于文献没有图）。只有用户要你解读图里的内容时，才请他在这篇文献的「提问」里输入 @ 选这张图（图片会随问题发给你），或把截图贴进来。\n\
 - list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript（在 more_tools 的 writing 一组里）把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。\n\
 - 工具结果里每篇文献带有 label，就是引用它时用的标签；工具的 paperId 参数可以直接填标签（如 P3）。没有保存全文的文献只有记录和摘要，回答依据的只是摘要时要说明。\n\
@@ -3057,7 +3067,9 @@ mod tests {
         files[4].local_path = "papers/b/gut sup.docx".into();
         let mut ctx = build_context("L", "", &[&a, &b], &[], &BTreeMap::new(), &[], &Scope::Paper("b".into()), "q", &[]);
         let before = ctx.documents.clone();
+        assert!(!ctx.names_files());
         ctx.add_attachments("b", &files);
+        assert!(ctx.names_files());
         // The paper's own tables, by the id `read_table` takes; not its PDFs, not another paper's files.
         assert!(ctx.documents.contains("- Table S1.xlsx（resourceId: R-1，2 KB）") && ctx.documents.contains("resourceId: R-4") && ctx.documents.contains("read_table"));
         assert!(!ctx.documents.contains("R-2") && !ctx.documents.contains("R-3"));
