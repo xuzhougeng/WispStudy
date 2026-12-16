@@ -43,7 +43,13 @@ fn names(sections: &[Section]) -> String {
 /// The outline as the tools say it: each section with its number (3.1 is the first subsection of the third section) and level.
 pub fn outline_of(manuscript: &Manuscript) -> Vec<Value> {
     let numbers = manuscript::numbers(&manuscript.sections);
-    manuscript.sections.iter().zip(numbers).map(|(s, number)| json!({"id": s.id, "number": number, "level": s.level, "name": s.name, "kind": s.kind, "characters": s.body.chars().count()})).collect()
+    manuscript.sections.iter().zip(numbers).map(|(s, number)| json!({"id": s.id, "number": number, "level": s.level, "name": s.name, "kind": s.kind, "characters": s.body.chars().count(), "words": manuscript::text_length(&s.body).0})).collect()
+}
+
+/// How long the whole of a manuscript is, as its outline counts each section (`manuscript::text_length`): what a
+/// tool says beside the sections' own, so that nobody has to add them up or count the text again.
+pub fn words_of(manuscript: &Manuscript) -> usize {
+    manuscript.sections.iter().map(|s| manuscript::text_length(&s.body).0).sum()
 }
 
 /// The manuscript `wanted` names by id or title; the only one when nothing is said.
@@ -98,6 +104,7 @@ fn keep(store: &mut Store, manuscript: &Manuscript, section: &Section, body: &st
         "section": {"id": section.id, "name": section.name},
         "edited": changed,
         "characters": body.chars().count(),
+        "words": manuscript::text_length(body).0,
     });
     if !unknown.is_empty() { out["unknownCitations"] = json!(unknown) }
     Ok(out)
@@ -468,9 +475,10 @@ pub fn note(asked: &Asked) -> String {
     );
     for (section, number) in manuscript.sections.iter().zip(manuscript::numbers(&manuscript.sections)) {
         let kind = SECTIONS.iter().find(|(key, _)| *key == section.kind).map_or(section.kind.as_str(), |(_, name)| name);
-        let length = section.body.chars().filter(|c| !c.is_whitespace()).count();
+        // As the outline beside the conversation counts it: letters of Chinese (字), words of a language that spaces them (词).
+        let length = if section.body.trim().is_empty() { "未写".to_string() } else { manuscript::length_said(&section.body) };
         let indent = "  ".repeat(section.level.saturating_sub(1) as usize);
-        out.push_str(&format!("{indent}{number} {} · {} · {kind} · {}{}\n", section.id, section.name, if length == 0 { "未写".to_string() } else { format!("{length} 字") }, if section.id == asked.showing { " ← 右边正显示这一节" } else { "" }));
+        out.push_str(&format!("{indent}{number} {} · {} · {kind} · {length}{}\n", section.id, section.name, if section.id == asked.showing { " ← 右边正显示这一节" } else { "" }));
     }
     if asked.quoted {
         out.push_str("用户这次的话前面引了稿件里的文字：每段上面一行写着它选自哪一节（或哪种语言的译稿的哪一段），下面以 > 开头的几行是原文。这次的要求多半是针对这些文字的；要改时在所注的那一节里找到它们，别处不动。\n");
@@ -1121,8 +1129,13 @@ mod tests {
         let now = store.manuscript(&made.id).unwrap().unwrap();
         let said = note(&Asked { manuscript: &now, showing: &now.sections[1].id, quoted: true, beside: None });
         assert!(said.contains(&format!("（ID {}）", now.id)) && said.contains("正文用中文写"));
-        assert!(said.contains(&format!("2 {} · {} · 导言 · 6 字 ← 右边正显示这一节", now.sections[1].id, now.sections[1].name)));
+        assert!(said.contains(&format!("2 {} · {} · 导言 · 5 字 ← 右边正显示这一节", now.sections[1].id, now.sections[1].name)));
         assert!(said.contains(&format!("1 {} · {} · 摘要 · 未写\n", now.sections[0].id, now.sections[0].name)));
+        // A section in English is as long as its words, not its letters: what a limit of words is held against.
+        store.save_section_body(&made.sections[1].id, "Roots grow well in the dark [@Zhang2021].").unwrap();
+        let english = store.manuscript(&made.id).unwrap().unwrap();
+        assert!(note(&Asked { manuscript: &english, showing: "", quoted: false, beside: None }).contains(" · 导言 · 7 词\n"));
+        assert_eq!((outline_of(&english)[1]["words"].as_u64(), outline_of(&english)[1]["characters"].as_u64(), words_of(&english)), (Some(7), Some(41), 7));
         // Passages quoted before the question: the note says how to read them, and only then.
         assert!(said.contains("用户这次的话前面引了稿件里的文字") && said.contains("以 > 开头的几行是原文"));
         assert!(!note(&Asked { manuscript: &now, showing: "", quoted: false, beside: None }).contains("引了稿件里的文字"));
