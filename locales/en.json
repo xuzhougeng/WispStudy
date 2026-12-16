@@ -2728,6 +2728,7 @@
   "模型服务暂时不可用": "the model service is unavailable for now",
   "请求被拒绝": "the request was refused",
   "一分钟内没有答完，没有再等。": "No answer within a minute; gave up waiting.",
+  "这一步没有收到模型的内容：它说要调用工具，却没有发来调用，自动重试后仍是这样。可以再试一次，或换一个模型。": "Nothing came from the model in this step: it said it would call a tool and sent no call, and asking again brought the same. Try again, or choose another model.",
   "没有连上服务器（连接超时），请检查网络和代理设置": "could not connect to the server (the connection timed out), check the network and the proxy settings",
   "连接被拒绝，请检查服务地址和代理设置": "the connection was refused, check the service address and the proxy settings",
   "连接被中途断开（网络不稳，或被服务器、代理、防火墙切断），请稍后再试，反复出现时检查网络和代理设置": "the connection was cut off midway (an unsteady network, or the server, a proxy or a firewall cut it), try again later and check the network and the proxy settings if it keeps happening",

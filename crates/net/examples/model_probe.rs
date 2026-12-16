@@ -540,7 +540,8 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
                 ChatEvent::Used(used) => run.used = (run.used.0 + used.input, run.used.1 + used.output),
                 ChatEvent::Error(error) => return Err(error),
                 ChatEvent::Text(text) => run.said.push_str(&text),
-                ChatEvent::Retrying(..) => {}
+                // A step asked for again is no fault of the answer, and is seen among what was called.
+                ChatEvent::Retrying(_, why) => run.called.push(format!("（重试：{why}）")),
             }
         }
         let turn = turn.ok_or("the stream ended without a turn")?;

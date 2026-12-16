@@ -17,7 +17,7 @@
 //! `library_status`; given their results, it answers and cites the first
 //! paper the search returned, saying how many pictures came with the
 //! conversation (a question containing 「试试长回答」 adds a dozen
-//! paragraphs, a list and a table; one containing 「试试画图」 adds Mermaid diagrams (one a timeline wider than the column), the last of them wrong); one containing 「试试公式」 adds formulas, alone and among words, one wider than the column and one KaTeX cannot read. A question containing 「试试中断」 has the answer after the tools break off with an error a few words in, once (for 继续). A question containing 「试试撤销」 makes it call
+//! paragraphs, a list and a table; one containing 「试试画图」 adds Mermaid diagrams (one a timeline wider than the column), the last of them wrong); one containing 「试试公式」 adds formulas, alone and among words, one wider than the column and one KaTeX cannot read. A question containing 「试试中断」 has the answer after the tools break off with an error a few words in, once (for 继续); one containing 「试试空调用」 has the step after the tools say three times that it calls a tool, with no call (`ai::Turn::hollow`), and then answers. A question containing 「试试撤销」 makes it call
 //! `undo_import` instead, a tool the window asks the person about first;
 //! one containing 「试试连接器」 makes it call the first tool of a connector
 //! (a name with `__`) that the request offers;
@@ -96,6 +96,8 @@ fn quoted(text: &str) -> String {
 
 /// 「试试中断」 broke off once already: the next time it answers.
 static BROKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many turns of 「试试空调用」 came without their call: as many as a step is asked for, then it answers.
+static LOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn event(value: &str) -> String {
     format!("data: {value}\n\n")
@@ -564,6 +566,9 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"（假模型）我查了文献库的概况，正要"}}"#));
             events.push_str(&event(r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#));
+        } else if answered && request.contains("试试空调用") && LOST.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 {
+            // The turn of a call that was lost on its way: the stop of a tool call, and nothing called.
+            events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
         } else if answered {
             let label = first_label(&request);
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));

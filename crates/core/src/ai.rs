@@ -1325,14 +1325,38 @@ impl Turn {
     pub fn runnable(&self) -> bool {
         !matches!(self.stop.as_str(), "max_tokens" | "length" | "refusal" | "content_filter" | "model_context_window_exceeded")
     }
+
+    /// Whether the turn says it stopped to call a tool and holds no call and not a word: the service lost the call on
+    /// its way here (seen of a gateway in front of Claude, which counts the call's tokens and never sends it). It is
+    /// no answer but a step not taken: the same request is sent again (`wisp_net::stream_chat`), and the turn, its
+    /// thinking too, goes neither on the wire nor on show. A turn that ended by itself with nothing to say is not this.
+    pub fn hollow(&self) -> bool {
+        self.calls.is_empty() && matches!(self.stop.as_str(), "tool_calls" | "tool_use" | "function_call") && !self.has_words()
+    }
+
+    /// Whether any of the turn is text of the answer: thinking is not.
+    fn has_words(&self) -> bool {
+        let words = |text: &Value| text.as_str().is_some_and(|text| !text.trim().is_empty());
+        match &self.message["content"] {
+            Value::Array(blocks) => blocks.iter().any(|block| block["type"] == "text" && words(&block["text"])),
+            content => words(content),
+        }
+    }
 }
+
+/// Why a step is asked for again when its turn was hollow (`Turn::hollow`), as `ChatEvent::Retrying` says it.
+pub const HOLLOW_AGAIN: &str = "模型说要调用工具，却没有发来调用";
+
+/// What is said when it was hollow every time it was asked for.
+pub const HOLLOW: &str = "这一步没有收到模型的内容：它说要调用工具，却没有发来调用，自动重试后仍是这样。可以再试一次，或换一个模型。";
 
 /// What the app hears from a request in flight.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatEvent {
     /// More of the answer's text.
     Text(String),
-    /// The service was busy or unreachable and is being asked again: which try this is, and why.
+    /// The service was busy or unreachable, or sent a turn with nothing in it (`Turn::hollow`), and is being asked again:
+    /// which try this is, and why.
     Retrying(usize, String),
     /// The tokens the service counted for the request, when it says: what the app's own estimate is corrected by (`compact`),
     /// and what a question is said to have used (`usage`).
@@ -3510,6 +3534,38 @@ mod tests {
         assert_eq!(bad.message["tool_calls"][0]["function"]["arguments"], "{}");
         assert!(stop_note("refusal").is_some() && stop_note("end_turn").is_none() && stop_note("tool_use").is_none());
         assert_eq!(error_message(401, r#"{"error":{"message":"bad key"}}"#), "API Key 无效或没有权限（HTTP 401）：bad key");
+    }
+
+    #[test]
+    fn a_call_announced_and_not_sent() {
+        // As a gateway sent it for claude-haiku-5-5 (2026-12-16; ids left out): some thinking, the stop of a tool call,
+        // and no call, though 183 tokens were counted and 64 of them were the thinking.
+        let lost = [
+            r#"data: {"choices":[{"delta":{"content":"","role":"assistant"},"finish_reason":null,"index":0}],"object":"chat.completion.chunk","usage":null}"#,
+            r#"data: {"choices":[{"delta":{"reasoning_content":"I need to read section 3, so I'll take it in chunks.\n\n"},"finish_reason":null,"index":0}],"object":"chat.completion.chunk","usage":null}"#,
+            r#"data: {"choices":[{"delta":{},"finish_reason":"tool_calls","index":0}],"object":"chat.completion.chunk","usage":null}"#,
+            r#"data: {"choices":[],"object":"chat.completion.chunk","usage":{"completion_tokens":183,"completion_tokens_details":{"reasoning_tokens":64},"prompt_tokens":32746,"prompt_tokens_details":{"cached_tokens":32162},"total_tokens":32929}}"#,
+            "data: [DONE]",
+        ];
+        let (text, turn) = read(Protocol::OpenAI, &lost);
+        assert_eq!((text.as_str(), turn.stop.as_str(), turn.calls.len(), turn.wire().len()), ("", "tool_calls", 0, 0));
+        assert!(turn.hollow());
+        // The same over Claude's own interface: its thinking came, which is no answer either.
+        let (_, claude) = read(
+            Protocol::Anthropic,
+            &[
+                r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"hm","signature":"s"}}"#,
+                r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+            ],
+        );
+        assert!(claude.hollow() && !claude.wire().is_empty());
+        // Not hollow: the call came; there are words; the turn ended by itself, or was cut off, with nothing in it.
+        let (_, called) = read(Protocol::OpenAI, &[r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"library_status","arguments":""}}]},"finish_reason":"tool_calls"}]}"#]);
+        let (_, spoke) = read(Protocol::OpenAI, &[r#"data: {"choices":[{"delta":{"content":"查一下"},"finish_reason":"tool_calls"}]}"#]);
+        let (_, claude_spoke) = read(Protocol::Anthropic, &[r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"查一下"}}"#, r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#]);
+        let (_, silent) = read(Protocol::OpenAI, &[r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#]);
+        let (_, cut) = read(Protocol::OpenAI, &[r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#]);
+        assert!([called, spoke, claude_spoke, silent, cut].iter().all(|turn| !turn.hollow()));
     }
 
     #[test]

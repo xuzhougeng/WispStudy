@@ -346,12 +346,19 @@ fn retryable(status: u16) -> bool {
     matches!(status, 408 | 409 | 429 | 500..=599)
 }
 
+/// How many more times a step is asked for whose turn came without the call it speaks of (`ai::Turn::hollow`). At once:
+/// the service is not busy, and the same request sent again mostly brings the call.
+const HOLLOW_TRIES: usize = 2;
+
 /// Send a chat request and forward the model's turn: its text as it
 /// arrives, then the whole turn with any tool calls. A request the service
 /// is too busy for, or that never reached it, is sent again a little later,
 /// up to twice; nothing of an answer has arrived by then, so nothing is
-/// repeated. Returns when the stream ends or the receiver is gone (the
-/// conversation was reset or stopped).
+/// repeated. So is one whose turn says it calls a tool and holds no call
+/// and no text (`ai::Turn::hollow`), and where that is all that comes, it
+/// ends in an error and not in an answer of nothing. Returns when the
+/// stream ends or the receiver is gone (the conversation was reset or
+/// stopped).
 pub fn stream_chat(request: HttpRequest, protocol: Protocol, events: async_channel::Sender<ChatEvent>) {
     let send = |event| events.send_blocking(event).is_ok();
     // The model service may have a proxy of its own, or be told to use none.
@@ -364,6 +371,20 @@ pub fn stream_chat(request: HttpRequest, protocol: Protocol, events: async_chann
     };
     // Compact JSON: the documents can be hundreds of kilobytes, and indentation only adds to them.
     let body = request.body.to_string();
+    for asked in 0..=HOLLOW_TRIES {
+        let Some(turn) = read_turn(&agent, &request, &body, protocol, &send) else { return };
+        if !turn.hollow() {
+            send(ChatEvent::Done(turn));
+            return;
+        }
+        if asked < HOLLOW_TRIES && !send(ChatEvent::Retrying(asked + 1, ai::HOLLOW_AGAIN.into())) { return }
+    }
+    send(ChatEvent::Error(ai::HOLLOW.into()));
+}
+
+/// One turn of `stream_chat`, sent for and read to its end; what it used is told, hollow or not. `None` once there is
+/// nothing more to do: the error was sent, or nobody hears any more.
+fn read_turn(agent: &ureq::Agent, request: &HttpRequest, body: &str, protocol: Protocol, send: &impl Fn(ChatEvent) -> bool) -> Option<ai::Turn> {
     let mut tries = 0;
     let mut response = loop {
         let mut call = agent.post(&request.url);
@@ -371,7 +392,7 @@ pub fn stream_chat(request: HttpRequest, protocol: Protocol, events: async_chann
             call = call.header(name, value);
         }
         let last = tries >= RETRY_WAITS.len();
-        let (why, wait) = match call.send(body.as_str()) {
+        let (why, wait) = match call.send(body) {
             Ok(response) => {
                 let status = response.status().as_u16();
                 if last || !retryable(status) { break response }
@@ -382,20 +403,20 @@ pub fn stream_chat(request: HttpRequest, protocol: Protocol, events: async_chann
             // A request that waited two minutes for nothing is not worth two more waits.
             Err(err) if last || matches!(err, ureq::Error::Timeout(_)) => {
                 send(ChatEvent::Error(network_error(err)));
-                return;
+                return None;
             }
             Err(err) => (network_error(err), None),
         };
         let wait = wait.unwrap_or(RETRY_WAITS[tries]);
         tries += 1;
-        if !send(ChatEvent::Retrying(tries, why)) { return }
+        if !send(ChatEvent::Retrying(tries, why)) { return None }
         std::thread::sleep(Duration::from_millis(wait));
     };
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         let body = response.body_mut().read_to_string().unwrap_or_default();
         send(ChatEvent::Error(ai::error_message(status, &body)));
-        return;
+        return None;
     }
     let mut reader = TurnReader::new(protocol);
     for line in BufReader::new(response.body_mut().as_reader()).lines() {
@@ -403,22 +424,22 @@ pub fn stream_chat(request: HttpRequest, protocol: Protocol, events: async_chann
             Ok(line) => line,
             Err(err) => {
                 send(ChatEvent::Error(format!("连接中断：{err}")));
-                return;
+                return None;
             }
         };
         match reader.line(&line) {
             Ok(Some(text)) => {
-                if !send(ChatEvent::Text(text)) { return }
+                if !send(ChatEvent::Text(text)) { return None }
             }
             Ok(None) => {}
             Err(error) => {
                 send(ChatEvent::Error(error));
-                return;
+                return None;
             }
         }
     }
-    if let Some(used) = reader.used() && !send(ChatEvent::Used(used)) { return }
-    send(ChatEvent::Done(reader.finish()));
+    if let Some(used) = reader.used() && !send(ChatEvent::Used(used)) { return None }
+    Some(reader.finish())
 }
 
 /// GET what an account holds at a model service (`wisp_core::usage::balance_request`): the answer as text, for
@@ -1115,6 +1136,31 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
         let (base, server) = serve_in_turn(vec![BUSY, BUSY, BUSY]);
         let (events, _) = ask(base, Protocol::Anthropic);
         assert!(matches!(&events[..], [ChatEvent::Retrying(1, _), ChatEvent::Retrying(2, _), ChatEvent::Error(e)] if e.contains("Overloaded")), "{events:?}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_call_that_did_not_come_is_asked_for_again() {
+        // What a gateway sent in place of a call (`ai::Turn::hollow`), and the same step as it came when asked for again.
+        const LOST: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"I need to read section 3.\"},\"finish_reason\":null,\"index\":0}],\"usage\":null}\n\n\
+data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\",\"index\":0}],\"usage\":null}\n\n\
+data: {\"choices\":[],\"usage\":{\"completion_tokens\":183,\"prompt_tokens\":32746}}\n\ndata: [DONE]\n\n";
+        const CAME: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"\",\"name\":\"read_manuscript\"},\"id\":\"toolu_1\",\"index\":0,\"type\":\"function\"}]},\"finish_reason\":null,\"index\":0}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"fromParagraph\\\":142}\"},\"index\":0}]},\"finish_reason\":null,\"index\":0}]}\n\n\
+data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\",\"index\":0}]}\n\ndata: [DONE]\n\n";
+        // Lost once: a notice, and the step's one turn is the one with the call. What the lost one used is told too.
+        let (base, server) = serve_in_turn(vec![LOST, CAME]);
+        let (events, _) = ask(format!("{base}/v1"), Protocol::OpenAI);
+        let [ChatEvent::Used(used), ChatEvent::Retrying(1, why), ChatEvent::Done(turn)] = &events[..] else { panic!("{events:?}") };
+        assert_eq!((used.input, used.output, why.as_str()), (32746, 183, ai::HOLLOW_AGAIN));
+        assert_eq!((turn.calls[0].name.as_str(), turn.calls[0].args.clone()), ("read_manuscript", Ok(serde_json::json!({"fromParagraph": 142}))));
+        server.join().unwrap();
+        // Lost every time: an error that says so, no turn of nothing, and no fourth request.
+        let (base, server) = serve_in_turn(vec![LOST, LOST, LOST]);
+        let (events, _) = ask(format!("{base}/v1"), Protocol::OpenAI);
+        assert!(matches!(&events[..], [ChatEvent::Used(_), ChatEvent::Retrying(1, _), ChatEvent::Used(_), ChatEvent::Retrying(2, _), ChatEvent::Used(_), ChatEvent::Error(error)] if error == ai::HOLLOW), "{events:?}");
         server.join().unwrap();
     }
 
