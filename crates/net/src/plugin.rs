@@ -1,7 +1,7 @@
 //! Running a plugin's tool (`wisp_core::plugin`): its command is started in the plugin's folder the way a terminal
 //! would start it, given the call's arguments on its standard input as one JSON object, and what it prints is read
 //! until it ends. It ends by itself, when it has run as long as it may, or when the person stops the answer it runs
-//! for (`stop`); ended from here, everything it started goes with it. How the output is read is core's (`outcome`),
+//! for (`drawing`'s `stop`, asked while it runs); ended from here, everything it started goes with it. How the output is read is core's (`outcome`),
 //! and so is telling which pictures it drew in its work folder (`plugin::drawn`).
 
 use crate::mcp::shell;
@@ -9,7 +9,6 @@ use serde_json::Value;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wisp_core::plugin::{self, Output, Run};
@@ -21,15 +20,6 @@ const KEPT_BYTES: usize = 512 * 1024;
 /// started may still hold the stream open).
 const LOOK: Duration = Duration::from_millis(20);
 const LINGER: Duration = Duration::from_secs(1);
-
-/// The runs under way, each under the id of the call it answers, with what stops it.
-static RUNNING: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
-
-/// Stop the runs that answer these calls: each ends as stopped. A call that is not running is nothing to stop.
-pub fn stop(calls: &[String]) {
-    let Ok(running) = RUNNING.lock() else { return };
-    for (_, flag) in running.iter().filter(|(call, _)| calls.contains(call)) { flag.store(true, Ordering::Relaxed) }
-}
 
 /// End the program and everything it started: its commands run under a shell, and the code it runs may start more.
 fn end(child: &mut Child) {
@@ -67,32 +57,33 @@ fn keep(mut stream: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, std::th
     (kept, reader)
 }
 
-/// Run a plugin's tool for the call `call` with `args`, in the environment `env` (`Run::env`): what it says to the
-/// model, or why it failed with what it had printed.
-pub fn run(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Result<String, String> {
-    drawing(run, args, env, call).0
+/// Run a plugin's tool with `args`, in the environment `env` (`Run::env`), to its end: what it says to the model, or
+/// why it failed with what it had printed.
+pub fn run(run: &Run, args: &Value, env: &[(String, String)]) -> Result<String, String> {
+    drawing(run, args, env, &|| false).0
 }
 
 /// `run`, and the pictures the run wrote into its work folder, whether it succeeded or not: a figure saved before a
-/// later line failed is still the figure.
-pub fn drawing(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> (Result<String, String>, Vec<PathBuf>) {
+/// later line failed is still the figure. `stop` is asked before the program is started and for as long as it runs:
+/// once it says yes, nothing is started, and what runs is ended as stopped.
+pub fn drawing(run: &Run, args: &Value, env: &[(String, String)], stop: &dyn Fn() -> bool) -> (Result<String, String>, Vec<PathBuf>) {
     if !run.dir.is_dir() { return (Err(format!("插件的文件夹 {} 不在了。", run.dir.display())), vec![]) }
     if let Err(err) = std::fs::create_dir_all(run.work_dir()) { return (Err(format!("无法建立插件的工作文件夹：{err}")), vec![]) }
     let before = plugin::pictures_in(&run.work_dir());
-    let said = started(run, args, env, call);
+    let said = started(run, args, env, stop);
     (said, plugin::drawn(&before, &plugin::pictures_in(&run.work_dir())))
 }
 
-fn started(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Result<String, String> {
+fn started(run: &Run, args: &Value, env: &[(String, String)], stop: &dyn Fn() -> bool) -> Result<String, String> {
     let line = run.command_line();
     let mut command = shell(&line);
     // The way full texts are fetched is said as it is now, not as it was when `env` was made: a plugin that fetches one keeps to it.
     command.current_dir(&run.dir).envs(env.iter().map(|(name, value)| (name, value))).env(plugin::FULLTEXT_PROXY, crate::fulltext_proxy());
-    supervise(command, &line, args.to_string(), run.timeout, call, &|| false)
+    supervise(command, &line, args.to_string(), run.timeout, stop)
 }
 
 /// A direct interpreter and a regular plugin share cancellation, bounded pipe readers and process group cleanup.
-pub(crate) fn supervise(mut command: std::process::Command, line: &str, input: String, timeout: u64, call: &str, stop: &dyn Fn() -> bool) -> Result<String, String> {
+pub(crate) fn supervise(mut command: std::process::Command, line: &str, input: String, timeout: u64, stop: &dyn Fn() -> bool) -> Result<String, String> {
     if stop() { return Err("已停止。".into()) }
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
@@ -110,8 +101,6 @@ pub(crate) fn supervise(mut command: std::process::Command, line: &str, input: S
         let _ = stdin.write_all(input.as_bytes());
     });
     let ((printed, printing), (errors, erring)) = (keep(stdout), keep(stderr));
-    let flag = Arc::new(AtomicBool::new(false));
-    if let Ok(mut running) = RUNNING.lock() { running.push((call.to_string(), flag.clone())) }
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut output = Output::default();
     loop {
@@ -123,11 +112,10 @@ pub(crate) fn supervise(mut command: std::process::Command, line: &str, input: S
             Ok(None) => {}
             Err(_) => break,
         }
-        (output.stopped, output.timed_out) = (stop() || flag.load(Ordering::Relaxed), Instant::now() >= deadline);
+        (output.stopped, output.timed_out) = (stop(), Instant::now() >= deadline);
         if output.stopped || output.timed_out { break }
         std::thread::sleep(LOOK);
     }
-    if let Ok(mut running) = RUNNING.lock() { running.retain(|(_, known)| !Arc::ptr_eq(known, &flag)) }
     // Ended by itself, its output is there at once, unless something it left running still holds the stream.
     let waited = Instant::now();
     while output.status.is_some() && !(printing.is_finished() && erring.is_finished()) && waited.elapsed() < LINGER { std::thread::sleep(LOOK) }
@@ -192,7 +180,7 @@ fn windows_builtin_plugin_uses_the_requested_language() {
     let mut tool = Run::of(builtin, &builtin.tools[0], &plugin::Runtime::default());
     let call = |tool: &Run, language, code| {
         let cmd = std::env::var_os("ComSpec").map(PathBuf::from).unwrap();
-        run(tool, &json!({"language": language, "code": code}), &tool.env(None, Some(&cmd)), "windows-builtin")
+        run(tool, &json!({"language": language, "code": code}), &tool.env(None, Some(&cmd)))
     };
     assert_eq!(call(&tool, "python", "print('词频', 1 + 2)"), Ok("词频 3".into()));
     tool.runtime.python = root.join("missing python.exe").display().to_string();
@@ -222,14 +210,14 @@ mod tests {
     fn a_tool_reads_its_arguments_and_its_output_is_the_result() {
         // The arguments come in on the standard input; the environment says where the run is.
         let (run, dir) = tool("cat; printf ' in %s for %s' \"$PWD\" \"$WISP_LIBRARY\"; ls -d work", 20);
-        let said = super::run(&run, &json!({"text": "字"}), &run.env(Some("L-1"), None), "a").unwrap();
+        let said = super::run(&run, &json!({"text": "字"}), &run.env(Some("L-1"), None)).unwrap();
         assert!(said.starts_with("{\"text\":\"字\"} in ") && said.contains(dir.file_name().unwrap().to_str().unwrap()) && said.ends_with("for L-1work"), "{said}");
         // Another exit code than 0 is a failure, with what was printed on both streams.
         let (run, failing) = tool("echo partial; echo why >&2; exit 3", 20);
-        assert_eq!(super::run(&run, &json!({}), &[], "b"), Err("程序以退出码 3 结束。\n\npartial\n\n[stderr]\nwhy".into()));
+        assert_eq!(super::run(&run, &json!({}), &[]), Err("程序以退出码 3 结束。\n\npartial\n\n[stderr]\nwhy".into()));
         let (run, gone) = tool("true", 20);
         std::fs::remove_dir_all(&gone).unwrap();
-        assert!(super::run(&run, &json!({}), &[], "c").is_err());
+        assert!(super::run(&run, &json!({}), &[]).is_err());
         for dir in [dir, failing] { std::fs::remove_dir_all(dir).unwrap() }
     }
 
@@ -239,31 +227,27 @@ mod tests {
         // Given a few seconds: a login shell on a loaded machine may take more than one to reach the first line.
         let (run, dir) = tool("echo started; (sleep 30; touch late) & sleep 30", 4);
         let began = Instant::now();
-        assert_eq!(super::run(&run, &json!({}), &[], "slow"), Err("运行超过 4 秒，已被终止。\n\nstarted".into()));
+        assert_eq!(super::run(&run, &json!({}), &[]), Err("运行超过 4 秒，已被终止。\n\nstarted".into()));
         assert!(began.elapsed() < Duration::from_secs(12));
-        let (run, stopped) = tool("sleep 30", 60);
-        let stopper = std::thread::spawn(|| {
-            // Once the run is known: on a loaded machine starting its shell may take longer than any wait chosen
-            // here, and a call that is not running yet is nothing to stop, so the run would go on to its end.
-            let waiting = Instant::now();
-            while RUNNING.lock().unwrap().iter().all(|(call, _)| call != "mine") && waiting.elapsed() < Duration::from_secs(20) { std::thread::sleep(Duration::from_millis(20)) }
-            stop(&["other".into()]);
-            stop(&["mine".into()]);
-        });
+        // Stopped once it runs, which its first line on disk says: on a loaded machine its shell may take a while to start.
+        let (run, stopped) = tool("touch running; sleep 30", 60);
         let began = Instant::now();
-        assert_eq!(super::run(&run, &json!({}), &[], "mine"), Err("用户中止了这次运行。".into()));
-        assert!(began.elapsed() < Duration::from_secs(10) && RUNNING.lock().unwrap().iter().all(|(call, _)| call != "mine"));
-        stopper.join().unwrap();
+        assert_eq!(drawing(&run, &json!({}), &[], &|| stopped.join("running").exists()).0, Err("用户中止了这次运行。".into()));
+        assert!(began.elapsed() < Duration::from_secs(20) && stopped.join("running").exists());
+        // Stopped before its turn came: the program is not started at all.
+        std::fs::remove_file(stopped.join("running")).unwrap();
+        assert_eq!(drawing(&run, &json!({}), &[], &|| true).0, Err("已停止。".into()));
+        assert!(!stopped.join("running").exists());
         for dir in [dir, stopped] { std::fs::remove_dir_all(dir).unwrap() }
     }
 
     #[test]
     fn the_pictures_a_run_draws_come_back_with_it() {
         let (run, dir) = tool("mkdir -p work/figs && printf old > work/old.png", 20);
-        assert_eq!(drawing(&run, &json!({}), &[], "d").1, [dir.join("work/old.png")]);
+        assert_eq!(drawing(&run, &json!({}), &[], &|| false).1, [dir.join("work/old.png")]);
         // The next run drew one and failed after: the new one is shown, the one already there is not.
         let again = Run { command: "printf v > work/figs/v.png; echo saved; exit 1".into(), ..run.clone() };
-        let (said, drawn) = drawing(&again, &json!({}), &[], "e");
+        let (said, drawn) = drawing(&again, &json!({}), &[], &|| false);
         assert!(said.is_err() && drawn == [dir.join("work/figs/v.png")]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -280,7 +264,7 @@ mod tests {
         // It ended; what it left behind holds its output open and is not waited for.
         let (run, dir) = tool("echo done; sleep 30 &", 20);
         let began = Instant::now();
-        assert_eq!(super::run(&run, &json!({}), &[], "left"), Ok("done".into()));
+        assert_eq!(super::run(&run, &json!({}), &[]), Ok("done".into()));
         assert!(began.elapsed() < Duration::from_secs(10));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -293,7 +277,7 @@ mod tests {
         plugin::install_builtin(&root).unwrap();
         let plugins = plugin::list(&root);
         let run = Run::of(&plugins[0], &plugins[0].tools[0], &plugin::Runtime::default());
-        let call = |args: Value| super::run(&run, &args, &run.env(None, None), "builtin");
+        let call = |args: Value| super::run(&run, &args, &run.env(None, None));
         assert_eq!(call(plugins[0].tools[0].example.clone().unwrap()), Ok("5050".into()));
         // It runs in the work folder, where what one run wrote the next one finds.
         assert_eq!(call(json!({"language": "python", "code": "open('kept.txt', 'w', encoding='utf-8').write('数据')\nprint('ok')"})), Ok("ok".into()));
@@ -306,11 +290,11 @@ mod tests {
         assert!(call(json!({"language": "python", "code": " "})).unwrap_err().contains("code"));
         // A picture it writes is drawn by the run.
         let png = "import base64\nopen('fig.png', 'wb').write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='))";
-        let (said, drawn) = drawing(&run, &json!({"language": "python", "code": png}), &run.env(None, None), "fig");
+        let (said, drawn) = drawing(&run, &json!({"language": "python", "code": png}), &run.env(None, None), &|| false);
         assert!(said.is_ok() && drawn == [run.work_dir().join("fig.png")], "{said:?} {drawn:?}");
         // A package name that is no name is refused before anything is installed.
         let install = Run::of(&plugins[0], &plugins[0].tools[1], &plugin::Runtime::default());
-        let refused = super::run(&install, &json!({"language": "python", "packages": ["--index-url=https://x"]}), &install.env(None, None), "i").unwrap_err();
+        let refused = super::run(&install, &json!({"language": "python", "packages": ["--index-url=https://x"]}), &install.env(None, None)).unwrap_err();
         assert!(refused.contains("不是包名"), "{refused}");
         // The scripts it wrote are gone again.
         assert_eq!(std::fs::read_dir(run.work_dir().join(".runs")).unwrap().count(), 0);
@@ -388,7 +372,7 @@ mod tests {
         let plugins = plugin::list(&root);
         let found = plugins.iter().find(|plugin| plugin.folder == browser::FOLDER).unwrap();
         let of = |name: &str| Run::of(found, found.tools.iter().find(|tool| tool.name == name).unwrap(), &plugin::Runtime::default());
-        let call = |name: &str, args: Value| { let run = of(name); super::run(&run, &args, &run.env(None, None), "browser") };
+        let call = |name: &str, args: Value| { let run = of(name); super::run(&run, &args, &run.env(None, None)) };
         let opened = call("browser_open", json!({"url": site})).unwrap();
         assert!(opened.contains("测试页") && opened.contains("# 一篇文献") && opened.contains("[1]<a /paper.pdf>全文 PDF</a>") && opened.contains("[2]<button>求助</button>"), "{opened}");
         // The run that started the browser has ended, and its group with it: the browser is there for the next one,
@@ -408,7 +392,7 @@ mod tests {
         assert_eq!(call("browser_js", json!({"code": "document.querySelector('[name=q]').value + await Promise.resolve('!')"})).unwrap().lines().next(), Some("干细胞!"));
         // A screenshot is a picture the run drew: the conversation shows it.
         let shot = of("browser_screenshot");
-        let (said, drawn) = drawing(&shot, &json!({}), &shot.env(None, None), "shot");
+        let (said, drawn) = drawing(&shot, &json!({}), &shot.env(None, None), &|| false);
         assert!(said.is_ok() && drawn.len() == 1 && drawn[0].starts_with(dir.join("work/shots")), "{said:?} {drawn:?}");
         assert!(call("browser_tabs", json!({})).unwrap().contains("paper.pdf"));
         // A page that asks for a human: said so, and nothing presses its button, by a click or by a script.

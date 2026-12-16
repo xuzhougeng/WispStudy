@@ -153,7 +153,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `make_slides` | 把内容做成一份 PowerPoint 幻灯片，写成新文件（`wisp make_slides '<slides 的 JSON>' --paper-id P-… --output talk.pptx`）。`slides` 是一个 JSON 数组，每页给 `title`、`bullets`（字符串数组，以两个空格开头的是上一条下面的小点）、`figure`（图片库里一张图的 ID，图注和出处自动带上）或 `image`（本机 PNG / JPEG 的路径）、`caption`、`source`（页脚的出处）、`notes`（讲稿备注）；只有 `title` 的一页是分节页。`--title`、`--subtitle` 是标题页，省略时取 `--paper-id` 那篇文献的题目和作者、年份、期刊。版面由程序排：字号按内容选，要点放不下时接着排到下一页。`--reference lab.pptx` 让新文件建在一份已有幻灯片的母版和版式上（背景、配色、字体、标志都跟它一样，它自己的幻灯片不带过来）。已有文件不覆盖；`--output` 省略时写在「文档」文件夹，文件名是标题 |
 | `read_slides` | 读一个 PowerPoint 文件（`--path lab.pptx`）作为做幻灯片的参考，不改文件：每页的标题、要点（下一级以两个空格开头）、备注和图片数，用到的版式，主题的字体和颜色，以及用它作 `--reference` 时新幻灯片会用的三个版式（`asReference`）。页多时用 `--from`、`--count` 分段读 |
 | `search_text_file` | 在本地文本文件（例如对话中粘贴超长内容生成的 `pasted/...txt`，或 `.txt`、`.md`、`.log` 等纯文本文件）中按关键词或正则表达式检索（类似 grep：`--path`、`--query`、`--regex`、`--case-sensitive`、`--context`、`--limit`、`--from`），返回命中行号和合并后的上下文片段；只读 |
-| `read_text_file` | 按行分段读取本地文本文件（`--path`、`--from`、`--lines`），单行超长时支持 `--char-offset`、`--max-chars` 按字符切片；只读 |
+| `read_text_file` | 按行分段读取本地文本文件（`--path`、`--from`、`--lines`），单行超长时支持 `--char-offset`、`--max-chars` 按字符切片；只读。Wisp Study 自己的设置文件（`settings.json`、`oauth.json` 等）不读，`search_text_file` 也一样 |
 | `list_manuscripts` | 列出写作页的稿件：题目、语言、各节的名称和字数 |
 | `read_manuscript` | 读取一份稿件的正文，可以只读一节；从 Word 导入的稿件，每节附着原文件在这一节里还有什么（`inWord`），加 `--word` 返回这一节在原文件里的 XML；只读 |
 | `share_folder` | 让文献库和一个共享文件夹保持同步，`--folder` 必填：空文件夹新建共享（`--name` 是它的名字），已有的共享则加入；随后同步一次（会改动文献库，并写入那个文件夹） |

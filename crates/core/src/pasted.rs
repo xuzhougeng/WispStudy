@@ -300,6 +300,7 @@ fn load_text_file(library_dir: &Path, raw_path: &str) -> Result<(PathBuf, String
     let path = resolve(library_dir, trimmed);
     let meta = std::fs::metadata(&path).with_context(|| format!("找不到文件：{}", path.display()))?;
     if !meta.is_file() { bail!("这不是一个普通文件：{}", path.display()) }
+    if crate::settings::own_file(&crate::settings::settings_file(), &path) { bail!("这是 Wisp Study 自己的设置文件，里面可能有 API Key 和登录凭据，不能读：{}", path.display()) }
     let extension = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     // A Word file is read as its text (`wordxml::lines`): a paper's supplement often is one (#567).
     if extension == "docx" {

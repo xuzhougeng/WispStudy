@@ -36,7 +36,7 @@ use crate::structure;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub struct ToolDef {
@@ -1365,6 +1365,25 @@ pub fn across(root: &Path, own: &LibraryInfo, name: &str, args: &Value) -> Resul
     if info.id == own.id { return Ok(None) }
     if !ACROSS.contains(&name) { return Err(format!("{name} 只能用在{}上：文献库「{}」在这里只读。要改动它，请用户打开那个文献库。", if own.draft { "这次对话自己收进的文献" } else { "这个文献库的文献" }, info.name)) }
     Ok(Some(info))
+}
+
+/// The tools that read a file of this computer by its `path`, whatever it is about, and are not asked about as tools.
+const BY_PATH: [&str; 3] = ["read_text_file", "search_text_file", "read_table"];
+
+/// The file of this computer a call would read that is the person's to say yes to: one that stands neither in a folder of
+/// `within` (the libraries the conversation may read; `own`, its own, first of all) nor among those `given` to the
+/// conversation with a question. Links and `..` are followed first, and the path is the file's own. None for any other
+/// call, and for one that fails by itself: arguments that do not fit, no such file, a file of the app's own settings.
+pub fn beyond(own: &Path, name: &str, args: &Value, within: &[PathBuf], given: &[String]) -> Option<PathBuf> {
+    if !BY_PATH.contains(&name) { return None }
+    let args = fitted(name, args).ok()?;
+    let named = args["path"].as_str().map(str::trim).filter(|path| !path.is_empty())?;
+    // As each of them finds its file (`local::input_path`, `pasted::resolve`).
+    let file = if name == "read_table" { Path::new(named).canonicalize() } else { crate::pasted::resolve(own, named).canonicalize() }.ok()?;
+    if crate::settings::own_file(&crate::settings::settings_file(), &file) { return None }
+    let inside = std::iter::once(own).chain(within.iter().map(PathBuf::as_path)).filter_map(|folder| folder.canonicalize().ok()).any(|folder| file.starts_with(folder));
+    let handed = || given.iter().filter_map(|entry| crate::pasted::resolve(own, entry).canonicalize().ok()).any(|entry| entry == file);
+    (!inside && !handed()).then_some(file)
 }
 
 /// The arguments of a call as the tool's schema reads them: a name the tool does not have and one it needs are
@@ -6015,5 +6034,35 @@ pub(crate) mod tests {
         assert!(catalog().iter().any(|tool| tool.name == "search_text_file" && !tool.writes && !tool.confirm));
         assert!(catalog().iter().any(|tool| tool.name == "read_text_file" && !tool.writes && !tool.confirm));
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_file_outside_the_library_is_the_persons_to_allow() {
+        let (root, _) = sample();
+        let dir = crate::libraries::list(&root)[0].dir.clone();
+        let saved = crate::pasted::save(&dir, "long text").unwrap();
+        let away = std::env::temp_dir().join(format!("wisp-beyond-{}", crate::model::new_id("T")));
+        std::fs::create_dir_all(away.join("shelf")).unwrap();
+        for name in ["keys.txt", "rows.csv", "shelf/s1.txt"] { std::fs::write(away.join(name), "a,b\n1,2\n").unwrap() }
+        let away = away.canonicalize().unwrap();
+        let at = |name: &str| away.join(name).display().to_string();
+        let beyond = |name: &str, path: &str, given: &[String]| super::beyond(&dir, name, &if name == "search_text_file" { json!({"path": path, "query": "a"}) } else { json!({"path": path}) }, &[away.join("shelf")], given);
+        // The library's own, by either way of naming it; and one of another library the conversation may read.
+        assert_eq!((beyond("read_text_file", &saved.relative, &[]), beyond("search_text_file", &saved.path.display().to_string(), &[]), beyond("read_text_file", &at("shelf/s1.txt"), &[])), (None, None, None));
+        // Anything else of the computer is asked about, by its real place: out of the library by `..` or a link too.
+        for name in ["read_text_file", "search_text_file", "read_table"] { assert_eq!(beyond(name, &at("rows.csv"), &[]), Some(away.join("rows.csv")), "{name}") }
+        assert_eq!(beyond("read_text_file", &at("shelf/../keys.txt"), &[]), Some(away.join("keys.txt")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(away.join("keys.txt"), dir.join("pasted/notes.txt")).unwrap();
+            assert_eq!(beyond("read_text_file", "pasted/notes.txt", &[]), Some(away.join("keys.txt")));
+        }
+        // The person gave it with a question: asked already.
+        assert_eq!(beyond("read_text_file", &at("keys.txt"), &[at("keys.txt")]), None);
+        assert_eq!(beyond("read_text_file", &at("rows.csv"), &[at("keys.txt")]), Some(away.join("rows.csv")));
+        // What fails by itself, and what reads no path, is nothing to ask about.
+        assert_eq!((beyond("read_text_file", &at("none.txt"), &[]), beyond("read_text_file", "", &[]), beyond("get_paper", &at("keys.txt"), &[])), (None, None, None));
+        std::fs::remove_dir_all(root).ok();
+        std::fs::remove_dir_all(away).ok();
     }
 }

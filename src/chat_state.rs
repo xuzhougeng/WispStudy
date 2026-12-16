@@ -7,7 +7,7 @@ use crate::input::TextInput;
 use gpui::*;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use serde_json::Value;
@@ -88,6 +88,8 @@ pub struct PreparedCall {
     pub details: Vec<String>,
     /// Not a tool of the library: a connector's, or a skill being read.
     pub outside: Option<crate::custom::Outside>,
+    /// The file it reads that is neither in a library nor given with a question (`tools::beyond`): what the person is asked about.
+    pub(crate) reads: Option<PathBuf>,
 }
 
 impl PreparedCall {
@@ -146,6 +148,48 @@ pub(crate) fn unanswered(pending: Option<PendingTools>, running: Vec<(String, Un
     owed
 }
 
+/// The calls of a turn handed to run (`execute_tools`), as the tasks that run them and `stop_chat` share them: which
+/// have begun, and whether the person stopped. Each call asks `begin` when its turn comes, so stopping keeps those
+/// that wait behind another from running at all; and since both are under one lock, what is said of a call (it never
+/// ran, or it may have taken effect) is what became of it.
+#[derive(Clone, Default)]
+pub(crate) struct Runs(Arc<Mutex<Begun>>);
+
+#[derive(Default)]
+struct Begun {
+    calls: HashSet<String>,
+    stopped: bool,
+}
+
+impl Runs {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Begun> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The call's turn has come: whether it may run. Not once the person stopped.
+    pub(crate) fn begin(&self, call: &str) -> bool {
+        let mut begun = self.lock();
+        if !begun.stopped { begun.calls.insert(call.to_string()); }
+        !begun.stopped
+    }
+
+    /// Nothing begins from here on.
+    pub(crate) fn stop(&self) {
+        self.lock().stopped = true;
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.lock().stopped
+    }
+
+    /// What stopping says to the calls that were running or waited their turn behind one that was: one that had not
+    /// begun did not run. Asked after `stop`, so none of them begins any more.
+    pub(crate) fn settled(&self, running: Vec<(String, Unanswered)>) -> Vec<(String, Unanswered)> {
+        let begun = self.lock();
+        running.into_iter().map(|(id, said)| if begun.calls.contains(&id) { (id, said) } else { (id, Unanswered::NotRun) }).collect()
+    }
+}
+
 /// The calls of a turn that wait for the person's consent, and where their lines stand in the conversation.
 pub struct PendingTools {
     pub calls: Vec<PreparedCall>,
@@ -158,13 +202,15 @@ pub(crate) struct ToolPermissions {
     changes: bool,
     code: bool,
     code_approvals: u8,
+    /// The files outside the library that may be read (`PreparedCall::reads`): a yes is for the file, however often it is gone back to.
+    files: HashSet<PathBuf>,
     /// `/permission full`: nothing is asked about, programs of any plugin and installs among it.
     full: bool,
 }
 
 impl ToolPermissions {
     pub(crate) fn asks(&self, call: &PreparedCall) -> bool {
-        call.confirm && !self.full && if call.is_plugin() { !(self.code && call.builtin_code()) } else { !self.changes }
+        call.confirm && !self.full && if call.is_plugin() { !(self.code && call.builtin_code()) } else if let Some(file) = &call.reads { !self.files.contains(file) } else { !self.changes }
     }
 
     /// Nothing is asked about in this conversation: said at its box for as long as it holds.
@@ -176,7 +222,8 @@ impl ToolPermissions {
         if calls.iter().any(|call| self.asks(call) && call.is_plugin()) {
             (self.code_approvals >= 3 && calls.iter().any(|call| self.asks(call) && call.builtin_code())).then_some(Consent::AlwaysCode)
         } else {
-            calls.iter().any(|call| self.asks(call)).then_some(Consent::Always)
+            // Changes allowed from here on say nothing of the files of this computer: each is asked about once.
+            calls.iter().any(|call| self.asks(call) && call.reads.is_none()).then_some(Consent::Always)
         }
     }
 
@@ -193,6 +240,7 @@ impl ToolPermissions {
             Consent::AlwaysCode => self.code = true,
             Consent::Always => self.changes = true,
         }
+        if consent != Consent::Deny { self.files.extend(calls.iter().filter_map(|call| call.reads.clone())) }
         true
     }
 }
@@ -373,6 +421,8 @@ pub struct Chat {
     /// The calls of the turn once they left `pending`, waiting for where a file goes (`place_outputs`) or running
     /// (`execute_tools`), with what each is told if the person stops (`unanswered`).
     pub(crate) running: Vec<(String, Unanswered)>,
+    /// Which of them have begun, and what keeps the rest from beginning once the person stops; new with every turn that runs.
+    pub(crate) runs: Runs,
     /// What the tools still running said last of how far they have come (`live_tail`), by their place among
     /// `messages`: shown under their lines, never kept.
     pub live: HashMap<usize, String>,
@@ -589,6 +639,7 @@ impl Chat {
             permissions: ToolPermissions::default(),
             answer_files: Default::default(),
             running: vec![],
+            runs: Runs::default(),
             live: HashMap::new(),
             tools_open: Default::default(),
             calls_open: Default::default(),
@@ -803,6 +854,7 @@ impl Chat {
         self.permissions = ToolPermissions::default();
         self.answer_files = Default::default();
         self.running.clear();
+        self.runs.stop();
         self.live.clear();
         self.tools_open.clear();
         self.calls_open.clear();
@@ -838,13 +890,13 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ChatQuote, PendingPaste, PendingTools, PreparedCall, Queued, Unanswered, live_tail, put_first, unanswered};
+    use super::{ChatQuote, PendingPaste, PendingTools, PreparedCall, Queued, Runs, Unanswered, live_tail, put_first, unanswered};
     use crate::custom::Outside;
     use serde_json::Value;
     use wisp_core::connector::Connector;
 
     fn call(id: &str, writes: bool, confirm: bool, outside: Option<Outside>) -> PreparedCall {
-        PreparedCall { id: id.into(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside }
+        PreparedCall { id: id.into(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside, reads: None }
     }
 
     #[test]
@@ -876,6 +928,30 @@ mod tests {
         assert!(next.answer(&[library], Consent::Always));
         assert!(next.asks(&runs[0]));
         assert_eq!(next.always_option(&runs), None);
+    }
+
+    #[test]
+    fn a_yes_to_a_file_is_for_that_file() {
+        use super::{Consent, ToolPermissions};
+        let read = |file: &str| PreparedCall { reads: Some(file.into()), ..call("r", false, true, None) };
+        let (notes, other, change) = (read("/a/notes.txt"), read("/a/other.txt"), call("library", true, true, None));
+        let mut permissions = ToolPermissions::default();
+        // Changes to the library allowed for good: a file of the computer is asked about all the same, with no such button.
+        assert!(permissions.answer(std::slice::from_ref(&change), Consent::Always));
+        assert!(!permissions.asks(&change) && permissions.asks(&notes));
+        assert_eq!(permissions.always_option(std::slice::from_ref(&notes)), None);
+        assert!(permissions.answer(std::slice::from_ref(&notes), Consent::Deny) && permissions.asks(&notes));
+        // Allowed, it is read on without asking; another is not.
+        assert!(permissions.answer(std::slice::from_ref(&notes), Consent::Once));
+        assert!(!permissions.asks(&notes) && permissions.asks(&other));
+        // Beside a change on one card, the button for changes allows both.
+        let mut permissions = ToolPermissions::default();
+        let card = [read("/a/notes.txt"), call("library", true, true, None)];
+        assert_eq!(permissions.always_option(&card), Some(Consent::Always));
+        assert!(permissions.answer(&card, Consent::Always));
+        assert!(!permissions.asks(&notes) && !permissions.asks(&change) && permissions.asks(&other));
+        // Refused, it did not run; read, it changed nothing.
+        assert_eq!((notes.unanswered(false), notes.unanswered(true)), (Unanswered::NotRun, Unanswered::Reading));
     }
 
     #[test]
@@ -978,6 +1054,19 @@ mod tests {
         let pending = PendingTools { calls: vec![call("a", true, true, None)], first: 0 };
         assert_eq!(unanswered(Some(pending), vec![("a".into(), Unanswered::Changing), ("c".into(), Unanswered::Reading)]), vec![("a".into(), Unanswered::NotRun), ("c".into(), Unanswered::Reading)]);
         assert!(unanswered(None, vec![]).is_empty());
+    }
+
+    #[test]
+    fn stopping_keeps_the_calls_that_had_not_begun_from_running() {
+        let runs = Runs::default();
+        assert!(runs.begin("a") && !runs.stopped());
+        runs.stop();
+        // Its turn comes after the person stopped, on the task that ran the first: the same runs, seen from there.
+        assert!(!runs.clone().begin("b") && runs.stopped());
+        // The first may have taken effect; the second is said not to have run, though it would have changed something.
+        assert_eq!(runs.settled(vec![("a".into(), Unanswered::Changing), ("b".into(), Unanswered::Changing)]), vec![("a".into(), Unanswered::Changing), ("b".into(), Unanswered::NotRun)]);
+        // The next turn has runs of its own.
+        assert!(Runs::default().begin("b"));
     }
 
     #[test]

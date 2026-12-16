@@ -238,7 +238,7 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
                 if let Some((_, run)) = code.iter().find(|(tool, _)| tool.name == call.name) {
                     let ran = call.args.clone().and_then(|args| {
                         if let Some(code) = args["code"].as_str() { println!("    ┌ {}\n{}\n    └", args["language"].as_str().unwrap_or(""), code.lines().map(|line| format!("    │ {line}")).collect::<Vec<_>>().join("\n")) }
-                        wisp_net::plugin::run(run, &args, &run.env(Some(&info.id), options.code.as_deref()), &call.id)
+                        wisp_net::plugin::run(run, &args, &run.env(Some(&info.id), options.code.as_deref()))
                     });
                     if !options.asks.is_empty() { println!("    {} → {}", call.name, ran.as_ref().map_or_else(|error| format!("failed: {}", error.chars().take(600).collect::<String>()), |said| format!("{} bytes: {}", said.len(), said.chars().take(600).collect::<String>()))) }
                     results.push(match ran { Ok(said) => (call.id, said, false), Err(error) => (call.id, error, true) });

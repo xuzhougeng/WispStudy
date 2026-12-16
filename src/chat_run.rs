@@ -4,7 +4,7 @@
 //! conversation set aside while it answers goes on through `in_chat`.
 
 use crate::app::{Cmd, Library, Pick, ScopeDo, Talk, Workspace};
-use crate::chat_state::{Chat, ChatImage, ChatItem, Consent, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
+use crate::chat_state::{Chat, ChatImage, ChatItem, Consent, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Runs, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
 use crate::i18n::t;
 use crate::input::InputEvent;
 use crate::ui;
@@ -175,6 +175,7 @@ const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 pub(crate) const PLACED: [&str; 2] = ["restyle_docx", SLIDES];
 const SLIDES: &str = "make_slides";
 /// What a call hears of a tool the conversation was given that is no longer there to call (`ai::Table`).
+const GONE: &str = "这个工具现在用不了：它所在的连接器已经关闭或断开，或者技能都已关闭。请照实告诉用户，这次对话里不要再调用它。";
 /// What the conversation that writes a manuscript is told when a call of its reaches another library.
 const OWN_ONLY: &str = "写作只用这个文献库自己的文献：这里不读别的文献库里的文献，不到别处找，也不从别处复制过来。稿件确实需要别的文献库里的某一篇时，照实告诉用户，由用户在「助手」里把它放进这个文献库，再回来写。";
 /// The tools of a conversation's kind (`tools::table`, `tools::bring`): a conversation of the home page reads the
@@ -182,7 +183,13 @@ const OWN_ONLY: &str = "写作只用这个文献库自己的文献：这里不�
 fn catalog_of(draft: bool, talk: Talk) -> Vec<wisp_core::tools::ToolDef> {
     if draft && talk == Talk::Library { tools::draft_catalog() } else if talk == Talk::Write { tools::writing_catalog() } else { tools::library_catalog() }
 }
-const GONE: &str = "这个工具现在用不了：它所在的连接器已经关闭或断开，或者技能都已关闭。请照实告诉用户，这次对话里不要再调用它。";
+/// The tool of the conversation's kind a call names, or why there is none. One of another kind's or of none of the window's
+/// (`tools::OUTSIDE`: for extensions, which write unasked) is no tool here, though `tools::call` knows it. One of a group
+/// not brought in yet is (`tools::table`). `had`: the conversation was given it and it is no longer there to call
+/// (`ai::Table` keeps it as it was sent): a connector switched off or not connected, the last skill switched off.
+fn offered<'a>(kind: &'a [tools::ToolDef], name: &str, had: bool) -> Result<&'a tools::ToolDef, String> {
+    kind.iter().find(|tool| tool.name == name).ok_or_else(|| if had { GONE.to_string() } else { format!("这次对话里没有这个工具：{name}") })
+}
 /// The tool that leaves the assistant's remarks on a manuscript as comments: they are read again after it ran (`comments_arrived`).
 const COMMENT: &str = "comment_manuscript";
 /// The tool that puts a card of buttons under the answer: the window keeps its arguments (`Chat::offer`).
@@ -1668,8 +1675,11 @@ impl Workspace {
         outside.reverse();
         // The libraries on the shelf by id and name, and this one's own: a call that reads another of them says which.
         let shelf: Vec<(String, String)> = self.libraries.iter().filter(|info| !info.draft).map(|info| (info.id.clone(), info.name.clone())).collect();
+        // The folders of the libraries it may read besides its own: the one that writes a manuscript keeps to its library.
+        let within: Vec<PathBuf> = if talk == Talk::Write { vec![] } else { self.libraries_in_sight().into_iter().filter(|info| !info.draft).map(|info| info.dir).collect() };
         let Some(lib) = self.lib.as_mut() else { return };
         let own = (lib.info.id.clone(), lib.info.name.clone());
+        let folder = lib.info.dir.clone();
         let store = &lib.store;
         // The manuscript the conversation that writes is about.
         let about = Some(lib.writing.agent.about.clone()).filter(|id| talk == Talk::Write && !id.is_empty());
@@ -1681,8 +1691,9 @@ impl Workspace {
         let images = if !takes { vec![] } else {
             chat.messages.iter().rev().find_map(|item| match item { ChatItem::User { images, .. } => Some(wire_images(images)), _ => None }).unwrap_or_default()
         };
+        // The files that came with its questions: given to it to read.
+        let given: Vec<String> = chat.messages.iter().filter_map(|item| match item { ChatItem::User { files, .. } => Some(files.iter().cloned()), _ => None }).flatten().collect();
         let first = chat.messages.len();
-        let catalog = tools::catalog();
         let mut prepared = vec![];
         // A section the conversation that writes wants to write anew and that would lose most of its words: shown in its place while the yes is waited for.
         let mut proposal = None;
@@ -1690,7 +1701,7 @@ impl Workspace {
             if let Some((mut outside, confirm, line, details)) = outside.pop().flatten() {
                 if let crate::custom::Outside::Connector(_, _, attach) = &mut outside { attach.images = images.clone() }
                 chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![], input: kept_args(&call.args), output: String::new() });
-                let mut call = PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside) };
+                let mut call = PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside), reads: None };
                 // A later refusal on a mixed card applies to the calls still asking on it.
                 if call.is_plugin() { call.confirm = chat.permissions.asks(&call) }
                 prepared.push(call);
@@ -1702,10 +1713,11 @@ impl Workspace {
                 let line = format!("取用工具：{}", tools::GROUPS.iter().find(|known| known.key == group).map_or(group.as_str(), |known| known.title));
                 let said = call.args.as_ref().map_err(Clone::clone).and_then(|args| tools::bring(&kind, args)).map(|value| tools::output_text(&value));
                 chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![], input: kept_args(&call.args), output: String::new() });
-                prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)) });
+                prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)), reads: None });
                 continue;
             }
-            let tool = catalog.iter().find(|t| t.name == call.name);
+            let offered = offered(&kind, &call.name, chat.table.has(&call.name));
+            let tool = offered.as_ref().ok().copied();
             // The model may name a paper by its label; one read in another library brings that library along.
             let versed = wisp_core::facing::WRITES.contains(&call.name.as_str());
             let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", "read_manuscript_citations", COMMENT, wisp_core::compose::LINK].contains(&call.name.as_str()) || wisp_core::facing::TOOLS.contains(&call.name.as_str());
@@ -1732,9 +1744,8 @@ impl Workspace {
                 ai::resolve_labels(&mut args, chat.sources());
                 Ok(args)
             });
-            // A tool the conversation was given and that is no longer there to call (`ai::Table` keeps it as it was sent): a connector
-            // switched off or not connected, the last skill switched off. The call fails with why, not with there being no such tool.
-            let args = if tool.is_none() && chat.table.has(&call.name) { Err(GONE.to_string()) } else { args };
+            // A tool it does not have runs nothing, whatever else it was called with.
+            let args = offered.and(args);
             // The conversation that writes a manuscript keeps to its library. A call it was never given the tool of, or one an
             // earlier build gave it, reaches no other; nor does a call that names a paper by a label which brings another
             // library along (`resolve_labels`: one an earlier conversation quoted here read there).
@@ -1770,7 +1781,17 @@ impl Workspace {
                 _ => Some(vec![]),
             };
             let (confirm, details) = (asks && details.is_some(), details.unwrap_or_default());
-            prepared.push(PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm, line, details, outside: None });
+            // A file of this computer that is neither in a library nor given with a question is read once the person agreed to
+            // that file. The card names it where it really is, and that is the file read.
+            let reads = args.as_ref().ok().and_then(|args| tools::beyond(&folder, &call.name, args, &within, &given));
+            let (args, details) = match &reads {
+                Some(file) => (args.map(|mut args| { args["path"] = Value::String(file.display().to_string()); args }), vec![file.display().to_string()]),
+                None => (args, details),
+            };
+            let mut call = PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm: confirm || reads.is_some(), line, details, outside: None, reads };
+            // A file allowed earlier is not refused with another that stands on the card beside it.
+            if call.reads.is_some() { call.confirm = chat.permissions.asks(&call) }
+            prepared.push(call);
         }
         chat.follow();
         // A phone's question has nobody to say yes: what would ask is refused by itself (`remote::NOT_FROM_PHONE`).
@@ -1906,6 +1927,9 @@ impl Workspace {
         let asking = Arc::new(chat.id.clone());
         let (generation, key) = (chat.generation, chat.key);
         chat.running = calls.iter().map(|call| (call.id.clone(), call.unanswered(allowed))).collect();
+        // A turn of its own: what stopping the last one left behind does not hold these back.
+        chat.runs = Runs::default();
+        let runs = chat.runs.clone();
         let wrote = calls.iter().any(|call| call.writes && (allowed || !call.confirm));
         let composed = calls.iter().any(|call| (tools::MANUSCRIPT.contains(&call.name.as_str()) || call.name == wisp_core::compose::LINK) && (allowed || !call.confirm));
         // A version of a manuscript is about to be written: what the versions keep now, to tell afterwards what changed.
@@ -1924,13 +1948,13 @@ impl Workspace {
         let executor = cx.background_executor().clone();
         let tasks: Vec<gpui::Task<Vec<Ran>>> = if in_order(&calls, allowed) {
             let live = live.clone();
-            vec![executor.spawn(async move { libraries::without(&hidden, || calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live)).collect()) })]
+            vec![executor.spawn(async move { libraries::without(&hidden, || one_by_one(calls, &runs, |call| run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live, &runs))) })]
         } else {
             calls
                 .into_iter()
                 .map(|call| {
-                    let (root, info, sources, agent, asking, hidden, live) = (root.clone(), info.clone(), sources.clone(), agent.clone(), asking.clone(), hidden.clone(), live.clone());
-                    executor.spawn(async move { libraries::without(&hidden, || vec![run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live)]) })
+                    let (root, info, sources, agent, asking, hidden, live, runs) = (root.clone(), info.clone(), sources.clone(), agent.clone(), asking.clone(), hidden.clone(), live.clone(), runs.clone());
+                    executor.spawn(async move { libraries::without(&hidden, || one_by_one(vec![call], &runs, |call| run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live, &runs))) })
                 })
                 .collect()
         };
@@ -2018,7 +2042,7 @@ impl Workspace {
         let attach = crate::custom::Attach { pictures: tool.pictures.clone(), images: if tool.pictures.is_some() { wire_images(&images) } else { vec![] } };
         let id = format!("direct-{}", chat.messages.len());
         let args_kept = args.clone();
-        let call = PreparedCall { id: id.clone(), name: tool.name.clone(), args: Ok(args), writes: false, confirm: false, line: line.clone(), details: vec![], outside: Some(crate::custom::Outside::Connector(connector, tool.tool.clone(), attach)) };
+        let call = PreparedCall { id: id.clone(), name: tool.name.clone(), args: Ok(args), writes: false, confirm: false, line: line.clone(), details: vec![], outside: Some(crate::custom::Outside::Connector(connector, tool.tool.clone(), attach)), reads: None };
         chat.error.clear();
         chat.note.clear();
         chat.history = None;
@@ -2038,7 +2062,7 @@ impl Workspace {
         let library = info.id.clone();
         let (live, heard) = async_channel::unbounded::<(String, String)>();
         // The person called it: nothing is asked first. The channel closes with the call.
-        let work = cx.background_executor().spawn(async move { run_tool(&root, &info, &sources, "", &asking, call, true, &live) });
+        let work = cx.background_executor().spawn(async move { run_tool(&root, &info, &sources, "", &asking, call, true, &live, &Runs::default()) });
         self.show_progress(talk, library.clone(), (generation, key), HashMap::from([(id, at)]), heard, cx);
         cx.spawn(async move |this, cx| {
             let ran = work.await;
@@ -2115,9 +2139,11 @@ impl Workspace {
         chat.generation += 1;
         // A summary asked for by the person, with no answer awaited: the conversation is as it was.
         let idle = chat.compacting && chat.started.is_none();
-        // A program a plugin started for this answer is ended with it.
-        wisp_net::plugin::stop(&chat.running.iter().map(|(call, _)| call.clone()).collect::<Vec<_>>());
-        let unanswered = unanswered(chat.pending.take(), std::mem::take(&mut chat.running));
+        // The calls of the turn that wait behind another do not begin, and a program a plugin started for this answer is
+        // ended with it (`run_tool`).
+        chat.runs.stop();
+        let running = chat.runs.settled(std::mem::take(&mut chat.running));
+        let unanswered = unanswered(chat.pending.take(), running);
         if let Some(protocol) = chat.protocol {
             if !unanswered.is_empty() {
                 let results: Vec<(String, String, bool)> = unanswered.into_iter().map(|(id, said)| (id, said.result().to_string(), true)).collect();
@@ -2473,6 +2499,12 @@ fn in_order(calls: &[PreparedCall], allowed: bool) -> bool {
     calls.len() == 1 || calls.iter().any(|call| call.changes() && call.args.is_ok() && (allowed || !call.confirm))
 }
 
+/// Run these calls one after another, each once `runs` lets it begin: those whose turn comes after the person stopped
+/// do not run, and have nothing to hand back (`stop_chat` answered them).
+fn one_by_one<T>(calls: Vec<PreparedCall>, runs: &Runs, mut run: impl FnMut(PreparedCall) -> T) -> Vec<T> {
+    calls.into_iter().filter_map(|call| runs.begin(&call.id).then(|| run(call))).collect()
+}
+
 /// The pictures of a conversation kept under these ids, as they are drawn; one that cannot be read back is left out.
 fn kept_pictures(store: &Store, conversation: &str, ids: Vec<String>, stored: &mut std::collections::HashSet<String>) -> Vec<ChatImage> {
     let mut pictures = vec![];
@@ -2555,7 +2587,7 @@ pub(crate) fn fill_conversation(lib: &mut Library, talk: Talk, conversation: Con
     chat.go_to_end();
 }
 
-fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>) -> Ran {
+fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>, runs: &Runs) -> Ran {
     let ran = |id: String, output: String, failed: bool, shown: String| Ran { id, output, failed, shown, pictures: vec![] };
     if call.confirm && !allowed {
         return ran(call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
@@ -2573,7 +2605,7 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
             crate::custom::Outside::Plugin(run) => call.args.and_then(|args| {
                 // What the program may read the library with: the `wisp` beside this one, and the library the conversation is in.
                 let wisp = std::env::current_exe().ok().and_then(|exe| wisp_core::extension::wisp_beside(&exe));
-                let (said, drawn) = wisp_net::plugin::drawing(&run, &args, &run.env((!info.draft).then_some(info.id.as_str()), wisp.as_deref()), &call.id);
+                let (said, drawn) = wisp_net::plugin::drawing(&run, &args, &run.env((!info.draft).then_some(info.id.as_str()), wisp.as_deref()), &|| runs.stopped());
                 // What it drew is shown under the call, and the model told so.
                 let (drawn, shown) = drawn_pictures(drawn);
                 pictures = drawn;
@@ -2654,14 +2686,15 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::in_order;
-    use crate::chat_state::PreparedCall;
+    use super::{GONE, catalog_of, in_order, offered, one_by_one};
+    use crate::app::Talk;
+    use crate::chat_state::{PreparedCall, Runs};
     use crate::custom::Outside;
     use serde_json::Value;
     use wisp_core::connector::Connector;
 
     fn call(writes: bool, confirm: bool, outside: Option<Outside>) -> PreparedCall {
-        PreparedCall { id: String::new(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside }
+        PreparedCall { id: String::new(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside, reads: None }
     }
 
     // As `outside_call` makes them: a connector's tool that is not read-only is asked about, a read-only one and a skill are not.
@@ -2676,6 +2709,38 @@ mod tests {
     // As `outside_call` makes them: a plugin's tool is asked about unless its manifest says it needs no asking.
     fn plugin(confirm: bool) -> PreparedCall {
         call(false, confirm, Some(Outside::Plugin(wisp_core::plugin::Run { plugin: "p".into(), tool: "t".into(), command: "x".into(), timeout: 1, confirm, ..Default::default() })))
+    }
+
+    #[test]
+    fn a_tool_the_conversation_does_not_have_is_not_run_by_its_name() {
+        for (draft, talk) in [(false, Talk::Library), (false, Talk::Paper), (false, Talk::Write), (true, Talk::Library)] {
+            let kind = catalog_of(draft, talk);
+            // Known to `tools::call`, and not this conversation's: the ones for extensions write, and are not asked about.
+            for name in wisp_core::tools::OUTSIDE.into_iter().chain(["create_library", "sync_searches"]) {
+                assert!(wisp_core::tools::catalog().iter().any(|tool| tool.name == name) && offered(&kind, name, false).is_err_and(|why| why.contains(name)), "{name}");
+            }
+            // What it has runs whether or not its group was brought in.
+            assert!(["get_paper", "read_text_file", "import_url"].iter().all(|name| offered(&kind, name, false).is_ok()));
+        }
+        // Writing keeps to its library (`OWN_ONLY`); the home page lists the shelf, a library's conversation does not.
+        assert!(offered(&catalog_of(false, Talk::Write), wisp_core::tools::COPY, false).is_err() && offered(&catalog_of(false, Talk::Library), wisp_core::tools::COPY, false).is_ok());
+        assert!(offered(&catalog_of(true, Talk::Library), "list_libraries", false).is_ok() && offered(&catalog_of(false, Talk::Library), "list_libraries", false).is_err());
+        // One it was given, that is no longer there.
+        assert!(offered(&catalog_of(false, Talk::Library), "notion__search", true).is_err_and(|why| why == GONE));
+    }
+
+    #[test]
+    fn what_waits_behind_a_call_does_not_run_once_the_person_stopped() {
+        let turn = || vec![PreparedCall { id: "a".into(), ..plugin(true) }, PreparedCall { id: "b".into(), ..plugin(true) }, PreparedCall { id: "c".into(), ..call(true, false, None) }];
+        assert_eq!(one_by_one(turn(), &Runs::default(), |call| call.id), ["a", "b", "c"]);
+        // Stopped while the first runs.
+        let runs = Runs::default();
+        let mut ran = vec![];
+        let back = one_by_one(turn(), &runs, |call| {
+            runs.stop();
+            ran.push(call.id);
+        });
+        assert_eq!((ran, back.len()), (vec!["a".to_string()], 1));
     }
 
     #[test]
