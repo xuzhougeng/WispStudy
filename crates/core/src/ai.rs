@@ -1,22 +1,22 @@
 //! 文献库提问: what the model is given, the request for each protocol, and
 //! reading the streamed answer. No HTTP here; the app sends the request.
 //!
-//! The library is put in front of the model first: every paper's record
-//! (most relevant first) and the full-text pages that match the question,
-//! each under a label like `[P3]` or `[P3 p.5]` the answer cites. What did
+//! The library is put in front of the model first: the papers' records in
+//! the order of the list, as many as there is room for, each under a label
+//! like `[P3]` the answer cites (and a paper read by itself with its pages,
+//! `[P3 p.5]`). What goes first does not depend on the question. What did
 //! not fit is counted and shown, never dropped silently. Beyond that the
 //! model has the library's tools (`tools`) and may search and read for
 //! itself; a turn that ends in tool calls is answered with their results
 //! and the conversation goes on.
 
-use crate::fulltext::{bare, score, terms};
+use crate::fulltext::{bare, matching_pages, terms};
 use crate::model::{FieldDef, PUBLICATION_STATUSES, Paper, PaperFile, READINGS, SCREENINGS, label};
 use crate::reflist;
 use crate::skill::{self, Skill};
 use crate::tools::ToolDef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +216,12 @@ pub struct Given {
 }
 
 impl Context {
+    /// The conversation is the one that writes a manuscript: its instructions say so where a library's own say that
+    /// manuscripts are only read (`READS_MANUSCRIPTS`).
+    pub fn writes(&mut self) {
+        self.instructions = self.instructions.replace(READS_MANUSCRIPTS, WRITES_MANUSCRIPT);
+    }
+
     /// 副表: the attachments of the paper being read that are tables, named with the ids `read_table` reads them
     /// by. Their rows are not among the documents: a table of twenty thousand genes is read for what is asked.
     /// Its Word files (a supplement's legends and methods, #567) are named by the path `read_text_file` reads them by.
@@ -250,8 +256,10 @@ impl Context {
     }
 }
 
-/// Room for a context's documents, in bytes: a library's conversation has its paper records, the bare title list and
-/// the full-text pages that match the question; one paper read in full, or several side by side, has `paper`.
+/// Room for a context's documents, in bytes: a library's conversation has its paper records and the bare title list,
+/// and `pages` for the full-text pages that match the question where it is handed any (the window hands it none
+/// since 2026-12-15, and that share of the room is the conversation's: `build_context_with`); one paper read in
+/// full, or several side by side, has `paper`.
 /// The documents go with every request of a conversation and are never compacted, so what they take the
 /// conversation cannot have: how much a model is given follows its window (`compact::budget`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -306,6 +314,14 @@ fn record(label_text: &str, p: &Paper, fields: &[FieldDef]) -> String {
 }
 
 /// How the assistant answers about a library's papers: what every conversation's instructions end with.
+/// The rule of `RULES` on the person's manuscripts, for a conversation that reads them and writes none.
+const READS_MANUSCRIPTS: &str = "- list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript（在 more_tools 的 writing 一组里）把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。";
+
+/// What stands in its place in the conversation that writes a manuscript (`Context::writes`). With the rule above
+/// in its instructions and 「由你动笔」 after its question (`compose::note`), a model that had taken a few steps to
+/// find a paper said the manuscript was read-only and wrote nothing (GPT 6.3 Astra, 7 of 18 runs, 2026-12-15).
+const WRITES_MANUSCRIPT: &str = "- 这次对话在写作页：稿件由你通过工具动笔（edit_section、write_section、set_outline），做法写在问题后面的【写作模式】里；list_manuscripts 和 read_manuscript 读稿件现在的文字。";
+
 const RULES: &str = "回答时遵循：\n\
 - 依据提供的文献材料作答。材料里没有的内容，明确说明文献库中没有相关信息，不要凭印象补充文献细节；需要用到常识性背景时，说明它不出自文献库。\n\
 - 引用文献时使用材料中的标签，例如 [P3]。标签要紧跟在它支持的那句话后面。\n\
@@ -313,7 +329,7 @@ const RULES: &str = "回答时遵循：\n\
 - 「我的笔记」是用户自己写的，可以引用，但要与论文本身的结论区分开。\n\
 - 只列出题目的文献没有摘要，对它们的内容不要下结论。\n\
 - 有的文献存了 PDF 却没读出文字，工具会给出读取时得到的原因。照原因转述即可，不要自己推测它是扫描件、加了密或者损坏了；全文检索看不到这些文献的正文，没有命中不等于文中没有。\n\
-- 上面的材料不够时使用工具：search_fulltext 在已保存的全文里找短语或关键词，read_fulltext_section 读一篇文献全文的一个部分（导言、方法、结果、讨论、图注），read_fulltext 按页读原文、核对某一页的上下文，list_papers 和 get_paper 查文献记录。只找一个具体的数值或说法时先用 search_fulltext 定位，再读那一页；要了解一篇文献做了什么、怎么做的，按部分读，只读回答用得上的部分，不要从头到尾逐页读。这次对话里已经给出或读过、还在上文的页面和段落直接用，不要再读一遍。给出的全文和 read_fulltext 读到的页面都略去了参考文献表，原处写着略去几条：问到一篇文献引了多少、引了哪些，或正文里的 [12] 是哪一篇时，用 list_references 查。工具查的是整个文献库，不限于上面列出的文献。\n\
+- 上面的材料不够时使用工具：search_fulltext 在已保存的全文里找短语或关键词，read_relevant_pages 按一个问题从整个文献库的全文里挑出最相关的几页、把整页原文一次给出（想知道库里的全文对一件事怎么说、又不知道在哪几篇哪几页时用它，不必先检索再一页页读），read_fulltext_section 读一篇文献全文的一个部分（导言、方法、结果、讨论、图注），read_fulltext 按页读原文、核对某一页的上下文，list_papers 和 get_paper 查文献记录。只找一个具体的数值或说法时先用 search_fulltext 定位，再读那一页；要了解一篇文献做了什么、怎么做的，按部分读，只读回答用得上的部分，不要从头到尾逐页读。这次对话里已经给出或读过、还在上文的页面和段落直接用，不要再读一遍。给出的全文和 read_fulltext 读到的页面都略去了参考文献表，原处写着略去几条：问到一篇文献引了多少、引了哪些，或正文里的 [12] 是哪一篇时，用 list_references 查。工具查的是整个文献库，不限于上面列出的文献。\n\
 - search_online 可以在 PubMed、Europe PMC、Crossref、arXiv 里试检索，不写入文献库。保存或删除检索式、运行导入、撤销导入会改动文献库：只在用户明确要求时使用，并说明做了什么。收录判断由用户本人做出：你可以用 suggest_screening 提出建议，它会出现在筛选页等用户确认。自定义词条也一样由用户写入：你可以用 suggest_field 为一篇文献的一个词条提出取值和原文依据，它会出现在提取页等用户确认。\n\
 - 用户要求整理文献（打标签、加星标、改阅读状态、记一段笔记）时用 organise_papers，一次调用写全所有要改的文献；用户会先看到每一篇要改什么再决定是否允许。标签优先用文献库已有的。没有被要求时不要整理。\n\
 - list_pdf_annotations 读取用户在 PDF 上的下划线、高亮、方框、便签、文本框和笔记；用户提到划线、标注、阅读重点时主动读取。quote 是用户选中的原文，note 是用户自己的理解，不能把笔记当作论文结论。用 resourceId 区分同一文献的不同附件，页码属于该附件；引用前核对原文上下文。\n\
@@ -544,20 +560,15 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
             ctx.sources.retain(|s| ids.contains(&s.paper_id));
         }
         Scope::Library => {
-            // Most relevant first; without any match the list keeps its order.
-            let mut order: Vec<(f32, usize)> = papers
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    let hay = format!("{} {} {} {} {}", p.title, p.abstract_text, p.tags.join(" "), p.notes, p.fields.values().flatten().cloned().collect::<Vec<_>>().join(" ")).to_lowercase();
-                    (score(&hay, &words), i)
-                })
-                .collect();
-            order.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+            // The papers in the order of the list they came in: the first by their records as far as there is room, the
+            // next by their titles, the rest not at all. Not by the question (until 2026-12-15 those its words matched
+            // best came first): the documents are made once and go with every request of the conversation, and its first
+            // question says little of what the later ones need, and nothing when it is about the manuscript. A paper
+            // that is not among the records is found through the tools (`list_papers`, `get_paper`).
             let mut full: Vec<usize> = vec![];
             let mut titles: Vec<usize> = vec![];
             let (mut used, mut used_titles) = (0, 0);
-            for (_, i) in order {
+            for i in 0..papers.len() {
                 let text = record(&labels[papers[i].id.as_str()], papers[i], fields);
                 if used + text.len() <= room.records {
                     used += text.len();
@@ -588,39 +599,12 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                 }
                 documents.push('\n');
             }
-            // Full-text pages that match the question.
-            let mut hits: Vec<(f32, &str, usize, &str)> = vec![];
-            if !words.is_empty() {
-                for p in papers {
-                    let Some((_, pages)) = fulltext.get(&p.id) else { continue };
-                    for (n, page) in pages.iter().enumerate() {
-                        let s = score(&page.to_lowercase(), &words);
-                        if s > 0. { hits.push((s, p.id.as_str(), n, page.as_str())) }
-                    }
-                }
-            }
-            hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            let mut used = 0;
-            let mut chosen: Vec<(&str, usize, Cow<str>)> = vec![];
-            // A page of references names the question's words many times and says nothing of them: what matches is asked
-            // of the page without its entries. Most pages hit have none, and only a page that has is read so.
-            let mut bodies: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-            let mut hits: Vec<(f32, &str, usize, Cow<str>)> = hits
-                .into_iter()
-                .take(MAX_LIBRARY_PAGES)
-                .filter_map(|(s, id, n, page)| {
-                    if reflist::entries(page).is_empty() { return Some((s, id, n, Cow::Borrowed(page))) }
-                    let body = bodies.entry(id).or_insert_with(|| reflist::body(&fulltext[id].1).pages)[n].clone();
-                    let s = score(&body.to_lowercase(), &words);
-                    (s > 0.).then_some((s, id, n, Cow::Owned(body)))
-                })
-                .collect();
-            hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            for (_, id, n, page) in hits {
-                if used + page.len() > room.pages { continue }
-                used += page.len();
-                chosen.push((id, n, page));
-            }
+            // Full-text pages that match the question, where the caller hands the library's full text over. The window
+            // does not (`send_question`): the pages were chosen by the first question's words alone and went with every
+            // request after it. A conversation asks for them when a question needs them (the tool `read_relevant_pages`,
+            // which is the same choosing, `fulltext::matching_pages`), and the probes can still hand the text over to
+            // hold the two against one another (`model_probe --pages 1`).
+            let mut chosen = matching_pages(papers.iter().map(|p| p.id.as_str()), fulltext, &words, MAX_LIBRARY_PAGES, usize::MAX, room.pages).pages;
             chosen.sort_by(|a, b| labels[a.0].len().cmp(&labels[b.0].len()).then(labels[a.0].cmp(&labels[b.0])).then(a.1.cmp(&b.1)));
             if !chosen.is_empty() {
                 documents.push_str("## 与问题相关的全文页面\n");
@@ -3100,14 +3084,27 @@ mod tests {
     }
 
     #[test]
+    fn the_conversation_that_writes_is_not_told_manuscripts_are_read_only() {
+        let papers = [paper("a", "Root growth", "about roots")];
+        let mut ctx = build_context("L", "", &papers.iter().collect::<Vec<_>>(), &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[]);
+        assert!(ctx.instructions.contains(READS_MANUSCRIPTS) && ctx.instructions.contains("只读：稿件由用户自己修改"));
+        let before = ctx.instructions.len();
+        ctx.writes();
+        assert!(ctx.instructions.contains(WRITES_MANUSCRIPT) && !ctx.instructions.contains("只读：稿件由用户自己修改"));
+        // One rule for another, every other as it was.
+        assert_eq!(ctx.instructions.len(), before - READS_MANUSCRIPTS.len() + WRITES_MANUSCRIPT.len());
+    }
+
+    #[test]
     fn a_narrow_window_is_given_less() {
         // A budget is shared as the whole one is, and no part of it is more than there.
         assert_eq!(Budget::of(1_000_000), Budget::WHOLE);
         assert_eq!(Budget::of(usize::MAX), Budget::WHOLE);
         assert_eq!(Budget::of(38_000), Budget { records: 60_000, titles: 18_000, pages: 36_000, paper: 114_000 });
         assert_eq!(Budget::of(0), Budget { records: 0, titles: 0, pages: 0, paper: 0 });
-        // Sixty papers of 2,500 bytes each: all of them for a wide window; for a narrow one as many of the most
-        // relevant as its 60,000 bytes hold, and the others by their titles.
+        // Sixty papers of 2,500 bytes each: all of them for a wide window; for a narrow one as many as its 60,000 bytes
+        // hold, the first of the list whatever the question says (the ones it names are the last thirty), and the
+        // others by their titles.
         let about = "y".repeat(2_400);
         let papers: Vec<Paper> = (0..60).map(|i| paper(&format!("p{i}"), &if i >= 30 { format!("Auxin {i}") } else { format!("Paper {i}") }, &about)).collect();
         let refs: Vec<&Paper> = papers.iter().collect();
@@ -3118,7 +3115,10 @@ mod tests {
         let narrow = build_context_with("L", "", &refs, &[], &text, &[], &Scope::Library, "auxin", &[], 0, &Budget::of(38_000));
         assert!((20..30).contains(&narrow.full), "{}", narrow.full);
         assert_eq!((narrow.titles_only, narrow.omitted, narrow.pages), (60 - narrow.full, 0, 1));
-        assert!(narrow.given.iter().zip(&papers).all(|(given, paper)| given.record != "full" || paper.title.starts_with("Auxin")));
+        assert!(narrow.given.iter().enumerate().all(|(at, given)| (given.record == "full") == (at < narrow.full)));
+        assert!(papers[..narrow.full].iter().all(|paper| paper.title.starts_with("Paper")));
+        // And so the documents do not depend on what was asked.
+        assert_eq!(build_context_with("L", "", &refs, &[], &BTreeMap::new(), &[], &Scope::Library, "auxin", &[], 0, &Budget::of(38_000)).documents, build_context_with("L", "", &refs, &[], &BTreeMap::new(), &[], &Scope::Library, "根的干细胞", &[], 0, &Budget::of(38_000)).documents);
         assert!(narrow.documents.len() < 114_000 && narrow.documents.len() * 2 < wide.documents.len());
         // One paper read in full stops at the page that does not fit, and says how many are left.
         let one = build_context_with("L", "", &refs, &[], &text, &[], &Scope::Paper("p40".into()), "q", &[], 0, &Budget::of(20_000));

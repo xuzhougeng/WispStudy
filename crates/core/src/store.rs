@@ -2396,6 +2396,21 @@ impl Store {
         Ok(out)
     }
 
+    /// As `all_fulltext`, of these papers alone: a conversation about a paper reads that paper's text, and the
+    /// window waits while it is read, so not the whole library's for the sake of one.
+    pub fn fulltext_of(&self, papers: &[String]) -> Result<BTreeMap<String, (PaperFile, Vec<String>)>> {
+        let mut out = BTreeMap::new();
+        for paper in papers {
+            for file in self.read_files("WHERE resource_type = 'fulltext' AND paper_id = ?1 AND paper_id NOT IN (SELECT paper_id FROM trashed_papers)", [paper])? {
+                if let Some(Ok(pages)) = self.fulltext_pages(&file.id)? {
+                    out.insert(file.paper_id.clone(), (file, pages));
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The page text of every file that has some, a file at a time, the papers in the trash left out: by paper,
     /// its full texts first. `each` is handed a file and its pages, and stops the reading by answering `false`.
     pub fn each_text(&self, mut each: impl FnMut(PaperFile, Vec<String>) -> bool) -> Result<()> {
@@ -3607,8 +3622,12 @@ mod tests {
         store.save_fulltext_pages(&file.id, &Ok(vec!["page one".into(), "page two".into()])).unwrap();
         assert_eq!(store.fulltext_pages(&file.id).unwrap().unwrap().unwrap().len(), 2);
         assert_eq!(store.all_fulltext().unwrap().len(), 1);
+        // Of the papers named alone, as the whole library's says it of them.
+        assert_eq!(store.fulltext_of(&[p.id.clone(), "P-none".into()]).unwrap(), store.all_fulltext().unwrap());
+        assert!(store.fulltext_of(&["P-none".into()]).unwrap().is_empty());
 
         store.trash_paper(&p.id).unwrap();
+        assert!(store.fulltext_of(std::slice::from_ref(&p.id)).unwrap().is_empty());
         assert!(store.list_papers().unwrap().is_empty());
         assert_eq!(store.list_trash().unwrap().len(), 1);
         // A trashed paper still blocks its re-import.

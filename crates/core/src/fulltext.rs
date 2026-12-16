@@ -1,6 +1,10 @@
 //! Page text of a stored full-text file, and the search over it that 文献库提问
 //! uses to pick passages.
 
+use crate::model::PaperFile;
+use crate::reflist;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// What one paper's text may occupy; a longer text is cut and says so.
@@ -383,6 +387,7 @@ const STOP_WORDS: [&str; 44] = [
 ];
 
 /// How well a text answers the terms: each term counts once, plus a little for repeats.
+/// One text against the terms; many texts against them are a `Scorer`'s, which says the same.
 pub fn score(text_lower: &str, terms: &[String]) -> f32 {
     let mut total = 0.;
     for term in terms {
@@ -390,6 +395,103 @@ pub fn score(text_lower: &str, terms: &[String]) -> f32 {
         if hits > 0 { total += 1. + (hits as f32).ln() * 0.3 }
     }
     total
+}
+
+/// The terms of a question (`terms`) held against many texts, each read through once for all of them: `score` reads
+/// a text once for every term. A question that is a letter pasted in has two hundred terms and a library's full text is
+/// tens of megabytes, which term by term was seconds (`matching_pages`).
+pub struct Scorer {
+    terms: Vec<String>,
+    /// All the terms as one machine; none when they are too many to make one of, and the text is read term by term.
+    found: Option<aho_corasick::AhoCorasick>,
+}
+
+impl Scorer {
+    pub fn new(terms: &[String]) -> Scorer {
+        // Capitals of the alphabet are matched as they stand, so a text all in it is not written out again in lowercase.
+        // As a table (twice as fast here as the kind the builder picks for two hundred terms), or as the builder can.
+        let machine = |kind| aho_corasick::AhoCorasick::builder().ascii_case_insensitive(true).kind(kind).build(terms).ok();
+        let found = if terms.is_empty() { None } else { machine(Some(aho_corasick::AhoCorasickKind::DFA)).or_else(|| machine(None)) };
+        Scorer { terms: terms.to_vec(), found }
+    }
+
+    /// What `score` says of the text in lowercase: the text is given as it is written.
+    pub fn score(&self, text: &str) -> f32 {
+        if self.terms.is_empty() { return 0. }
+        let Some(found) = &self.found else { return score(&text.to_lowercase(), &self.terms) };
+        let lower;
+        let text = if text.is_ascii() {
+            text
+        } else {
+            lower = text.to_lowercase();
+            &lower
+        };
+        // Each term's finds counted as `str::matches` counts them: one that begins inside the one before it is none.
+        let mut counted: Vec<(usize, usize)> = vec![(0, 0); self.terms.len()];
+        for hit in found.find_overlapping_iter(text) {
+            let (hits, end) = &mut counted[hit.pattern().as_usize()];
+            if hit.start() >= *end {
+                *hits += 1;
+                *end = hit.end();
+            }
+        }
+        // Added up in the terms' order, as `score` adds them: the same number to the last bit, so the same order of pages.
+        let mut total = 0.;
+        for (hits, _) in counted {
+            if hits > 0 { total += 1. + (hits as f32).ln() * 0.3 }
+        }
+        total
+    }
+}
+
+/// The pages of full text that answer a question's terms best (`matching_pages`).
+pub struct Matching<'a> {
+    /// The pages chosen, the best first: the paper, the page counted from 0, and its text without the entries of a
+    /// reference list.
+    pub pages: Vec<(&'a str, usize, Cow<'a, str>)>,
+    /// How many pages of the papers have any of the terms, chosen or not.
+    pub matched: usize,
+}
+
+/// Among the full text of `papers` (in their order, which settles a tie), the pages that have most of `terms`: the
+/// best `candidates` of them, then as many as `room` bytes hold and no more than `pages`. A page of references
+/// names a question's words many times and says nothing of them, so what matches is asked of the page without its
+/// entries; most pages hit have none, and only a page that has is read so. The tool `read_relevant_pages` is this,
+/// and so are the pages `ai::build_context_with` hands a library's conversation when it is given the full text.
+pub fn matching_pages<'a>(papers: impl IntoIterator<Item = &'a str>, fulltext: &'a BTreeMap<String, (PaperFile, Vec<String>)>, terms: &[String], candidates: usize, pages: usize, room: usize) -> Matching<'a> {
+    if terms.is_empty() || fulltext.is_empty() { return Matching { pages: vec![], matched: 0 } }
+    // Each page read through once for all the terms.
+    let scorer = Scorer::new(terms);
+    let mut hits: Vec<(f32, &str, usize, &str)> = vec![];
+    for id in papers {
+        let Some((_, text)) = fulltext.get(id) else { continue };
+        for (n, page) in text.iter().enumerate() {
+            let s = scorer.score(page);
+            if s > 0. { hits.push((s, id, n, page.as_str())) }
+        }
+    }
+    let matched = hits.len();
+    hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut bodies: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut hits: Vec<(f32, &str, usize, Cow<str>)> = hits
+        .into_iter()
+        .take(candidates)
+        .filter_map(|(s, id, n, page)| {
+            if reflist::entries(page).is_empty() { return Some((s, id, n, Cow::Borrowed(page))) }
+            let body = bodies.entry(id).or_insert_with(|| reflist::body(&fulltext[id].1).pages)[n].clone();
+            let s = scorer.score(&body);
+            (s > 0.).then_some((s, id, n, Cow::Owned(body)))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let (mut used, mut chosen) = (0, vec![]);
+    for (_, id, n, page) in hits {
+        if chosen.len() == pages { break }
+        if used + page.len() > room { continue }
+        used += page.len();
+        chosen.push((id, n, page));
+    }
+    Matching { pages: chosen, matched }
 }
 
 /// A PDF made by hand for tests: one page per text, a line of the page per line of the text, in Helvetica.
@@ -499,6 +601,33 @@ mod tests {
         let t = terms("root stem cells");
         assert!(score("the root of root stem cells", &t) > score("stem only", &t));
         assert_eq!(score("nothing here", &t), 0.);
+    }
+
+    /// A text read through once says what it says read once for each term, to the bit: the pages a question is handed
+    /// are chosen by these numbers.
+    #[test]
+    fn one_reading_scores_as_many() {
+        let questions = ["root stem cells", "What is the role of WOX5 in root 干细胞?", "aa aaa cell cells single-cell 单细胞测序 tgfβ ÉCOLE", "", "的 a"];
+        let texts = [
+            "the root of root stem cells",
+            "The Root of ROOT Stem Cells: WOX5 keeps the stem-cell niche.",
+            "aaaaaaa aa a aaa",
+            "Single-cell and single-nucleus profiling of cells; CELLS, Cells, cell.",
+            "单细胞测序揭示了根干细胞的命运，干细胞细胞细胞。",
+            "TGFΒ and tgfβ signalling at the École: ÉCOLE, école",
+            "nothing here",
+            "",
+        ];
+        for question in questions {
+            let words = terms(question);
+            let scorer = Scorer::new(&words);
+            for text in texts {
+                assert_eq!(scorer.score(text).to_bits(), score(&text.to_lowercase(), &words).to_bits(), "{question:?} in {text:?}");
+            }
+        }
+        // A term found inside itself counts as far as it is found apart.
+        assert_eq!(Scorer::new(&["aa".into()]).score("aaaaa"), score("aaaaa", &["aa".into()]));
+        assert!(Scorer::new(&terms("root stem cells")).score("Root STEM") > 0.);
     }
 
     #[test]

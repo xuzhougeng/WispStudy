@@ -363,6 +363,16 @@ pub fn catalog() -> Vec<ToolDef> {
             &["query"],
         ),
         scoped(
+            "read_relevant_pages",
+            "读相关的全文页",
+            "按一个问题或一组关键词，从文献库已保存的全文里挑出最相关的几页，把整页原文一次给出，每页带文献和页码：想知道库里的全文对一件事怎么说、又不知道在哪几篇哪几页时用它，不必先 search_fulltext 再一页页 read_fulltext。按词挑：query 里的词在一页里出现得越全、越多，这一页越靠前；参考文献表里的出现不算，给出的页面也略去了参考文献条目。文献是英文的就用英文的词，写具体的术语，不要写整句客套话。matched 是有这些词的页数，比给出的多时换更具体的词。只找一个数值或一句话在哪里用 search_fulltext；已经知道是哪一篇，用 read_fulltext_section 或 read_fulltext。没有保存全文的文献不在范围内。只读。",
+            json!({
+                "query": {"type": "string", "description": "问题或关键词，用文献所用的语言写。"},
+                "pages": {"type": "integer", "description": "最多给几页，默认 6，最大 12。"},
+            }),
+            &["query"],
+        ),
+        scoped(
             "find_sentences",
             "查找候选句",
             "写作时的参考：从文献库里各篇文献的同一部分（摘要、导言、方法、结果、讨论）找出句子，看别人在这个位置是怎么写的。给出 query 或 queries 时返回与它意思最接近的句子（按词匹配，英文效果最好）；不给时返回各篇文献这一部分开头的句子。句子逐字取自已保存的全文（摘要取自文献记录），带页码，可用于核对和引用；写作时应借鉴写法并注明出处，不要照抄。没有保存全文的文献只有摘要可查。",
@@ -1205,7 +1215,7 @@ pub const PAST: [&str; 2] = ["search_conversations", "read_conversation"];
 
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
-pub const ACROSS: [&str; 13] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_fulltext_section", "list_references", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
+pub const ACROSS: [&str; 14] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_relevant_pages", "read_fulltext", "read_fulltext_section", "list_references", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
 
 /// The tools of the home page's assistant, whose conversation is a library of its own that is not on the shelf
 /// yet: those of a library, bound to the conversation's own papers, and beside them `list_libraries` and a
@@ -1972,6 +1982,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "mind_map" => mind_map(store, args),
         "journal_metrics" => journal_metrics(store, args),
         "search_fulltext" => search_fulltext(store, args),
+        "read_relevant_pages" => read_relevant_pages(store, args),
         "read_fulltext" => read_fulltext(store, args),
         "read_fulltext_section" => read_fulltext_section(store, args),
         "read_table" => local::read_table(store, args),
@@ -2564,6 +2575,37 @@ fn snippet(page: &str, at: usize) -> String {
     let start = page.floor_char_boundary(at.saturating_sub(100));
     let end = page.ceil_char_boundary((at + 220).min(page.len()));
     page[start..end].split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// How many of the best pages `read_relevant_pages` looks at before it leaves out the entries of reference lists, and
+/// how many bytes of pages one call hands over: under what a result may be (`MAX_OUTPUT_BYTES`) once it is JSON.
+const RELEVANT_CANDIDATES: usize = 40;
+const RELEVANT_ROOM: usize = 40_000;
+
+/// The pages of the library's full text that answer a question best, whole (`fulltext::matching_pages`): what a
+/// library's conversation was handed with its first question until 2026-12-15, whatever that question was about,
+/// and now asks for when a question needs it.
+fn read_relevant_pages(store: &mut Store, args: &Value) -> Result<Value> {
+    let query = text(args, "query")?;
+    let words = terms(query);
+    if words.is_empty() { bail!("请提供问题或关键词：至少一个两个字母以上的词。") }
+    let most = number(args, "pages", 6, 12)?.max(1);
+    extract_missing(store, None)?;
+    let papers = store.list_papers()?;
+    let texts = store.all_fulltext()?;
+    let found = fulltext::matching_pages(papers.iter().map(|paper| paper.id.as_str()), &texts, &words, RELEVANT_CANDIDATES, most, RELEVANT_ROOM);
+    let title = |id: &str| papers.iter().find(|paper| paper.id == id).map_or("", |paper| paper.title.as_str());
+    let pages: Vec<Value> = found.pages.iter().map(|(id, n, page)| json!({"paperId": id, "title": title(id), "page": n + 1, "text": page})).collect();
+    let mut out = json!({"query": query, "matched": found.matched, "pages": pages});
+    let note = if found.matched == 0 {
+        "没有一页全文里有这些词。文献是英文的就用英文的词；没有保存全文的文献不在范围内（list_papers 的 fulltext 说明每篇有没有）。"
+    } else if found.matched > found.pages.len() {
+        "这是最相关的几页；还有别的页也有这些词，要找某个具体的说法用 search_fulltext，或换更具体的词再挑。"
+    } else {
+        ""
+    };
+    if !note.is_empty() { out["note"] = json!(note) }
+    Ok(out)
 }
 
 fn search_fulltext(store: &mut Store, args: &Value) -> Result<Value> {
@@ -4453,6 +4495,20 @@ pub(crate) mod tests {
         assert_eq!(call(&root, "search_fulltext", &json!({"query": "wox5 auxin gradient cytokinin"})).unwrap()["total"], 0);
         assert_eq!(call(&root, "search_fulltext", &json!({"query": "chromium", "paperId": "P-other"})).unwrap()["total"], 0);
         assert!(call(&root, "search_fulltext", &json!({"query": "  "})).is_err());
+
+        // The pages that answer a question, whole: the one with the word, under its paper and page.
+        let relevant = call(&root, "read_relevant_pages", &json!({"query": "which papers used Chromium?"})).unwrap();
+        let page = &relevant["pages"][0];
+        assert_eq!((relevant["matched"].as_u64(), relevant["pages"].as_array().map(Vec::len), page["page"].as_u64(), page["paperId"].as_str()), (Some(1), Some(1), Some(2), Some(id.as_str())));
+        assert!(page["text"].as_str().unwrap().contains("10x Genomics Chromium.") && relevant.get("note").is_none());
+        // Both pages have a word of these: one is asked for, and the answer says there are more.
+        let one = call(&root, "read_relevant_pages", &json!({"query": "WOX5 Arabidopsis", "pages": 1})).unwrap();
+        assert_eq!((one["matched"].as_u64(), one["pages"].as_array().map(Vec::len)), (Some(2), Some(1)));
+        assert!(one["note"].as_str().unwrap().contains("search_fulltext"));
+        let none = call(&root, "read_relevant_pages", &json!({"query": "zebrafish"})).unwrap();
+        assert!(none["matched"] == 0 && none["pages"].as_array().unwrap().is_empty() && none["note"].as_str().unwrap().contains("没有一页"));
+        assert!(call(&root, "read_relevant_pages", &json!({"query": " a "})).is_err());
+        assert!(catalog().iter().any(|tool| tool.name == "read_relevant_pages" && !tool.writes && !tool.confirm) && ACROSS.contains(&"read_relevant_pages"));
 
         let read = call(&root, "read_fulltext", &json!({"paperId": id, "page": 2})).unwrap();
         assert_eq!((read["pageCount"].as_u64(), read["pages"].as_array().map(Vec::len), read["pages"][0]["page"].as_u64()), (Some(2), Some(1), Some(2)));

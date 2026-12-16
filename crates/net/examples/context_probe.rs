@@ -1,18 +1,21 @@
 //! What does the first question of a conversation about a real library weigh? The library under `--home` is read
-//! as the window reads it: its papers and their full text (`ai::build_context_with`, with the room the model's
-//! window leaves, `compact::budget`), the library's tool table, `ai::chat_request_with`. Each model is sent that
+//! as the window reads it: its papers (`ai::build_context_with`, with the room the model's window leaves,
+//! `compact::budget`; no pages of full text, which a library's conversation reads through its tools: `--pages` hands
+//! over those that match the question, as the window did until 2026-12-15), the library's tool table, `ai::chat_request_with`. Each model is sent that
 //! one request and says how many tokens it read (`usage::Usage`); nothing is written to the library.
 //!
 //!     cargo run -p wisp_net --example context_probe -- --home <data folder> --ask "…"
 //!         --base http://127.0.0.1:3425/v1 --models a,b [--protocol openai|anthropic|responses] [--key …]
-//!         [--effort low] [--context 200000] [--whole] [--parts] [--dry]
+//!         [--effort low] [--context 200000] [--whole] [--parts] [--dry] [--pages]
 //!
 //! `--home` is a data folder as `WISP_STUDY_HOME` names one, and its first library is asked: make one for the
 //! purpose (`wisp create_library`, `save_search --max-results 1000`, `run_search`, and the papers taken out of
 //! 筛选), not the person's own, since its records are sent to the service. `--context` is the window the settings
 //! would say of the model (none: guessed by its name, `compact::window`); `--whole` gives every model the whole of
 //! `ai::Budget::WHOLE` whatever its window, which is what builds before the budget followed the window sent.
-//! `--dry` sends nothing and prints how the papers were shared out and the bytes of each part. `--parts` sends
+//! `--dry` sends nothing and prints how the papers were shared out and the bytes of each part; with it or without,
+//! a line says how long the full text took to read and the context to build, which the window does on its own
+//! thread before a first question goes (build with `--release` for that number). `--parts` sends
 //! the request four more times with one part less each time (no tools; no full-text pages; no title list either;
 //! no documents), so that the difference of two lines is that part's tokens as the service counts them.
 //!
@@ -76,9 +79,14 @@ fn probe() -> Result<(), String> {
     let ask = take("ask").ok_or("--ask is the question")?;
     let info = libraries::list(&root).into_iter().next().ok_or("no library under --home")?;
     let store = Store::open(&info.dir).map_err(said)?;
-    let (papers, fulltext, fields, waiting) = (store.list_papers().map_err(said)?, store.all_fulltext().map_err(said)?, store.list_fields().map_err(said)?, store.inbox().map_err(said)?.len());
+    // A library's conversation is handed records and no pages of full text, and the window reads none for it (since
+    // 2026-12-15). `--pages` is what it did before: every page read and held against the question's words.
+    let began = std::time::Instant::now();
+    let fulltext = if has("pages") { store.all_fulltext().map_err(said)? } else { std::collections::BTreeMap::new() };
+    let read_ms = began.elapsed().as_millis();
+    let (papers, fields, waiting) = (store.list_papers().map_err(said)?, store.list_fields().map_err(said)?, store.inbox().map_err(said)?.len());
     let catalog = tools::library_catalog();
-    println!("library: {} papers, {} with full text ({} pages), {} waiting in 筛选; {} tools", papers.len(), fulltext.len(), fulltext.values().map(|(_, pages)| pages.len()).sum::<usize>(), waiting, catalog.len());
+    println!("library: {} papers, {} waiting in 筛选; {} tools; full text read of {} papers ({} pages)", papers.len(), waiting, catalog.len(), fulltext.len(), fulltext.values().map(|(_, pages)| pages.len()).sum::<usize>());
 
     let base_url = if has("dry") { String::new() } else { take("base").ok_or("--base is the service's address, e.g. http://127.0.0.1:3425/v1")? };
     // A service on this machine is not reached through the proxy the environment names for the others, and asks for no key.
@@ -90,12 +98,16 @@ fn probe() -> Result<(), String> {
     for model in models.split(',') {
         let profile = Profile { protocol, base_url: base_url.clone(), model: model.into(), api_key: api_key.clone(), effort: take("effort").unwrap_or_default(), proxy: if local { "direct".into() } else { String::new() }, context, ..Default::default() };
         let room = if has("whole") { Budget::WHOLE } else { compact::budget(&profile) };
+        let began = std::time::Instant::now();
         let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &fields, &fulltext, &[], &Scope::Library, &ask, &[], waiting, &room);
+        let built_ms = began.elapsed().as_millis();
         ctx.add_sources(&papers);
         let records = before(before(&ctx.documents, PAGES), TITLES).len();
         let titles = before(&ctx.documents, PAGES).len() - records;
         println!("\n{model}: window {}, limit {}, room for {} + {} + {} bytes", compact::window(&profile), compact::limit(&profile), room.records, room.titles, room.pages);
         println!("  given {} records ({records} bytes), {} titles ({titles} bytes), {} omitted, {} pages ({} bytes); instructions {} bytes", ctx.full, ctx.titles_only, ctx.omitted, ctx.pages, ctx.documents.len() - records - titles, ctx.instructions.len());
+        // What the person waits for before a first question goes: the full text read from the database, the context made of it.
+        println!("  full text read in {read_ms} ms, context built in {built_ms} ms ({} terms in the question)", wisp_core::fulltext::terms(&ask).len());
         if has("dry") { continue }
         // Each variant: its name, the documents it keeps, whether the tools go with it.
         let whole = ctx.documents.clone();
@@ -123,7 +135,7 @@ fn probe() -> Result<(), String> {
 
 fn main() {
     if let Err(error) = probe() {
-        eprintln!("{error}\n\ncontext_probe --home <data folder> --ask <question> --base <address> --models <a,b> [--protocol openai|anthropic|responses] [--key <key>] [--effort <level>] [--context <tokens>] [--whole] [--parts] [--dry]");
+        eprintln!("{error}\n\ncontext_probe --home <data folder> --ask <question> --base <address> --models <a,b> [--protocol openai|anthropic|responses] [--key <key>] [--effort <level>] [--context <tokens>] [--whole] [--parts] [--dry] [--pages]");
         std::process::exit(1);
     }
 }
