@@ -552,6 +552,14 @@ pub fn session_file() -> PathBuf {
     settings_file().with_file_name("session.json")
 }
 
+/// Whether `file` is one of the app's own beside its settings (`settings`): the API keys and the tokens of `settings.json`,
+/// the sign-ins of `oauth.json`, the members' tokens of `wisp serve`, the copies made while they are written. An assistant
+/// is never given one to read (`pasted::load_text_file`), asked for or not. Links are followed: it is the file that counts.
+pub fn own_file(settings: &Path, file: &Path) -> bool {
+    let (Some(folder), Ok(file)) = (settings.parent().and_then(|folder| folder.canonicalize().ok()), file.canonicalize()) else { return false };
+    file.parent() == Some(folder.as_path())
+}
+
 /// The file beside `settings.json` that holds this installation's device id (`this_device`).
 pub fn device_file() -> PathBuf {
     settings_file().with_file_name("this-device.json")
@@ -1177,6 +1185,22 @@ fn migrate(legacy: Vec<Profile>, defaults: Vec<Provider>) -> Vec<Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_files_beside_the_settings_are_the_apps_own() {
+        let dir = std::env::temp_dir().join(format!("wisp-own-{}", crate::model::new_id("T")));
+        std::fs::create_dir_all(dir.join("skills")).unwrap();
+        for name in ["settings.json", "oauth.json", "skills/a.md"] { std::fs::write(dir.join(name), "{}").unwrap() }
+        let own = |name: &str| super::own_file(&dir.join("settings.json"), &dir.join(name));
+        assert!(own("settings.json") && own("oauth.json") && own("skills/../oauth.json"));
+        assert!(!own("skills/a.md") && !own("none.json"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("oauth.json"), dir.join("skills/notes.txt")).unwrap();
+            assert!(own("skills/notes.txt"));
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn the_window_lists_the_shelf_group_by_group() {

@@ -642,6 +642,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn the_card_that_asks_leaves_nothing_of_a_call_out() {
+        // A connector's call is shown this way too: the last line and the end of a long one are there to read before the yes.
+        let long = format!("{}END", "长".repeat(400));
+        let body = (1..=70).map(|n| format!("line {n}")).chain([long.clone()]).collect::<Vec<_>>().join("\n");
+        let shown = details(&json!({"body": body, "title": "周报"}));
+        assert_eq!((shown.len(), shown[0].as_str(), shown.last()), (73, "title: 周报", Some(&long)));
+        // Past what a card can hold, it says how much is missing.
+        let shown = details(&json!({"body": "x\n".repeat(SHOWN_LINES + 5)}));
+        assert_eq!((shown.len(), shown.last().map(String::as_str)), (SHOWN_LINES + 1, Some("（还有 6 行没有显示）")));
+    }
+
+    #[test]
     fn the_built_in_plugin_runs_code_and_installs_and_asks() {
         let (name, description, tools, problems) = parse(BUILTIN_FILES[0].1, "macos").unwrap();
         assert_eq!((name.as_str(), problems.len(), tools.len()), (BUILTIN, 0, 2));

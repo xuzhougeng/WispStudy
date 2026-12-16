@@ -527,8 +527,9 @@ impl Workspace {
             }
         };
         let line = format!("{} · {}", connector.name.trim(), wisp_core::tools::describe_call(&tool.tool, given));
-        // The arguments as they will be sent, for the card that asks.
-        let details: Vec<String> = serde_json::to_string_pretty(given).unwrap_or_default().lines().take(40).map(|line| line.chars().take(200).collect()).collect();
+        // The arguments as they will be sent, for the card that asks: all of them, as a plugin's are. What leaves this computer is
+        // read before the yes, and the end of a long text is as much of it as the start.
+        let details = wisp_core::plugin::details(given);
         Some((Outside::Connector(connector, tool.tool, Attach { pictures: tool.pictures, images: vec![] }), args.is_ok() && !tool.read_only, line, details))
     }
 

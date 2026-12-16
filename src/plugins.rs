@@ -228,7 +228,7 @@ impl Workspace {
         cx.notify();
         let work = cx.background_executor().spawn(async move {
             let wisp = std::env::current_exe().ok().and_then(|exe| wisp_core::extension::wisp_beside(&exe));
-            wisp_net::plugin::run(&run, &example, &run.env(library.as_deref(), wisp.as_deref()), &format!("trial-{number}"))
+            wisp_net::plugin::run(&run, &example, &run.env(library.as_deref(), wisp.as_deref()))
         });
         cx.spawn(async move |this, cx| {
             let said = work.await;

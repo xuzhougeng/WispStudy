@@ -116,7 +116,7 @@ pub(super) fn run(runtime: &plugin::Runtime, work: &Path, language: &str, code: 
         cmd.args(["--vanilla", "-"]);
         "\nprint(sessionInfo())\n"
     };
-    crate::plugin::supervise(cmd, language, format!("{code}\n{extra}"), 110, &work.to_string_lossy(), stop)
+    crate::plugin::supervise(cmd, language, format!("{code}\n{extra}"), 110, stop)
 }
 
 #[cfg(test)]
