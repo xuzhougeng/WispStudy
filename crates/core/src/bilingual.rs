@@ -114,6 +114,13 @@ pub fn blocks(body: &str) -> Vec<Block> {
         .collect()
 }
 
+/// Where each paragraph of a section's text begins, in bytes: its blocks that say something, in order. It is how a
+/// paragraph is numbered for whoever names one, from 1 (`read_translation`'s `paragraph`, `read_manuscript`'s
+/// `fromParagraph`).
+pub fn paragraph_starts(body: &str) -> Vec<usize> {
+    blocks(body).into_iter().filter(|block| !block.sent.is_empty()).map(|block| block.range.start).collect()
+}
+
 /// A block's translation as the preview draws it: in each placeholder's place how that citation reads
 /// (`labels`: `cite::Formatter::labels` of the section's text), or the citation as it is written when it has no
 /// label. A placeholder the answer left out is a citation the translation does not show; one it made up stays.

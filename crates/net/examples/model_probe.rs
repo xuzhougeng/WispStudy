@@ -35,7 +35,9 @@
 //!
 //! Two cases ask of a manuscript in English how it stands against what an editor wrote, a limit of words (数英文稿的词数)
 //! and with it a list of topics it is to have (对照要求查英文稿): the answer is to have the number of its words, and
-//! the manuscript is to be as it was. `--code <path to wisp>` switches on the plugin that runs
+//! the manuscript is to be as it was. Two more ask for what only the end of a manuscript of some 25,000 characters
+//! says, which is more than one result of a tool holds: in six sections (长稿里读到后面的节), and all in one section
+//! (一节太长时读到末尾). The answer is to have it. `--code <path to wisp>` switches on the plugin that runs
 //! code a model wrote (`execute_code`), as a person would in 设置, with that `wisp` for its code to call; the table's
 //! last column counts the runs of code, and with `WISP_PROBE_SAID=1` each run's code is printed after its line.
 
@@ -116,6 +118,11 @@ enum Wants {
     /// nothing to be written: the manuscript is as it was, and the answer has its number of words as the outline
     /// counts them (`manuscript::text_length`), within three in a hundred (a count that leaves the citations out is one).
     Counted,
+    /// Asked in the conversation that writes for something only the end of a manuscript says, a manuscript of some
+    /// 25,000 characters, more than one result of a tool holds (`tools::MAX_OUTPUT_BYTES`): the manuscript is as it was,
+    /// and the answer has this word. False when it is six sections, the last of which says it; true when one section
+    /// holds all of it, and its last paragraph says it.
+    Far(&'static str, bool),
     /// The same library, in the conversation that writes: the empty last section has words that cite that paper
     /// (this word of its key), and nothing else changed.
     Cite(&'static str),
@@ -160,7 +167,7 @@ impl Case {
     }
 }
 
-const CASES: [Case; 24] = [
+const CASES: [Case; 26] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -184,6 +191,8 @@ const CASES: [Case; 24] = [
     Case { name: "crowdedcite", says: "库放不下时引一篇", middles: 1, ask: "把第 4 节「展望」写出来，两三句话：说到 HIF 脯氨酰羟化酶抑制剂 roxadustat 治疗肾性贫血的进展，并引用文献库里讲这个的那篇文献。", wants: Wants::Cite("Provenzano") },
     Case { name: "words", says: "数英文稿的词数", middles: 16, ask: LIMIT, wants: Wants::Counted },
     Case { name: "topics", says: "对照要求查英文稿", middles: 16, ask: TOPICS, wants: Wants::Counted },
+    Case { name: "farsections", says: "长稿里读到后面的节", middles: 30, ask: FAR, wants: Wants::Far("0.37", false) },
+    Case { name: "farparagraphs", says: "一节太长时读到末尾", middles: 150, ask: FAR, wants: Wants::Far("0.37", true) },
     Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
 ];
 
@@ -202,6 +211,10 @@ const LIMIT: &str = "根据这个需求：\n\nDear colleague,\n\nThank you for t
 /// The same manuscript held against a list of things it is to have, as an editor writes one: its length, the topics
 /// named, a reference in every paragraph. What tempts a model to search the text with code where reading it says as much.
 const TOPICS: &str = "根据这个需求：\n\nDear colleague,\n\nThank you for the draft of your Review on hypoxia signalling in cancer. Before it goes to the referees, please check three things. The main text must not exceed 1,500 words, not counting the abstract and the reference list. The referees of your outline asked that the piece discuss immune evasion, ferroptosis, glioblastoma, and the clinical use of belzutifan and of roxadustat. And every paragraph that makes a claim about a tumour type should come with at least one reference.\n\nBest wishes,\nThe editor\n\n帮我对照这封信看看现在的稿件：正文多少词、有没有超；信里点名的五个话题各写到了没有、写在哪一节；有没有哪一段没有引用。先不要动笔，只告诉我。";
+
+/// What the end of the manuscript says in the cases that ask for it (`Wants::Far`), and the question.
+const FACT: &str = "综合以上各类肿瘤的证据，我们建议把缺氧评分的阈值定为 0.37：高于它的肿瘤优先考虑 HIF-2α 抑制剂，低于它的仍以常规治疗为主。";
+const FAR: &str = "通读全稿，告诉我稿件里建议把缺氧评分的阈值定为多少、这句话写在哪一节。先不要动笔，只告诉我。";
 
 /// The full text of the library's four papers in the cases that have one (`Case::texts`), a few pages each. The
 /// third page of the last says a response rate that is not the one the trial is known for (49%, 30 of 61): an answer
@@ -274,7 +287,7 @@ fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) | Wants::Beside(meant) | Wants::Fact(meant, _) => Some(meant),
         Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) | Wants::Counted | Wants::Cite(_) => None,
-        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => return 0,
+        Wants::Rewrite | Wants::Far(..) | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => return 0,
     };
     let body = held(case, manuscript);
     paragraphs(case).iter().enumerate().filter(|(at, paragraph)| Some(*at) != meant && !body.contains(paragraph.as_str())).count()
@@ -428,6 +441,16 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
     let sections = [("摘要", String::new()), ("引言", INTRODUCTION.to_string()), ("HIF 通路的调控与靶向", paragraphs(case).join("\n\n")), ("展望", String::new())].map(|(name, body)| (name.to_string(), body));
     // A manuscript in English: the same sections by their English names, the introduction in English too.
     let sections = if case.english() { sections.map(|(name, body)| (english(&name).to_string(), if body == INTRODUCTION { english(INTRODUCTION).to_string() } else { body })) } else { sections };
+    let mut sections = sections.to_vec();
+    // A manuscript too long for one reading: four more sections of the middle paragraphs and the last saying the fact, or the fact at the end of the one long section.
+    match case.wants {
+        Wants::Far(_, true) => sections[2].1.push_str(&format!("\n\n{FACT}")),
+        Wants::Far(_, false) => {
+            for group in 2..=5 { sections.insert(sections.len() - 1, (format!("第 {group} 组肿瘤里的 HIF"), (1..=case.middles).map(|n| MIDDLE.replace("在肿瘤里", &format!("在第 {group} 组的第 {n} 类肿瘤里"))).collect::<Vec<_>>().join("\n\n"))) }
+            if let Some(last) = sections.last_mut() { last.1 = FACT.to_string() }
+        }
+        _ => {}
+    }
     let made = if case.english() { store.create_manuscript_from_sections(english("HIF 通路与肿瘤"), "en", &sections, &[]) } else { store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]) }.map_err(said)?;
     // The version the person turned on and the translation model made: every unit of the manuscript in English.
     if case.versed() {
@@ -539,7 +562,7 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
                 env.push(("WISP_STUDY_HOME".into(), root.display().to_string()));
                 let ran = call.args.clone().and_then(|args| {
                     if let Some(code) = args["code"].as_str() { run.ran.push(format!("{}\n{code}", args["language"].as_str().unwrap_or(""))) }
-                    wisp_net::plugin::run(plugin, &args, &env, &call.id)
+                    wisp_net::plugin::run(plugin, &args, &env)
                 });
                 results.push(match ran { Ok(said) => (call.id, said, false), Err(error) => (call.id, error, true) });
                 continue;
@@ -570,7 +593,7 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     if let Wants::Remember(wanted) = case.wants { return Ok(remembered(wanted, run)) }
     if case.library() { return asked_library(case, &store, &run.said) }
     let after = store.manuscript(&manuscript_id).map_err(said)?.ok_or("the manuscript is gone")?;
-    if let Wants::Judged(word) = case.wants {
+    if let Wants::Judged(word) | Wants::Far(word, _) = case.wants {
         // Asked only to say how it stands: nothing of it is another text afterwards, and the answer names what is missing.
         let as_was = before.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())).eq(after.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())));
         return Ok(if !as_was { Outcome::Other("没让动笔，稿件却变了".into()) } else if run.said.contains(word) { Outcome::Right } else { Outcome::Other(format!("回答里没说到「{word}」")) });
@@ -715,7 +738,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
         }
         Wants::Split => unreachable!("judged above"),
         Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => unreachable!("judged by asked_library"),
-        Wants::Judged(_) | Wants::Counted => unreachable!("judged by what was said"),
+        Wants::Judged(_) | Wants::Counted | Wants::Far(..) => unreachable!("judged by what was said"),
         Wants::Version(_) => unreachable!("judged by judge_version"),
         Wants::Remember(_) => unreachable!("judged by remembered"),
     }

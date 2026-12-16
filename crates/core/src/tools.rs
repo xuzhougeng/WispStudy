@@ -12,6 +12,7 @@ mod local;
 mod look;
 mod outside;
 mod shelf;
+mod short;
 
 pub use look::IMAGE;
 mod web;
@@ -893,10 +894,11 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_manuscript",
             "读取稿件",
-            "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。每节的 words 是这一节有多长（中文按字、英文按词，和写作页大纲显示的一样），最外层的 words 是全稿的：稿件多长、有没有超过字数限制看它，不用自己数，也不用为此运行代码。稿件里的引用写作 [@Key]，Key 对应文献库里的一篇文献；每节的 passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。从 Word 文件导入的稿件，body 只有文字和几种标记（^上标^、~下标~、~~删除线~~）；每节的 inWord 数出原文件在这一节里还有什么（表格、脚注、公式、文本框、图片、着色或高亮的文字、斜体、修订…），要看这些时带 word 再读这一节。",
+            "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。每节的 words 是这一节有多长（中文按字、英文按词，和写作页大纲显示的一样），最外层的 words 是全稿的；paragraphWords 是这一节各段的长度，第 n 个是第 n 段的：稿件多长、有没有超过字数限制、各段各主题的篇幅是否均衡，看这几项，不用自己数，也不用为此运行代码。稿件太长、一次放不下时，只返回放得下的前几节，note 说明情况，left 列出没读到的节：用 section 一节一节接着读；一节自己就太长时只返回它的前几段，nextParagraph 是下一段的编号，接着读把 fromParagraph 设为它。稿件里的引用写作 [@Key]，Key 对应文献库里的一篇文献；每节的 passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。从 Word 文件导入的稿件，body 只有文字和几种标记（^上标^、~下标~、~~删除线~~）；每节的 inWord 数出原文件在这一节里还有什么（表格、脚注、公式、文本框、图片、着色或高亮的文字、斜体、修订…），要看这些时带 word 再读这一节。",
             json!({
                 "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
                 "section": {"type": "string", "description": "只读这一节：节的 ID 或名称。省略时返回所有写了内容的节。"},
+                "fromParagraph": {"type": "integer", "description": "和 section 一起用：从这一节的第几段读起（从 1 数起，和 read_translation 的 paragraph 是同一个编号）。只在上一次读这一节没读完、结果里有 nextParagraph 时用。"},
                 "word": {"type": "boolean", "description": "为 true 时每节多返回 word：这一节在原 Word 文件里的 XML，只去掉了版式、字体和修订编号，没有改写（脚注的内容接在它的标记里，链接带着地址）。它是文件导入时的样子，body 才是稿件现在的文字。"},
             }),
             &[],
@@ -1451,49 +1453,16 @@ fn fit(value: &Value, wanted: &Value) -> Value {
     }
 }
 
-/// What a tool result may add to a model's context; a longer one is cut and says so.
+/// What a tool result may add to a model's context; a longer one is shortened and says so (`output_text`).
 pub const MAX_OUTPUT_BYTES: usize = 60_000;
 
-/// A tool result as the text a model reads. A list of papers too long for it is the rows that fit, whole, with where
-/// to read on (`short_list`); anything else too long is cut and says so.
+/// A tool result as the text a model reads. One too long for it is made short enough and still JSON, by what it is
+/// made of (`short`): a list its first rows, a manuscript its first sections, each whole, with what was left out
+/// and how to read on in `note`.
 pub fn output_text(value: &Value) -> String {
     let text = value.to_string();
     if text.len() <= MAX_OUTPUT_BYTES { return text }
-    let text = match short_list(value) {
-        Some(short) if short.len() <= MAX_OUTPUT_BYTES => return short,
-        // One row alone is too long (a part of a full text): that row, cut.
-        Some(short) => short,
-        None => text,
-    };
-    let cut = text.floor_char_boundary(MAX_OUTPUT_BYTES);
-    format!("{}\n…[结果过长，只显示了 {} 字节中的前 {cut} 字节；请缩小范围后重试]", &text[..cut], text.len())
-}
-
-/// `list_papers`' answer with as many of its rows as a model is given: a text cut in the middle of a row is no JSON,
-/// and says neither how many rows it kept nor where to go on. `next` is the `offset` of the first row left out, and
-/// `note` says so in words, with the two ways to the rest. At least one row is kept. None for any other answer.
-fn short_list(value: &Value) -> Option<String> {
-    let (rows, offset, total) = (value["papers"].as_array()?, value["offset"].as_u64()? as usize, value["total"].as_u64()?);
-    let note = |kept: usize| format!("结果太长，这里只有前 {kept} 篇（符合条件的共 {total} 篇）。接着读把 offset 设为 next；include 少带几项、limit 小一些，一次能读的篇数更多。要对全部文献做统计时，在代码里调用 wisp list_papers --all 一次取全。");
-    // The rows come last, whatever order the keys are written in: where one row alone is cut, what is said about the
-    // list is before the cut.
-    let mut short: Map<String, Value> = value.as_object()?.iter().filter(|(key, _)| key.as_str() != "papers").map(|(key, value)| (key.clone(), value.clone())).collect();
-    short.insert("next".into(), json!(offset + rows.len()));
-    short.insert("note".into(), json!(note(rows.len())));
-    let about = Value::Object(short.clone()).to_string();
-    let mut room = MAX_OUTPUT_BYTES.saturating_sub(about.len() + r#","papers":[]"#.len());
-    let mut kept = 0;
-    for row in rows {
-        // A row and the comma before the next.
-        let weight = row.to_string().len() + 1;
-        if kept > 0 && weight > room { break }
-        room = room.saturating_sub(weight);
-        kept += 1;
-    }
-    short.insert("next".into(), json!(offset + kept));
-    short.insert("note".into(), json!(note(kept)));
-    let about = Value::Object(short).to_string();
-    Some(format!(r#"{},"papers":{}}}"#, &about[..about.len() - 1], json!(rows[..kept])))
+    short::of(value, MAX_OUTPUT_BYTES)
 }
 
 /// The most characters of a call's arguments, and of what came back, a conversation keeps for the person to open.
@@ -3670,13 +3639,22 @@ fn read_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
         let Some((_, xml)) = word.iter().find(|(section, _)| section == id) else { return Value::Null };
         Value::Object(crate::wordxml::holds(xml).into_iter().map(|(what, n)| (what.to_string(), json!(n))).collect())
     };
+    // One section read on from where the last reading of it ended (`short`: a section too long for one answer).
+    let from = args["fromParagraph"].as_u64().unwrap_or(0) as usize;
+    if from > 1 && section.is_empty() { bail!("fromParagraph 要和 section 一起用：先指定是哪一节。") }
     let sections: Vec<Value> = sections.iter().map(|s| {
         let mut section = section_read(s, &numbers, &comments, &passages);
+        if from > 1 {
+            let starts = crate::bilingual::paragraph_starts(&s.body);
+            let Some(start) = starts.get(from - 1) else { bail!("「{}」只有 {} 段，没有第 {from} 段。", s.name, starts.len()) };
+            section["body"] = json!(s.body[*start..]);
+            section["fromParagraph"] = json!(from);
+        }
         let held = in_word(&s.id);
         if held.as_object().is_some_and(|held| !held.is_empty()) { section["inWord"] = held }
         if whole && let Some((_, xml)) = word.iter().find(|(section, _)| *section == s.id) { section["word"] = json!(xml) }
-        section
-    }).collect();
+        Ok(section)
+    }).collect::<Result<_>>()?;
     let mut out = json!({ "id": manuscript.id, "title": manuscript.shown_title(), "language": manuscript.language, "words": crate::compose::words_of(manuscript), "sections": sections });
     // The Word file it was made of, as the library keeps it: what the tools that read a file's citations are given.
     if let Some(source) = store.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty()) { out["file"] = json!(store.source_file(&source)) }
@@ -3685,7 +3663,11 @@ fn read_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
 
 /// A section as `read_manuscript` gives it: its text, the comments that still wait and where its citations are from.
 fn section_read(s: &crate::manuscript::Section, numbers: &std::collections::HashMap<&str, String>, comments: &[crate::comment::Comment], passages: &[crate::passage::Passage]) -> Value {
-    json!({"id": s.id, "number": numbers.get(s.id.as_str()), "level": s.level, "name": s.name, "kind": s.kind, "words": crate::manuscript::text_length(&s.body).0, "body": s.body, "comments": comments.iter().filter(|c| c.section_id == s.id && c.state != crate::comment::DONE).map(|c| json!({"quote": c.quote, "comment": c.body, "by": c.author, "from": c.origin, "proposes": c.suggestion})).collect::<Vec<_>>(), "passages": passages.iter().filter(|p| p.section_id == s.id && p.found()).map(|p| json!({"paperId": p.paper_id, "sentence": p.claim, "passage": p.passage, "in": p.part, "page": p.page, "from": p.origin})).collect::<Vec<_>>()})
+    // How long each of its paragraphs is, in the order and by the numbers `fromParagraph` names them: what stands
+    // between two that says nothing (a rule, code) is counted with the one before.
+    let starts = crate::bilingual::paragraph_starts(&s.body);
+    let lengths: Vec<usize> = starts.iter().enumerate().map(|(n, start)| crate::manuscript::text_length(&s.body[*start..starts.get(n + 1).copied().unwrap_or(s.body.len())]).0).collect();
+    json!({"id": s.id, "number": numbers.get(s.id.as_str()), "level": s.level, "name": s.name, "kind": s.kind, "words": crate::manuscript::text_length(&s.body).0, "paragraphWords": lengths, "body": s.body, "comments": comments.iter().filter(|c| c.section_id == s.id && c.state != crate::comment::DONE).map(|c| json!({"quote": c.quote, "comment": c.body, "by": c.author, "from": c.origin, "proposes": c.suggestion})).collect::<Vec<_>>(), "passages": passages.iter().filter(|p| p.section_id == s.id && p.found()).map(|p| json!({"paperId": p.paper_id, "sentence": p.claim, "passage": p.passage, "in": p.part, "page": p.page, "from": p.origin})).collect::<Vec<_>>()})
 }
 
 /// Record what an agent thinks a custom field of a paper should hold. The
@@ -5216,7 +5198,7 @@ pub(crate) mod tests {
         // Without a section, only the parts that are written.
         let read = call(&root, "read_manuscript", &json!({})).unwrap();
         assert_eq!((read["sections"].as_array().map(Vec::len), read["sections"][0]["body"].as_str()), (Some(1), Some("根尖的干细胞 [@Zhang2021]。")));
-        assert_eq!((read["words"].as_u64(), read["sections"][0]["words"].as_u64()), (Some(7), Some(7)));
+        assert_eq!((read["words"].as_u64(), read["sections"][0]["words"].as_u64(), &read["sections"][0]["paragraphWords"]), (Some(7), Some(7), &json!([7])));
         let name = made.sections[0].name.clone();
         assert_eq!(call(&root, "read_manuscript", &json!({"manuscript": "根的综述", "section": name})).unwrap()["sections"][0]["body"], "");
         // One section read: its own length, and the whole manuscript's beside it.
