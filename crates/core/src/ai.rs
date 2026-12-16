@@ -10,14 +10,13 @@
 //! itself; a turn that ends in tool calls is answered with their results
 //! and the conversation goes on.
 
-use crate::fulltext::{bare, terms, Scorer};
+use crate::fulltext::{bare, matching_pages, terms};
 use crate::model::{FieldDef, PUBLICATION_STATUSES, Paper, PaperFile, READINGS, SCREENINGS, label};
 use crate::reflist;
 use crate::skill::{self, Skill};
 use crate::tools::ToolDef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,7 +329,7 @@ const RULES: &str = "回答时遵循：\n\
 - 「我的笔记」是用户自己写的，可以引用，但要与论文本身的结论区分开。\n\
 - 只列出题目的文献没有摘要，对它们的内容不要下结论。\n\
 - 有的文献存了 PDF 却没读出文字，工具会给出读取时得到的原因。照原因转述即可，不要自己推测它是扫描件、加了密或者损坏了；全文检索看不到这些文献的正文，没有命中不等于文中没有。\n\
-- 上面的材料不够时使用工具：search_fulltext 在已保存的全文里找短语或关键词，read_fulltext_section 读一篇文献全文的一个部分（导言、方法、结果、讨论、图注），read_fulltext 按页读原文、核对某一页的上下文，list_papers 和 get_paper 查文献记录。只找一个具体的数值或说法时先用 search_fulltext 定位，再读那一页；要了解一篇文献做了什么、怎么做的，按部分读，只读回答用得上的部分，不要从头到尾逐页读。这次对话里已经给出或读过、还在上文的页面和段落直接用，不要再读一遍。给出的全文和 read_fulltext 读到的页面都略去了参考文献表，原处写着略去几条：问到一篇文献引了多少、引了哪些，或正文里的 [12] 是哪一篇时，用 list_references 查。工具查的是整个文献库，不限于上面列出的文献。\n\
+- 上面的材料不够时使用工具：search_fulltext 在已保存的全文里找短语或关键词，read_relevant_pages 按一个问题从整个文献库的全文里挑出最相关的几页、把整页原文一次给出（想知道库里的全文对一件事怎么说、又不知道在哪几篇哪几页时用它，不必先检索再一页页读），read_fulltext_section 读一篇文献全文的一个部分（导言、方法、结果、讨论、图注），read_fulltext 按页读原文、核对某一页的上下文，list_papers 和 get_paper 查文献记录。只找一个具体的数值或说法时先用 search_fulltext 定位，再读那一页；要了解一篇文献做了什么、怎么做的，按部分读，只读回答用得上的部分，不要从头到尾逐页读。这次对话里已经给出或读过、还在上文的页面和段落直接用，不要再读一遍。给出的全文和 read_fulltext 读到的页面都略去了参考文献表，原处写着略去几条：问到一篇文献引了多少、引了哪些，或正文里的 [12] 是哪一篇时，用 list_references 查。工具查的是整个文献库，不限于上面列出的文献。\n\
 - search_online 可以在 PubMed、Europe PMC、Crossref、arXiv 里试检索，不写入文献库。保存或删除检索式、运行导入、撤销导入会改动文献库：只在用户明确要求时使用，并说明做了什么。收录判断由用户本人做出：你可以用 suggest_screening 提出建议，它会出现在筛选页等用户确认。自定义词条也一样由用户写入：你可以用 suggest_field 为一篇文献的一个词条提出取值和原文依据，它会出现在提取页等用户确认。\n\
 - 用户要求整理文献（打标签、加星标、改阅读状态、记一段笔记）时用 organise_papers，一次调用写全所有要改的文献；用户会先看到每一篇要改什么再决定是否允许。标签优先用文献库已有的。没有被要求时不要整理。\n\
 - list_pdf_annotations 读取用户在 PDF 上的下划线、高亮、方框、便签、文本框和笔记；用户提到划线、标注、阅读重点时主动读取。quote 是用户选中的原文，note 是用户自己的理解，不能把笔记当作论文结论。用 resourceId 区分同一文献的不同附件，页码属于该附件；引用前核对原文上下文。\n\
@@ -602,42 +601,10 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
             }
             // Full-text pages that match the question, where the caller hands the library's full text over. The window
             // does not (`send_question`): the pages were chosen by the first question's words alone and went with every
-            // request after it, and a conversation reads what it needs through `search_fulltext` and `read_fulltext`.
-            // The probes can still hand it over, to hold the two against one another (`model_probe --pages 1`).
-            // Each page read through once for all the question's words; no machine is made of them when no text was handed over.
-            let scorer = Scorer::new(if fulltext.is_empty() { &[] } else { &words });
-            let mut hits: Vec<(f32, &str, usize, &str)> = vec![];
-            if !words.is_empty() {
-                for p in papers {
-                    let Some((_, pages)) = fulltext.get(&p.id) else { continue };
-                    for (n, page) in pages.iter().enumerate() {
-                        let s = scorer.score(page);
-                        if s > 0. { hits.push((s, p.id.as_str(), n, page.as_str())) }
-                    }
-                }
-            }
-            hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            let mut used = 0;
-            let mut chosen: Vec<(&str, usize, Cow<str>)> = vec![];
-            // A page of references names the question's words many times and says nothing of them: what matches is asked
-            // of the page without its entries. Most pages hit have none, and only a page that has is read so.
-            let mut bodies: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-            let mut hits: Vec<(f32, &str, usize, Cow<str>)> = hits
-                .into_iter()
-                .take(MAX_LIBRARY_PAGES)
-                .filter_map(|(s, id, n, page)| {
-                    if reflist::entries(page).is_empty() { return Some((s, id, n, Cow::Borrowed(page))) }
-                    let body = bodies.entry(id).or_insert_with(|| reflist::body(&fulltext[id].1).pages)[n].clone();
-                    let s = scorer.score(&body);
-                    (s > 0.).then_some((s, id, n, Cow::Owned(body)))
-                })
-                .collect();
-            hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            for (_, id, n, page) in hits {
-                if used + page.len() > room.pages { continue }
-                used += page.len();
-                chosen.push((id, n, page));
-            }
+            // request after it. A conversation asks for them when a question needs them (the tool `read_relevant_pages`,
+            // which is the same choosing, `fulltext::matching_pages`), and the probes can still hand the text over to
+            // hold the two against one another (`model_probe --pages 1`).
+            let mut chosen = matching_pages(papers.iter().map(|p| p.id.as_str()), fulltext, &words, MAX_LIBRARY_PAGES, usize::MAX, room.pages).pages;
             chosen.sort_by(|a, b| labels[a.0].len().cmp(&labels[b.0].len()).then(labels[a.0].cmp(&labels[b.0])).then(a.1.cmp(&b.1)));
             if !chosen.is_empty() {
                 documents.push_str("## 与问题相关的全文页面\n");

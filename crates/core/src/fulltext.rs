@@ -1,6 +1,10 @@
 //! Page text of a stored full-text file, and the search over it that 文献库提问
 //! uses to pick passages.
 
+use crate::model::PaperFile;
+use crate::reflist;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// What one paper's text may occupy; a longer text is cut and says so.
@@ -395,7 +399,7 @@ pub fn score(text_lower: &str, terms: &[String]) -> f32 {
 
 /// The terms of a question (`terms`) held against many texts, each read through once for all of them: `score` reads
 /// a text once for every term. A question that is a letter pasted in has two hundred terms and a library's full text is
-/// tens of megabytes, which term by term was seconds, spent where the window waits (the first question of a conversation).
+/// tens of megabytes, which term by term was seconds (`matching_pages`).
 pub struct Scorer {
     terms: Vec<String>,
     /// All the terms as one machine; none when they are too many to make one of, and the text is read term by term.
@@ -438,6 +442,56 @@ impl Scorer {
         }
         total
     }
+}
+
+/// The pages of full text that answer a question's terms best (`matching_pages`).
+pub struct Matching<'a> {
+    /// The pages chosen, the best first: the paper, the page counted from 0, and its text without the entries of a
+    /// reference list.
+    pub pages: Vec<(&'a str, usize, Cow<'a, str>)>,
+    /// How many pages of the papers have any of the terms, chosen or not.
+    pub matched: usize,
+}
+
+/// Among the full text of `papers` (in their order, which settles a tie), the pages that have most of `terms`: the
+/// best `candidates` of them, then as many as `room` bytes hold and no more than `pages`. A page of references
+/// names a question's words many times and says nothing of them, so what matches is asked of the page without its
+/// entries; most pages hit have none, and only a page that has is read so. The tool `read_relevant_pages` is this,
+/// and so are the pages `ai::build_context_with` hands a library's conversation when it is given the full text.
+pub fn matching_pages<'a>(papers: impl IntoIterator<Item = &'a str>, fulltext: &'a BTreeMap<String, (PaperFile, Vec<String>)>, terms: &[String], candidates: usize, pages: usize, room: usize) -> Matching<'a> {
+    if terms.is_empty() || fulltext.is_empty() { return Matching { pages: vec![], matched: 0 } }
+    // Each page read through once for all the terms.
+    let scorer = Scorer::new(terms);
+    let mut hits: Vec<(f32, &str, usize, &str)> = vec![];
+    for id in papers {
+        let Some((_, text)) = fulltext.get(id) else { continue };
+        for (n, page) in text.iter().enumerate() {
+            let s = scorer.score(page);
+            if s > 0. { hits.push((s, id, n, page.as_str())) }
+        }
+    }
+    let matched = hits.len();
+    hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut bodies: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut hits: Vec<(f32, &str, usize, Cow<str>)> = hits
+        .into_iter()
+        .take(candidates)
+        .filter_map(|(s, id, n, page)| {
+            if reflist::entries(page).is_empty() { return Some((s, id, n, Cow::Borrowed(page))) }
+            let body = bodies.entry(id).or_insert_with(|| reflist::body(&fulltext[id].1).pages)[n].clone();
+            let s = scorer.score(&body);
+            (s > 0.).then_some((s, id, n, Cow::Owned(body)))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let (mut used, mut chosen) = (0, vec![]);
+    for (_, id, n, page) in hits {
+        if chosen.len() == pages { break }
+        if used + page.len() > room { continue }
+        used += page.len();
+        chosen.push((id, n, page));
+    }
+    Matching { pages: chosen, matched }
 }
 
 /// A PDF made by hand for tests: one page per text, a line of the page per line of the text, in Helvetica.

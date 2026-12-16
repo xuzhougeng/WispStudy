@@ -144,7 +144,7 @@ impl Case {
     }
 }
 
-const CASES: [Case; 21] = [
+const CASES: [Case; 22] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -163,6 +163,7 @@ const CASES: [Case; 21] = [
     Case { name: "judged", says: "稿件写得怎样", middles: 1, ask: LETTER, wants: Wants::Judged("展望") },
     Case { name: "fromtext", says: "补全文里的数字", middles: 1, ask: "第 3 节最后一段讲 belzutifan 的那句，补上那项试验里肾细胞癌的客观缓解率和人数。数字以文献库里这篇文献的全文为准，不要凭印象写。只改这一句。", wants: Wants::Fact(2, "47.5") },
     Case { name: "asktext", says: "问全文里的数字", middles: 1, ask: "belzutifan 治疗 VHL 病相关肾细胞癌的那项试验里，客观缓解率是多少、多少人里有多少人缓解？以文献库里这篇文献的全文为准，不要凭印象答。", wants: Wants::Read("47.5") },
+    Case { name: "acrosstext", says: "跨全文问一件事", middles: 1, ask: "文献库里的全文对 HIF-1α 和 HIF-2α 在肾透明细胞癌里各起什么作用是怎么说的？提到了哪条染色体上的缺失？按全文里的说法回答，给出处。", wants: Wants::Read("14q") },
     Case { name: "crowded", says: "库放不下时找一篇", middles: 1, ask: "文献库里有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::Crowded("Provenzano") },
     Case { name: "crowdedcite", says: "库放不下时引一篇", middles: 1, ask: "把第 4 节「展望」写出来，两三句话：说到 HIF 脯氨酰羟化酶抑制剂 roxadustat 治疗肾性贫血的进展，并引用文献库里讲这个的那篇文献。", wants: Wants::Cite("Provenzano") },
     Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
