@@ -88,30 +88,59 @@ impl Workspace {
         let picked = self.pick_paths(Pick::Attachment, Choose::Files, t("添加"), None, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
-                this.update(cx, |this, cx| {
-                    let mut added = 0;
-                    this.change(cx, |lib| {
-                        let mut has_fulltext = lib.files.iter().any(|f| f.paper_id == paper_id && f.kind == "fulltext");
-                        for path in &paths {
-                            let is_pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-                            // The first PDF of a paper is its full text; the rest are supplements.
-                            let kind = kind.unwrap_or(if is_pdf && !has_fulltext { "fulltext" } else { "supplement" });
-                            has_fulltext |= is_pdf;
-                            lib.store.import_file(&paper_id, path, kind)?;
-                            added += 1;
-                        }
-                        Ok(())
-                    });
-                    if added > 0 {
-                        this.reopen_viewers(cx);
-                        this.extract_missing(cx);
-                        this.say(tf!("已添加 {added} 个附件。", "Added {added} attachments."), cx);
-                    }
-                })
-                .ok();
+                this.update(cx, |this, cx| this.attach_files(&paper_id, kind, &paths, cx)).ok();
             }
         })
         .detach();
+    }
+
+    /// Files let go over 正文 PDF (`fulltext`) or 附件／补充材料 (`supplement`) of a paper's details (#815): they are that
+    /// paper's, where anywhere else in the window they would be papers of their own (`drop_paths`). The two stand one
+    /// over the other, so what is no PDF is not taken as the main text: the whole drop is turned down, and it says where to.
+    pub(crate) fn attach_dropped(&mut self, paper_id: &str, kind: &'static str, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if kind == "fulltext" && !paths.iter().all(|path| crate::open_file::is_pdf(path)) {
+            return self.fail(t("正文只接收 PDF。别的文件请拖到下面的「附件／补充材料」。"), cx);
+        }
+        self.attach_files(paper_id, Some(kind), paths, cx)
+    }
+
+    /// The files at `paths` copied to the paper, as `pick_attachment` says. One that cannot be taken does not keep the
+    /// others out, and is told of.
+    fn attach_files(&mut self, paper_id: &str, kind: Option<&'static str>, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let (mut added, mut failed) = (0, vec![]);
+        let kept = self.change(cx, |lib| {
+            let mut has_fulltext = lib.files.iter().any(|f| f.paper_id == paper_id && f.kind == "fulltext");
+            for path in paths {
+                if path.is_dir() {
+                    failed.push(tf!("「{}」是文件夹，请选里面的文件。", "“{}” is a folder; choose the files in it.", path.file_name().unwrap_or_default().to_string_lossy()));
+                    continue;
+                }
+                let is_pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+                // The first PDF of a paper is its full text; the rest are supplements.
+                let kind = kind.unwrap_or(if is_pdf && !has_fulltext { "fulltext" } else { "supplement" });
+                match lib.store.import_file(paper_id, path, kind) {
+                    Ok(_) => {
+                        has_fulltext |= is_pdf;
+                        added += 1;
+                    }
+                    Err(err) => failed.push(format!("{err:#}")),
+                }
+            }
+            Ok(())
+        });
+        if added > 0 {
+            self.reopen_viewers(cx);
+            self.extract_missing(cx);
+        }
+        // Why the library could not be read again is said already.
+        if !kept { return }
+        let done = tf!("已添加 {added} 个附件。", "Added {added} attachments.");
+        match (added, failed.is_empty()) {
+            (0, true) => {}
+            (_, true) => self.say(done, cx),
+            (0, false) => self.fail(failed.join("\n"), cx),
+            (_, false) => self.fail(format!("{done}\n{}", failed.join("\n")), cx),
+        }
     }
 
     /// 在访达中显示: the file where it lies, chosen in the system's file manager. Of a PDF handed over from outside and
