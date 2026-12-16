@@ -62,7 +62,7 @@ is yours to check.
 
 ## Where it stands
 
-- **Builds 1 to 10 of 0.1.0 are taken.** Build 1 was uploaded on 2026-12-08 (app record 6844782211, signed with a
+- **Builds 1 to 14 of 0.1.0 are taken.** Build 1 was uploaded on 2026-12-08 (app record 6844782211, signed with a
   cloud-managed Apple Distribution certificate and the profile "iOS Team Store Provisioning Profile:
   com.wisp.study.ios"). Build 3 was uploaded from elsewhere; App Store Connect then refused build 2 ("The bundle
   version must be higher than the previously uploaded version"), so a number left out below the highest is lost.
@@ -75,7 +75,9 @@ is yours to check.
   share extension and the 待发箱 (and the reader of PRs 698 and 699). Build 11, uploaded by the script on 2026-12-11
   from the branch of the PR that added it, is the first with 筛选 on the phone (it needs a desktop newer than 0.35.0).
   Build 12, uploaded on 2026-12-11 from `main`, adds 整篇收进来 and a tag to what is added (PR 736), with the
-  answer an outbox item keeps holding them. The next upload of 0.1.0 is build **13**: `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 13 --upload`. Ask App Store Connect (TestFlight › Builds) for the
+  answer an outbox item keeps holding them. Build 13 went up from another checkout. Build 14, uploaded by the script on
+  2026-12-15 from `main` at the merge of PR 813, goes with desktop 0.40.0: it names the paper of `get_paper` `paperId`
+  (PR 810), which a computer older than 0.40.0 refuses. The next upload of 0.1.0 is build **15**: `WISP_IOS_TEAM=<Team ID> ios/scripts/archive.sh 15 --upload`. Ask App Store Connect (TestFlight › Builds) for the
   highest number before choosing one: an upload from another Mac or checkout does not show here.
 - **The App Group** `group.com.wisp.study.ios`, which the app and its share extension `WispStudyShare` share
   (待发箱, `docs/dev/mobile.md`), was made by hand on 2026-12-10 on developer.apple.com and ticked on the App IDs
