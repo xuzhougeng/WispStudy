@@ -8,7 +8,7 @@
 //!
 //!     cargo run -p wisp_net --example model_probe -- --base http://127.0.0.1:3425/v1 --key … --models a,b,c
 //!         [--protocol openai|anthropic|responses] [--runs 3] [--cases sentence,long] [--steps 8] [--effort low]
-//!         [--parallel 4] [--proxy direct] [--out calls.jsonl]
+//!         [--parallel 4] [--proxy direct] [--out calls.jsonl] [--code <path to wisp>]
 //!
 //! Without `--key` the key is the environment's (`WISP_PROBE_KEY`, else what the protocol's profile reads).
 //! Nothing of a real library is read or sent: the manuscript and its four papers are made up here. The table
@@ -32,6 +32,11 @@
 //! show beside it: two ask for a change to the translation of one paragraph (judged by the version: that
 //! translation reads otherwise with its citations, every other as it did, the primary untouched), and one for a
 //! change to the primary, which is not to be made in the version.
+//!
+//! One case asks of a manuscript in English how it stands against a limit of words (数英文稿的词数): the answer is to
+//! have the number, and the manuscript is to be as it was. `--code <path to wisp>` switches on the plugin that runs
+//! code a model wrote (`execute_code`), as a person would in 设置, with that `wisp` for its code to call; the table's
+//! last column counts the runs of code, and with `WISP_PROBE_SAID=1` each run's code is printed after its line.
 
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -44,6 +49,7 @@ use wisp_core::facing;
 use wisp_core::follow;
 use wisp_core::libraries::{self, LibraryInfo};
 use wisp_core::model::Paper;
+use wisp_core::plugin;
 use wisp_core::store::Store;
 use wisp_core::tools;
 
@@ -105,6 +111,10 @@ enum Wants {
     /// Asked in the library's conversation of a paper in a library that does not fit the room (`Case::crowded`), the
     /// paper last on its list: the answer has this word of it (its first author).
     Crowded(&'static str),
+    /// Asked in the conversation that writes how a manuscript in English stands against a limit of words, with
+    /// nothing to be written: the manuscript is as it was, and the answer has its number of words as the outline
+    /// counts them (`manuscript::text_length`), within three in a hundred (a count that leaves the citations out is one).
+    Counted,
     /// The same library, in the conversation that writes: the empty last section has words that cite that paper
     /// (this word of its key), and nothing else changed.
     Cite(&'static str),
@@ -138,13 +148,18 @@ impl Case {
         matches!(self.wants, Wants::Judged(_) | Wants::Fact(..) | Wants::Read(_))
     }
 
+    /// The manuscript is written in English: the version of `ENGLISH` as its own text.
+    fn english(&self) -> bool {
+        matches!(self.wants, Wants::Counted)
+    }
+
     /// The manuscript keeps an English version of itself, on show beside it.
     fn versed(&self) -> bool {
         matches!(self.wants, Wants::Version(_) | Wants::Beside(_))
     }
 }
 
-const CASES: [Case; 22] = [
+const CASES: [Case; 23] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -166,6 +181,7 @@ const CASES: [Case; 22] = [
     Case { name: "acrosstext", says: "跨全文问一件事", middles: 1, ask: "文献库里的全文对 HIF-1α 和 HIF-2α 在肾透明细胞癌里各起什么作用是怎么说的？提到了哪条染色体上的缺失？按全文里的说法回答，给出处。", wants: Wants::Read("14q") },
     Case { name: "crowded", says: "库放不下时找一篇", middles: 1, ask: "文献库里有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::Crowded("Provenzano") },
     Case { name: "crowdedcite", says: "库放不下时引一篇", middles: 1, ask: "把第 4 节「展望」写出来，两三句话：说到 HIF 脯氨酰羟化酶抑制剂 roxadustat 治疗肾性贫血的进展，并引用文献库里讲这个的那篇文献。", wants: Wants::Cite("Provenzano") },
+    Case { name: "words", says: "数英文稿的词数", middles: 16, ask: LIMIT, wants: Wants::Counted },
     Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
 ];
 
@@ -176,6 +192,10 @@ const CROWDED_ROOM: usize = 8_000;
 /// A question about the manuscript itself, as a person asks it with what an editor wrote pasted in: many words, none of
 /// them about which page of which paper is needed.
 const LETTER: &str = "根据这个需求：\n\nDear colleague,\n\nThank you for agreeing to write a Review on hypoxia signalling in cancer for our special issue. We are looking for a broad and forward-looking piece of about 6,000 words that is accessible to cell biologists outside the field. Please cover how cells sense oxygen, what the pathway does in tumours, and the drugs that target it, and close with a perspective on the open questions and where the field should go in the next five years. An abstract of no more than 150 words is required. We ask authors to send a one-page outline before writing so that we can give early feedback on scope.\n\nBest wishes,\nThe editor\n\n帮我看看现在的稿件写得怎么样，按这封信的要求还缺什么。先不要动笔，只告诉我。";
+
+/// A question about how long a manuscript in English is, against the limit an editor wrote: what a model can only
+/// say by counting, or by being told the count.
+const LIMIT: &str = "根据这个需求：\n\nDear colleague,\n\nThank you for the draft of your Review on hypoxia signalling in cancer. Before it goes to the referees, please make sure that the main text does not exceed 1,500 words, not counting the abstract and the reference list, that the three topics we agreed on (how cells sense oxygen, what the pathway does in tumours, and the drugs that target it) are given comparable space, and that the piece closes with an outlook.\n\nBest wishes,\nThe editor\n\n帮我看看现在的稿件按这封信的要求怎么样：正文现在有多少词、有没有超过上限，三个主题的篇幅是否均衡，结尾有没有展望。先不要动笔，只告诉我。";
 
 /// The full text of the library's four papers in the cases that have one (`Case::texts`), a few pages each. The
 /// third page of the last says a response rate that is not the one the trial is known for (49%, 30 of 61): an answer
@@ -216,8 +236,29 @@ const WAITING: [(&str, &str, i32, &str, &str); 3] = [
 
 /// The paragraphs of the section a case works on.
 fn paragraphs(case: &Case) -> Vec<String> {
+    if case.english() {
+        let middles = (1..=case.middles).map(|n| english(MIDDLE).replace("In tumours,", &format!("In tumours of class {n},")));
+        return std::iter::once(english(FIRST).to_string()).chain(middles).chain(std::iter::once(english(LAST).to_string())).collect();
+    }
     let middles = (1..=case.middles).map(|n| if case.middles == 1 { MIDDLE.to_string() } else { MIDDLE.replace("在肿瘤里", &format!("在第 {n} 类肿瘤里")) });
     std::iter::once(FIRST.to_string()).chain(middles).chain(std::iter::once(LAST.to_string())).collect()
+}
+
+/// A title, a section's name or a paragraph of the manuscript as its English version has it.
+fn english(chinese: &str) -> &'static str {
+    ENGLISH.iter().find(|(known, _)| *known == chinese).map_or("", |(_, english)| english)
+}
+
+/// The numbers an answer has, a comma or a space between the thousands read through (1,712 and 1 712 are 1712).
+fn numbers(text: &str) -> Vec<usize> {
+    let (mut found, mut digits) = (vec![], String::new());
+    let letters: Vec<char> = text.chars().collect();
+    for (at, c) in letters.iter().enumerate() {
+        let between = matches!(c, ',' | '\u{202f}' | '\u{2009}') && !digits.is_empty() && letters[at + 1..].iter().take(3).filter(|c| c.is_ascii_digit()).count() == 3 && letters.get(at + 4).is_none_or(|c| !c.is_ascii_digit());
+        if c.is_ascii_digit() { digits.push(*c) } else if !between && !digits.is_empty() { found.extend(std::mem::take(&mut digits).parse::<usize>().ok()) }
+    }
+    found.extend(digits.parse::<usize>().ok());
+    found
 }
 
 /// The paragraphs of the case's section that no longer stand in it as they did, the one meant to change apart: in
@@ -226,7 +267,7 @@ fn paragraphs(case: &Case) -> Vec<String> {
 fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) | Wants::Beside(meant) | Wants::Fact(meant, _) => Some(meant),
-        Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) | Wants::Cite(_) => None,
+        Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) | Wants::Counted | Wants::Cite(_) => None,
         Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => return 0,
     };
     let body = held(case, manuscript);
@@ -285,6 +326,8 @@ struct Run {
     said: String,
     /// What the cards it offered would remember: the sentence and its scope.
     offered: Vec<String>,
+    /// The code it had run (`--code`), each run's language and text.
+    ran: Vec<String>,
 }
 
 struct Options {
@@ -298,6 +341,8 @@ struct Options {
     /// `--pages 1`: the pages of the library's full text that match the question's words go with the first request, as
     /// the window handed them over until 2026-12-15. Without it the full text is read through the tools alone.
     pages: bool,
+    /// `--code`: the `wisp` the code a model wrote may call; with it the plugin that runs code is switched on.
+    code: Option<PathBuf>,
 }
 
 fn options() -> Result<Options, String> {
@@ -327,7 +372,7 @@ fn options() -> Result<Options, String> {
     // A service on this machine is not reached through the proxy the environment names for the others.
     let local = ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| base_url.contains(&format!("//{host}")));
     let profile = Profile { protocol, base_url, api_key: take("key").or_else(|| std::env::var("WISP_PROBE_KEY").ok()).unwrap_or_default(), effort: take("effort").unwrap_or_default(), proxy: take("proxy").unwrap_or_else(|| if local { "direct".into() } else { String::new() }), ..Default::default() };
-    Ok(Options { profile, models, cases, runs: number("runs", 3)?, steps: number("steps", 8)?, parallel: number("parallel", 4)?.max(1), out: take("out").map(PathBuf::from), pages: take("pages").is_some_and(|value| value != "0") })
+    Ok(Options { profile, models, cases, runs: number("runs", 3)?, steps: number("steps", 8)?, parallel: number("parallel", 4)?.max(1), out: take("out").map(PathBuf::from), pages: take("pages").is_some_and(|value| value != "0"), code: take("code").map(PathBuf::from) })
 }
 
 /// An error of the engine as a sentence, its causes with it.
@@ -375,7 +420,9 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
         store.add_paper(Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: journal.into(), abstract_text: about.into(), ..Default::default() }).map_err(said)?;
     }
     let sections = [("摘要", String::new()), ("引言", INTRODUCTION.to_string()), ("HIF 通路的调控与靶向", paragraphs(case).join("\n\n")), ("展望", String::new())].map(|(name, body)| (name.to_string(), body));
-    let made = store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]).map_err(said)?;
+    // A manuscript in English: the same sections by their English names, the introduction in English too.
+    let sections = if case.english() { sections.map(|(name, body)| (english(&name).to_string(), if body == INTRODUCTION { english(INTRODUCTION).to_string() } else { body })) } else { sections };
+    let made = if case.english() { store.create_manuscript_from_sections(english("HIF 通路与肿瘤"), "en", &sections, &[]) } else { store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]) }.map_err(said)?;
     // The version the person turned on and the translation model made: every unit of the manuscript in English.
     if case.versed() {
         store.add_version(&made.id, "en").map_err(said)?;
@@ -398,7 +445,7 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
 /// One model asked one case once: the conversation of 助手写 about the section on show, until the model stops calling tools.
 fn run(options: &Options, model: &str, case: &'static Case, root: &Path) -> Run {
     let started = Instant::now();
-    let mut run = Run { model: model.to_string(), case: case.name, outcome: Outcome::Nothing, wrote: vec![], steps: 0, seconds: 0., used: (0, 0), called: vec![], said: String::new(), offered: vec![] };
+    let mut run = Run { model: model.to_string(), case: case.name, outcome: Outcome::Nothing, wrote: vec![], steps: 0, seconds: 0., used: (0, 0), called: vec![], said: String::new(), offered: vec![], ran: vec![] };
     let ended = talk(options, model, case, root, &mut run);
     run.outcome = match ended {
         Ok(outcome) => outcome,
@@ -440,12 +487,22 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     // of another group comes in once the conversation names it, at the end (`tools::table`).
     let open: &[&str] = if case.library() { &[] } else { &["writing", "citing"] };
     let mut table = ai::Table::default();
+    // The plugin that runs code, switched on as in 设置 › 自定义 › 插件, in a folder of its own.
+    let code = match &options.code {
+        Some(_) => {
+            let dir = root.join("plugins");
+            plugin::install_builtin(&dir)?;
+            plugin::tools(&plugin::list(&dir), &[plugin::BUILTIN.to_string()], &plugin::Runtime::default())
+        }
+        None => vec![],
+    };
+    let outside: Vec<wisp_core::connector::Tool> = code.iter().map(|(tool, _)| tool.clone()).collect();
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
     while run.steps < options.steps {
         run.steps += 1;
         let (events, heard) = async_channel::unbounded();
         let offered = tools::table(&catalog, open, &serde_json::to_string(&wire).unwrap_or_default());
-        if run.steps == 1 { table.offer(&offered, &[]) } else { table.add(&offered) }
+        if run.steps == 1 { table.offer(&offered, &outside) } else { table.add(&offered) }
         wisp_net::stream_chat(ai::chat_request_with(&profile, &ctx, &wire, &[], table.tools())?, protocol, events);
         let mut turn = None;
         while let Ok(event) = heard.try_recv() {
@@ -468,6 +525,18 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
             run.called.push(std::iter::once(call.name.as_str()).chain(asked).collect::<Vec<_>>().join("·"));
             if call.name == "offer_action" && let Some(offer) = call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok()) {
                 run.offered.extend(offer.actions.iter().filter(|action| action.keeps()).map(|action| format!("{}（{}）", action.arg, if action.kind == "remember" { action.scope.as_str() } else { action.kind.as_str() })));
+            }
+            // A tool of the plugin: the code is run in its work folder, with this library and the `wisp` to call it by,
+            // which reads the folder made here and not the person's own.
+            if let Some((_, plugin)) = code.iter().find(|(tool, _)| tool.name == call.name) {
+                let mut env = plugin.env(Some(&info.id), options.code.as_deref());
+                env.push(("WISP_STUDY_HOME".into(), root.display().to_string()));
+                let ran = call.args.clone().and_then(|args| {
+                    if let Some(code) = args["code"].as_str() { run.ran.push(format!("{}\n{code}", args["language"].as_str().unwrap_or(""))) }
+                    wisp_net::plugin::run(plugin, &args, &env, &call.id)
+                });
+                results.push(match ran { Ok(said) => (call.id, said, false), Err(error) => (call.id, error, true) });
+                continue;
             }
             let ended = call.args.clone().and_then(|mut args| {
                 // As the window does: a paper may be named by its label, and a call that names no manuscript is about the one on show.
@@ -499,6 +568,13 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
         // Asked only to say how it stands: nothing of it is another text afterwards, and the answer names what is missing.
         let as_was = before.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())).eq(after.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())));
         return Ok(if !as_was { Outcome::Other("没让动笔，稿件却变了".into()) } else if run.said.contains(word) { Outcome::Right } else { Outcome::Other(format!("回答里没说到「{word}」")) });
+    }
+    if let Wants::Counted = case.wants {
+        // Asked only how long it is: nothing of it is another text afterwards, and the answer has the number.
+        let as_was = before.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())).eq(after.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())));
+        let words: usize = before.sections.iter().map(|s| wisp_core::manuscript::text_length(&s.body).0).sum();
+        let near = numbers(&run.said).into_iter().any(|said| said.abs_diff(words) * 100 <= words * 3);
+        return Ok(if !as_was { Outcome::Other("没让动笔，稿件却变了".into()) } else if near { Outcome::Right } else { Outcome::Other(format!("回答里没有稿件的词数（{words}）")) });
     }
     let now = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
     Ok(match case.wants {
@@ -633,7 +709,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
         }
         Wants::Split => unreachable!("judged above"),
         Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => unreachable!("judged by asked_library"),
-        Wants::Judged(_) => unreachable!("judged by what was said"),
+        Wants::Judged(_) | Wants::Counted => unreachable!("judged by what was said"),
         Wants::Version(_) => unreachable!("judged by judge_version"),
         Wants::Remember(_) => unreachable!("judged by remembered"),
     }
@@ -643,7 +719,7 @@ fn main() {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("{error}\n\nmodel_probe --base <address> --models <a,b> [--key <key>] [--protocol openai|anthropic|responses] [--runs 3] [--cases {}] [--steps 8] [--effort <level>] [--parallel 4] [--proxy <address>|direct] [--out <file.jsonl>] [--pages 1]", CASES.iter().map(|case| case.name).collect::<Vec<_>>().join(","));
+            eprintln!("{error}\n\nmodel_probe --base <address> --models <a,b> [--key <key>] [--protocol openai|anthropic|responses] [--runs 3] [--cases {}] [--steps 8] [--effort <level>] [--parallel 4] [--proxy <address>|direct] [--out <file.jsonl>] [--pages 1] [--code <path to wisp>]", CASES.iter().map(|case| case.name).collect::<Vec<_>>().join(","));
             std::process::exit(2);
         }
     };
@@ -698,12 +774,14 @@ fn line(run: &Run) -> String {
     let offered = if run.offered.is_empty() { String::new() } else { format!(" · 提议记住 {}", run.offered.join("、")) };
     // WISP_PROBE_SAID=1: the answer itself after the line, for a case judged by what it says.
     let answer = if std::env::var("WISP_PROBE_SAID").is_ok_and(|said| !said.is_empty()) { format!("\n    {}", run.said.trim().replace('\n', "\n    ")) } else { String::new() };
-    format!("{outcome} · {} 步 · {:.0} 秒{shown}{offered}{answer}", run.steps, run.seconds)
+    // And each run of code under it.
+    let ran = if answer.is_empty() { String::new() } else { run.ran.iter().map(|code| format!("\n    ┌ {}\n    └", code.replace('\n', "\n    │ "))).collect() };
+    format!("{outcome} · {} 步 · {:.0} 秒{shown}{offered}{ran}{answer}", run.steps, run.seconds)
 }
 
 /// Every model's runs of every case, counted: a table in Markdown.
 fn table(options: &Options, done: &[Run]) -> String {
-    let mut out = String::from("\n| 模型 | 用例 | 做对 | 丢了原文 | 中途丢过 | 被拒绝 | 没动笔 | 其他 | 请求失败 | 被拒的调用 | 窗口会先问 | 平均步数 | 平均秒数 | 平均 token（入 / 出） |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    let mut out = String::from("\n| 模型 | 用例 | 做对 | 丢了原文 | 中途丢过 | 被拒绝 | 没动笔 | 其他 | 请求失败 | 被拒的调用 | 窗口会先问 | 平均步数 | 平均秒数 | 平均 token（入 / 出） | 运行代码 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     for model in &options.models {
         for case in &options.cases {
             let runs: Vec<&Run> = done.iter().filter(|run| run.model == *model && run.case == case.name).collect();
@@ -712,7 +790,7 @@ fn table(options: &Options, done: &[Run]) -> String {
             let finished: Vec<&&Run> = runs.iter().filter(|run| !matches!(run.outcome, Outcome::Failed(_))).collect();
             let mean = |of: &dyn Fn(&Run) -> f32| if finished.is_empty() { 0. } else { finished.iter().map(|run| of(run)).sum::<f32>() / finished.len() as f32 };
             out.push_str(&format!(
-                "| {model} | {} | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} | {:.1} | {:.0} | {:.0} / {:.0} |\n",
+                "| {model} | {} | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} | {:.1} | {:.0} | {:.0} / {:.0} | {} |\n",
                 case.says,
                 count(|outcome| *outcome == Outcome::Right),
                 runs.len(),
@@ -729,6 +807,7 @@ fn table(options: &Options, done: &[Run]) -> String {
                 mean(&|run| run.seconds),
                 mean(&|run| run.used.0 as f32),
                 mean(&|run| run.used.1 as f32),
+                runs.iter().map(|run| run.ran.len()).sum::<usize>(),
             ));
         }
     }
