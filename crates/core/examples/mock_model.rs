@@ -655,7 +655,7 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"我来给这两篇加上标签。"}}"#));
             events.push_str(&event(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_4","name":"organise_papers","input":{}}}"#));
-            events.push_str(&event(r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"changes\": [{\"id\": \"P1\", \"addTags\": [\"假模型加的\"], \"starred\": true}, {\"id\": \"P2\", \"reading\": \"skimmed\", \"note\": \"方法部分可以借鉴。\"}]}"}}"#));
+            events.push_str(&event(r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"changes\": [{\"paperId\": \"P1\", \"addTags\": [\"假模型加的\"], \"starred\": true}, {\"paperId\": \"P2\", \"reading\": \"skimmed\", \"note\": \"方法部分可以借鉴。\"}]}"}}"#));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
         } else {
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));

@@ -65,12 +65,12 @@ final class DemoTests: XCTestCase {
         let paper = try XCTUnwrap(fixtures.demoPaper)
         let papers = try await peer.call("list_papers", ["library": .string(paper.library), "query": "root tip"]).json
         XCTAssertEqual(papers["papers"].array.map { $0["id"].text }, [paper.paper])
-        let record = try await peer.call("get_paper", ["library": .string(paper.library), "id": .string(paper.paper)]).json
+        let record = try await peer.call("get_paper", ["library": .string(paper.library), "paperId": .string(paper.paper)]).json
         XCTAssertEqual(record["title"].text, paper.title)
         let marks = try await peer.call("list_pdf_annotations", ["library": .string(paper.library), "paperId": .string(paper.paper), "limit": 50]).json
         XCTAssertEqual(marks["annotations"].array.count, 4)
         do {
-            _ = try await peer.call("get_paper", ["library": .string(paper.library), "id": "P-none"])
+            _ = try await peer.call("get_paper", ["library": .string(paper.library), "paperId": "P-none"])
             XCTFail("a paper that is not there")
         } catch let error as PeerError {
             XCTAssertEqual(error.code, .notFound)

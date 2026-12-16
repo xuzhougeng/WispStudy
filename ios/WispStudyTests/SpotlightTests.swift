@@ -26,7 +26,7 @@ final class SpotlightTests: XCTestCase {
 
     func testOnePaperTakesItsLibrarysNameFromHello() {
         let record: JSON = .object(["id": "P-9", "title": "Root hairs", "authors": "Li", "year": 2024, "journal": "Plant Cell"])
-        let entries = Spotlight.entries(tool: "get_paper", args: ["library": "L-2", "id": "P-9"], answer: record, names: ["L-2": "根毛"])
+        let entries = Spotlight.entries(tool: "get_paper", args: ["library": "L-2", "paperId": "P-9"], answer: record, names: ["L-2": "根毛"])
         XCTAssertEqual(entries, [Spotlight.Entry(library: "L-2", paper: "P-9", title: "Root hairs", detail: "Li · 2024 · Plant Cell\n根毛", keywords: ["根毛"])])
     }
 

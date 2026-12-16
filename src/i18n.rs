@@ -113,6 +113,13 @@ const PHRASES: &[(&str, &str)] = &[
     ("{n} 处对不上的保持原样。", "{0} that {0|does|do} not match {0|stays|stay} as typed."),
     ("{}（最多取最新的 {n} 条）", "{0} (the latest {1} at most)"),
     ("{}（取回全部命中的记录）", "{0} (every one of its hits)"),
+    ("《{}》的来源：{} → {}", "Source of “{0}”: {1} → {2}"),
+    ("《{}》的检索式：{} → {}", "Query of “{0}”: {1} → {2}"),
+    ("《{}》的名称改为：{}", "“{0}” is renamed: {1}"),
+    ("《{}》每次取回的篇数：{n} → {n}", "Papers “{0}” fetches each time: {1} → {2}"),
+    ("《{}》改为启用：参与「全部运行」和定时更新", "“{0}” is switched on: it takes part in “Run all” and in scheduled updates"),
+    ("《{}》改为停用：不再参与「全部运行」和定时更新", "“{0}” is switched off: it no longer takes part in “Run all” or in scheduled updates"),
+    ("《{}》：已经是这样，不改", "“{0}”: already so, nothing to change"),
     ("《{}》的{}译稿「{}」：改 {n} 处", "“{2}” in the {1:t} version of “{0}”: {3} {3|edit|edits}"),
     ("《{}》的{}译稿「{}」：节名的译文写成「{}」", "“{2}” in the {1:t} version of “{0}”: the name’s translation becomes “{3}”"),
     ("《{}》的{}译稿「{}」：第 {n} 段的译文换成新写的 {n} 字", "“{2}” in the {1:t} version of “{0}”: the translation of paragraph {3} replaced by {4} newly written {4|character|characters}"),
@@ -467,7 +474,7 @@ mod tests {
         assert_eq!(english_call(&describe_call("write_section", &json!({"section": "Methods", "text": "Roots adapt to soil."}))), "Write manuscript: Methods · 4 words in all");
         assert_eq!(english_call(&describe_call("write_section", &json!({"section": "Methods", "text": "根尖"}))), "Write manuscript: Methods · 2 characters in all");
         assert_eq!(english_call(&describe_call("edit_section", &json!({"section": "Methods", "edits": [{"old": "a", "new": "b"}]}))), "Edit manuscript: Methods · 1 edit");
-        assert_eq!(english_call(&describe_call("organise_papers", &json!({"changes": [{"id": "a"}, {"id": "b"}]}))), "Organise papers: 2 papers");
+        assert_eq!(english_call(&describe_call("organise_papers", &json!({"changes": [{"paperId": "a"}, {"paperId": "b"}]}))), "Organise papers: 2 papers");
         // A version of a manuscript (`facing`): its language by name, the paragraph by its number.
         assert_eq!(english_call(&describe_call("read_translation", &json!({"section": "Methods", "language": "en"}))), "Read translation: English version · Methods");
         assert_eq!(english_call(&describe_call("edit_translation", &json!({"section": "Methods", "edits": [{"old": "a", "new": "b"}, {"old": "c", "new": "d"}]}))), "Edit translation: Methods · 2 edits");

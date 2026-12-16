@@ -336,7 +336,7 @@ const RULES: &str = "回答时遵循：\n\
 - read_table 读文献的表格附件（副表、补充表格：.xlsx、.csv、.tsv），附件的 ID 见 get_paper 的 files。用户问到补充表格、附表里的数据（某个基因的表达量、引物序列、样本信息）时主动去读，不要只凭正文里对它的描述作答；表很大时用 find 只取含某个词的行。说到表里的数据时写明出自哪个附件的哪个表和第几行，后面照常跟文献标签；表里没有的数值不要编。Word 的 .docx 附件（补充材料的图注、方法、表格）用 read_text_file 读，path 见 get_paper 的 files；图片本身读不到，只读得到它在哪里和图注。\n\
 - 文献的图和表：你读得到图注（read_fulltext_section 的 legends）和正文里的描述，看不到图片本身；图注和正文没写的图中细节不要断言。说到某张图或表时照文献的写法写出图号，后面跟文献标签，如「Fig. 2b [P3 p.5]」：窗口里图号可以点，点了就在 PDF 里打开那张图。所以用户要看某张图时，写出图号并告诉他点它即可，不需要他截图或收藏，也不用为此查 list_figures（它查的是图片库：用户收藏、上传、生成的图片，不是文献里有哪些图；那里没有不等于文献没有图）。只有用户要你解读图里的内容时，才请他在这篇文献的「提问」里输入 @ 选这张图（图片会随问题发给你），或把截图贴进来。\n\
 - list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript（在 more_tools 的 writing 一组里）把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。\n\
-- 工具结果里每篇文献带有 label，就是引用它时用的标签；工具的 paperId、id 和 paper 参数可以直接填标签（如 P3）。没有保存全文的文献只有记录和摘要，回答依据的只是摘要时要说明。\n\
+- 工具结果里每篇文献带有 label，就是引用它时用的标签；工具的 paperId 参数可以直接填标签（如 P3）。没有保存全文的文献只有记录和摘要，回答依据的只是摘要时要说明。\n\
 - 人物之间的合作、方法的步骤、时间先后、分类这类关系，画成图比文字清楚时，用 ```mermaid 代码块写一张图（flowchart、sequenceDiagram、mindmap、timeline、pie 等），窗口会把它画出来。图里只放材料里有的内容，节点不宜过多；节点文字含括号、引号或标点时用双引号包起来，例如 A[\"张伟 (2021)\"]。不要给图指定颜色（classDef、style 里的 fill、stroke、color）：窗口按浅色或深色主题上色，写死的颜色换了主题可能看不清；要突出某些节点，用不同的形状或粗线（==>、===）。图只是辅助：结论和引用标签仍写在文字里。\n\
 - 公式用 LaTeX 写，窗口会把它排版：句子里的符号和短式子写在 $…$ 里（如 $E_b$、$\\Delta G = -RT\\ln K$）；分式、求和、积分、矩阵这类公式，和要推导的每一步，单独成行写在 $$…$$ 里。不要把公式写成纯文本（如 p = 1 / [1 + e^(Eb)]），也不要放进代码块。\n\
 - 用用户提问的语言回答，直接回答问题，不必复述材料。";
@@ -1657,15 +1657,12 @@ fn source_of<'a>(sources: &'a [Source], value: &str) -> Option<&'a Source> {
     sources.iter().find(|s| s.label.eq_ignore_ascii_case(value.trim())).or_else(|| sources.iter().find(|s| s.paper_id == value && s.library.is_empty())).or_else(|| sources.iter().find(|s| s.paper_id == value))
 }
 
-/// Let the model name a paper by its label: `paperId`, `id` and `paper`
-/// (`list_figures`) arguments holding one are replaced by the paper's id. A paper read in another library
+/// Let the model name a paper by its label: a `paperId` that holds one is replaced by the paper's id. A paper read in another library
 /// (`Source::library`) brings that library along, so the model need not say again where a label is from.
 pub fn resolve_labels(args: &mut Value, sources: &[Source]) {
-    for key in ["paperId", "id", "paper"] {
-        if let Some(found) = args[key].as_str().and_then(|value| source_of(sources, value)) {
-            args[key] = json!(found.paper_id);
-            if !found.library.is_empty() && args["library"].as_str().is_none_or(|library| library.trim().is_empty()) { args["library"] = json!(found.library) }
-        }
+    if let Some(found) = args["paperId"].as_str().and_then(|value| source_of(sources, value)) {
+        args["paperId"] = json!(found.paper_id);
+        if !found.library.is_empty() && args["library"].as_str().is_none_or(|library| library.trim().is_empty()) { args["library"] = json!(found.library) }
     }
     // A list of things about papers (`organise_papers`' changes) names each of them the same way.
     for list in args.as_object_mut().into_iter().flat_map(|map| map.values_mut()).filter_map(Value::as_array_mut) {
@@ -3589,13 +3586,13 @@ mod tests {
         let mut args = json!({"paperId": "p3", "page": 2});
         resolve_labels(&mut args, &ctx.sources);
         assert_eq!(args, json!({"paperId": "c", "page": 2}));
-        let mut unknown = json!({"id": "P9"});
+        let mut unknown = json!({"paperId": "P9"});
         resolve_labels(&mut unknown, &ctx.sources);
-        assert_eq!(unknown, json!({"id": "P9"}));
+        assert_eq!(unknown, json!({"paperId": "P9"}));
         // A list of changes names its papers the same way.
-        let mut changes = json!({"changes": [{"id": "P1", "addTags": ["P2"]}, {"id": "zzz", "starred": true}]});
+        let mut changes = json!({"changes": [{"paperId": "P1", "addTags": ["P2"]}, {"paperId": "zzz", "starred": true}]});
         resolve_labels(&mut changes, &ctx.sources);
-        assert_eq!(changes, json!({"changes": [{"id": "a", "addTags": ["P2"]}, {"id": "zzz", "starred": true}]}));
+        assert_eq!(changes, json!({"changes": [{"paperId": "a", "addTags": ["P2"]}, {"paperId": "zzz", "starred": true}]}));
         let mut result = json!({"total": 1, "hits": [{"paperId": "c", "page": 1}], "papers": [{"id": "a"}, {"id": "zzz"}]});
         add_labels(&mut result, &ctx.sources);
         assert_eq!(result, json!({"total": 1, "hits": [{"paperId": "c", "page": 1, "label": "P3"}], "papers": [{"id": "a", "label": "P1"}, {"id": "zzz"}]}));

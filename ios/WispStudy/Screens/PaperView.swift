@@ -180,7 +180,7 @@ struct PaperView: View {
 
     private func reload() async {
         let fresh = await Load.of {
-            async let record = peer.call("get_paper", ["library": .string(library), "id": .string(paper)])
+            async let record = peer.call("get_paper", ["library": .string(library), "paperId": .string(paper)])
             async let marks = peer.call("list_pdf_annotations", ["library": .string(library), "paperId": .string(paper), "limit": 200])
             async let talks = peer.call("list_note_sources", ["library": .string(library), "paperId": .string(paper)])
             async let podcasts = Podcast.load(peer: peer, libraries: [(id: library, name: "")], paper: paper, limit: 1)

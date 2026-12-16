@@ -360,7 +360,7 @@ struct DemoFixtures: Sendable {
         var all: [(note: JSON, paper: JSON)] = []
         for paper in papers {
             let id = paper["id"].text
-            let record = answer("get_paper", ["library": .string(library), "id": .string(id)]) ?? .null
+            let record = answer("get_paper", ["library": .string(library), "paperId": .string(id)]) ?? .null
             if !record["notes"].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 all.append((["kind": "notes", "mark": nil, "id": .string(id), "paperId": .string(id), "title": paper["title"], "file": "", "attachment": 0, "page": 0,
                              "quote": "", "note": record["notes"], "color": "", "at": record["updatedAt"]], paper))

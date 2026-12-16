@@ -92,7 +92,7 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
         if (retry.value > 0) load.value = Load.Loading
         load {
             coroutineScope {
-                val record = async { s.peer.call("get_paper", jsonOf("library" to route.library, "id" to route.paper)).json }
+                val record = async { s.peer.call("get_paper", jsonOf("library" to route.library, "paperId" to route.paper)).json }
                 // Marks and conversations are extras: the paper is shown without them when they fail.
                 val marks = async { runCatching { s.peer.call("list_pdf_annotations", jsonOf("library" to route.library, "paperId" to route.paper, "limit" to 200)).json.at("annotations").list }.getOrDefault(emptyList()) }
                 val talks = async { runCatching { s.peer.call("list_note_sources", jsonOf("library" to route.library, "paperId" to route.paper)).json.at("conversations").list }.getOrDefault(emptyList()) }

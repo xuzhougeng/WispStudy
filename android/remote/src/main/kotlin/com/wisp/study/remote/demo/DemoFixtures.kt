@@ -68,7 +68,7 @@ class DemoFixtures(private val read: (String) -> ByteArray?) {
         val papers = answer("list_papers", mapOf("library" to library)).at("papers").list
         return Notebook.answer(
             papers,
-            record = { id -> answer("get_paper", mapOf("library" to library, "id" to JsonPrimitive(id))) },
+            record = { id -> answer("get_paper", mapOf("library" to library, "paperId" to JsonPrimitive(id))) },
             marks = { id -> answer("list_pdf_annotations", mapOf("library" to library, "paperId" to JsonPrimitive(id))).at("annotations").list },
             args = args,
         )

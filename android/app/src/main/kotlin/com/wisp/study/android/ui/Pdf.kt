@@ -194,7 +194,7 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
         fetch.value = try {
             if (file.value.isEmpty()) {
                 // A citation without a file: the paper's first PDF.
-                val record = s.peer.call("get_paper", jsonOf("library" to target.library, "id" to target.paper)).json
+                val record = s.peer.call("get_paper", jsonOf("library" to target.library, "paperId" to target.paper)).json
                 file.value = record.at("files").list.firstOrNull { it.at("format").text == "pdf" }?.at("id")?.text ?: throw PeerError(PeerError.Code.NOT_FOUND, noPdf)
             }
             fetch.value = Fetch.Taking(0, 0)
