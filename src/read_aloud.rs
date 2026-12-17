@@ -355,12 +355,9 @@ fn run(tape: Arc<Mutex<Tape>>, ahead: usize, plan: impl FnOnce() -> Result<Plan,
         Some(Ok(_)) => {}
     }
     if lock(&tape).stopped { return }
-    let sink = match DeviceSinkBuilder::open_default_sink() {
-        Ok(mut sink) => {
-            sink.log_on_drop(false);
-            sink
-        }
-        Err(err) => return give_up(tf!("没有可用的声音输出设备：{}", "No sound output device is available: {}", err)),
+    let sink = match open_output() {
+        Ok(sink) => sink,
+        Err(error) => return give_up(error),
     };
     sink.mixer().add(Track::new(tape.clone()));
     let mut whole = true;
@@ -427,6 +424,49 @@ fn run(tape: Arc<Mutex<Tape>>, ahead: usize, plan: impl FnOnce() -> Result<Plan,
     play_out(&tape, sink);
 }
 
+/// The output a reading plays on (#826). rodio's `open_default_sink` asks the default device for its own format
+/// with a buffer of 50 ms fixed, and where that fails it tries the other devices only if they name a driver, which
+/// no device on macOS does: one refusal there was the end. So after it the default device is asked again with the
+/// buffer it likes, then in each format it says it plays, and only then the other outputs. The error said is the
+/// first, with what the system gave as its cause: rodio's own words name none.
+fn open_output() -> Result<rodio::MixerDeviceSink, String> {
+    use rodio::cpal::traits::HostTrait;
+    let first = match DeviceSinkBuilder::open_default_sink() {
+        Ok(sink) => return Ok(quiet(sink)),
+        Err(err) => err,
+    };
+    let host = rodio::cpal::default_host();
+    let default = host.default_output_device();
+    let tries = default.iter().flat_map(|device| {
+        let any_buffer = DeviceSinkBuilder::from_device(device.clone()).and_then(|builder| builder.with_buffer_size(rodio::cpal::BufferSize::Default).open_stream());
+        [any_buffer, DeviceSinkBuilder::from_device(device.clone()).and_then(|builder| builder.open_sink_or_fallback())]
+    });
+    let others = host.output_devices().into_iter().flatten().filter(|device| default.as_ref() != Some(device)).map(|device| DeviceSinkBuilder::from_device(device).and_then(|builder| builder.open_sink_or_fallback()));
+    match tries.chain(others).find_map(Result::ok) {
+        Some(sink) => Ok(quiet(sink)),
+        None => Err(tf!("没有可用的声音输出设备：{}", "No sound output device is available: {}", with_causes(&first))),
+    }
+}
+
+/// A sink that says nothing on stderr when it is let go.
+fn quiet(mut sink: rodio::MixerDeviceSink) -> rodio::MixerDeviceSink {
+    sink.log_on_drop(false);
+    sink
+}
+
+/// An error with the causes under it, each after a colon: rodio's "Error opening the stream with the OS" and the
+/// system's reason why.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut said = error.to_string();
+    let mut cause = error.source();
+    while let Some(under) = cause {
+        let words = under.to_string();
+        if !words.is_empty() && !said.contains(&words) { said.push_str(&format!(": {words}")) }
+        cause = under.source();
+    }
+    said
+}
+
 /// The output keeps playing what is fetched; the device is let go once it is heard, or the reading stopped.
 fn play_out(tape: &Mutex<Tape>, sink: rodio::MixerDeviceSink) {
     loop {
@@ -462,12 +502,9 @@ fn replay(tape: Arc<Mutex<Tape>>, wav: std::path::PathBuf, script: Option<std::p
         (tape.marks, tape.done) = (marks, true);
         tape.seek(at);
     }
-    let sink = match DeviceSinkBuilder::open_default_sink() {
-        Ok(mut sink) => {
-            sink.log_on_drop(false);
-            sink
-        }
-        Err(err) => return give_up(tf!("没有可用的声音输出设备：{}", "No sound output device is available: {}", err)),
+    let sink = match open_output() {
+        Ok(sink) => sink,
+        Err(error) => return give_up(error),
     };
     sink.mixer().add(Track::new(tape.clone()));
     play_out(&tape, sink);
@@ -475,8 +512,19 @@ fn replay(tape: Arc<Mutex<Tape>>, wav: std::path::PathBuf, script: Option<std::p
 
 #[cfg(test)]
 mod tests {
-    use super::{Mark, Reading, Tape, Track};
+    use super::{Mark, Reading, Tape, Track, with_causes};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn an_output_refused_says_why() {
+        // What #826 saw was rodio's words alone; the system's reason is under them.
+        let refused = rodio::stream::DeviceSinkError::BuildError(rodio::cpal::Error::with_message(rodio::cpal::ErrorKind::UnsupportedConfig, "Buffer size 2048 is not in the supported range 14..=512"));
+        let said = with_causes(&refused);
+        assert!(said.starts_with("Error opening the stream with the OS: "), "{said}");
+        assert!(said.contains("Buffer size 2048 is not in the supported range 14..=512"), "{said}");
+        // Nothing under it: the words alone.
+        assert_eq!(with_causes(&rodio::stream::DeviceSinkError::NoDevice), "Could not find any output device");
+    }
 
     fn reading(tape: Tape) -> Reading {
         Reading { resource: "R".into(), kind: super::Kind::Podcast, tape: Arc::new(Mutex::new(tape)), replay: None, sound: None }
