@@ -1766,6 +1766,9 @@ impl Workspace {
                 prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)), reads: None });
                 continue;
             }
+            // Show the same batch size and recovery policy that the built-in tool receives.
+            let mut call = call;
+            if let Ok(args) = &mut call.args { chat.citation_run.prepare(&call.name, args) }
             let offered = offered(&kind, &call.name, chat.table.has(&call.name));
             let tool = offered.as_ref().ok().copied();
             // The model may name a paper by its label; one read in another library brings that library along.
@@ -1810,9 +1813,6 @@ impl Workspace {
             let args = args.map(|mut args| {
                 // Said of no manuscript, a call of that conversation is about its own.
                 if (composes || (call.name == "record_citation_checks" && args["paperId"].is_null())) && let Some(about) = &about && args["manuscript"].as_str().is_none_or(|named| named.trim().is_empty()) && args.is_object() { args["manuscript"] = Value::String(about.clone()) }
-                if chat.citation_run.active() && citation::reading(&call.name) && args.is_object() && args["details"] != true && args["numbers"].is_null() {
-                    args["resume"] = Value::Bool(true);
-                }
                 args
             });
             // Read as the tool will read them before anything is asked: a call that will be refused asks nothing, and the

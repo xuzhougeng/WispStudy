@@ -71,7 +71,7 @@ const PHRASES: &[(&str, &str)] = &[
     // What came back (`tools::describe_result`).
     ("{n} 条结果", "{0} {0|result|results}"),
     ("{n} 处引用，{n} 处可以核对", "{0} {0|citation|citations}, {1} can be checked"),
-    ("{n} 处引用，已核对 {n} 处，支持 {n}，部分支持 {n}，转引 {n}，未找到依据 {n}，相反 {n}，无法判断 {n}，待复核 {n}，缺材料 {n}", "{1} of {0} checked · {2} supported, {3} partial, {4} secondary, {5} unsubstantiated, {6} contradicted, {7} uncertain · {8} awaiting review, {9} unavailable"),
+    ("{n} 处引用，已核对 {n} 处，支持 {n}，部分支持 {n}，转引 {n}，未找到依据 {n}，相反 {n}，无法判断 {n}，待复核 {n}，需人工核对 {n}，缺材料 {n}", "{1} of {0} checked · {2} supported, {3} partial, {4} secondary, {5} unsubstantiated, {6} contradicted, {7} uncertain · {8} awaiting review, {9} need manual checks, {10} unavailable"),
     ("新收进 {n} 篇，{n} 篇有全文", "Added {0} {0|paper|papers}, {1} with full text"),
     ("读了「{}」的 {n} 问，共 {n} 问", "Read {1} of the {2} questions of “{0}”"),
     ("读了「{}」，共 {n} 问", "Read “{0}”: {1} {1|question|questions}"),

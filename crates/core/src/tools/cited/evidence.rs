@@ -238,10 +238,7 @@ impl Source {
         let mut flagged = false;
         for (at, fair) in nearest {
             let one = &self.sentences[at];
-            let mut entry = json!({"text":one.text,"in":one.part,"fair":fair});
-            if one.page > 0 {
-                entry["page"] = json!(one.page)
-            }
+            let mut entry = json!({"text":one.text,"in":one.part,"fair":fair,"page":one.page});
             let attribution = ATTRIBUTION.is_match(&one.text);
             if attribution {
                 entry["possibleSecondary"] = json!(true);

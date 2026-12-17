@@ -29,6 +29,7 @@ impl Progress {
         let mut reasons = vec![];
         let mut basis = BTreeMap::new();
         let mut review = vec![];
+        let mut attention = vec![];
         let mut incomplete = vec![];
         for (&n, row) in &self.saved {
             if self.review(n).is_some() {
@@ -36,11 +37,16 @@ impl Progress {
                 continue;
             }
             let Some(verdict) = row["verdict"].as_str() else { continue };
-            *counts.entry(verdict).or_default() += 1;
-            *basis.entry(row["basis"].as_str().unwrap_or("none")).or_insert(0usize) += 1;
             if row.get("uncheckedSources").is_some() {
                 incomplete.push(n)
             }
+            if row["needsAttention"] == true {
+                attention.push(n);
+                reasons.push(json!({"n":n,"needsAttention":true,"reason":row["reason"]}));
+                continue;
+            }
+            *counts.entry(verdict).or_default() += 1;
+            *basis.entry(row["basis"].as_str().unwrap_or("none")).or_insert(0usize) += 1;
             if verdict != "supported" {
                 reasons.push(json!({"n":n,"verdict":verdict,"reason":row["reason"]}))
             }
@@ -49,7 +55,7 @@ impl Progress {
         let remaining: Vec<_> = checkable.iter().map(|i| i + 1).filter(|n| !self.saved.contains_key(n)).collect();
         let unavailable: Vec<_> = (0..total).filter(|n| checkable.binary_search(n).is_err()).map(|i| i + 1).collect();
         let mut out = json!({"total":total,"checked":checked,"counts":counts,"basis":basis,
-            "incompleteSources":incomplete, "pendingReview":review,"remaining":remaining,"unavailable":unavailable,
+            "incompleteSources":incomplete, "pendingReview":review,"needsAttention":attention,"remaining":remaining,"unavailable":unavailable,
             "complete":checked==total, "finishedReadable":remaining.is_empty() && review.is_empty()});
         if details || out["finishedReadable"] == true {
             out["issues"] = json!(reasons)
@@ -78,10 +84,10 @@ fn stamps(store: &Store, cites: &[Citing], works: &[Work]) -> Result<Vec<String>
     Ok(cites.iter().map(|c| hash(&json!([c.at, c.sentence, c.works.iter().map(|at| &refs[*at]).collect::<Vec<_>>()]))).collect())
 }
 
-// Only whitespace varies between the PDF text and a quotation. Preserve signs,
-// decimal points, inequalities and case-sensitive gene identifiers.
+// PDFs can insert a discretionary soft hyphen (U+00AD) before a line
+// break. Preserve visible hyphens, signs, decimals, inequalities and case.
 fn contains(original: &str, quote: &str) -> bool {
-    let fold = |s: &str| s.split_whitespace().collect::<String>();
+    let fold = |s: &str| s.chars().filter(|c| !c.is_whitespace() && *c != '\u{ad}').collect::<String>();
     let key = fold(quote);
     key.chars().any(char::is_alphanumeric) && fold(original).contains(&key)
 }
@@ -122,10 +128,17 @@ fn verify(store: &Store, work: &Work, item: &Value) -> Result<&'static str> {
         return Ok("abstract");
     }
     let pages = if resource.is_empty() { store.paper_pages(&paper.id)? } else { store.fulltext_pages(resource)?.and_then(Result::ok) };
-    ensure!(
-        pages.as_ref().and_then(|p| p.get(page - 1)).is_some_and(|s| contains(s, quote)),
-        "第 {page} 页没有这段原文，请核对页码、数字与摘录"
-    );
+    if !pages.as_ref().and_then(|p| p.get(page - 1)).is_some_and(|s| contains(s, quote)) {
+        // A locator is a hint for the reviewer, never permission to change
+        // pages or silently substitute an abstract for a full-text quote.
+        if resource.is_empty() && contains(&paper.abstract_text, quote) {
+            bail!("第 {page} 页没有这段原文，记录摘要中有匹配。请核实后用 page=0");
+        }
+        if let Some(found) = pages.as_ref().and_then(|pages| pages.iter().position(|s| contains(s, quote))) {
+            bail!("第 {page} 页没有这段原文，第 {} 页有匹配，请核对上下文", found + 1);
+        }
+        bail!("第 {page} 页没有这段原文，请核对页码、数字与摘录");
+    }
     // Figure labels and captions are verifiable text. Reading the colours or axes
     // remains a model judgment, recorded separately from a text-only comparison.
     Ok(if item["visual"] == true {
@@ -137,17 +150,19 @@ fn verify(store: &Store, work: &Work, item: &Value) -> Result<&'static str> {
     })
 }
 
-fn validate(store: &Store, citing: &Citing, works: &[Work], item: &Value, pending: bool) -> Result<Value> {
+fn validate(store: &Store, citing: &Citing, works: &[Work], item: &Value, previous: Option<&Value>, defer: bool) -> Result<Value> {
     let verdict = text(item, "verdict")?;
     ensure!(VERDICTS.contains(&verdict), "未知结论 {verdict}");
     let reason = text(item, "reason")?.trim();
     ensure!(reason.chars().count() <= 600 && (verdict == "supported" || !reason.is_empty()), "请用至多 600 字说明理由");
     let reviewed = item["reviewed"] == true;
+    let pending = previous.is_some_and(|v| v["pendingReview"] == true || v["reviewed"] == true || v["needsAttention"] == true);
     ensure!(!reviewed || pending, "只有上次返回 review 的条目可以提交复核结果");
     ensure!(!reviewed || !reason.is_empty(), "复核时请说明结论的依据");
     let mut seen = BTreeSet::new();
     let mut evidence = vec![];
     let mut basis = BTreeSet::new();
+    let mut problems = Vec::new();
     if !item["evidence"].is_null() {
         ensure!(item["evidence"].is_array(), "evidence 应为数组")
     }
@@ -155,7 +170,15 @@ fn validate(store: &Store, citing: &Citing, works: &[Work], item: &Value, pendin
         let source = entry["source"].as_u64().unwrap_or(0) as usize;
         ensure!(source > 0 && source <= citing.works.len(), "source 应为本句 cites 中的序号");
         let work = &works[citing.works[source - 1]];
-        let kind = verify(store, work, entry)?;
+        let kind = match verify(store, work, entry) {
+            Ok(kind) => kind,
+            Err(err) if defer && !err.is::<rusqlite::Error>() && !err.is::<std::io::Error>() => {
+                let cite = work.called.as_str().map(str::to_owned).unwrap_or_else(|| work.called.to_string());
+                problems.push(format!("来源 {source}（{cite}）{err}"));
+                continue;
+            }
+            Err(err) => return Err(err.context(format!("来源 {source}（{}）", work.called))),
+        };
         seen.insert(source);
         basis.insert(kind);
         let mut kept = entry.clone();
@@ -163,22 +186,38 @@ fn validate(store: &Store, citing: &Citing, works: &[Work], item: &Value, pendin
         kept["basis"] = json!(kind);
         evidence.push(kept);
     }
-    ensure!(matches!(verdict, "uncertain" | "missing") || !evidence.is_empty(), "结论需要原文证据，只有标题或猜测时用 uncertain");
     let missing: Vec<_> = (1..=citing.works.len()).filter(|n| !seen.contains(n)).collect();
-    if verdict == "missing" {
-        ensure!(
-            citing.works.iter().all(|i| works[*i].has() == "fullText") && !text(item, "searched")?.trim().is_empty(),
-            "找不到依据要有可读全文并说明检索范围 searched，否则请用 uncertain"
-        );
+    if verdict == "missing" && (!citing.works.iter().all(|i| works[*i].has() == "fullText") || text(item, "searched")?.trim().is_empty()) {
+        problems.push("找不到依据要有可读全文并说明检索范围 searched，否则请用 uncertain".to_owned());
     }
-    if !matches!(verdict, "missing" | "uncertain") {
-        ensure!(missing.is_empty(), "第 {missing:?} 个来源尚未验证，请补足证据或标 uncertain");
+    if !matches!(verdict, "missing" | "uncertain") && !missing.is_empty() {
+        problems.push(format!("本次提交缺少来源 {missing:?} 的有效摘录，请补足原文证据或标 uncertain"));
+    }
+    if verdict == "partial" && !basis.iter().any(|k| !matches!(*k, "abstract" | "publishedAbstract")) {
+        problems.push("只凭摘要无法确定正文有没有补足其余论断，请用 uncertain 或核对全文".to_owned());
+    }
+    // A failed check is never a verdict. Keep verified excerpts for the second
+    // pass. Only an explicit review can exhaust that pass, never a replay.
+    if !problems.is_empty() {
+        let why = problems.join("。");
+        ensure!(defer, "{why}");
+        if let Some(old) = previous {
+            for entry in old["evidence"].as_array().into_iter().flatten() {
+                if !evidence.contains(entry) {
+                    evidence.push(entry.clone());
+                    seen.insert(entry["source"].as_u64().unwrap_or(0) as usize);
+                }
+            }
+        }
+        let unchecked: Vec<_> = (1..=citing.works.len()).filter(|n| !seen.contains(n)).collect();
+        let mut row = json!({"n":item["n"],"verdict":"uncertain","reason":crate::mention::cut(&why,600),
+            "evidence":evidence,"pendingReview":!reviewed,"reviewed":false,"needsAttention":reviewed,"validationFailed":true});
+        if !unchecked.is_empty() {
+            row["uncheckedSources"] = json!(unchecked);
+        }
+        return Ok(row);
     }
     let kind = if basis.len() > 1 { "mixed" } else { basis.first().copied().unwrap_or("none") };
-    ensure!(
-        verdict != "partial" || basis.iter().any(|k| !matches!(*k, "abstract" | "publishedAbstract")),
-        "只凭摘要无法确定正文有没有补足其余论断，请用 uncertain 或核对全文"
-    );
     let mut review_for = vec![];
     if verdict == "supported" && !reviewed {
         for (index, at) in citing.works.iter().enumerate() {
@@ -227,6 +266,7 @@ pub(super) fn progress(store: &mut Store, target: &str, cites: &[Citing], works:
     ensure!(text(args, "revision")? == progress.revision, "稿件、编号或证据已变动，请重新读取并用 resume 继续。");
     let rows = args["results"].as_array().ok_or_else(|| anyhow::anyhow!("请提交 results 数组"))?;
     ensure!((1..=20).contains(&rows.len()), "每批保存 1–20 处");
+    let defer = args["deferInvalid"] == true;
     let mut seen = BTreeSet::new();
     let transaction = store.db.unchecked_transaction()?;
     for row in rows {
@@ -234,9 +274,13 @@ pub(super) fn progress(store: &mut Store, target: &str, cites: &[Citing], works:
         ensure!(n > 0 && n <= cites.len() && seen.insert(n), "第 {n} 处编号重复或越界");
         let citing = &cites[n - 1];
         ensure!(citing.works.iter().any(|at| works[*at].checkable()), "第 {n} 处没有可核查的文献");
-        let entry =
-            validate(store, citing, works, row, progress.review(n).is_some() || progress.saved.get(&n).is_some_and(|v| v["reviewed"] == true))
-                .map_err(|err| anyhow::anyhow!("第 {n} 处未通过，本批未保存。{err}"))?;
+        // A retry of a previous automatic batch must not reopen final results
+        // or turn a repeated first submission into a review.
+        if defer && progress.saved.contains_key(&n) && (progress.finished(n) || row["reviewed"] != true) {
+            continue;
+        }
+        let entry = validate(store, citing, works, row, progress.saved.get(&n), defer)
+            .map_err(|err| anyhow::anyhow!("第 {n} 处未通过，本批未保存。{err:#}"))?;
         transaction.execute(
             "INSERT INTO citation_verdicts(target,n,fingerprint,result) VALUES(?1,?2,?3,?4)
             ON CONFLICT(target,n) DO UPDATE SET fingerprint=excluded.fingerprint,result=excluded.result",

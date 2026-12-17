@@ -59,6 +59,10 @@ impl Fixture {
     fn save(&self, rev: &Value, results: Value) -> Result<Value, String> {
         call(&self.root, "record_citation_checks", json!({"manuscript":self.draft,"revision":rev,"results":results}))
     }
+
+    fn auto(&self, rev: &Value, results: Value) -> Result<Value, String> {
+        call(&self.root, "record_citation_checks", json!({"manuscript":self.draft,"revision":rev,"results":results,"deferInvalid":true}))
+    }
 }
 
 #[test]
@@ -141,6 +145,118 @@ fn results_are_atomic_resumable_and_invalidated_by_edits() {
     let new = f.read();
     assert_eq!(new["progress"]["remaining"], json!([1]));
     assert_eq!(new["progress"]["checked"], 1);
+}
+
+#[test]
+fn discretionary_pdf_hyphens_are_layout_but_signs_case_and_visible_hyphens_matter() {
+    let mut f = Fixture::new("Root tissue [@Test2024].");
+    f.pages(&["Root ex\u{ad}\npression of ABC-1 decreased by −1.5 units."], "fulltext");
+    let rev = &f.read()["revision"];
+    let check = |quote: &str| f.save(rev, json!([{"n":1,"verdict":"supported","evidence":[{"source":1,"page":1,"quote":quote}]}]));
+    for wrong in ["ABC1 decreased", "Abc-1 decreased", "decreased by 1.5", "decreased by −15", "decreased by −1.6"] {
+        assert!(check(wrong).is_err(), "{wrong}");
+    }
+    assert_eq!(check("Root expression of ABC-1 decreased by −1.5 units.").unwrap()["progress"]["checked"], 1);
+}
+
+#[test]
+fn one_bad_quote_defers_only_its_sentence_and_a_corrected_review_can_pass() {
+    let mut f = Fixture::new("Root development [@Test2024].\n\nRoot growth [@Test2024].\n\nRoot tissue [@Test2024].");
+    f.pages(&["The authors analysed root growth."], "fulltext");
+    let read = f.read();
+    let rev = &read["revision"];
+    let mut bad = json!({"n":1,"verdict":"supported","evidence":[{"source":1,"page":1,"quote":"root development"}]});
+    let good = json!({"n":2,"verdict":"supported","evidence":[{"source":1,"page":1,"quote":"root growth"}]});
+    let batch = json!([bad, good]);
+    assert!(f.save(rev, batch.clone()).unwrap_err().contains("第 1 页"));
+    assert_eq!(f.read()["progress"]["remaining"], json!([1, 2, 3]));
+    let next = f.auto(rev, batch).unwrap();
+    assert_eq!(next["deferred"], json!([1]));
+    assert_eq!(next["progress"]["checked"], 1);
+    assert_eq!(next["progress"]["counts"]["supported"], 1);
+    assert_eq!(next["progress"]["pendingReview"], json!([1]));
+    assert_eq!(next["citations"][0]["n"], 3);
+    let review = &next["citations"][1]["review"];
+    assert_eq!(review["validationFailed"], true);
+    assert_eq!(review["evidence"], json!([]));
+    assert!(review["reason"].as_str().unwrap().contains("来源 1"));
+    assert!(review["reason"].as_str().unwrap().contains("page=0"));
+    // A repeated first batch cannot finish a review or invalidate a good result.
+    let replay = f.auto(rev, json!([bad,{"n":2,"verdict":"supported"}])).unwrap();
+    assert_eq!(replay["progress"], next["progress"]);
+    bad["reviewed"] = json!(true);
+    bad["reason"] = json!("Verified the abstract.");
+    bad["evidence"][0]["page"] = json!(0);
+    let corrected = f.auto(rev, json!([bad])).unwrap();
+    assert_eq!(corrected["progress"]["counts"]["supported"], 2);
+    assert_eq!(corrected["progress"]["basis"]["abstract"], 1);
+    assert_eq!(corrected["progress"]["needsAttention"], json!([]));
+    assert_eq!(corrected["progress"]["pendingReview"], json!([]));
+}
+
+#[test]
+fn a_five_source_citation_retains_only_valid_quotes_and_is_not_counted_on_failed_review() {
+    let mut f = Fixture::new("Root tissue [@One2024; @Two2024; @Test2024; @Four2024; @Five2024].");
+    for author in ["One", "Two", "Four", "Five"] {
+        f.store
+            .add_paper(Paper {
+                title: format!("Root tissue {author}"),
+                authors: format!("{author}, A"),
+                year: Some(2024),
+                abstract_text: format!("Results for tissue {author}."),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let read = f.read();
+    let rev = &read["revision"];
+    assert_eq!(read["citations"][0]["cites"].as_array().unwrap().len(), 5);
+    let mut first = json!({"n":1,"verdict":"supported","evidence":[{"source":3,"page":0,"quote":"root development"}]});
+    let pending = f.auto(rev, json!([first])).unwrap();
+    let review = &pending["citations"][0]["review"];
+    assert_eq!(review["uncheckedSources"], json!([1, 2, 4, 5]));
+    assert_eq!(review["evidence"][0]["cite"], "@Test2024");
+    assert_eq!(pending["progress"]["finishedReadable"], false);
+    first["reviewed"] = json!(true);
+    first["reason"] = json!("Re-read the abstracts");
+    first["evidence"] = json!([{"source":1,"page":0,"quote":"Results for tissue One"},{"source":4,"page":0,"quote":"wrong quote"}]);
+    let done = f.auto(rev, json!([first])).unwrap();
+    let p = &done["progress"];
+    assert_eq!(p["finishedReadable"], true);
+    assert_eq!(p["complete"], false);
+    assert_eq!(p["needsAttention"], json!([1]));
+    assert_eq!(p["checked"], 0);
+    assert_eq!(p["counts"]["supported"], 0);
+    assert_eq!(p["counts"]["uncertain"], 0);
+    assert_eq!(p["issues"][0]["needsAttention"], true);
+    assert_eq!(f.read()["citations"], json!([]));
+    let details = call(&f.root, "read_manuscript_citations", json!({"details":true})).unwrap();
+    let saved = &details["citations"][0]["saved"];
+    assert_eq!(saved["evidence"].as_array().unwrap().len(), 2);
+    assert_eq!(saved["uncheckedSources"], json!([2, 4, 5]));
+    assert!(!saved.to_string().contains("wrong quote"));
+    assert_eq!(saved["reviewed"], false);
+    let fixed = f.save(rev, json!([{"n":1,"verdict":"uncertain","reviewed":true,"reason":"Insufficient evidence"}])).unwrap();
+    assert_eq!(fixed["progress"]["needsAttention"], json!([]));
+    assert_eq!(fixed["progress"]["counts"]["uncertain"], 1);
+}
+
+#[test]
+fn automatic_saves_still_reject_stale_or_malformed_batches_atomically() {
+    let f = Fixture::new("Root tissue [@Test2024].\n\nRoot development [@Test2024].");
+    let good = json!({"n":1,"verdict":"supported","evidence":[{"source":1,"page":0,"quote":"root development"}]});
+    let rev = &f.read()["revision"];
+    assert!(f.auto(&json!("stale"), json!([good])).is_err());
+    for invalid in [
+        good.clone(),
+        json!({"n":3,"verdict":"supported"}),
+        json!({"n":2,"verdict":"invented"}),
+        json!({"n":2,"verdict":"supported","reviewed":true,"reason":"premature"}),
+        json!({"n":2,"verdict":"supported","evidence":[{"source":9,"page":0,"quote":"root development"}]}),
+    ] {
+        assert!(f.auto(rev, json!([good, invalid])).is_err());
+    }
+    assert_eq!(f.read()["progress"]["remaining"], json!([1, 2]));
 }
 
 #[test]
