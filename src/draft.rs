@@ -1027,7 +1027,7 @@ mod tests {
     fn the_home_box_offers_what_a_conversation_can_begin_with() {
         let names = |typed: &str| first_offers(ai::slash_matches(typed, &[], &[], &[])).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
         assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "roundtable"]);
-        assert!(names("/new").is_empty() && names("/compact").is_empty() && names("/permission").is_empty() && names("/linkcites").is_empty());
+        assert!(names("/new").is_empty() && names("/clear").is_empty() && names("/compact").is_empty() && names("/permission").is_empty() && names("/linkcites").is_empty());
         // Each is written out for its words to follow, and stands for a request once it has them; those that open a
         // page of their own are carried out by the box.
         assert!(names("/").iter().all(|name| match ai::read_input(&format!("/{name} x"), &[], &[], &[]) {
