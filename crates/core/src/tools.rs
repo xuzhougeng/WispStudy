@@ -405,10 +405,10 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_fulltext_section",
             "按节阅读全文",
-            "读一篇文献全文的一个部分：导言、方法、结果、讨论、其他正文或图注，一段一段给出，每段带页码（它开始的那一页）。要了解一篇文献做了什么、怎么做的、得出什么时用它，只读要的部分，不要用 read_fulltext 从头到尾逐页读；只找一个具体的数值或说法时，先用 search_fulltext 定位再读那一页更省。段落的文字取自全文，断行和行末连字符已接好，页眉页脚、参考文献、致谢和作者信息不在其中，可以照着逐字引用。结果里的 sections 是这篇全文认出的各个部分和篇幅（get_paper 的结果里也有）。一次给出的段落有上限，没读完时 next 是接着读的段落号，填进 from。分节是按版面和标题认出来的，可能有出入：认不出要的部分时用 read_fulltext 按页读。摘要在文献记录里。",
+            "读一篇文献全文的一个部分：导言、方法、结果、讨论、其他正文或图注，一段一段给出，每段带页码（它开始的那一页）。要了解一篇文献做了什么、怎么做的、得出什么时用它，只读要的部分，不要用 read_fulltext 从头到尾逐页读；只找一个具体的数值或说法时，先用 search_fulltext 定位再读那一页更省。段落的文字取自全文，断行和行末连字符已接好，页眉页脚、参考文献、致谢和作者信息不在其中，可以照着逐字引用。结果里的 sections 是这篇全文认出的各个部分和篇幅（get_paper 的结果里也有）。一次给出的段落有上限，没读完时 next 是接着读的段落号，填进 from。分节是按版面和标题认出来的，可能有出入：认不出要的部分时用 read_fulltext 按页读。用 abstract 读文献记录里的摘要，页码为 0。",
             json!({
                 "paperId": {"type": "string", "description": "文献 ID。"},
-                "section": {"type": "string", "enum": keys(&crate::structure::READ), "description": "读哪个部分：introduction 导言、methods 方法、results 结果、discussion 讨论（含结论）、other 其他正文（如综述的主题章节）、legends 图注和表注。"},
+                "section": {"type": "string", "enum": keys(&crate::structure::READ).into_iter().chain(["abstract"]).collect::<Vec<_>>(), "description": "读哪个部分：abstract 记录摘要、introduction 导言、methods 方法、results 结果、discussion 讨论（含结论）、other 其他正文（如综述的主题章节）、legends 图注和表注。"},
                 "from": {"type": "integer", "description": "从第几段读起，默认 1；接着上一次读时填上一次结果里的 next。"},
             }),
             &["paperId", "section"],
@@ -601,12 +601,13 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "record_citation_checks",
             "保存引文核查结果",
-            "按 revision 保存一批结论并自动返回下一批 citations，先查遗漏，再查带 review 的条目。progress 是按引用位置去重的实际统计。每个来源用本句 cites 的 source 序号，原文摘录要能在指定页查到。一次提交失败全批不写。指定 manuscript 或 paperId 之一。",
+            "按 revision 保存一批结论并自动返回下一批 citations，先查遗漏，再查带 review 的条目。progress 是按引用位置去重的实际统计。每个来源用本句 cites 的 source 序号，原文摘录要能在指定页查到。默认整批校验。整篇自动核查时，证据不合格的条目单独留待复核，按返回的 citations 继续。指定 manuscript 或 paperId 之一。",
             json!({
                 "paperId":{"type":"string","description":"正在核查的论文 ID。"},
                 "manuscript":{"type":"string","description":"正在核查的稿件 ID。"},
                 "revision":{"type":"string","description":"上一批返回的 revision。"},
                 "limit":{"type":"integer","description":"下一批最多几句。"},
+                "deferInvalid":{"type":"boolean","description":"仅用于自动续查。将证据不合格的条目放入复核队列，复核仍不合格时列入 needsAttention。忽略已结束的编号和重复初审。默认关闭。"},
                 "results":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,
                     "required":["n","verdict"],"properties":{
                     "n":{"type":"integer"},"verdict":{"type":"string","enum":["supported","partial","secondary","missing","contradicted","uncertain"]},
@@ -1546,6 +1547,7 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             ("order", Value::String(order)) if name == "list_citing" => words.push((key, if order.trim() == "newest" { "最新的在前" } else { "被引最多的在前" }.into())),
             ("page", Value::Number(n)) => numbers.push((key, if name == "list_citing" { format!("第 {n} 页") } else { format!("第 {n} 页起") })),
             ("from", Value::Number(n)) if matches!(name, "read_table" | "read_text_file" | "search_text_file") => numbers.push((key, format!("第 {n} 行起"))),
+            ("section", Value::String(part)) if name == "read_fulltext_section" && part.trim() == "abstract" => words.push((key, "摘要".to_owned())),
             ("from", Value::Number(n)) if name == "read_fulltext_section" => numbers.push((key, format!("第 {n} 段起"))),
             ("section", Value::String(part)) if name == "read_fulltext_section" && one_of(&crate::structure::READ, part.trim()) => words.push((key, label(&crate::structure::READ, part.trim()).to_string())),
             ("rows", Value::Number(n)) if name == "read_table" => numbers.push((key, format!("最多 {n} 行"))),
@@ -1591,10 +1593,11 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
         Err(error) => error.clone(),
         Ok(value) => {
             if let (Some(sentences), Some(checkable)) = (value["sentences"].as_u64(), value["checkable"].as_u64()) {
-                if let Some(checked) = value["progress"]["checked"].as_u64().filter(|n| *n>0 || value["progress"]["pendingReview"].as_array().is_some_and(|a| !a.is_empty())) {
+                let attention = value["progress"]["needsAttention"].as_array().map_or(0, Vec::len);
+                if let Some(checked) = value["progress"]["checked"].as_u64().filter(|n| *n>0 || attention>0 || value["progress"]["pendingReview"].as_array().is_some_and(|a| !a.is_empty())) {
                     let counts = &value["progress"]["counts"];
                     let pending = value["progress"]["pendingReview"].as_array().map_or(0, Vec::len);
-                    format!("{sentences} 处引用，已核对 {checked} 处，支持 {}，部分支持 {}，转引 {}，未找到依据 {}，相反 {}，无法判断 {}，待复核 {pending}，缺材料 {}", counts["supported"], counts["partial"], counts["secondary"], counts["missing"], counts["contradicted"], counts["uncertain"], value["progress"]["unavailable"].as_array().map_or(0, Vec::len))
+                    format!("{sentences} 处引用，已核对 {checked} 处，支持 {}，部分支持 {}，转引 {}，未找到依据 {}，相反 {}，无法判断 {}，待复核 {pending}，需人工核对 {attention}，缺材料 {}", counts["supported"], counts["partial"], counts["secondary"], counts["missing"], counts["contradicted"], counts["uncertain"], value["progress"]["unavailable"].as_array().map_or(0, Vec::len))
                 } else { format!("{sentences} 处引用，{checkable} 处可以核对") }
             } else if let (Some(added), Some(texts)) = (value["added"].as_u64(), value["withFullText"].as_u64()) {
                 format!("新收进 {added} 篇，{texts} 篇有全文")
@@ -2832,6 +2835,18 @@ const SECTION_ROOM: usize = 4_000;
 
 fn read_fulltext_section(store: &mut Store, args: &Value) -> Result<Value> {
     let paper = store.get_paper(text(args, "paperId")?)?;
+    if text(args, "section")? == "abstract" {
+        let body = paper.abstract_text.trim();
+        let mut result = json!({"paperId":paper.id,"title":paper.title,"section":"abstract","from":1,
+            "paragraphCount":usize::from(!body.is_empty()),"paragraphs":[]});
+        if body.is_empty() {
+            result["note"] = json!("文献记录没有摘要。请查可用全文，缺少证据时标 uncertain。");
+        } else {
+            if number(args, "from", 1, usize::MAX)? > 1 { bail!("这一部分只有 1 段。") }
+            result["paragraphs"] = json!([{"page":0,"text":body}]);
+        }
+        return Ok(result);
+    }
     let section = choice(args, "section", &structure::READ)?;
     if section.is_empty() { bail!("请用 section 指明读哪个部分：{}。", structure::READ.iter().map(|(key, name)| format!("{key}（{name}）")).collect::<Vec<_>>().join("、")) }
     let from = number(args, "from", 1, usize::MAX)?.max(1);
@@ -4559,10 +4574,15 @@ pub(crate) mod tests {
         let none = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "other"})).unwrap_err();
         assert!(none.contains("其他正文") && none.contains("introduction（导言）、methods（方法）、results（结果）、discussion（讨论）、legends（图注和表注）") && none.contains("read_fulltext 按页读"), "{none}");
         assert!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results", "from": 6})).unwrap_err().contains("只有 5 段"));
-        assert!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "abstract"})).unwrap_err().contains("section"));
+        let summary = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "abstract"})).unwrap();
+        assert_eq!(summary["paragraphs"], json!([{"page":0,"text":"WOX5 maintains the quiescent centre."}]));
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "unknown"})).unwrap_err().contains("section"));
         assert!(call(&root, "read_fulltext_section", &json!({"paperId": id})).unwrap_err().contains("section"));
         let leaf = Store::open(&info.dir).unwrap().list_papers().unwrap().into_iter().find(|p| p.title == "Leaf development").unwrap().id;
         assert!(call(&root, "read_fulltext_section", &json!({"paperId": leaf, "section": "methods"})).unwrap_err().contains("没有保存全文"));
+        let empty = call(&root, "read_fulltext_section", &json!({"paperId":leaf,"section":"abstract"})).unwrap();
+        assert_eq!(empty["paragraphs"], json!([]));
+        assert!(empty["note"].is_string());
         assert!(call(&root, "get_paper", &json!({"paperId": leaf})).unwrap().get("sections").is_none());
 
         // A long part comes in pieces of whole paragraphs, each call saying where the next begins.

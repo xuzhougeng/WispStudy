@@ -117,7 +117,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `search_fulltext` | 在已保存的全文里找短语或关键词，返回页码和逐字片段。整个短语不分大小写，跨行和行末连字符断开的词也算。`--in all` 还查附件的正文、PDF 上的标注（标出的原文和写在标注上的话）、笔记、题目和摘要，每处多一个 `kind`（`fulltext`、`mark`、`notes`、`title`、`abstract`），标注的还有 `mark`（种类）和 `written`（是否在写上去的话里），附件的有 `file`（`S1`…）；题目、摘要和笔记没有 `page`。不给 `--in` 时和以前一样只查全文 |
 | `read_relevant_pages` | 按一个问题或一组关键词，从文献库已保存的全文里挑出最相关的几页，把整页原文一次给出，每页带文献和页码（`--pages` 最多几页，默认 6，最大 12）。按词挑：词在一页里出现得越全越靠前，参考文献表里的出现不算。`matched` 是有这些词的页数。只找一句话在哪里用 `search_fulltext` |
 | `read_fulltext` | 按页读取全文，一次最多 8 页。参考文献表默认略去，原处写着略去几条；要连同它一起读，加 `--references true` |
-| `read_fulltext_section` | 按部分读全文：`--section` 是 `introduction`、`methods`、`results`、`discussion`、`other`（综述的主题章节等）或 `legends`（图注和表注）。一段一段给出，每段带页码；页眉页脚、参考文献、致谢和作者信息不在其中。一次给出的段落有上限，没读完时结果里有 `next`，填进 `--from` 接着读。一篇全文认出了哪些部分、各在哪几页、多少字，见 `get_paper` 的 `sections`（这个工具的结果里也有）。分节是按版面和标题认出来的，认不出时按页读 |
+| `read_fulltext_section` | 用 `--section abstract` 读取文献记录中的摘要，页码为 0。按部分读全文时，`--section` 是 `introduction`、`methods`、`results`、`discussion`、`other`（综述的主题章节等）或 `legends`（图注和表注）。一段一段给出，每段带页码；页眉页脚、参考文献、致谢和作者信息不在其中。一次给出的段落有上限，没读完时结果里有 `next`，填进 `--from` 接着读。一篇全文认出了哪些部分、各在哪几页、多少字，见 `get_paper` 的 `sections`（这个工具的结果里也有）。分节是按版面和标题认出来的，认不出时按页读 |
 | `read_table` | 读一个表格文件里的行：文献的表格附件（副表、补充表格，`--resourceId`，ID 见 `get_paper` 的 `files`）或本机文件（`--path`）；`.xlsx`（`--sheet` 按名称或序号选表）、`.csv`、`.tsv`。`--find FLC` 只取含这个词的行，`--columns '["Gene","padj"]'` 只取这几列（列名或字母），`--from` / `--rows` 翻页（默认 50 行，最多 500）。返回 `sheets`、`rowCount`、猜出的表头 `header`、`rows`，没读完时有 `next`。只读 |
 | `find_citations` | 为一段文字逐句找出库里可能支持它的文献和它自己最贴近的一句原文（按词语找出的候选；文字和文献语言不同时用 `queries` 给各句配检索词） |
 | `list_references` | 查一篇文献引用了多少篇、引用了哪些（`--paperId`）：`total` 是条数，`inLibrary` 是其中文献库里已有的。`--numbers` 只取这几个编号（正文里的 [12] 是哪一篇），`--query` 只取含这些词的（作者、期刊、年份），`--limit 0` 只给数量；都不给时按它自己的顺序列，`--from` 和 `--limit` 分批，一次默认 50 条、最多 200 条。先从已保存的全文里逐条切分（`source` 是 `pdf`，每条带原文、编号和所在页），没有全文或认不出时改用出版商登记在 Crossref 的那一份（`crossref`，会发送这篇文献的 DOI）。文献库里已有的带 `paperId`，`notRead` 是没能切分出来的编号 |
@@ -191,6 +191,8 @@ wisp read_manuscript_citations -l L-ID --manuscript M-ID --from 1 --limit 1 --de
 ```
 
 示例中的 ID、REV、编号、页码和摘录都换成实际值。每次保存 1 到 20 处，`source` 从本句的 1 起算，摘要用第 0 页，发表版摘要加 `published: true`。附件填 `resourceId`，副表以 `sheet` 指明表页、`page` 指明行号，均从 1 起算。整批通过后返回下一批和 `progress`。`review` 表示需要二次核对，核对后填写 `reviewed: true` 和 `reason`。`checked` 等于六种最终结论的合计，另列 `remaining`、`pendingReview` 和 `unavailable`。`incompleteSources` 标出已给结论但缺少部分来源证据的编号。想调出已存结果，用 `--details` 和 `--from`，省略 `--resume`。
+
+默认任一条未通过校验都不会写入本批。桌面整篇核查自动启用 `deferInvalid`，命令行可用 `--defer-invalid` 开启。开启后，摘录或来源覆盖未通过校验的编号列入 `deferred`，只保留能核实的摘录。先处理工具返回的下一批，再处理带 `review` 的编号。重复初审不会覆盖已保存的结果。显式复核后仍未通过校验的编号列在 `progress.needsAttention`，不计入 `checked` 或六类结论。这时 `finishedReadable` 可以为真，`complete` 仍为假。单独更正时用默认严格模式提交该编号、最新版本及核实后的证据。稿件版本失效、编号重复或越界仍会退回整批。
 
 ## 小组的服务器
 

@@ -63,6 +63,24 @@ impl Run {
         self.prompt.is_some()
     }
 
+    pub(super) fn prepare(&self, name: &str, args: &mut Value) {
+        if !self.active() || !args.is_object() {
+            return;
+        }
+        if name == SAVE {
+            args["deferInvalid"] = Value::Bool(true);
+        } else if reading(name) && args["details"] != true && args["numbers"].is_null() {
+            args["resume"] = Value::Bool(true);
+        } else {
+            return;
+        }
+        // Bound the next batch, not the number of results we accept. Each
+        // sentence may itself require checking several different sources.
+        if args["limit"].as_u64().is_none_or(|n| n > 5) {
+            args["limit"] = Value::from(5);
+        }
+    }
+
     pub(super) fn begin_turn(&mut self, wire_len: usize) {
         self.turn_start = wire_len
     }
@@ -79,7 +97,7 @@ impl Run {
         // of saving or keeps submitting an invalid batch.
         if self.pending() && matches!(steps.saturating_sub(self.advanced_at), 8 | 16) {
             return Some(
-                "请先调用 record_citation_checks 保存已核实的条目。若整批保存失败，先单独提交一条并根据报错修正。缺证据的如实标为 uncertain，带 review 的复核后填写 reviewed=true 和理由。",
+                "请立即调用 record_citation_checks 保存当前 citations，哪怕只有一条。不要反复检索同一条。缺证据的如实标为 uncertain，仅提交核实过的摘录。带 review 的复核后填写 reviewed=true 和理由。",
             );
         }
         None
@@ -103,7 +121,8 @@ impl Run {
             return false;
         };
         let review = review.len() as u64;
-        if checked.saturating_add(review) > total {
+        let attention = p["needsAttention"].as_array().map_or(0, Vec::len) as u64;
+        if checked.saturating_add(review).saturating_add(attention) > total {
             return false;
         }
         if self.pending.is_some() && self.target.as_deref() != Some(target) {
@@ -111,8 +130,8 @@ impl Run {
         }
         self.target = Some(target.to_owned());
         self.pending = (!done).then_some((checked, total, review));
-        // One unit for the first decision, another for its final confirmation.
-        let score = checked.saturating_mul(2).saturating_add(review);
+        // A failed second pass also exhausts an item, without counting it as checked.
+        let score = (checked + attention).saturating_mul(2).saturating_add(review);
         let best = self.best.entry(target.to_owned()).or_default();
         if score <= *best {
             return false;
@@ -205,7 +224,46 @@ mod tests {
     }
 
     #[test]
+    fn only_the_whole_run_enables_recovery_and_limits_the_next_batch() {
+        for name in ["read_manuscript_citations", "read_citations", SAVE] {
+            let mut args = json!({"limit":20});
+            Run::default().prepare(name, &mut args);
+            assert_eq!(args, json!({"limit":20}));
+            active().prepare(name, &mut args);
+            assert_eq!(args["limit"], 5);
+            assert_eq!(args[if name == SAVE { "deferInvalid" } else { "resume" }], true);
+        }
+        let mut detail = json!({"details":true});
+        active().prepare("read_citations", &mut detail);
+        assert_eq!(detail, json!({"details":true}));
+        let mut small = json!({"limit":1});
+        active().prepare(SAVE, &mut small);
+        assert_eq!(small["limit"], 1);
+    }
+
+    #[test]
+    fn unsuccessful_reviews_advance_only_once_without_claiming_a_check() {
+        let mut run = active();
+        assert!(run.observe(10, true, &report(0, &[1], false)));
+        let mut output: Value = serde_json::from_str(&report(0, &[], false)).unwrap();
+        output["progress"]["needsAttention"] = json!([1]);
+        assert!(run.observe(20, true, &output.to_string()));
+        assert!(!run.observe(30, true, &output.to_string()));
+        assert!(run.reminder(31).unwrap().contains("0/155"));
+        assert!(run.at_limit(20 + MAX_CHAT_STEPS));
+    }
+
+    #[test]
     fn a_155_citation_run_keeps_going_past_80_and_finishes_reviews() {
+        check_155(false);
+    }
+
+    #[test]
+    fn an_unverifiable_first_quote_cannot_hold_up_the_other_154() {
+        check_155(true);
+    }
+
+    fn check_155(bad_first: bool) {
         use wisp_core::{model::Paper, store::Store, tools};
         let mut store = Store::in_memory(std::path::Path::new("")).unwrap();
         store
@@ -239,24 +297,37 @@ mod tests {
                 .map(|row| {
                     let n = row["n"].as_u64().unwrap();
                     let verdict = if matches!(n, 71 | 77) { "uncertain" } else { "supported" };
+                    let quote = if bad_first && n == 1 { "invalid quotation" } else { "root development" };
                     json!({"n":n,"verdict":verdict,"reviewed":row["review"].is_object(),"reason":"Checked the abstract",
-                       "evidence":[{"source":1,"page":0,"quote":"root development"}]})
+                       "evidence":[{"source":1,"page":0,"quote":quote}]})
                 })
                 .collect::<Vec<_>>();
-            batch = call(SAVE, json!({"manuscript":draft.id,"revision":batch["revision"],"results":results,"limit":5}));
+            let mut args = json!({"manuscript":draft.id,"revision":batch["revision"],"results":results,"limit":20});
+            run.prepare(SAVE, &mut args);
+            batch = call(SAVE, args);
             assert!(run.observe(step, true, &tools::output_text(&batch)));
-            if batch["progress"]["checked"] == 78 {
+            if bad_first && step == 2 {
+                assert_eq!(batch["deferred"], json!([1]));
+                assert_eq!(batch["citations"][0]["n"], 6);
+            }
+            if batch["citations"][0]["n"] == 81 {
                 step += 1;
                 let answer = ai::Turn { message: ai::assistant_message("回复继续"), calls: vec![], stop: "stop".into() };
                 assert!(run.should_resume(&answer, false));
                 let note = run.reminder(step).unwrap();
-                assert!(note.contains("78/155") && note.contains("待复核 2"));
-                assert_eq!(batch["citations"][0]["n"], 81);
+                if bad_first {
+                    assert!(note.contains("77/155") && note.contains("待复核 3"));
+                } else {
+                    assert!(note.contains("78/155") && note.contains("待复核 2"));
+                }
                 resumed = true;
             }
         }
         assert!(resumed && step > MAX_CHAT_STEPS && run.reminder(step + 1).is_none());
-        assert_eq!(batch["progress"]["checked"], 155);
+        assert_eq!(batch["progress"]["checked"], if bad_first { 154 } else { 155 });
+        assert_eq!(batch["progress"]["needsAttention"], if bad_first { json!([1]) } else { json!([]) });
+        assert_eq!(batch["progress"]["complete"], !bad_first);
+        assert_eq!(batch["progress"]["finishedReadable"], true);
         assert_eq!(batch["progress"]["counts"]["uncertain"], 2);
         assert_eq!(batch["progress"]["pendingReview"], json!([]));
     }

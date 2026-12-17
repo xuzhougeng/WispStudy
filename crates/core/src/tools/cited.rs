@@ -293,7 +293,7 @@ fn report(store: &mut Store, target: &str, cites: Vec<Citing>, works: Vec<Work>,
                 (row["paperId"], row["title"]) = (json!(paper.id), json!(paper.title));
                 if work.state == State::Unreadable { row["unreadable"] = json!("PDF 无可用文字或编码异常，需 OCR。") }
                 if work.has() == "abstract" && told.insert(*at) {
-                    let mut summary = json!({"cite": work.called, "paperId": paper.id, "text": work.published.as_deref().unwrap_or(&paper.abstract_text).trim()});
+                    let mut summary = json!({"cite": work.called, "paperId": paper.id, "page":0, "text": work.published.as_deref().unwrap_or(&paper.abstract_text).trim()});
                     if work.published.is_some() { summary["published"] = json!(true) }
                     abstracts.push(summary);
                 }
@@ -330,11 +330,16 @@ fn report(store: &mut Store, target: &str, cites: Vec<Citing>, works: Vec<Work>,
     });
     out["revision"] = json!(progress.revision);
     out["progress"] = progress.summary(cites.len(), &all_readable, args["details"] == true);
+    if save && args["deferInvalid"] == true {
+        let deferred: Vec<_> = args["results"].as_array().into_iter().flatten()
+            .filter_map(|r| r["n"].as_u64()).filter(|n| progress.review(*n as usize).is_some_and(|v| v["validationFailed"] == true)).collect();
+        if !deferred.is_empty() { out["deferred"] = json!(deferred) }
+    }
     if resume && out["progress"]["finishedReadable"] == false {
         out["nextAction"] = json!(if rows.is_empty() {
             "仍有未完成的引用。用同一目标、resume=true 重新读取，去掉 numbers 筛选。"
         } else {
-            "继续核对本批并调用 record_citation_checks 保存，带 review 的条目须二次核对后填 reviewed=true。不要等待用户确认下一批。"
+            "只处理当前 citations 并调用 record_citation_checks 保存。deferred 已排入复核，不要重交上一批。带 review 的条目须二次核对后填 reviewed=true 和理由，无法验证时仅保留已核实的摘录并标 uncertain。不要等待用户确认下一批。"
         });
     }
     if !abstracts.is_empty() { out["abstracts"] = json!(abstracts) }
@@ -456,7 +461,7 @@ mod tests {
         let next = call(&root, "read_citations", json!({"paperId": paper, "from": 2})).unwrap();
         assert!(next["unchecked"].is_null() && next["next"].is_null());
         assert_eq!(next["citations"][0]["cites"].as_array().unwrap().iter().map(|cite| cite["has"].as_str().unwrap()).collect::<Vec<_>>(), ["abstract", "notInLibrary"]);
-        assert_eq!(next["abstracts"], json!([{"cite": 2, "paperId": second, "text": "Hairs of the root take up water from sand."}]));
+        assert_eq!(next["abstracts"], json!([{"cite": 2, "paperId": second, "page": 0, "text": "Hairs of the root take up water from sand."}]));
         // Those that cite a work just taken in.
         let of = |numbers: Value| call(&root, "read_citations", json!({"paperId": paper, "numbers": numbers})).unwrap()["citations"].as_array().unwrap().iter().map(|row| row["n"].as_u64().unwrap()).collect::<Vec<_>>();
         assert_eq!((of(json!([3])), of(json!([1])), of(json!([4]))), (vec![2], vec![1], vec![]));
