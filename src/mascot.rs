@@ -46,6 +46,7 @@ impl Activity {
     /// Map a formatted tool call line (e.g. `"检索全文：query"`) to an activity.
     pub fn from_tool_call(call: &str) -> Self {
         let title = call.split('：').next().unwrap_or(call).trim();
+        if matches!(title, "读取稿件里的引用" | "读取论文里的引用" | "保存引文核查结果") { return Self::Reading }
         if ["搜", "检", "查", "找", "期刊"].iter().any(|k| title.contains(k)) {
             Self::Searching
         } else if ["导入", "导出", "保存笔记", "新建文献库", "整理"].iter().any(|k| title.contains(k)) {
@@ -2371,6 +2372,8 @@ mod tests {
         assert_eq!(Activity::from_tool_call("搜索网页：CRISPR"), Activity::Searching);
         assert_eq!(Activity::from_tool_call("查期刊分区与影响因子：Nature"), Activity::Searching);
         assert_eq!(Activity::from_tool_call("读取文献：P1"), Activity::Reading);
+        assert_eq!(Activity::from_tool_call("读取稿件里的引用：第 81 处起"), Activity::Reading);
+        assert_eq!(Activity::from_tool_call("保存引文核查结果"), Activity::Reading);
         assert_eq!(Activity::from_tool_call("读取思维导图：P2"), Activity::Reading);
         assert_eq!(Activity::from_tool_call("改写段落：Methods"), Activity::Writing);
         assert_eq!(Activity::from_tool_call("留批注：Intro"), Activity::Writing);
