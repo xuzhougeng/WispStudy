@@ -98,11 +98,23 @@ fn pdf_text(bytes: Vec<u8>) -> Result<Vec<String>, String> {
     })
 }
 
+/// Some broken font maps yield thousands of control codes instead of an empty page.
+/// Include replacement glyphs but leave whitespace, non-Latin scripts and short labels alone.
+pub(crate) fn garbled(text: impl Iterator<Item = char>) -> bool {
+    let (mut total, mut broken) = (0, 0);
+    for c in text.filter(|c| !c.is_whitespace()).take(16_384) {
+        total += 1;
+        if c.is_control() || c == '\u{fffd}' { broken += 1 }
+    }
+    broken >= 32 && broken * 10 >= total
+}
+
 /// The pages as they are kept: an error when none says anything, cut at the length one paper may have.
 fn kept_pages(pages: Vec<String>) -> Result<Vec<String>, String> {
     if pages.iter().all(|p| p.trim().is_empty()) {
         return Err(NO_TEXT_LAYER.into());
     }
+    if garbled(pages.iter().flat_map(|p| p.chars())) { return Err(NO_ENCODING.into()) }
     let mut total = 0;
     let mut kept = vec![];
     for page in pages {

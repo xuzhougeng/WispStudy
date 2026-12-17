@@ -5,6 +5,11 @@
 //! is said once, with the first batch, never left out. `import_cited_works` takes in works of a paper's list that the
 //! library has not got.
 
+mod evidence;
+mod ledger;
+#[cfg(test)]
+mod regression;
+
 use super::{extract_missing, named_manuscript, number, text};
 use crate::cite::{self, Found};
 use crate::citecheck::{Ref, State};
@@ -15,6 +20,7 @@ use crate::sources::{self, Download, Fetch};
 use crate::store::Store;
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
@@ -51,14 +57,25 @@ struct Work {
     entry: String,
     held: Option<Paper>,
     state: State,
+    /// An explicitly fetched journal abstract can make a record-only citation checkable.
+    published: Option<String>,
 }
 
 impl Work {
+    fn new(store: &Store, called: Value, record: Ref, held: Option<Paper>) -> Result<Self> {
+        let state = record.state(held.as_ref(), false, false);
+        let published = if let Some(paper) = &held && state != State::Ready && paper.abstract_text.trim().is_empty() && !paper.doi.is_empty() {
+            store.db.query_row("SELECT body FROM citation_abstracts WHERE doi=?1", [&paper.doi], |row| row.get(0)).optional()?
+        } else { None };
+        let entry = if called.is_string() { String::new() } else { record.entry };
+        Ok(Self { called, entry, held, state, published })
+    }
+
     /// What there is to hold a sentence against.
     fn has(&self) -> &'static str {
         match (&self.held, self.state) {
             (Some(_), State::Ready) => "fullText",
-            (Some(paper), _) if !paper.abstract_text.trim().is_empty() => "abstract",
+            (Some(paper), _) if !paper.abstract_text.trim().is_empty() || self.published.is_some() => "abstract",
             (Some(_), _) => "record",
             (None, State::Unlisted) => "notRead",
             _ => "notInLibrary",
@@ -73,7 +90,14 @@ impl Work {
 /// The papers the library holds, those that wait in 筛选 too: they are here, and can be read.
 fn held(store: &mut Store, id: &str) -> Result<Paper> {
     extract_missing(store, Some(id))?;
-    store.get_paper(id)
+    let mut paper = store.get_paper(id)?;
+    // A previous version may have indexed broken font mappings as a successful read.
+    if paper.fulltext == "stored" && !store.db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM resources r JOIN sentences s ON s.resource_id=r.id WHERE r.paper_id=?1 AND r.resource_type='fulltext')", [id], |r| r.get::<_,bool>(0))?
+        && let Some(pages) = store.paper_pages(id)? && crate::fulltext::garbled(pages.iter().flat_map(|p| p.chars())) {
+        paper.fulltext = "textless".into();
+    }
+    Ok(paper)
 }
 
 /// The number an entry is cited by; in a list without numbers, its place. As `list_references` counts them.
@@ -93,6 +117,10 @@ fn paper_citations(store: &mut Store, paper: &Paper) -> Result<(Vec<crate::citeg
 
 /// `read_citations`.
 pub(super) fn read_citations(store: &mut Store, args: &Value) -> Result<Value> {
+    read_paper(store, args, false)
+}
+
+fn read_paper(store: &mut Store, args: &Value, save: bool) -> Result<Value> {
     let paper = store.get_paper(text(args, "paperId")?)?;
     let only = numbers(args)?;
     let (passages, entries) = paper_citations(store, &paper)?;
@@ -109,7 +137,7 @@ pub(super) fn read_citations(store: &mut Store, args: &Value) -> Result<Value> {
                     let held = match entry.and_then(|entry| holding[entry].as_deref()) { Some(id) => Some(held(store, id)?), None => None };
                     let called = entry.and_then(|entry| cited_by(&entries, entry)).or(number);
                     let record = Ref { number, entry: entry.map(|entry| entries[entry].text.clone()).unwrap_or_default(), looked: true, ..Default::default() };
-                    works.push(Work { called: json!(called), state: record.state(held.as_ref(), false, false), entry: record.entry, held });
+                    works.push(Work::new(store, json!(called), record, held)?);
                     known.insert((number, entry), works.len() - 1);
                     works.len() - 1
                 }
@@ -119,7 +147,7 @@ pub(super) fn read_citations(store: &mut Store, args: &Value) -> Result<Value> {
         cites.push(Citing { at: ("page", json!(passage.page)), sentence: passage.selected.text, works: places });
     }
     if cites.is_empty() { bail!("「{}」的参考文献表有 {} 条，但正文里没有认出引用它们的地方。可以选中一句带引用的话，用「引文核查」逐句核查。", paper.title, entries.len()) }
-    let mut out = report(store, cites, works, &only, args)?;
+    let mut out = report(store, &paper.id, cites, works, &only, args, save)?;
     (out["paperId"], out["title"], out["listed"]) = (json!(paper.id), json!(paper.title), json!(entries.len()));
     if out["unchecked"].is_object() {
         let met: BTreeSet<usize> = known.keys().filter_map(|(_, entry)| *entry).collect();
@@ -131,6 +159,20 @@ pub(super) fn read_citations(store: &mut Store, args: &Value) -> Result<Value> {
 
 /// `read_manuscript_citations`.
 pub(super) fn read_manuscript_citations(store: &mut Store, args: &Value) -> Result<Value> {
+    read_draft(store, args, false)
+}
+
+/// The same enumeration on save prevents invented numbers, sources from another
+/// manuscript and stale page references. A read never saves model judgments.
+pub(super) fn record(store: &mut Store, args: &Value) -> Result<Value> {
+    match (text(args, "paperId")?.is_empty(), text(args, "manuscript")?.is_empty()) {
+        (false,true) => read_paper(store, args, true),
+        (true,false) => read_draft(store, args, true),
+        _ => bail!("请指定一份稿件 manuscript 或一篇论文 paperId。"),
+    }
+}
+
+fn read_draft(store: &mut Store, args: &Value, save: bool) -> Result<Value> {
     let manuscripts = store.manuscripts()?;
     let manuscript = named_manuscript(&manuscripts, args)?.clone();
     let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
@@ -141,7 +183,7 @@ pub(super) fn read_manuscript_citations(store: &mut Store, args: &Value) -> Resu
     let mut typed = 0;
     for section in &manuscript.sections {
         let found = cite::find(&section.body, &index);
-        typed += crate::restyle::typed_numbers(&section.body).len() + found.iter().filter(|one| one.old && one.found.paper().is_none()).count();
+        typed += evidence::typed(&section.body, &section.name) + found.iter().filter(|one| one.old && one.found.paper().is_none()).count();
         let sentences = crate::citefind::whole_sentences(&section.body);
         let mut last: Option<std::ops::Range<usize>> = None;
         // An old-style citation that names no paper is words in parentheses, counted among the typed ones.
@@ -156,7 +198,7 @@ pub(super) fn read_manuscript_citations(store: &mut Store, args: &Value) -> Resu
                 None => {
                     let held = match &one.found { Found::Paper(id) => Some(held(store, id)?), _ => None };
                     let record = Ref { entry: one.written.clone(), looked: true, ..Default::default() };
-                    works.push(Work { called: json!(one.written), state: record.state(held.as_ref(), false, false), entry: String::new(), held });
+                    works.push(Work::new(store, json!(one.written), record, held)?);
                     known.insert(key, works.len() - 1);
                     works.len() - 1
                 }
@@ -171,10 +213,35 @@ pub(super) fn read_manuscript_citations(store: &mut Store, args: &Value) -> Resu
     }
     if cites.is_empty() && typed > 0 { bail!("《{}》里没有文献库的引用（[@Key]），只有 {typed} 处手打的引用，不知道各指哪一篇。先用 /linkcites 把它们换成文献库的引用，再核查。", manuscript.shown_title()) }
     if cites.is_empty() { bail!("《{}》里还没有引用。", manuscript.shown_title()) }
-    let mut out = report(store, cites, works, &[], args)?;
+    let mut out = report(store, &manuscript.id, cites, works, &[], args, save)?;
     (out["manuscript"], out["title"]) = (json!(manuscript.id), json!(manuscript.shown_title()));
     if typed > 0 && out["unchecked"].is_object() { out["unchecked"]["typed"] = json!(typed) }
     Ok(out)
+}
+
+/// A DOI lookup is explicit. No manuscript text goes into a remote query and a
+/// result from a different version cannot silently replace an existing PDF.
+pub(super) fn published(store: &Store, args: &Value, fetch: Fetch) -> Result<Value> {
+    use crate::lookup::{self, Identifier};
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let Some(id @ Identifier::Doi(_)) = lookup::parse_identifier(&paper.doi) else { bail!("没有可核对的 DOI。") };
+    let mut notes = vec![];
+    for (url, parse) in [
+        (lookup::crossref_url(&paper.doi), lookup::crossref_paper as fn(&Value) -> Option<Paper>),
+        (lookup::europepmc_url(&id), lookup::europepmc_paper),
+    ] {
+        let body = match fetch(&url) {
+            Ok(body) => body,
+            Err(error) => { notes.push(error); continue }
+        };
+        let Some(found) = serde_json::from_str(&body).ok().as_ref().and_then(parse) else { continue };
+        if !found.doi.eq_ignore_ascii_case(&paper.doi) || found.publication_status!="published" || found.abstract_text.trim().is_empty()
+            || crate::complete::similarity(&paper.title, &found.title)<0.75 { continue }
+        store.db.execute("INSERT INTO citation_abstracts(doi,body,fetched,paper_id) VALUES(?1,?2,?3,?4) ON CONFLICT(doi) DO UPDATE SET body=excluded.body,fetched=excluded.fetched,paper_id=excluded.paper_id",
+            rusqlite::params![paper.doi,found.abstract_text,crate::time::now_millis(),paper.id])?;
+        return Ok(json!({"paperId":paper.id,"doi":found.doi,"title":found.title,"source":found.source,"abstract":found.abstract_text,"basis":"publishedAbstract"}))
+    }
+    bail!("没有取得 DOI 和题名相符的发表版摘要，无法据此排除原文支持。{}",notes.join(" "))
 }
 
 /// The numbers a call names; one number is meant as a list of one.
@@ -189,61 +256,82 @@ fn numbers(args: &Value) -> Result<Vec<u32>> {
 static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\[[\d\s,，;–—‐−-]+\]").unwrap());
 
 /// What both tools give: a batch of the sentences that cite something to read, and with the first what there is nothing for.
-fn report(store: &mut Store, cites: Vec<Citing>, works: Vec<Work>, only: &[u32], args: &Value) -> Result<Value> {
+fn report(store: &mut Store, target: &str, cites: Vec<Citing>, works: Vec<Work>, only: &[u32], args: &Value, save: bool) -> Result<Value> {
+    let progress = ledger::progress(store, target, &cites, &works, args, save)?;
+    let resume = save || args["resume"] == true;
     let from = number(args, "from", 1, usize::MAX)?.max(1);
     let limit = number(args, "limit", BATCH.0, BATCH.1)?.max(1);
     let asked = |citing: &Citing| only.is_empty() || citing.works.iter().any(|at| works[*at].called.as_u64().is_some_and(|number| only.iter().any(|one| u64::from(*one) == number)));
     let checkable: Vec<usize> = (0..cites.len()).filter(|n| asked(&cites[*n]) && cites[*n].works.iter().any(|at| works[*at].checkable())).collect();
+    let all_readable = (0..cites.len()).filter(|n| cites[*n].works.iter().any(|at| works[*at].checkable())).collect::<Vec<_>>();
+    let mut remaining = checkable.iter().copied().filter(|n| !resume || !progress.finished(*n + 1)).collect::<Vec<_>>();
+    if resume { remaining.sort_by_key(|n| progress.review(*n + 1).is_some()); }
     let mut batch: Vec<usize> = vec![];
     let mut taken = 0;
-    for n in checkable.iter().copied().filter(|n| n + 1 >= from) {
+    for n in remaining.iter().copied().filter(|n| resume || n + 1 >= from) {
         let readable = cites[n].works.iter().filter(|at| works[**at].checkable()).count();
         if batch.len() == limit || (!batch.is_empty() && taken + readable > BATCH_WORKS) { break }
         taken += readable;
         batch.push(n);
     }
     // A work's own sentences, read once a batch.
-    let mut own: HashMap<usize, Vec<Candidate>> = HashMap::new();
+    let mut own: HashMap<usize, evidence::Source> = HashMap::new();
+    let mut room = super::MAX_OUTPUT_BYTES.saturating_sub(8_000);
     let mut rows: Vec<Value> = vec![];
     let mut abstracts: Vec<Value> = vec![];
     let mut told: BTreeSet<usize> = BTreeSet::new();
     for n in &batch {
         let citing = &cites[*n];
+        let before = abstracts.len();
         let claim = NUMBERS.replace_all(&passage::claim(&citing.sentence), "").trim().to_string();
         let mut cited: Vec<Value> = vec![];
-        for at in &citing.works {
+        let review = progress.review(*n + 1);
+        for (index, at) in citing.works.iter().enumerate() {
             let work = &works[*at];
-            let mut row = json!({"cite": work.called, "has": work.has()});
+            let mut row = json!({"cite": work.called, "has": work.has(), "source":index+1});
             if let Some(paper) = &work.held {
                 (row["paperId"], row["title"]) = (json!(paper.id), json!(paper.title));
-                if work.has() == "abstract" && told.insert(*at) { abstracts.push(json!({"cite": work.called, "paperId": paper.id, "text": paper.abstract_text.trim()})) }
+                if work.state == State::Unreadable { row["unreadable"] = json!("PDF 无可用文字或编码异常，需 OCR。") }
+                if work.has() == "abstract" && told.insert(*at) {
+                    let mut summary = json!({"cite": work.called, "paperId": paper.id, "text": work.published.as_deref().unwrap_or(&paper.abstract_text).trim()});
+                    if work.published.is_some() { summary["published"] = json!(true) }
+                    abstracts.push(summary);
+                }
+                let focus = evidence::focus(&citing.sentence, work);
+                if !focus.is_empty() && focus != claim { row["focus"] = json!(focus) }
                 if work.has() == "fullText" && !claim.is_empty() {
-                    if !own.contains_key(at) { own.insert(*at, passage::sentences_of(paper, &store.section_sentences("", &paper.id)?)); }
-                    let sentences = &own[at];
-                    let nearest: Vec<Value> = passage::nearest(sentences, std::slice::from_ref(&claim), NEAREST).into_iter().map(|(place, fair)| {
-                        let one = &sentences[place];
-                        let mut candidate = json!({"text": one.text, "in": one.part, "fair": fair});
-                        if one.page > 0 { candidate["page"] = json!(one.page) }
-                        candidate
-                    }).collect();
-                    row["candidates"] = json!(nearest);
+                    if let std::collections::hash_map::Entry::Vacant(slot) = own.entry(*at) {
+                        slot.insert(evidence::Source::load(store, paper)?);
+                    }
+                    own[at].add(&mut row, &claim, &focus, review.is_some());
                 }
             }
             cited.push(row);
         }
         let mut row = json!({"n": n + 1, "sentence": citing.sentence, "cites": cited});
         row[citing.at.0] = citing.at.1.clone();
+        if args["details"] == true && let Some(previous) = progress.saved.get(&(*n+1)) { row["saved"] = previous.clone() }
+        if let Some(previous) = review { row["review"] = previous.clone() }
         if citing.sentence.is_empty() { row["note"] = json!("这一处引用所在的句子没有读出来：用 read_fulltext 读这一页。") }
+        let size = |row: &Value, notes: &[Value]| row.to_string().len() + notes.iter().map(|v| v.to_string().len()).sum::<usize>();
+        if size(&row, &abstracts[before..]) > room {
+            if !rows.is_empty() { abstracts.truncate(before); break }
+            evidence::fit(&mut row, &mut abstracts, room);
+        }
+        room = room.saturating_sub(size(&row, &abstracts[before..]));
         rows.push(row);
     }
+    batch.truncate(rows.len());
     let count = |has: &str| works.iter().filter(|work| work.has() == has).count();
     let mut out = json!({
         "sentences": cites.len(), "checkable": checkable.len(),
         "works": {"cited": works.len(), "fullText": count("fullText"), "abstract": count("abstract"), "record": count("record"), "notInLibrary": count("notInLibrary"), "notRead": count("notRead")},
         "citations": rows,
     });
+    out["revision"] = json!(progress.revision);
+    out["progress"] = progress.summary(cites.len(), &all_readable, args["details"] == true);
     if !abstracts.is_empty() { out["abstracts"] = json!(abstracts) }
-    if let Some(next) = batch.last().and_then(|last| checkable.iter().find(|n| *n > last)) { out["next"] = json!(next + 1) }
+    if let Some(next) = batch.last().and_then(|last| remaining.iter().skip_while(|n| *n != last).nth(1)) { out["next"] = json!(next + 1) }
     if from == 1 && only.is_empty() {
         // Where each work is cited: the sentences by their numbers.
         let mut wheres: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -258,6 +346,9 @@ fn report(store: &mut Store, cites: Vec<Citing>, works: Vec<Work>, only: &[u32],
                 row
             }).collect::<Vec<_>>());
         }
+        let unreadable: Vec<_> = works.iter().enumerate().filter(|(_, work)|work.state==State::Unreadable)
+            .map(|(at,work)| json!({"cite":work.called,"n":wheres.get(&at),"paperId":work.held.as_ref().map(|p|&p.id),"action":"检查文字编码，必要时使用 ocr_pdf"})).collect();
+        if !unreadable.is_empty() { unchecked["unreadable"]=json!(unreadable) }
         out["unchecked"] = unchecked;
     }
     Ok(out)
@@ -322,7 +413,7 @@ mod tests {
         laid_pdf(&[(first, vec![]), (list, vec![])])
     }
 
-    fn call(root: &Path, name: &str, args: Value) -> Result<Value, String> {
+    pub(super) fn call(root: &Path, name: &str, args: Value) -> Result<Value, String> {
         crate::tools::call(root, name, &args, &offline, &no_download)
     }
 
