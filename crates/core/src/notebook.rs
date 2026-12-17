@@ -92,7 +92,7 @@ impl Entry {
         if words.is_empty() { return true }
         let mut hay = format!("{}\n{}", self.quote, self.note);
         if let Some(paper) = paper {
-            hay.push_str(&format!("\n{}\n{}\n{}\n{}", paper.title, paper.authors, paper.journal, paper.year.map(|y| y.to_string()).unwrap_or_default()));
+            hay.push_str(&format!("\n{}", crate::filter::byline(paper)));
             for tag in &paper.tags { hay.push('\n'); hay.push_str(tag) }
         }
         let hay = hay.to_lowercase();

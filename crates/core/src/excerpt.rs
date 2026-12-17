@@ -151,7 +151,7 @@ impl Excerpt {
         if words.is_empty() { return true }
         let mut hay = [self.name.as_str(), self.text.as_str(), self.notes.as_str()].join("\n");
         for tag in &self.tags { hay.push('\n'); hay.push_str(tag) }
-        if let Some(paper) = paper { hay.push_str(&format!("\n{}\n{}\n{}\n{}", paper.title, paper.authors, paper.journal, paper.year.map(|y| y.to_string()).unwrap_or_default())) }
+        if let Some(paper) = paper { hay.push_str(&format!("\n{}", crate::filter::byline(paper))) }
         let hay = hay.to_lowercase();
         words.iter().all(|word| hay.contains(word.as_str()))
     }

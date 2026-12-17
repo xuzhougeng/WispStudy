@@ -1200,6 +1200,16 @@ pub(crate) fn families(authors: &str) -> Vec<String> {
     crate::model::author_names(authors).into_iter().map(|(family, _)| family).collect()
 }
 
+/// The first of `families`. A name with its comma says by itself which word is the family name; only one without needs
+/// the others read (`author_names`), which a search through a whole library would pay for with every letter typed.
+fn first_family(authors: &str) -> Option<String> {
+    let first = authors.split(';').map(str::trim).find(|name| !name.is_empty())?;
+    match first.split_once(',') {
+        Some((family, _)) if !family.trim().is_empty() => Some(family.trim().to_string()),
+        _ => families(authors).into_iter().next(),
+    }
+}
+
 const STOP_WORDS: [&str; 16] = ["a", "an", "the", "of", "on", "in", "and", "for", "to", "with", "by", "at", "from", "into", "is", "are"];
 
 /// The key before a letter tells it apart: `Zhang2024`, `DeNovo2020`, `Zhang-nd`.
@@ -1216,7 +1226,7 @@ fn base_key(paper: &Paper) -> String {
         }
         out.trim_end_matches('-').to_string()
     };
-    let mut who = families(&paper.authors).first().map(|name| word(&name.replace(char::is_whitespace, ""))).unwrap_or_default();
+    let mut who = first_family(&paper.authors).map(|name| word(&name.replace(char::is_whitespace, ""))).unwrap_or_default();
     if who.is_empty() {
         who = paper
             .title
@@ -1236,6 +1246,17 @@ fn base_key(paper: &Paper) -> String {
         Some(year) => format!("{who}{year}"),
         None => format!("{who}-nd"),
     }
+}
+
+/// A paper as it is named in one word, `kajala2021`: its first author's family name and its year, in lower case, as
+/// its key begins (`base_key`), and after it the name with its accents where it has some (`muller2021 müller2021`).
+/// What a search box finds a paper by beside the words of its record, where the two stand apart. Nothing without a year.
+pub fn one_word(paper: &Paper) -> String {
+    let Some(year) = paper.year else { return String::new() };
+    let key = base_key(paper).to_lowercase();
+    let Some(family) = first_family(&paper.authors) else { return key };
+    let written = format!("{}{year}", family.replace(char::is_whitespace, "").to_lowercase());
+    if written == key { key } else { format!("{key} {written}") }
 }
 
 /// The n-th key of a base, from 1: `Zhang2024`, `Zhang2024b`, … `Zhang2024z`, `Zhang2024-27`.

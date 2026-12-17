@@ -125,6 +125,7 @@ mod tests {
         assert_eq!(shelf.library(shelf.papers[find(&shelf.papers, "stomata", 10)[0]].library).map(|(id, ..)| id), Some("L-leaves"));
         // Every word, wherever each is; the year and the authors too.
         assert_eq!(titles(find(&shelf.papers, "zhang 2021", 10)), ["Auxin and the root stem cell niche"]);
+        assert_eq!(titles(find(&shelf.papers, "Zhang2021", 10)), ["Auxin and the root stem cell niche"]);
         assert_eq!(titles(find(&shelf.papers, "auxin drought", 10)), ["Stomata under drought"]);
         assert_eq!(find(&shelf.papers, "auxin", 2).len(), 2);
         assert!(find(&shelf.papers, "  ", 10).is_empty());

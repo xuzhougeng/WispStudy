@@ -203,8 +203,18 @@ pub fn zone_in(value: &str, which: &str) -> String {
 }
 
 /// Everything the search box matches, lowercased: what `says` looks through, and what the palette on the home page
-/// looks through for each paper of the shelf (`shelf_find`).
+/// looks through for each paper of the shelf (`shelf_find`). The record, and its name in one word (`cite::one_word`).
 pub fn haystack(p: &Paper) -> String {
+    let mut hay = record(p);
+    if p.year.is_some() {
+        hay.push(' ');
+        hay.push_str(&crate::cite::one_word(p));
+    }
+    hay
+}
+
+/// The words of a paper's record a search box looks through, lowercased.
+fn record(p: &Paper) -> String {
     let mut hay = [p.title.as_str(), &p.authors, &p.doi, &p.pmid, &p.journal, &p.abstract_text, &p.notes].join(" ");
     for tag in &p.tags {
         hay.push(' ');
@@ -220,6 +230,12 @@ pub fn haystack(p: &Paper) -> String {
         hay.push_str(&format!(" {year}"));
     }
     hay.to_lowercase()
+}
+
+/// What a figure, a passage or a note is found by of the paper it is from, a line each: its title, its authors, its
+/// journal, its year and its name in one word (`Kajala2021`).
+pub fn byline(p: &Paper) -> String {
+    format!("{}\n{}\n{}\n{}\n{}", p.title, p.authors, p.journal, p.year.map(|y| y.to_string()).unwrap_or_default(), crate::cite::one_word(p))
 }
 
 pub fn matches(p: &Paper, f: &Filters, now_ms: i64) -> bool {
@@ -263,8 +279,11 @@ fn matches_in(p: &Paper, f: &Filters, chosen: &Chosen, now_ms: i64) -> bool {
 pub fn says(p: &Paper, query: &str) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() { return true }
-    let hay = haystack(p);
-    query.split_whitespace().all(|word| hay.contains(word))
+    let hay = record(p);
+    // The paper's name in one word (`Kajala2021`) is worked out only for a word with a digit the record does not hold:
+    // reading the authors for it costs as much as the rest, with every letter typed into a long list.
+    let mut named: Option<String> = None;
+    query.split_whitespace().all(|word| hay.contains(word) || (word.contains(|c: char| c.is_ascii_digit()) && p.year.is_some() && named.get_or_insert_with(|| crate::cite::one_word(p)).contains(word)))
 }
 
 /// Whether one of the authors (`A; B; C`) is the person asked for. A search box looks in the whole record, so a name
@@ -859,6 +878,22 @@ mod tests {
         let papers = library();
         assert!(says(&papers[0], "  FISH atlas ") && says(&papers[0], "danio 2021") && says(&papers[0], ""));
         assert!(!says(&papers[0], "fish maize") && !says(&papers[1], "atlas"));
+    }
+
+    #[test]
+    fn a_paper_is_found_by_its_first_author_and_year_in_one_word() {
+        let by = |authors: &str, year: Option<i32>| Paper { title: "Innovation in root cell types".into(), authors: authors.into(), year, ..Default::default() };
+        let kajala = by("Kajala, Kaisa; Gouran, Mona; Brady, Siobhan M.", Some(2021));
+        // Whatever the case, while it is being typed, and beside other words.
+        for query in ["Kajala2021", "kajala2021", "KAJALA20", "Kajala2021 root"] { assert!(says(&kajala, query), "{query}") }
+        // Another year, an author who is not the first, and another word that is nowhere.
+        for query in ["Kajala2020", "Brady2021", "Kajala2021 leaf"] { assert!(!says(&kajala, query), "{query}") }
+        assert!(!says(&by("Kajala, Kaisa", None), "Kajala2021"));
+        // However the name is written: given name first, initials after it, two words, accents, Chinese.
+        for (authors, query) in [("Kaisa Kajala; Mona Gouran", "Kajala2021"), ("Kajala K; Gouran M", "Kajala2021"), ("van der Berg, Jan", "vanderBerg2021"), ("van der Berg, Jan", "Berg2021"),
+            ("Müller, Jürgen", "Muller2021"), ("Müller, Jürgen", "Müller2021"), ("Smith-Jones, Ann", "Smith-Jones2021"), ("张三; 李四", "张三2021")] {
+            assert!(says(&by(authors, Some(2021)), query), "{authors}: {query}");
+        }
     }
 
     fn titles(papers: &[Paper], f: &Filters) -> Vec<String> {
