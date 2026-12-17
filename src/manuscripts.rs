@@ -833,6 +833,9 @@ impl Workspace {
         if done.comments > 0 { said.push(tf!("批注 {} 条", "{} comments", done.comments)) }
         if done.pictures > 0 { said.push(tf!("图片 {} 张", "{} pictures", done.pictures)) }
         if done.pictures_gone > 0 { said.push(tn!("删去图片 {n} 张", "{n} removed", done.pictures_gone, "picture")) }
+        if done.formulas > 0 { said.push(tn!("公式 {n} 个", "{n}", done.formulas, "equation")) }
+        // TeX Word has no equation for, or that does not close: it stands in the file as it was written.
+        if done.formulas_left > 0 { said.push(tf!("{} 个公式转不成 Word 公式，留着 LaTeX 原文", "{} formulas could not be made Word equations and stay as LaTeX", done.formulas_left)) }
         // A picture whose file is gone, or a WebP, which Word does not read: its caption stands alone.
         if !done.left_out.is_empty() { said.push(tf!("{} 张图片没有放进去（文件不在了，或是 Word 读不了的 WebP）", "{} pictures left out (file missing, or a WebP, which Word cannot read)", done.left_out.len())) }
         Ok((done.bytes, if said.is_empty() { String::new() } else { tf!("（{}）", " ({})", said.join(if crate::i18n::is_english() { ", " } else { "，" })) }))

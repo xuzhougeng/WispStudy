@@ -77,7 +77,7 @@ pub fn worded(text: &str) -> Cow<'_, str> {
 }
 
 /// The signs a formula names, as a text writes them.
-const SIGNS: &[(&str, &str)] = &[
+pub(crate) const SIGNS: &[(&str, &str)] = &[
     ("alpha", "α"), ("beta", "β"), ("gamma", "γ"), ("delta", "δ"), ("epsilon", "ε"), ("varepsilon", "ε"), ("zeta", "ζ"), ("eta", "η"), ("theta", "θ"), ("vartheta", "ϑ"), ("iota", "ι"),
     ("kappa", "κ"), ("lambda", "λ"), ("mu", "μ"), ("nu", "ν"), ("xi", "ξ"), ("omicron", "ο"), ("pi", "π"), ("varpi", "ϖ"), ("rho", "ρ"), ("varrho", "ϱ"), ("sigma", "σ"), ("varsigma", "ς"),
     ("tau", "τ"), ("upsilon", "υ"), ("phi", "ϕ"), ("varphi", "φ"), ("chi", "χ"), ("psi", "ψ"), ("omega", "ω"), ("Gamma", "Γ"), ("Delta", "Δ"), ("Theta", "Θ"), ("Lambda", "Λ"), ("Xi", "Ξ"),
@@ -92,13 +92,13 @@ const SIGNS: &[(&str, &str)] = &[
 ];
 
 /// Signs that join two things, with a space on each side: those that also stand before one thing alone (`-x`) only when something is before them.
-const JOINS: &[(&str, &str)] = &[
+pub(crate) const JOINS: &[(&str, &str)] = &[
     ("pm", "±"), ("mp", "∓"), ("times", "×"), ("cdot", "·"), ("div", "÷"), ("cup", "∪"), ("cap", "∩"), ("oplus", "⊕"), ("ominus", "⊖"), ("otimes", "⊗"), ("odot", "⊙"), ("wedge", "∧"),
     ("land", "∧"), ("vee", "∨"), ("lor", "∨"), ("setminus", "∖"), ("smallsetminus", "∖"), ("bmod", "mod"),
 ];
 
 /// Signs that relate two things, with a space on each side.
-const RELATIONS: &[(&str, &str)] = &[
+pub(crate) const RELATIONS: &[(&str, &str)] = &[
     ("leq", "≤"), ("le", "≤"), ("geq", "≥"), ("ge", "≥"), ("leqslant", "⩽"), ("geqslant", "⩾"), ("neq", "≠"), ("ne", "≠"), ("approx", "≈"), ("sim", "∼"), ("simeq", "≃"), ("cong", "≅"),
     ("equiv", "≡"), ("propto", "∝"), ("ll", "≪"), ("gg", "≫"), ("lesssim", "≲"), ("gtrsim", "≳"), ("prec", "≺"), ("succ", "≻"), ("preceq", "⪯"), ("succeq", "⪰"), ("doteq", "≐"),
     ("asymp", "≍"), ("in", "∈"), ("notin", "∉"), ("ni", "∋"), ("subset", "⊂"), ("supset", "⊃"), ("subseteq", "⊆"), ("supseteq", "⊇"), ("subsetneq", "⊊"), ("supsetneq", "⊋"), ("mid", "∣"),
@@ -109,7 +109,7 @@ const RELATIONS: &[(&str, &str)] = &[
 ];
 
 /// Names set upright as words, with a space before what they apply to.
-const NAMES: &[&str] = &[
+pub(crate) const NAMES: &[&str] = &[
     "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "coth", "log", "ln", "lg", "exp", "lim", "liminf", "limsup", "max", "min", "sup", "inf",
     "det", "arg", "deg", "dim", "gcd", "hom", "ker", "Pr", "argmax", "argmin", "tr", "Tr", "rank", "sgn", "diag", "var", "Var", "cov", "Cov", "erf",
 ];
@@ -121,7 +121,7 @@ const FACES: &[&str] = &[
 ];
 
 /// The accents, as the combining marks they are drawn with.
-const ACCENTS: &[(&str, char)] = &[
+pub(crate) const ACCENTS: &[(&str, char)] = &[
     ("hat", '\u{302}'), ("widehat", '\u{302}'), ("check", '\u{30C}'), ("tilde", '\u{303}'), ("widetilde", '\u{303}'), ("bar", '\u{304}'), ("overline", '\u{305}'), ("underline", '\u{332}'),
     ("vec", '\u{20D7}'), ("overrightarrow", '\u{20D7}'), ("overleftarrow", '\u{20D6}'), ("dot", '\u{307}'), ("ddot", '\u{308}'), ("breve", '\u{306}'), ("acute", '\u{301}'), ("grave", '\u{300}'),
     ("mathring", '\u{30A}'),
@@ -147,7 +147,7 @@ fn shifted(table: &str, c: char) -> Option<char> {
 
 /// Letters in another alphabet: `\mathbb`, `\mathcal`, `\mathfrak`, `\mathscr`. The few that Unicode has in its
 /// first plane are taken from there, the rest from the mathematical letters past it.
-fn alphabet(face: &str, c: char) -> char {
+pub(crate) fn alphabet(face: &str, c: char) -> char {
     let (special, capitals, smalls): (&[(char, char)], u32, Option<u32>) = match face {
         "mathbb" | "Bbb" => (&[('C', 'ℂ'), ('H', 'ℍ'), ('N', 'ℕ'), ('P', 'ℙ'), ('Q', 'ℚ'), ('R', 'ℝ'), ('Z', 'ℤ')], 0x1D538, Some(0x1D552)),
         "mathcal" | "mathscr" => (&[('B', 'ℬ'), ('E', 'ℰ'), ('F', 'ℱ'), ('H', 'ℋ'), ('I', 'ℐ'), ('L', 'ℒ'), ('M', 'ℳ'), ('R', 'ℛ'), ('e', 'ℯ'), ('g', 'ℊ'), ('o', 'ℴ')], 0x1D49C, Some(0x1D4B6)),

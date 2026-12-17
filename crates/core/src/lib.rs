@@ -152,6 +152,7 @@ pub mod notebook;
 pub mod notes;
 pub mod obsidian;
 pub mod ocr;
+pub mod omml;
 pub mod oauth;
 pub mod openaccess;
 pub mod openlink;
