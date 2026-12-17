@@ -11,6 +11,10 @@ struct ShelfView: View {
     @AppStorage("lastLibrary") private var lastLibrary = ""
     /// How many podcasts the libraries hold together: 播客 is shown when there is one.
     @State private var podcasts = 0
+    @Environment(\.scenePhase) private var phase
+    /// The clipboard's `changeCount` when it holds a link to offer (`ClipboardRow`), and the last one offered.
+    @State private var clipboard: Int?
+    @AppStorage("clipboardOffered") private var clipboardOffered = -1
 
     var body: some View {
         Loaded(load: model.greeting, retry: model.sayHello) { hello in
@@ -23,7 +27,7 @@ struct ShelfView: View {
                 List {
                     if !model.notices.recent.isEmpty { JustDone(notices: model.notices) }
                     if !model.outbox.open.isEmpty { OutboxShelfRow(outbox: model.outbox) }
-                    ClipboardRow()
+                    ClipboardRow(link: clipboard, offered: $clipboardOffered)
                     Section {
                         NotesShortcuts(podcasts: podcasts)
                             .listRowInsets(EdgeInsets())
@@ -56,6 +60,12 @@ struct ShelfView: View {
             if let target = askTarget { AskButton(target: target) }
         }
         .refreshable { await model.sayHello() }
+        // Looked at each time the app comes to the front: a link copied in 微信 meanwhile.
+        .task(id: phase) {
+            guard phase == .active, !model.isDemoMode else { return }
+            let found = await ClipboardRow.look(offered: clipboardOffered)
+            if !Task.isCancelled { clipboard = found }
+        }
         // Every library asked at once whenever the computer said its libraries again.
         .task(id: model.hello) {
             guard let hello = model.hello else { return }
@@ -376,53 +386,50 @@ private struct OutboxShelfRow: View {
 
 /// 「剪贴板里有一个链接」: when the clipboard holds an address not offered before, told by its pattern without reading it;
 /// it is read only through the system's paste button, which opens the add sheet with it. Not offered again for the same
-/// copy (`changeCount`), added or put away.
+/// copy (`changeCount`), added or put away. The clipboard is looked at by the shelf (`look`), not by this row: a row with
+/// nothing to show is no view, and a `.task` on it never runs.
 private struct ClipboardRow: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.scenePhase) private var phase
-    @AppStorage("clipboardOffered") private var offered = -1
     /// The clipboard's `changeCount` when it holds a link to offer; nil when there is none.
-    @State private var link: Int?
+    let link: Int?
+    @Binding var offered: Int
 
     var body: some View {
-        Group {
-            if let link, link != offered {
-                Section {
-                    HStack(spacing: 12) {
-                        Image(systemName: "doc.on.clipboard")
-                            .foregroundStyle(Palette.accent)
-                            .frame(width: 22)
-                            .accessibilityHidden(true)
-                        Text("剪贴板里有一个链接")
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        PasteButton(payloadType: String.self) { strings in
-                            Task { @MainActor in
-                                offered = link
-                                if let text = strings.first, !text.isEmpty { model.incoming = Incoming(text: text) }
-                            }
+        if let link, link != offered {
+            Section {
+                HStack(spacing: 12) {
+                    Image(systemName: "doc.on.clipboard")
+                        .foregroundStyle(Palette.accent)
+                        .frame(width: 22)
+                        .accessibilityHidden(true)
+                    Text("剪贴板里有一个链接")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PasteButton(supportedContentTypes: Pasted.types) { providers in
+                        Pasted.text(providers) { text in
+                            offered = link
+                            model.incoming = Incoming(text: text)
                         }
-                        .labelStyle(.titleOnly)
-                        .buttonBorderShape(.capsule)
-                        .accessibilityIdentifier("clipboard-paste")
-                        Button { offered = link } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(Text("不用了"))
                     }
+                    .labelStyle(.titleOnly)
+                    .buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("clipboard-paste")
+                    Button { offered = link } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(Text("不用了"))
                 }
-                .accessibilityIdentifier("clipboard-row")
             }
+            .accessibilityIdentifier("clipboard-row")
         }
-        .task(id: phase) { await look() }
     }
 
-    private func look() async {
-        guard phase == .active, !model.isDemoMode else { return }
+    /// The clipboard's `changeCount` when it holds a web address not offered before.
+    static func look(offered: Int) async -> Int? {
         let board = UIPasteboard.general
         let count = board.changeCount
-        guard count != offered, board.hasURLs || board.hasStrings else { link = nil; return }
+        guard count != offered, board.hasURLs || board.hasStrings else { return nil }
         // There is no pattern for a DOI: a bare one is pasted in the add sheet.
         let found = (try? await board.detectedPatterns(for: [\UIPasteboard.DetectedValues.probableWebURL]))?.contains(\UIPasteboard.DetectedValues.probableWebURL) ?? false
-        link = found ? count : nil
+        return found ? count : nil
     }
 }

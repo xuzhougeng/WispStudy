@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum Palette {
     static let accent = Color("AccentColor")
@@ -762,5 +763,25 @@ extension String {
         parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         guard let date = parser.date(from: self) ?? ISO8601DateFormatter().date(from: self) else { return self }
         return date.formatted(.relative(presentation: .named))
+    }
+}
+
+/// What the system's paste button hands over, as text. A link may come as an address alone with no text beside it (as
+/// some apps copy one), and a `PasteButton` of `String` is then greyed out: the address is taken too.
+enum Pasted {
+    static let types: [UTType] = [.url, .plainText, .text]
+
+    /// The text of the first item pasted, handed to `then` on the main thread; nothing when it holds none.
+    @MainActor static func text(_ providers: [NSItemProvider], then: @escaping @MainActor @Sendable (String) -> Void) {
+        guard let provider = providers.first else { return }
+        let hand: @Sendable (String?) -> Void = { text in
+            guard let text, !text.isEmpty else { return }
+            Task { @MainActor in then(text) }
+        }
+        if provider.canLoadObject(ofClass: String.self) {
+            _ = provider.loadObject(ofClass: String.self) { text, _ in hand(text) }
+        } else if provider.canLoadObject(ofClass: URL.self) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in hand(url?.absoluteString) }
+        }
     }
 }
