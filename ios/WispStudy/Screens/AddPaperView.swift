@@ -151,9 +151,8 @@ struct AddPaperSheet: View {
                     .accessibilityIdentifier("add-text")
                 HStack {
                     // The system's own paste: what is pasted is the person's to give, so iOS does not ask about it.
-                    PasteButton(payloadType: String.self) { strings in
-                        guard let pasted = strings.first else { return }
-                        Task { @MainActor in text = pasted }
+                    PasteButton(supportedContentTypes: Pasted.types) { providers in
+                        Pasted.text(providers) { text = $0 }
                     }
                     .labelStyle(.titleAndIcon)
                     .buttonBorderShape(.capsule)
