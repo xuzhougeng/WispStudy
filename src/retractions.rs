@@ -26,8 +26,8 @@ pub enum Do {
     Check(Vec<String>),
     /// The list with only what is retracted or under an expression of concern.
     Show,
-    /// 仍要导出: the manuscript as it is, whatever it cites.
-    Export(ManuscriptExport),
+    /// 仍要导出: the manuscript as it is, whatever it cites; with a section's id, only that part of it (`manuscript::part`).
+    Export(ManuscriptExport, Option<String>),
 }
 
 /// What a library knows of its papers, read in `Library::reload`.
@@ -80,9 +80,13 @@ impl Workspace {
                 }
                 self.turn_page(Page::Papers, None, window, cx);
             }
-            Do::Export(kind) => {
+            Do::Export(kind, section) => {
                 self.modal = None;
-                if let Some(manuscript) = self.lib.as_ref().and_then(|lib| lib.writing.current()).cloned() { self.export_this(manuscript, kind, cx) }
+                let manuscript = self.lib.as_ref().and_then(|lib| lib.writing.current()).and_then(|whole| match &section {
+                    Some(section) => wisp_core::manuscript::part(whole, section),
+                    None => Some(whole.clone()),
+                });
+                if let Some(manuscript) = manuscript { self.export_this(manuscript, kind, cx) }
             }
         }
         cx.notify();
@@ -175,7 +179,9 @@ impl Workspace {
         match self.cites_retracted(&manuscript).filter(|_| kind != ManuscriptExport::Copy) {
             Some((title, message)) => {
                 self.modal_error.clear();
-                self.modal = Some(Modal::Confirm { title, message, action: t("仍要导出").into(), cmd: Cmd::Retractions(Do::Export(kind)) });
+                // A part is asked about by what it cites, and exported as that part once agreed.
+                let part = wisp_core::manuscript::is_part(&manuscript).then(|| manuscript.sections.first().map(|section| section.id.clone())).flatten();
+                self.modal = Some(Modal::Confirm { title, message, action: t("仍要导出").into(), cmd: Cmd::Retractions(Do::Export(kind, part)) });
             }
             None => self.export_this(manuscript, kind, cx),
         }

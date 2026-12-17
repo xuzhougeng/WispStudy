@@ -82,6 +82,10 @@ pub enum MenuKind {
     Manuscripts,
     Section(String),
     ManuscriptExport,
+    /// 导出 › 只导出一节…: the sections of the manuscript, each leading to `SectionExport`.
+    ExportParts,
+    /// What a section with what is under it is written out as (#825).
+    SectionExport(String),
     WriteLanguage,
     /// The card under the manuscript's title: the title, its requirement and the memories 写作 is given (`write_about.rs`).
     ManuscriptAbout,
@@ -443,7 +447,7 @@ impl Workspace {
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));
                 items.push(item(t("手动录入…"), Cmd::AddManual));
             }
-            MenuKind::Manuscripts | MenuKind::Section(_) | MenuKind::ManuscriptExport | MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::ManuscriptMore => (items, breaks) = self.manuscript_menu(&kind, cx),
+            MenuKind::Manuscripts | MenuKind::Section(_) | MenuKind::ManuscriptExport | MenuKind::ExportParts | MenuKind::SectionExport(_) | MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::ManuscriptMore => (items, breaks) = self.manuscript_menu(&kind, cx),
             MenuKind::WriteFacingLanguage => (items, breaks) = self.translate_facing_menu(),
             MenuKind::TranslateLanguage => (items, breaks) = self.translate_language_menu(),
             MenuKind::TranslateExport => (items, breaks) = self.translate_export_menu(),
