@@ -1,12 +1,12 @@
-//! The numbers a paper's text cites its reference list by (`[12]`, `[3–5]`, a raised `6,7`, Science's `(12)`), each led
-//! to the entries of the list it means (`reflist::list`). Read off a file's glyphs, since the text kept of a page has
-//! the raised ones left out; what the window makes a click on one of them show.
+//! What a paper's text cites its reference list by: numbers (`[12]`, `[3–5]`, a raised `6,7`, Science's `(12)`), or names
+//! and years (`Zhang et al., 2019`), each led to the entries of the list it means (`reflist::list`). Read off a file's
+//! glyphs, since the text kept of a page has the raised ones left out; what the window makes a click on one of them show.
 //!
 //! A number on a page is many things besides a citation: a power, an isotope, an author's institute, an equation. What
 //! decides is first the file as a whole. A paper cites in one form, and in that form it names nearly all of its list, so
-//! the form whose numbers cover most of the list is the paper's and the others are none; a list that no form covers has
-//! no citations that can be followed (a paper that cites by author and year). Then the place: what stands before a raised
-//! number and after it (`cites`).
+//! the form whose numbers cover most of the list is the paper's and the others are none. Then the place: what stands
+//! before a raised number and after it (`cites`). A list that no form covers is one cited by author and year, or not at
+//! all: there a name with a year is a citation when an entry of the list begins with the one and says the other (`Heads`).
 
 use crate::pdftext::{self, Mark};
 use crate::reflist::{self, Entry};
@@ -43,16 +43,46 @@ pub struct Place {
 impl Place {
     /// The number written nearest to a point of the page: the one a click there is on.
     pub fn nearest(&self, x: f32, y: f32) -> Option<u32> {
-        let away = |b: &[f32; 4]| (b[0] - x).max(x - b[2]).max(0.) + 4. * (b[1] - y).max(y - b[3]).max(0.);
-        self.written.iter().min_by(|a, b| away(&a.1).total_cmp(&away(&b.1))).map(|(number, _)| *number)
+        self.written.iter().min_by(|a, b| away(&a.1, x, y).total_cmp(&away(&b.1, x, y))).map(|(number, _)| *number)
     }
 }
 
-/// A file read for what it cites: its reference list, and the places that cite it by number.
+/// How far a point is from a box; a line above or below is further than a word beside.
+fn away(b: &[f32; 4], x: f32, y: f32) -> f32 {
+    (b[0] - x).max(x - b[2]).max(0.) + 4. * (b[1] - y).max(y - b[3]).max(0.)
+}
+
+/// A place of the text that cites by author and year: one name with its years (`Smith et al., 2020a, b`). Of several
+/// works in one bracket each is a place of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    /// 0-based.
+    pub page: usize,
+    /// The entries meant, by their places in the list, in the order written; more than one for a year when the list has
+    /// several the words fit.
+    pub entries: Vec<usize>,
+    /// One box a line, as `Place::boxes`.
+    pub boxes: Vec<[f32; 4]>,
+    /// Each entry with the box of the year it is named by.
+    pub written: Vec<(usize, [f32; 4])>,
+}
+
+impl Named {
+    /// The entry whose year is written nearest to a point of the page; none when that year means several.
+    pub fn nearest(&self, x: f32, y: f32) -> Option<usize> {
+        let (entry, at) = self.written.iter().min_by(|a, b| away(&a.1, x, y).total_cmp(&away(&b.1, x, y)))?;
+        (self.written.iter().filter(|(_, b)| b == at).count() == 1).then_some(*entry)
+    }
+}
+
+/// A file read for what it cites: its reference list, and the places that cite it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cited {
     pub entries: Vec<Entry>,
+    /// Those that cite by number.
     pub places: Vec<Place>,
+    /// Those that cite by author and year; none in a paper that cites by number.
+    pub named: Vec<Named>,
 }
 
 impl Cited {
@@ -109,7 +139,7 @@ impl Cited {
             taken.push((marks, runs));
         }
         let text = pdftext::span_text(&taken.iter().map(|(marks, runs)| (marks.as_slice(), runs.clone())).collect::<Vec<_>>());
-        // A paper that cites by author and year has no places of its own.
+        // A paper that cites by author and year has no numbers to go by: its words are read as they were selected.
         if cited.is_empty() && self.places.is_empty() { cited = named(&text, &self.entries).into_iter().map(|at| (self.entries[at].number, Some(at))).collect() }
         (!cited.is_empty()).then_some(Selected { text, cited })
     }
@@ -127,8 +157,8 @@ fn glyphs(marks: &[Mark], place: &Place) -> Option<std::ops::Range<usize>> {
 
 /// An author and what follows up to a year: `Zhang et al., 2019`, `Smith and Jones (2020a`, `Smith & Jones, 2020`.
 static NAMED: LazyLock<Regex> = LazyLock::new(|| {
-    let name = r"(?:(?:van|von|der|den|de|di|da|la|le)\s+)*\p{Lu}[\p{L}'’\-‐–]+";
-    Regex::new(&format!(r"({name})(?:\s+et\s+al\.?(?:['’]s)?|\s*(?:,|and|&|und|et)\s+({name}))?(?:\s*,?\s+(?:and|&)\s+{name})?\s*[,(\[]*\s*((?:19|20)\d\d[a-z]?(?:\s*[,;]\s*(?:(?:19|20)\d\d[a-z]?|[a-z]\b))*)")).unwrap()
+    let name = r"(?:(?:van|von|der|den|de|di|da|la|le)\s+)*\p{Lu}[\p{L}\p{M}'’\-‐–]+";
+    Regex::new(&format!(r"({name})(?:\s*,?\s+et\.?\s*al\.?(?:['’]s)?|\s*(?:,|and|&|und|et)\s+({name}))?(?:\s*,?\s+(?:and|&)\s+{name})?\s*[,(\[]*\s*((?:19|20)\d\d[a-z]?(?:\s*[,;]\s*(?:(?:19|20)\d\d[a-z]?|[a-z]\b))*)")).unwrap()
 });
 static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"((?:19|20)\d\d)([a-z]?)|\b([a-z])\b").unwrap());
 /// How far into an entry its first authors stand.
@@ -136,32 +166,127 @@ const AUTHORS: usize = 60;
 /// Entries one name and year may mean before it says nothing.
 const ALIKE: usize = 3;
 
-/// The entries a text cites by author and year, by their places in the list: the family name is the entry's first, the
-/// second one (of two) stands behind it, and the entry says the year, with its letter where the text has one.
-pub fn named(text: &str, entries: &[Entry]) -> Vec<usize> {
-    let word = |text: &str| text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().join(" ");
-    let heads: Vec<String> = entries.iter().map(|entry| word(&entry.text.chars().take(AUTHORS).collect::<String>())).collect();
-    let mut out: Vec<usize> = vec![];
-    for found in NAMED.captures_iter(text) {
-        let (first, second) = (word(&found[1]), found.get(2).map(|name| word(name.as_str())));
-        // Initials may come before the family name (`A. B. Smith`).
-        let led = |head: &str| head.split(' ').skip_while(|word| word.chars().count() == 1).collect::<Vec<_>>().join(" ").strip_prefix(first.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
-        let of: Vec<usize> = (0..entries.len()).filter(|at| led(&heads[*at]) && second.as_ref().is_none_or(|second| format!(" {} ", heads[*at]).contains(&format!(" {second} ")))).collect();
+/// The words of a text in lower case, one space between, the marks left out.
+fn words(text: &str) -> String {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().join(" ")
+}
+
+/// A name with its years as a text writes them, before it is known whether the list has it.
+#[derive(Clone, Debug)]
+struct Mention {
+    /// In bytes of the text, from the name to the last year.
+    range: std::ops::Range<usize>,
+    first: String,
+    /// The second author, where the text names two.
+    second: Option<String>,
+    /// Each year with its letter (`2020` and `a`), and where it is written; a letter alone goes on from the year before.
+    years: Vec<(String, String, std::ops::Range<usize>)>,
+}
+
+fn mentions(text: &str) -> Vec<Mention> {
+    NAMED.captures_iter(text).map(|found| {
+        let (whole, said) = (found.get(0).unwrap(), found.get(3).unwrap());
         let mut year = String::new();
-        for said in YEAR.captures_iter(&found[3]) {
-            let letter = match (said.get(1), said.get(3)) {
-                (Some(of), _) => { year = of.as_str().to_string(); said.get(2).map_or("", |letter| letter.as_str()) }
-                (None, letter) => letter.map_or("", |letter| letter.as_str()),
-            };
-            let says = |at: &usize, written: &str| entries[*at].text.match_indices(written).any(|(from, _)| !entries[*at].text[from + written.len()..].starts_with(|c: char| c.is_ascii_alphanumeric()));
+        let years = YEAR.captures_iter(said.as_str()).map(|one| {
+            if let Some(of) = one.get(1) { year = of.as_str().to_string() }
+            let letter = one.get(2).or(one.get(3)).map_or("", |letter| letter.as_str()).to_string();
+            let at = one.get(0).unwrap().range();
+            (year.clone(), letter, said.start() + at.start..said.start() + at.end)
+        }).collect();
+        Mention { range: whole.range(), first: words(&found[1]), second: found.get(2).map(|name| words(name.as_str())), years }
+    }).collect()
+}
+
+/// A list's entries by who wrote them, to find the ones a name and a year mean.
+struct Heads<'a> {
+    entries: &'a [Entry],
+    /// Of each, the words it begins with, and its first author's family name.
+    heads: Vec<(String, String)>,
+}
+
+impl<'a> Heads<'a> {
+    fn of(entries: &'a [Entry]) -> Heads<'a> {
+        let heads = entries.iter().map(|entry| {
+            let text: String = entry.text.chars().take(AUTHORS).collect();
+            // Up to the comma or the initials after it: `García López M, Li W`.
+            let clause = text.split([',', ';', '(']).next().unwrap_or("");
+            let initials = |word: &&str| { let letters = word.chars().filter(|c| c.is_alphabetic()).count(); letters <= 3 && !word.chars().any(char::is_lowercase) };
+            let family = clause.split_whitespace().skip_while(initials).take_while(|word| !initials(word)).collect::<Vec<_>>().join(" ");
+            (words(&text), words(&family))
+        }).collect();
+        Heads { entries, heads }
+    }
+
+    /// The entries a mention means, each with the place of its year in `Mention::years`: the family name is the entry's
+    /// first, the second one (of two) stands behind it, and the entry says the year, with its letter where the text has one.
+    fn meant(&self, mention: &Mention) -> Vec<(usize, usize)> {
+        let first = mention.first.as_str();
+        let led = |(head, family): &(String, String)| {
+            // Initials may come before the family name (`A. B. Smith`).
+            let begins = head.split(' ').skip_while(|word| word.chars().count() == 1).collect::<Vec<_>>().join(" ").strip_prefix(first).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+            // Of a name in several words the text is read from its last (`De Smet`, `García López`).
+            begins || family.strip_suffix(first).is_some_and(|rest| rest.ends_with(' '))
+        };
+        let of: Vec<usize> = (0..self.entries.len()).filter(|at| led(&self.heads[*at]) && mention.second.as_ref().is_none_or(|second| format!(" {} ", self.heads[*at].0).contains(&format!(" {second} ")))).collect();
+        let says = |at: &usize, written: &str| { let text = &self.entries[*at].text; text.match_indices(written).any(|(from, _)| !text[from + written.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())) };
+        let mut out: Vec<(usize, usize)> = vec![];
+        for (n, (year, letter, _)) in mention.years.iter().enumerate() {
             let lettered: Vec<usize> = of.iter().copied().filter(|at| says(at, &format!("{year}{letter}"))).collect();
             // A list without letters (one cut short, or the journal's own) still says the year.
-            let meant = if lettered.is_empty() && !letter.is_empty() { of.iter().copied().filter(|at| says(at, &year)).collect() } else { lettered };
+            let meant = if lettered.is_empty() && !letter.is_empty() { of.iter().copied().filter(|at| says(at, year)).collect() } else { lettered };
             if meant.len() > ALIKE { continue }
-            for at in meant { if !out.contains(&at) { out.push(at) } }
+            for at in meant { if !out.iter().any(|(had, _)| *had == at) { out.push((at, n)) } }
         }
+        out
+    }
+}
+
+/// The entries a text cites by author and year, by their places in the list.
+pub fn named(text: &str, entries: &[Entry]) -> Vec<usize> {
+    let heads = Heads::of(entries);
+    let mut out: Vec<usize> = vec![];
+    for mention in mentions(text) {
+        for (at, _) in heads.meant(&mention) { if !out.contains(&at) { out.push(at) } }
     }
     out
+}
+
+/// A mention on a page, before the file's list is known.
+#[derive(Clone, Debug)]
+struct Said {
+    page: usize,
+    mention: Mention,
+    boxes: Vec<[f32; 4]>,
+    /// The box of each of its years.
+    years: Vec<[f32; 4]>,
+    /// Its letters and digits and a few after it: an entry of the list itself reads so.
+    reads: String,
+}
+
+/// The names with years of a page.
+fn said(page: usize, marks: &[Mark]) -> Vec<Said> {
+    let (chars, from) = flowing(marks);
+    // A name broken at a line's end is whole: "Rodri- guez", "Smith- Jones".
+    let (mut text, mut at) = (String::new(), vec![]);
+    for (n, &c) in chars.iter().enumerate() {
+        let letter = |at: Option<usize>| at.and_then(|at| chars.get(at)).filter(|c| c.is_alphabetic());
+        if c == ' ' && n > 1 && is_dash(chars[n - 1]) && letter(Some(n - 2)).is_some() && letter(Some(n + 1)).is_some() { continue }
+        if is_dash(c) && chars.get(n + 1) == Some(&' ') && letter(n.checked_sub(1)).is_some() && letter(Some(n + 2)).is_some_and(|next| next.is_lowercase()) { continue }
+        at.push((text.len(), from[n]));
+        text.push(c);
+    }
+    let glyph = |byte: usize| at.partition_point(|(start, _)| *start <= byte).checked_sub(1).map(|n| at[n].1);
+    let boxes = |range: &std::ops::Range<usize>| Some(pdftext::mark_boxes(marks.get(glyph(range.start)?..=glyph(range.end - 1)?)?));
+    mentions(&text).into_iter().filter_map(|mention| {
+        let years = mention.years.iter().map(|(.., range)| boxes(range)?.first().copied()).collect::<Option<_>>()?;
+        let reads = letters(&text[mention.range.clone()]) + &opening(text[mention.range.end..].chars().take(OPENING * 4));
+        Some(Said { page, boxes: boxes(&mention.range)?, years, reads, mention })
+    }).collect()
+}
+
+/// The letters and digits of a text alone, in lower case.
+fn letters(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 /// The most entries one run names (`12–40`): past that the two numbers are something else.
@@ -428,6 +553,7 @@ fn bracketed(page: usize, marks: &[Mark], form: Form) -> Vec<Found> {
 pub struct Reader {
     pages: Vec<String>,
     found: Vec<Found>,
+    said: Vec<Said>,
     /// How many glyphs the file sets in each size, in tenths of a point.
     sizes: std::collections::BTreeMap<i32, usize>,
 }
@@ -443,12 +569,21 @@ impl Reader {
         let marks = if read.is_empty() { marks } else { &read };
         self.found.extend(raised(page, marks));
         for form in [Form::Square, Form::Round, Form::Word] { self.found.extend(bracketed(page, marks, form)) }
+        self.said.extend(said(page, marks));
     }
 
-    pub fn cited(self) -> Cited {
+    pub fn cited(mut self) -> Cited {
         let entries = reflist::list(&self.pages);
+        let said = std::mem::take(&mut self.said);
+        let places = self.numbered(&entries);
+        let named = if places.is_empty() { by_name(said, &entries) } else { vec![] };
+        Cited { entries, places, named }
+    }
+
+    /// The places that cite by number, in the one form the paper does.
+    fn numbered(self, entries: &[Entry]) -> Vec<Place> {
         let held: HashSet<u32> = entries.iter().filter_map(|entry| entry.number).collect();
-        let Some(&last) = held.iter().max().filter(|_| held.len() >= LEAST) else { return Cited { entries, places: vec![] } };
+        let Some(&last) = held.iter().max().filter(|_| held.len() >= LEAST) else { return vec![] };
         // The largest size a good part of the file is set in: its methods and its list are often set smaller.
         let glyphs: usize = self.sizes.values().sum();
         let body = self.sizes.iter().rev().find(|(_, count)| **count * TEXT >= glyphs).map_or(0., |(size, _)| *size as f32 / 10.);
@@ -466,9 +601,21 @@ impl Reader {
             named.len() as f32 / held.len() as f32
         };
         let form = [(Form::Raised, COVERS), (Form::Square, COVERS), (Form::Round, COVERS_ROUND)].into_iter().map(|(form, least)| (form, covers(form), least)).filter(|(_, covered, least)| covered >= least).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(form, ..)| form);
-        let places = found.into_iter().filter(|found| Some(found.form) == form || (found.form == Form::Word && form == Some(Form::Raised))).map(|found| found.place).collect();
-        Cited { entries, places }
+        found.into_iter().filter(|found| Some(found.form) == form || (found.form == Form::Word && form == Some(Form::Raised))).map(|found| found.place).collect()
     }
+}
+
+/// The mentions that name an entry of the list, those in the list itself left out.
+fn by_name(said: Vec<Said>, entries: &[Entry]) -> Vec<Named> {
+    let heads = Heads::of(entries);
+    let read: Vec<String> = entries.iter().map(|entry| letters(&entry.text)).collect();
+    said.into_iter().filter_map(|one| {
+        let meant = heads.meant(&one.mention);
+        if meant.is_empty() { return None }
+        // An entry may go on over its page's end.
+        let own = entries.iter().zip(&read).any(|(entry, read)| (entry.page == one.page + 1 || entry.page == one.page) && read.contains(&one.reads));
+        (!own).then(|| Named { page: one.page, entries: meant.iter().map(|(at, _)| *at).collect(), written: meant.iter().map(|(at, n)| (*at, one.years[*n])).collect(), boxes: one.boxes })
+    }).collect()
 }
 
 #[cfg(test)]
@@ -599,6 +746,45 @@ mod tests {
         assert_eq!(named("As Zhang et al. (2021) saw, and van der Berg (2018) before.", &entries), [4, 3]);
         assert_eq!(named("They do (Smith et al., 2020a, b).", &entries), [1, 2]);
         assert!(named("In 2020 Smith was here; see Table 2021 and Li et al., 2020.", &entries).is_empty());
+        // However "et al." is written.
+        for text in ["Zhang et al 2021", "Zhang et.al 2021", "Zhang et.al., 2021", "Zhang, et al. (2021)", "Zhang et al.’s (2021)"] { assert_eq!(named(text, &entries), [4], "{text}") }
+        // A family name in several words is read from its last.
+        let entries = [entry("De Smet I, Lau S (2010) Roots of two. Science 1: 2–3"), entry("García López M, Li W (2015) Roots of three. Cell 1: 2–3")];
+        assert_eq!(named("It is so (De Smet et al., 2010; García López and Li, 2015).", &entries), [0, 1]);
+    }
+
+    /// A list without numbers, and a text that cites it by author and year.
+    fn read_named(lines: &[&str]) -> (Cited, Vec<Mark>) {
+        let marks = page(&lines.iter().enumerate().map(|(n, line)| (60. + 12. * n as f32, *line)).collect::<Vec<_>>());
+        let mut reader = Reader::default();
+        reader.page(&page(&[(60., "A page before the text of the paper begins, with nothing on it that cites.")]));
+        reader.page(&marks);
+        reader.page(&page(&[(40., "References"),
+            (52., "Rodriguez, P., Chen, Y. (2019). A root atlas. Dev. Cell 56, 1056-1074."),
+            (64., "Smith, J., Li, W. (2020a). Roots in soil, as Zhang et al. (2021) saw. Plant J. 1, 14-25."),
+            (76., "Smith, J., Wu, H. (2020b). Roots in sand and what they do. Plant J. 1, 16-27."),
+            (88., "Zhang, T.Q., Wang, J.W. (2021). A root of one cell each. Mol. Plant 4, 10-20.")]));
+        (reader.cited(), marks)
+    }
+
+    #[test]
+    fn names_with_years_are_places_of_the_page() {
+        let (cited, marks) = read_named(&["Roots grow toward water (Rodri-", "guez et al., 2019; Smith et al., 2020a, b), and Zhang", "et al. (2021) saw it. Nobody else did (Li et al., 2018), in 2020."]);
+        assert_eq!((cited.entries.len(), cited.places.len()), (4, 0));
+        // Each work of a bracket by itself, whole over a line's end; none of the list's own.
+        assert_eq!(cited.named.iter().map(|named| (named.page, named.entries.clone(), named.boxes.len())).collect::<Vec<_>>(), [(1, vec![0], 2), (1, vec![1, 2], 1), (1, vec![3], 2)]);
+        let smith = &cited.named[1];
+        let under = |b: &[f32; 4]| marks.iter().filter(|mark| { let [x0, y0, x1, y1] = pdftext::mark_box(mark); let (x, y) = ((x0 + x1) / 2., (y0 + y1) / 2.); x > b[0] && x < b[2] && y > b[1] && y < b[3] }).map(|mark| mark.text.as_str()).collect::<String>();
+        assert_eq!(under(&smith.boxes[0]), "Smith et al., 2020a, b");
+        // The year the pointer is on.
+        let [x0, y0, x1, y1] = smith.boxes[0];
+        assert_eq!((smith.nearest(x0, (y0 + y1) / 2.), smith.nearest(x1, (y0 + y1) / 2.)), (Some(1), Some(2)));
+    }
+
+    #[test]
+    fn a_paper_that_cites_by_number_has_no_places_by_name() {
+        let cited = read(&["Roots grow^1,2^ as Nameb et al. (2011) saw^3^, and branch^4,5^ in soil"], 5);
+        assert_eq!((cited.places.len(), cited.named.len()), (3, 0));
     }
 
     #[test]

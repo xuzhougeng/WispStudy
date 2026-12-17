@@ -1,6 +1,6 @@
-//! The numbers of a PDF's text that a click leads to its reference list from (`citeref`):
+//! The places of a PDF's text that a click leads to its reference list from (`citeref`), numbers or names with years:
 //! `cargo run --release -p wisp_net --example citations -- FILE.pdf…` prints every place that cites, its page, what is
-//! written there and the entries meant, the line it stands on beside it. A folder is read for its PDFs. With `--sum`
+//! written there and the entries meant (of a name with a year, the beginning of each), the line it stands on beside it. A folder is read for its PDFs. With `--sum`
 //! one line a file: how many places, how much of the list they name, and, where the publisher set links of its own from
 //! the text to the list (`CR12`, `bib12`, `b12`, `cite.…`), how many of those a place stands over (held) and how many
 //! places on those pages no link does (extra). `--miss` lists both.
@@ -77,24 +77,28 @@ fn main() {
         let took = started.elapsed().as_millis();
         if !has("--sum") {
             for place in &cited.places { println!("p{} {:?}  {}", place.page + 1, place.numbers, around(&pages[place.page].0, &place.boxes[0])) }
+            for named in &cited.named {
+                let meant: Vec<String> = named.entries.iter().map(|at| cited.entries[*at].text.chars().take(50).collect()).collect();
+                println!("p{} {meant:?}  {}", named.page + 1, around(&pages[named.page].0, &named.boxes[0]));
+            }
         }
         let numbers: std::collections::HashSet<u32> = cited.places.iter().flat_map(|place| place.numbers.iter().copied()).collect();
         let listed: Vec<u32> = cited.entries.iter().filter_map(|entry| entry.number).collect();
         let unnamed: Vec<u32> = listed.iter().copied().filter(|number| !numbers.contains(number)).collect();
         let (mut links, mut held, mut extra) = (0, 0, 0);
         for (at, (marks, linked)) in pages.iter().enumerate() {
-            let places: Vec<_> = cited.places.iter().filter(|place| place.page == at).collect();
+            let places: Vec<&Vec<[f32; 4]>> = cited.places.iter().filter(|place| place.page == at).map(|place| &place.boxes).chain(cited.named.iter().filter(|named| named.page == at).map(|named| &named.boxes)).collect();
             for (to, link) in linked {
                 links += 1;
-                if places.iter().any(|place| place.boxes.iter().any(|b| meet(b, link))) { held += 1 } else if has("--miss") { println!("  missed p{} {to}: {}", at + 1, around(marks, link)) }
+                if places.iter().any(|boxes| boxes.iter().any(|b| meet(b, link))) { held += 1 } else if has("--miss") { println!("  missed p{} {to}: {}", at + 1, around(marks, link)) }
             }
-            for place in places {
-                if pages.iter().any(|(_, linked)| !linked.is_empty()) && !linked.iter().any(|(_, link)| place.boxes.iter().any(|b| meet(b, link))) {
+            for boxes in places {
+                if pages.iter().any(|(_, linked)| !linked.is_empty()) && !linked.iter().any(|(_, link)| boxes.iter().any(|b| meet(b, link))) {
                     extra += 1;
-                    if has("--miss") { println!("  extra p{} {:?}: {}", at + 1, place.numbers, around(marks, &place.boxes[0])) }
+                    if has("--miss") { println!("  extra p{}: {}", at + 1, around(marks, &boxes[0])) }
                 }
             }
         }
-        println!("{name}: {} entries ({} numbered), {} places, not cited {:?}; links {links}, held {held}, extra {extra}; {took} ms", cited.entries.len(), listed.len(), cited.places.len(), unnamed);
+        println!("{name}: {} entries ({} numbered), {} places, {} by name of {} entries, not cited {:?}; links {links}, held {held}, extra {extra}; {took} ms", cited.entries.len(), listed.len(), cited.places.len(), cited.named.len(), cited.named.iter().flat_map(|named| &named.entries).collect::<std::collections::HashSet<_>>().len(), unnamed);
     }
 }
