@@ -123,6 +123,9 @@ wisp search_fulltext --help             # 一个工具的参数
 | `list_references` | 查一篇文献引用了多少篇、引用了哪些（`--paperId`）：`total` 是条数，`inLibrary` 是其中文献库里已有的。`--numbers` 只取这几个编号（正文里的 [12] 是哪一篇），`--query` 只取含这些词的（作者、期刊、年份），`--limit 0` 只给数量；都不给时按它自己的顺序列，`--from` 和 `--limit` 分批，一次默认 50 条、最多 200 条。先从已保存的全文里逐条切分（`source` 是 `pdf`，每条带原文、编号和所在页），没有全文或认不出时改用出版商登记在 Crossref 的那一份（`crossref`，会发送这篇文献的 DOI）。文献库里已有的带 `paperId`，`notRead` 是没能切分出来的编号 |
 | `read_citations` | 从一篇文献的 PDF 里取出正文的每一处引用，用来逐条核查（`--paperId`）：`sentences` 是带引用的句子总数，`checkable` 是其中有被引文献的全文或摘要可以对照的。`citations` 按正文顺序分批给出原句、页码和它引用的每一篇（`has`：`fullText` / `abstract` / `record` / `notInLibrary` / `notRead`），有全文的带几句最贴近的原文（`candidates`，只是候选），只有摘要的在 `abstracts` 里给出摘要全文。`--from` 和 `--limit` 分批（默认 10 句，最多 20 句），`--numbers` 只取引用了这几条的句子；第一批带 `unchecked`，列出没有文字可以核对的。只读，不联网 |
 | `read_manuscript_citations` | 同上，取的是写作页一份稿件里文献库的引用（`--manuscript`）；`unchecked` 的 `typed` 是手打的引用有几处 |
+| `record_citation_checks` | 按编号和版本标识保存判断及证据，返回核查进度和下一批，详见[整篇引文核查](#整篇引文核查) |
+| `check_published_abstract` | 按 DOI 从 Crossref 或 Europe PMC 查询发表版摘要并单独缓存，保留原文件 |
+| `inspect_citation_page` | 查看被引文献或 PDF 附件的指定页，返回 JPEG 图片 |
 | `import_cited_works` | 把一篇文献的参考文献表里的几条收进文献库，并查找开放获取的全文（`--paperId`、`--numbers`，一次最多 30 条）。按原文到 Crossref 查找，只采用题目相符的记录，已有的不重复添加；会把条目的文字发给 Crossref，把 DOI 发给 OpenAlex、Europe PMC 和出版商 |
 | `list_citing` | 查一篇文献被引用了多少次、被哪些文献引用（`--paperId`）。依次问 OpenAlex、Europe PMC、Semantic Scholar，第一个答得上的给出结果：`source` 是哪一家，`notAnswered` 是前面没答上的原因；`--source openalex|europepmc|semanticscholar` 只问一家。`citedBy` 是被引次数，`citing` 逐篇给出题目、作者、期刊、年份、DOI / PMID 和它自己的被引次数，文献库里已有的带 `paperId`。`--order cited`（被引最多在前，默认）或 `newest`，只有 OpenAlex 能排序；`--page` / `--limit` 翻页（默认 20 篇、最多 200），翻页时带上 `--source`；`--limit 0` 只给次数。会把 DOI 或 PMID 发给这几家。只读 |
 | `find_passages` | 在一篇文献里找出最贴近给定句子的原文：稿件里引用它的那句话依据的是哪一句（摘要和全文里的句子，全文里的带页码；语言不同时用 `queries` 给出检索词） |
@@ -175,6 +178,19 @@ wisp search_fulltext --help             # 一个工具的参数
 全文检索第一次用到某个 PDF 时会提取它的文字并缓存到库里，同时按标题把它分成导言、方法、结果、讨论并切成句子，之后即时返回。
 
 代理用的是应用「设置 › 网络」里的同一个设置；`find_pdf` 这类找全文的请求用其中「查找全文的代理」那一项（`settings.json` 里的 `"fulltextProxy"`：`direct` 不走代理，是默认；空字符串和别的请求一样；或一个地址）。「文献数据库」里的联系邮箱和 NCBI API Key 也一样：`wisp` 的检索和元数据查询带着它们去问 PubMed、Crossref 和 Europe PMC；没有窗口的机器上可以把 Key 放在环境变量 `NCBI_API_KEY`，或者在 `settings.json` 里写 `"contactEmail"` 和 `"ncbiApiKey"`。
+
+## 整篇引文核查
+
+用 `read_manuscript_citations --manuscript M-ID --resume` 读取稿件，核查论文用 `read_citations --paper-id P-ID --resume`。返回的 `revision` 标识本次编号和来源，`citations` 列出待核对的引用句。先按 `focus` 确认每篇承担的论断，再查 `candidates`、原页 `matches` 和 `supplements`。`possibleSecondary` 提醒核对转引，`versionWarning` 提醒核对版本。可按需用 `check_published_abstract` 联网查同一 DOI 的摘要，用 `inspect_citation_page` 取得指定页的 JPEG，或用 `read_table` 核对副表。
+
+```sh
+wisp read_manuscript_citations -l L-ID --manuscript M-ID --resume
+wisp record_citation_checks -l L-ID --manuscript M-ID --revision REV \
+  --results '[{"n":1,"verdict":"supported","evidence":[{"source":1,"page":8,"quote":"exact quotation"}]}]'
+wisp read_manuscript_citations -l L-ID --manuscript M-ID --from 1 --limit 1 --details
+```
+
+示例中的 ID、REV、编号、页码和摘录都换成实际值。每次保存 1 到 20 处，`source` 从本句的 1 起算，摘要用第 0 页，发表版摘要加 `published: true`。附件填 `resourceId`，副表以 `sheet` 指明表页、`page` 指明行号，均从 1 起算。整批通过后返回下一批和 `progress`。`review` 表示需要二次核对，核对后填写 `reviewed: true` 和 `reason`。`checked` 等于六种最终结论的合计，另列 `remaining`、`pendingReview` 和 `unavailable`。`incompleteSources` 标出已给结论但缺少部分来源证据的编号。想调出已存结果，用 `--details` 和 `--from`，省略 `--resume`。
 
 ## 小组的服务器
 

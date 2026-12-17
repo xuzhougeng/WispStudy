@@ -55,7 +55,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 44] = ["import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
+const WRITING: [&str; 45] = ["record_citation_checks", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -577,6 +577,8 @@ pub fn catalog() -> Vec<ToolDef> {
             "从一篇文献的 PDF 里取出它正文的每一处引用，用来逐条核查引用是否合理。sentences 是带引用的句子总数，checkable 是其中至少有一篇被引文献在文献库里有全文或摘要的句子数。citations 一次给一批可核对的句子，按正文顺序：n 是第几处，page 是页码，sentence 是原句（上标的编号写在方括号里），cites 是它引用的每一篇：cite 是编号，has 说明能拿什么来核对（fullText 全文，abstract 只有摘要，record 只有题录，notInLibrary 不在文献库，notRead 参考文献表里没有认出这一条），candidates 是有全文的被引文献里词语上最贴近这句话的原文（in 是所在部分，page 是页码，没有页码的出自摘要；fair 为 false 的只是有个别词相同），只是候选，是否支持这句话要读了再判断。abstracts 是这一批里只有摘要的文献各自的摘要全文，它们没有别的文字可查。next 是下一批的起点，填进 from；没有 next 就是取完了。第一批还带 unchecked：没有文字可以核对的文献按原因分列，n 是引用它们的是第几处；neverCited 是列在表里而正文没有引用的编号。只读，不联网。",
             json!({
                 "paperId": {"type": "string", "description": "文献 ID：要核查的是这篇文献引用别人的地方。"},
+                "resume":{"type":"boolean","description":"取尚未核查的条目，再取待复核的条目。自动定位，忽略 from。"},
+                "details":{"type":"boolean","description":"同时给出这批已保存的证据与结论。"},
                 "from": {"type": "integer", "description": "从第几处引用取起，默认 1；接着取时填上一批的 next。"},
                 "limit": {"type": "integer", "description": "一批最多几句，默认 10，最多 20。引用的文献多时一批会更少。"},
                 "numbers": {"type": "array", "items": {"type": "integer"}, "description": "只取引用了这几条参考文献的句子：参考文献的编号，列表没有编号时是第几条。"},
@@ -589,10 +591,48 @@ pub fn catalog() -> Vec<ToolDef> {
             "从写作页的一份稿件里取出每一处文献库的引用（[@Key]），用来逐条核查引用是否合理。结果同 read_citations，只是位置写作 section（节名），cite 是稿件里的写法（@Key）；unchecked 里的 typed 是手打的引用（[12]、(Zhang et al., 2024)）有几处，它们没有对应到文献，不在核查之内。只读，不联网。",
             json!({
                 "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
+                "resume":{"type":"boolean","description":"从未核查、待复核处继续。忽略 from。"},
+                "details":{"type":"boolean","description":"同时给出这批已保存的证据与结论。"},
                 "from": {"type": "integer", "description": "从第几处引用取起，默认 1；接着取时填上一批的 next。"},
                 "limit": {"type": "integer", "description": "一批最多几句，默认 10，最多 20。引用的文献多时一批会更少。"},
             }),
             &[],
+        ),
+        scoped(
+            "record_citation_checks",
+            "保存引文核查结果",
+            "按 revision 保存一批结论并自动返回下一批 citations，先查遗漏，再查带 review 的条目。progress 是按引用位置去重的实际统计。每个来源用本句 cites 的 source 序号，原文摘录要能在指定页查到。一次提交失败全批不写。指定 manuscript 或 paperId 之一。",
+            json!({
+                "paperId":{"type":"string","description":"正在核查的论文 ID。"},
+                "manuscript":{"type":"string","description":"正在核查的稿件 ID。"},
+                "revision":{"type":"string","description":"上一批返回的 revision。"},
+                "limit":{"type":"integer","description":"下一批最多几句。"},
+                "results":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,
+                    "required":["n","verdict"],"properties":{
+                    "n":{"type":"integer"},"verdict":{"type":"string","enum":["supported","partial","secondary","missing","contradicted","uncertain"]},
+                    "reason":{"type":"string","description":"有疑问时必填，复核后说明理由。"},
+                    "reviewed":{"type":"boolean","description":"只在带 review 的二次复核时填 true。"},
+                    "searched":{"type":"string","description":"missing 必填，已查过的章节及检索词。"},
+                    "evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["source","page","quote"],"properties":{
+                        "source":{"type":"integer","description":"本句中第几篇，从 1 起。"},
+                        "page":{"type":"integer","description":"PDF 页码，从 1 起。摘要用 0，副表用行号。"},
+                        "quote":{"type":"string","description":"逐字原文，可用图注或表格文字。"},
+                        "published":{"type":"boolean","description":"用 check_published_abstract 返回的摘要时为 true。"},
+                        "resourceId":{"type":"string","description":"引用附件时填写。"},"sheet":{"type":"integer","description":"副表第几张表，从 1 起。"},
+                        "visual":{"type":"boolean","description":"同时核对过页面图像时填 true。"},"location":{"type":"string","description":"图号或表号。"}
+                    }}}
+                }}}
+            }), &["revision","results"],
+        ),
+        scoped(
+            "check_published_abstract", "核对发表版摘要",
+            "只把库内这篇文献的 DOI 发给 Crossref、Europe PMC，核对相同 DOI、题名相符的发表记录并暂存摘要，不替换原附件。预印本的 DOI 不能当作期刊版。",
+            json!({"paperId":{"type":"string"}}), &["paperId"],
+        ),
+        scoped(
+            "inspect_citation_page", "查看引文证据页",
+            "按需查看被引论文或 PDF 附件指定页的图片，用来核对图号、图例颜色、表头、行列及脚注。仅在文本不足时使用，一次一页。看不清时保留疑问。",
+            json!({"paperId":{"type":"string"},"page":{"type":"integer","minimum":1},"resourceId":{"type":"string"}}), &["paperId","page"],
         ),
         scoped(
             "import_cited_works",
@@ -1253,7 +1293,7 @@ pub struct Group {
 pub const GROUPS: [Group; 11] = [
     Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
-    Group { key: "citecheck", title: "核查引用", about: "逐条核查一篇文献或写作页的一份稿件里的引用是否合理：取出每一处引用和被引文献里最贴近的原文，把还不在文献库的被引文献收进来", tools: &["read_citations", "read_manuscript_citations", "import_cited_works"] },
+    Group { key: "citecheck", title: "核查引用", about: "逐条核查一篇文献或写作页的一份稿件里的引用是否合理：取出每一处引用和被引文献里最贴近的原文，把还不在文献库的被引文献收进来", tools: &["read_citations", "read_manuscript_citations", "record_citation_checks", "check_published_abstract", "inspect_citation_page", "import_cited_works"] },
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "检索授权的 Obsidian 笔记，把文献笔记和问答保存到 Obsidian、Notion 或本地", tools: &["search_obsidian", "list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save"] },
@@ -1551,7 +1591,11 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
         Err(error) => error.clone(),
         Ok(value) => {
             if let (Some(sentences), Some(checkable)) = (value["sentences"].as_u64(), value["checkable"].as_u64()) {
-                format!("{sentences} 处引用，{checkable} 处可以核对")
+                if let Some(checked) = value["progress"]["checked"].as_u64().filter(|n| *n>0 || value["progress"]["pendingReview"].as_array().is_some_and(|a| !a.is_empty())) {
+                    let counts = &value["progress"]["counts"];
+                    let pending = value["progress"]["pendingReview"].as_array().map_or(0, Vec::len);
+                    format!("{sentences} 处引用，已核对 {checked} 处，支持 {}，部分支持 {}，转引 {}，未找到依据 {}，相反 {}，无法判断 {}，待复核 {pending}，缺材料 {}", counts["supported"], counts["partial"], counts["secondary"], counts["missing"], counts["contradicted"], counts["uncertain"], value["progress"]["unavailable"].as_array().map_or(0, Vec::len))
+                } else { format!("{sentences} 处引用，{checkable} 处可以核对") }
             } else if let (Some(added), Some(texts)) = (value["added"].as_u64(), value["withFullText"].as_u64()) {
                 format!("新收进 {added} 篇，{texts} 篇有全文")
             } else if let Some(total) = value["matched"].as_u64().or(value["total"].as_u64()) {
@@ -1743,7 +1787,7 @@ pub fn call_in_with(store: &mut Store, info: &LibraryInfo, name: &str, args: &Va
     }
     if name == "web_search" { return web_search(args, reach) }
     if name == "ocr_pdf" { return ocr_pdf(store, args, reach).map_err(|e| format!("{e:#}")) }
-    if name == "view_page" { return look::view_page(store, info, args, reach.draw).map_err(|e| format!("{e:#}")) }
+    if matches!(name, "view_page" | "inspect_citation_page") { return look::view_page(store, info, args, reach.draw).map_err(|e| format!("{e:#}")) }
     dispatch(store, info, name, args, fetch, download).map_err(|e| format!("{e:#}"))
 }
 
@@ -1773,6 +1817,8 @@ fn ocr_pdf(store: &mut Store, args: &Value, reach: Reach) -> Result<Value> {
     for file in files.into_iter().filter(|f| f.kind == "fulltext" && f.format == "pdf") {
         match store.fulltext_pages(&file.id)? {
             Some(Err(why)) if crate::fulltext::readable_by_eye(&why) => todo.push((file, vec![])),
+            // Font mappings cached before garbled text was detected are also eligible.
+            Some(Ok(pages)) if fulltext::garbled(pages.iter().flat_map(|p| p.chars())) => todo.push((file, vec![])),
             // Pages a model read in part are read whole.
             Some(Ok(_)) if structures.get(&file.id).is_some_and(|info| info.read_in_part()) => todo.push((file, vec![])),
             // Of a file asked for by name whose pages were read and some came back empty, those pages again.
@@ -1901,6 +1947,8 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "list_references" => web::list_references(store, args, fetch),
         "read_citations" => cited::read_citations(store, args),
         "read_manuscript_citations" => cited::read_manuscript_citations(store, args),
+        "record_citation_checks" => cited::record(store, args),
+        "check_published_abstract" => cited::published(store, args, fetch),
         "import_cited_works" => cited::import_cited_works(store, args, fetch, download),
         "list_citing" => web::list_citing(store, args, fetch),
         "find_pdf" => find_pdf(store, args, fetch, download),
@@ -1910,7 +1958,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "add_paper" => outside::add_paper(store, args, fetch),
         "add_files" => outside::add_files(store, args),
         "view_figure" => look::view_figure(store, info, args),
-        "view_page" => look::view_page(store, info, args, None),
+        "view_page" | "inspect_citation_page" => look::view_page(store, info, args, None),
         "read_layout" => look::read_layout(store, args),
         "find_citations" => find_citations(store, args),
         "find_passages" => find_passages(store, args),
