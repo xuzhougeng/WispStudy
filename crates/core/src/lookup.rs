@@ -12,6 +12,16 @@ pub enum Identifier {
     Pmid(String),
 }
 
+impl Identifier {
+    /// The web page for this number. A question mark or hash in a DOI belongs to the path.
+    pub fn page_url(&self) -> String {
+        match self {
+            Self::Doi(doi) => format!("https://doi.org/{}", encode(doi)),
+            Self::Pmid(pmid) => format!("https://pubmed.ncbi.nlm.nih.gov/{pmid}/"),
+        }
+    }
+}
+
 /// Recognise a DOI (bare, labelled or as a link) or a PMID (digits, labelled or as a link).
 pub fn parse_identifier(value: &str) -> Option<Identifier> {
     let doi = normalize_doi(value);
@@ -289,6 +299,13 @@ mod tests {
         let text = "见 https://doi.org/10.1038/s41586-020-2649-2 和 doi:10.1126/science.abc1234。再提一次 10.1038/S41586-020-2649-2，以及价格 10.5 元。";
         assert_eq!(find_dois(text), vec!["10.1038/s41586-020-2649-2".to_string(), "10.1126/science.abc1234".to_string()]);
         assert!(find_dois("没有编号").is_empty());
+    }
+
+    #[test]
+    fn identifier_pages_keep_the_whole_number() {
+        assert_eq!(Identifier::Doi("10.18653/v1/n19-1423".into()).page_url(), "https://doi.org/10.18653/v1/n19-1423");
+        assert_eq!(Identifier::Doi("10.1000/a?b#c".into()).page_url(), "https://doi.org/10.1000/a%3Fb%23c");
+        assert_eq!(Identifier::Pmid("32939066".into()).page_url(), "https://pubmed.ncbi.nlm.nih.gov/32939066/");
     }
 
     #[test]

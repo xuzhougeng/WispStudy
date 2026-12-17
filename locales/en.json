@@ -2046,7 +2046,7 @@
   "也可以把文件直接拖到这里": "You can also drag files here",
   "松开，添加为正文 PDF": "Drop to add as the main PDF",
   "松开，添加为这篇的附件": "Drop to attach to this paper",
-  "正文只接收 PDF。别的文件请拖到下面的「附件／补充材料」。": "The main text takes PDFs only. Drop other files on “Attachments / supplementary material” below.",
+  "正文只接收 PDF。其他文件请拖到「信息」页的「附件／补充材料」。": "The main text takes PDFs only. Drop other files on “Attachments / supplementary material” in the Info tab.",
   "补图、补表、补充方法等文件放在这里，可以直接拖进来；PDF 附件可以在阅读器里打开，提问时会和正文一起读。": "Supplementary figures, tables and methods go here; you can drag them in. PDF attachments open in the reader and are read together with the main text when you ask questions.",
   "选中 PDF 文字后，可添加下划线或高亮；「方框」「便签」「文本框」三个工具可以框出区域、在任意位置记笔记，或直接把字写在页面上。": "Select PDF text to underline or highlight it. Use the Box, Note and Text box tools to frame an area, add a note anywhere, or write straight on the page.",
   "附件／补充材料": "Attachments / supplementary material",

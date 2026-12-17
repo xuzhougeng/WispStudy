@@ -10,6 +10,7 @@ use crate::pdf::{Split, Tool, Zoom, ZoomTo};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use wisp_core::lookup::Identifier;
 use wisp_core::model::*;
 use wisp_core::store::translation_key;
 use wisp_core::{ai, time};
@@ -88,7 +89,48 @@ fn bar_need(parts: &[(AnyElement, f32)]) -> f32 {
     parts.iter().map(|part| part.1).sum::<f32>() + ui::BAR_GAP * parts.len().saturating_sub(1) as f32 + 24.
 }
 
+/// A drop here belongs to this paper, ahead of the whole window's import. The sign needs a group
+/// of its own to see the drag. It sits outside a section of 信息 and inside the empty PDF pane.
+fn takes_files(section: Div, paper: &str, kind: &'static str, inset: Pixels, cx: &mut Context<Workspace>) -> Div {
+    let (group, sign, words) = if kind == "fulltext" {
+        ("main-takes", "main-dropping", t("松开，添加为正文 PDF"))
+    } else {
+        ("more-takes", "more-dropping", t("松开，添加为这篇的附件"))
+    };
+    let paper = paper.to_string();
+    section
+        .group(group)
+        .relative()
+        .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+            cx.stop_propagation();
+            this.attach_dropped(&paper, kind, paths.paths(), cx)
+        }))
+        .child(
+            div().group(sign).absolute().top(inset).left(inset).right(inset).bottom(inset).flex().items_center().justify_center().gap(px(8.)).rounded(px(10.)).border_2().border_dashed().border_color(Theme::accent()).bg(Theme::bg_body().opacity(0.9))
+                .text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::accent())
+                .invisible()
+                .group_drag_over::<ExternalPaths>(group, |style| style.visible())
+                .child(ui::icon("files", 16., Theme::accent()))
+                .child(words),
+        )
+}
+
 impl Workspace {
+    /// Click the number to open it, or copy it with the button beside it. In the fixed-height header
+    /// the link stays on one line, with its whole address available on hover.
+    fn paper_identifier(&self, number: Identifier, compact: bool, cx: &mut Context<Self>) -> Div {
+        let url = number.page_url();
+        let (name, value, button, copy) = match number {
+            Identifier::Doi(doi) => ("DOI", doi, "copy-doi", t("复制 DOI")),
+            Identifier::Pmid(pmid) => ("PMID", pmid, "copy-pmid", t("复制 PMID")),
+        };
+        div().flex().items_center().gap(px(6.)).text_size(text_px(12.))
+            .when(compact, |d| d.line_height(text_px(16.)))
+            .child(div().flex_none().when(!compact, |d| d.w(px(40.))).text_color(Theme::text_tertiary()).child(name))
+            .child(self.selectable_link(name, value.clone(), url.clone(), cx).id(name).min_w_0().when(compact, |d| d.truncate().tooltip(ui::tip(url))))
+            .child(ui::icon_action(button, "copy", Theme::text_tertiary(), copy).size(text_px(if compact { 16. } else { 20. })).on_click(self.on(Cmd::CopyText(value), cx)))
+    }
+
     pub fn render_detail(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Where the conversation and the papers stand is noted as they are drawn (carry.rs).
         self.begin_row();
@@ -194,6 +236,8 @@ impl Workspace {
             // The table's column names have a line over them as well as under: beside them the title's line is that
             // upper one and the tabs, one pixel shorter, end on the lower one.
             let (band, tabs) = if beside_table { (Self::papers_head() + px(1.), text_px(32.) - px(1.)) } else { (ui::head_h(), text_px(32.)) };
+            let doi = (!p.doi.is_empty()).then(|| self.paper_identifier(Identifier::Doi(p.doi.clone()), true, cx));
+            let title_height = if doi.is_some() && !beside_table { 18. } else { 22. };
             div()
             .flex()
             .flex_col()
@@ -214,7 +258,9 @@ impl Workspace {
                             .min_w_0()
                             .items_start()
                             .gap(px(6.))
-                            .child(self.selectable("detail-title", title.clone(), cx).flex_1().min_w_0().line_clamp(if beside_table { 3 } else { 2 }).text_size(text_px(ui::HEAD_TITLE)).line_height(text_px(22.)).font_weight(FontWeight::SEMIBOLD))
+                            .child(div().flex().flex_col().flex_1().min_w_0()
+                                .child(self.selectable("detail-title", title.clone(), cx).line_clamp(if beside_table { 3 } else { 2 }).text_size(text_px(ui::HEAD_TITLE)).line_height(text_px(title_height)).font_weight(FontWeight::SEMIBOLD))
+                                .children(doi))
                             .child(corner),
                     ),
             )
@@ -365,26 +411,6 @@ impl Workspace {
         let Some(p) = lib.selected_paper() else { return div().into_any_element() };
         let id = p.id.clone();
         let section = |title: &'static str| div().flex().flex_col().gap(px(6.)).child(ui::caption(title));
-        // A section that takes files let go over it for this paper (#815, `attach_dropped`) and says so while they are over it:
-        // it hears of a drag only with a drop of its own, the sign over it only with a group of its own.
-        let takes_files = |section: Div, [group, sign]: [&'static str; 2], words: &'static str, kind: &'static str, cx: &mut Context<Self>| {
-            let paper = p.id.clone();
-            section
-                .group(group)
-                .relative()
-                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                    cx.stop_propagation();
-                    this.attach_dropped(&paper, kind, paths.paths(), cx)
-                }))
-                .child(
-                    div().group(sign).absolute().top(px(-6.)).left(px(-6.)).right(px(-6.)).bottom(px(-6.)).flex().items_center().justify_center().gap(px(8.)).rounded(px(10.)).border_2().border_dashed().border_color(Theme::accent()).bg(Theme::bg_body().opacity(0.9))
-                        .text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::accent())
-                        .invisible()
-                        .group_drag_over::<ExternalPaths>(group, |style| style.visible())
-                        .child(ui::icon("files", 16., Theme::accent()))
-                        .child(words),
-                )
-        };
         // A status the reader changes with one click.
         let pick = |element_id: &'static str, value: &str, text: &str, kind: MenuKind, this: &Self, cx: &mut Context<Self>| {
             let (color, fill) = theme::status_colors(value);
@@ -434,22 +460,6 @@ impl Workspace {
                 .when(!j.warning.is_empty(), |d| d.child(div().text_color(Theme::warning()).child(t(&j.warning).to_string())))
                 .tooltip(ui::tip(about.join("\n")))
         });
-        // A number is a link: a press on it opens its page, so a click (or two) never picks it. The button beside it copies it.
-        let identifiers: Vec<AnyElement> = [("DOI", "copy-doi", t("复制 DOI"), &p.doi, format!("https://doi.org/{}", p.doi)), ("PMID", "copy-pmid", t("复制 PMID"), &p.pmid, format!("https://pubmed.ncbi.nlm.nih.gov/{}/", p.pmid))]
-            .into_iter()
-            .filter(|(_, _, _, value, _)| !value.is_empty())
-            .map(|(name, button, copy, value, url)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(text_px(12.))
-                    .child(div().flex_none().w(px(40.)).text_color(Theme::text_tertiary()).child(name))
-                    .child(self.selectable_link(name, value.clone(), url, cx).min_w_0())
-                    .child(ui::icon_action(button, "copy", Theme::text_tertiary(), copy).size(text_px(20.)).on_click(self.on(Cmd::CopyText(value.clone()), cx)))
-                    .into_any_element()
-            })
-            .collect();
         let notices = self.render_notices(lib, p, cx);
         let field_rows = self.render_field_rows(p, cx);
         let files = lib.paper_files(&id);
@@ -668,7 +678,9 @@ impl Workspace {
                     .child(if p.authors.is_empty() { div().text_color(Theme::text_secondary()).child(t("作者待补")) } else { self.selectable("detail-authors", p.authors.clone(), cx).text_color(Theme::text_secondary()) })
                     .when(!source_line.is_empty(), |d| d.child(self.selectable("detail-source", source_line.join(" · "), cx).text_size(text_px(12.)).text_color(Theme::text_tertiary())))
                     .children(metrics)
-                    .children(identifiers)
+                    // Reading mode has a single-line header, so the DOI stays with the record here.
+                    .when(lib.reading && !p.doi.is_empty(), |d| d.child(self.paper_identifier(Identifier::Doi(p.doi.clone()), false, cx)))
+                    .when(!p.pmid.is_empty(), |d| d.child(self.paper_identifier(Identifier::Pmid(p.pmid.clone()), false, cx)))
                     .children(notices),
             )
             .when(screening, |d| d.child(self.render_screen_beside(p, cx)))
@@ -721,8 +733,8 @@ impl Workspace {
             .children(abstract_later)
             .child(div().flex().flex_col().gap(px(6.)).child(notes_head).child(notes_body))
             // The paper itself and what comes with it, each with its own way to add one, and each taking files dragged onto it.
-            .child(takes_files(section(t("正文 PDF")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文 PDF")).tooltip(ui::tip(t("也可以把 PDF 直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))), ["main-takes", "main-dropping"], t("松开，添加为正文 PDF"), "fulltext", cx))
-            .child(takes_files(section(t("附件／补充材料")).child(div().flex().flex_col().gap(px(6.)).children(attachment_rows).when(files.iter().all(|f| f.kind == "fulltext"), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("补图、补表、补充方法等文件放在这里，可以直接拖进来；PDF 附件可以在阅读器里打开，提问时会和正文一起读。")))).child(div().flex().child(ui::secondary_button("attach-more", t("添加附件")).tooltip(ui::tip(t("也可以把文件直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "supplement"), cx))))), ["more-takes", "more-dropping"], t("松开，添加为这篇的附件"), "supplement", cx))
+            .child(takes_files(section(t("正文 PDF")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文 PDF")).tooltip(ui::tip(t("也可以把 PDF 直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))), &id, "fulltext", px(-6.), cx))
+            .child(takes_files(section(t("附件／补充材料")).child(div().flex().flex_col().gap(px(6.)).children(attachment_rows).when(files.iter().all(|f| f.kind == "fulltext"), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("补图、补表、补充方法等文件放在这里，可以直接拖进来；PDF 附件可以在阅读器里打开，提问时会和正文一起读。")))).child(div().flex().child(ui::secondary_button("attach-more", t("添加附件")).tooltip(ui::tip(t("也可以把文件直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "supplement"), cx))))), &id, "supplement", px(-6.), cx))
             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("来源：{} · 添加于 {}", "Source: {} · Added {}", crate::i18n::phrase(&p.source), time::date_text(&p.added_at))))
             .into_any_element()
     }
@@ -890,11 +902,13 @@ impl Workspace {
             let by_browser = (!looking && self.browser_fetchable(&p.id)).then(|| ui::secondary_button("pdf-browser", t("用浏览器取全文")).tooltip(ui::tip(t("交给助手：它在浏览器插件的窗口里打开这篇文献，经你所在机构的订阅把 PDF 取回来。一次一篇；点按钮、填字之前每次先问你，要登录时请你自己来。"))).on_click(self.on(Cmd::BrowserFetch(p.id.clone()), cx)));
             let attach = if near.is_some() { ui::secondary_button("pdf-attach", t("添加 PDF")) } else { ui::primary_button("pdf-attach", t("添加 PDF")) }.on_click(self.on(Cmd::AttachPdf(p.id.clone()), cx));
             let take = near.map(|(library, taking)| if taking { ui::primary_button("pdf-near", t("正在放…")).opacity(0.5) } else { ui::primary_button("pdf-near", tf!("用「{library}」里的 PDF", "Use the PDF in “{library}”")).on_click(self.on(Cmd::Elsewhere(crate::elsewhere::Do::Take(p.id.clone())), cx)) });
-            return (None, ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
+            let empty = ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
+                .when((lib.reading || self.asking(window)) && !p.doi.is_empty(), |d| d.child(self.paper_identifier(Identifier::Doi(p.doi.clone()), false, cx)))
                 .child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(take).child(attach).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }).children(by_browser))
+                .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("也可以把 PDF 直接拖到这里")))
                 .when_some(last, |d, detail| d.child(div().max_w(px(420.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(detail)))
-                .size_full()
-                .into_any_element());
+                .size_full();
+            return (None, takes_files(empty, &p.id, "fulltext", px(8.), cx).into_any_element());
         };
         let Some(pdf) = lib.pdf.clone() else { return (None, div().into_any_element()) };
         let (file_id, file_title, paper_id) = (file.id.clone(), file.title.clone(), p.id.clone());
