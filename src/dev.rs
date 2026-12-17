@@ -1157,6 +1157,12 @@ impl Workspace {
                     self.write_markdown_to(PathBuf::from(arg), cx);
                     None
                 }
+                // `exportpart:<n>;<path>` writes the n-th section (from 0) with what is under it there: Markdown for a `.md` path, else Word.
+                "exportpart" => {
+                    let (at, path) = arg.split_once(';').unwrap_or(("0", arg));
+                    self.write_part_to(at.parse().unwrap_or(0), PathBuf::from(path), cx);
+                    None
+                }
                 // `exportas:<bib|endnote|csv>;<path>` writes the list on show there; `exportcited:<bib|endnote>;<path>` the papers the manuscript cites.
                 "exportas" | "exportcited" => {
                     let (kind, path) = arg.split_once(';').unwrap_or(("bib", arg));
@@ -2368,7 +2374,7 @@ impl Workspace {
                     return;
                 }
                 "menu" => {
-                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
+                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "exportparts" => MenuKind::ExportParts, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
                     self.open_menu(kind, point(px(if matches!(arg, "zoom" | "manuscripts" | "export" | "retry" | "listexport" | "citedexport") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
                     return;
                 }

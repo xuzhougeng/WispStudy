@@ -199,6 +199,30 @@ pub fn under(sections: &[Section], at: usize) -> Range<usize> {
     at..end
 }
 
+/// What stands between a manuscript's id and a section's in the id of a part of it (`part`).
+pub const PART: char = '#';
+
+/// The section `section` with what is under it, as a manuscript of their own to be exported apart (#825): the
+/// same title, language and citation style, the sections raised so that the first is a section. Its id is the
+/// manuscript's with `PART` and the section's after it, so none of the whole's own (its Word file, its revisions)
+/// is taken for the part's; `whole_id` gives the manuscript's back.
+pub fn part(manuscript: &Manuscript, section: &str) -> Option<Manuscript> {
+    let at = manuscript.sections.iter().position(|one| one.id == section)?;
+    let raise = manuscript.sections[at].level.saturating_sub(1);
+    let sections = manuscript.sections[under(&manuscript.sections, at)].iter().map(|one| Section { level: one.level.saturating_sub(raise).max(1), ..one.clone() }).collect();
+    Some(Manuscript { id: format!("{}{PART}{section}", manuscript.id), sections, ..manuscript.clone() })
+}
+
+/// The id of the manuscript a part (`part`) was taken from; a whole manuscript's is its own.
+pub fn whole_id(id: &str) -> &str {
+    id.split_once(PART).map_or(id, |(whole, _)| whole)
+}
+
+/// Whether this is a part of a manuscript (`part`), not the whole of one.
+pub fn is_part(manuscript: &Manuscript) -> bool {
+    manuscript.id.contains(PART)
+}
+
 /// The section the one at `at` is a subsection of: the nearest before it that is less deep.
 pub fn parent(sections: &[Section], at: usize) -> Option<usize> {
     let level = sections[at].level;
@@ -647,7 +671,13 @@ pub fn markdown(manuscript: &Manuscript) -> String {
 
 /// The manuscript as plain text, for the clipboard: headings on lines of their own, without the Markdown.
 pub fn plain_text(manuscript: &Manuscript) -> String {
-    let mut out = format!("{}\n", manuscript.shown_title());
+    format!("{}\n{}", manuscript.shown_title(), plain_sections(manuscript))
+}
+
+/// The sections of a manuscript as `plain_text` has them, without its title: a part copied (`part`) is pasted
+/// among other text, where the manuscript's title would stand in the way. Each section begins with a blank line.
+pub fn plain_sections(manuscript: &Manuscript) -> String {
+    let mut out = String::new();
     for (_, name, body) in sections_with_text(manuscript) {
         out.push_str(&format!("\n{name}\n\n"));
         // A picture is its caption here; one without a caption says nothing.
@@ -4007,6 +4037,32 @@ mod tests {
         assert!(text.contains("<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Roots</w:t></w:r></w:p>"));
         assert!(text.contains("<w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">grew</w:t></w:r>"));
         assert!(!text.contains("**") && !text.contains("---"));
+    }
+
+    #[test]
+    fn a_part_of_a_manuscript_is_its_section_with_what_is_under_it() {
+        let section = |id: &str, name: &str, level: u8, body: &str| Section { id: id.into(), name: name.into(), level, body: body.into(), ..Default::default() };
+        let manuscript = Manuscript {
+            id: "m1".into(),
+            title: "T".into(),
+            sections: vec![section("a", "Abstract", 1, "Short."), section("r", "Results", 1, "Over all."), section("r1", "Roots", 2, "They grew."), section("r2", "Depth", 3, "Deep."), section("s", "Shoots", 2, "Tall."), section("d", "Discussion", 1, "So.")],
+            ..Default::default()
+        };
+        // A section takes its subsections and theirs, and stops at the next of its level.
+        let results = part(&manuscript, "r").unwrap();
+        assert_eq!(results.sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["r", "r1", "r2", "s"]);
+        assert_eq!(markdown(&results), "# T\n\n## Results\n\nOver all.\n\n### Roots\n\nThey grew.\n\n#### Depth\n\nDeep.\n\n### Shoots\n\nTall.\n");
+        // A subsection alone is raised to a section, its own under it.
+        let roots = part(&manuscript, "r1").unwrap();
+        assert_eq!(roots.sections.iter().map(|s| (s.id.as_str(), s.level)).collect::<Vec<_>>(), [("r1", 1), ("r2", 2)]);
+        assert_eq!(plain_sections(&roots).trim_start(), "Roots\n\nThey grew.\n\nDepth\n\nDeep.\n");
+        // Its id is not the manuscript's, and leads back to it; the whole is no part.
+        assert!(is_part(&roots) && !is_part(&manuscript));
+        assert_eq!(whole_id(&roots.id), "m1");
+        assert_eq!(whole_id("m1"), "m1");
+        assert!(part(&manuscript, "gone").is_none());
+        // The last section has nothing under it.
+        assert_eq!(part(&manuscript, "d").unwrap().sections.len(), 1);
     }
 
     #[test]

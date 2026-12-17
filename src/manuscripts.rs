@@ -678,6 +678,7 @@ impl Workspace {
                 self.run(Cmd::SetPage(from), window, cx);
             }
             Cmd::ExportManuscript(kind) => self.export_manuscript(kind, cx),
+            Cmd::ExportPart(section, kind) => self.export_part(&section, kind, cx),
             Cmd::WriteHistory => {
                 self.write_snapshot("leave");
                 let Some(lib) = self.lib.as_ref() else { return };
@@ -744,12 +745,26 @@ impl Workspace {
         self.export_asking(manuscript, kind, cx)
     }
 
+    /// A section of the manuscript being written with what is under it, written out alone (#825): a Word file of it is a
+    /// new document, whatever the manuscript came from, with the comments on those sections and the works they cite.
+    fn export_part(&mut self, section: &str, kind: ManuscriptExport, cx: &mut Context<Self>) {
+        let Some(part) = self.lib.as_ref().and_then(|l| l.writing.current()).and_then(|whole| manuscript::part(whole, section)) else { return };
+        if part.sections.iter().all(|s| s.body.trim().is_empty()) { return self.fail(t("这一节还没有写什么。"), cx) }
+        self.export_asking(part, kind, cx)
+    }
+
     /// A manuscript written out: the one being written, or a version of it in another language (`write_translate.rs`).
     pub(crate) fn export_this(&mut self, manuscript: Manuscript, kind: ManuscriptExport, cx: &mut Context<Self>) {
         if manuscript.sections.iter().all(|s| s.body.trim().is_empty()) { return self.fail(t("这份稿件还没有写什么。"), cx) }
         // What a Word file was made of: said once it is written.
         let mut note = String::new();
         let (bytes, extension) = match kind {
+            // A part goes among other text, without the manuscript's title.
+            ManuscriptExport::Copy if manuscript::is_part(&manuscript) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(manuscript::plain_sections(&manuscript).trim_start().to_string()));
+                let name = manuscript.sections.first().map(|section| section.name.trim().to_string()).unwrap_or_default();
+                return self.say(tf!("已复制「{name}」。", "Copied “{name}”."), cx);
+            }
             ManuscriptExport::Copy => {
                 cx.write_to_clipboard(ClipboardItem::new_string(manuscript::plain_text(&manuscript)));
                 return self.say(t("已复制整份稿件。"), cx);
@@ -763,7 +778,13 @@ impl Workspace {
                 Err(error) => return self.fail(error, cx),
             },
         };
-        let name = format!("{}.{extension}", file_name(crate::i18n::manuscript_title(&manuscript)));
+        // A part is named after the manuscript and the section: 「标题 - 结果」.
+        let title = crate::i18n::manuscript_title(&manuscript).to_string();
+        let title = match manuscript.sections.first().filter(|_| manuscript::is_part(&manuscript)).map(|section| section.name.trim()).filter(|name| !name.is_empty()) {
+            Some(section) => format!("{title} - {section}"),
+            None => title,
+        };
+        let name = format!("{}.{extension}", file_name(&title));
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
         let pictures = if kind == ManuscriptExport::Markdown { self.markdown_pictures(&manuscript) } else { vec![] };
         // For EndNote, the works the file cites go beside it as a library of EndNote's.
@@ -790,7 +811,10 @@ impl Workspace {
     pub(crate) fn manuscript_word(&self, manuscript: &Manuscript, kind: ManuscriptExport) -> Result<(Vec<u8>, String), String> {
         let (track, zotero, endnote) = (kind == ManuscriptExport::DocxTracked, kind == ManuscriptExport::DocxZotero, kind == ManuscriptExport::DocxEndNote);
         let Some(lib) = self.lib.as_ref() else { return Err(String::new()) };
-        let mut comments = lib.store.comments(&manuscript.id).map_err(|err| format!("{err:#}"))?;
+        let part = manuscript::is_part(manuscript);
+        let mut comments = lib.store.comments(manuscript::whole_id(&manuscript.id)).map_err(|err| format!("{err:#}"))?;
+        // A part carries the comments on its own sections.
+        if part { comments.retain(|comment| manuscript.sections.iter().any(|section| section.id == comment.section_id)) }
         // The assistant's comments are known by where they are from, not by its name: the file names it in the interface's language.
         for comment in comments.iter_mut().filter(|comment| comment.origin == wisp_core::comment::ASSISTANT && comment.author == wisp_core::comment::ASSISTANT_NAME) { comment.author = t(wisp_core::comment::ASSISTANT_NAME).to_string() }
         let style = wisp_core::csl::style(if manuscript.cite_style.is_empty() { &self.settings.cite_style } else { &manuscript.cite_style }, &self.data_root()).map_err(|err| tf!("没有导出，引用样式读不了：{err:#}", "Not exported, the citation style cannot be read: {err:#}"))?;
@@ -827,6 +851,9 @@ impl Workspace {
             if track && done.changed + done.added + done.removed + done.tables > 0 { said.push(t("都记为修订").to_string()) }
         } else if lib.writing.comments.source.as_ref().is_some_and(|source| source.kind == "docx") && lib.writing.current().is_some_and(|m| m.id == manuscript.id) {
             said.push(t("原来的 Word 文件不在了，按新文档导出").to_string());
+        } else if part && lib.writing.comments.source.as_ref().is_some_and(|source| source.kind == "docx") {
+            // The file it came from is the whole manuscript's: a part of it is a document of its own.
+            said.push(t("只导出一节时按新文档导出，不用原文件的版式").to_string());
         }
         // Made here in 修订模式: what changed since it began is in the file as revisions.
         if !from_file && track && lib.store.tracking(&manuscript.id).unwrap_or(false) { said.push(t("修订模式的改动记为修订").to_string()) }
@@ -852,6 +879,17 @@ impl Workspace {
     /// Write the manuscript on show as Markdown at `path`, its pictures beside it, without asking where: a scripted run's export.
     pub(crate) fn write_markdown_to(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let Some(manuscript) = self.lib.as_ref().and_then(|l| l.writing.current()).cloned() else { return };
+        self.write_markdown_of(manuscript, path, cx)
+    }
+
+    /// The section at `at` of the manuscript on show, with what is under it, written at `path` without asking where:
+    /// Markdown for a `.md` path, else a Word file (a scripted run's 只导出一节).
+    pub(crate) fn write_part_to(&mut self, at: usize, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let Some(part) = self.lib.as_ref().and_then(|l| l.writing.current()).and_then(|whole| manuscript::part(whole, &whole.sections.get(at)?.id)) else { return };
+        if path.extension().is_some_and(|extension| extension == "md") { self.write_markdown_of(part, path, cx) } else { self.write_word_of(part, path, ManuscriptExport::Docx, cx) }
+    }
+
+    fn write_markdown_of(&mut self, manuscript: Manuscript, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let pictures = self.markdown_pictures(&manuscript);
         match std::fs::write(&path, manuscript::markdown(&manuscript)) {
             Ok(()) => self.say(tf!("已导出到 {}{}", "Exported to {}{}", path.display(), if pictures.is_empty() { String::new() } else { pictures_beside(&path, &pictures) }), cx),
@@ -862,6 +900,10 @@ impl Workspace {
     /// Write the manuscript on show as a Word file at `path`, without asking where: a scripted run's export.
     pub(crate) fn write_word_to(&mut self, path: std::path::PathBuf, kind: ManuscriptExport, cx: &mut Context<Self>) {
         let Some(manuscript) = self.lib.as_ref().and_then(|l| l.writing.current()).cloned() else { return };
+        self.write_word_of(manuscript, path, kind, cx)
+    }
+
+    fn write_word_of(&mut self, manuscript: Manuscript, path: std::path::PathBuf, kind: ManuscriptExport, cx: &mut Context<Self>) {
         let records = if kind == ManuscriptExport::DocxEndNote { self.manuscript_endnote_records(&manuscript) } else { vec![] };
         match self.manuscript_word(&manuscript, kind).and_then(|(bytes, said)| std::fs::write(&path, bytes).map(|_| said).map_err(|err| err.to_string())) {
             Ok(said) => {
@@ -928,6 +970,8 @@ impl Workspace {
                 if level > 1 { items.push(item(t("升一级").into(), false, Cmd::IndentSection(id.clone(), false))) }
                 breaks.push(items.len());
                 items.push(item(t("历史版本…").into(), false, Cmd::WriteHistory));
+                // It alone, with what is under it, as 导出 › 只导出一节… has it (#825).
+                if manuscript::written_under(&m.sections, at) { items.push(item(t("导出这一节…").into(), false, Cmd::OpenMenu(MenuKind::SectionExport(id.clone())))) }
                 // The cuts of a section are made where the caret is: in the section being written, while it is the text on show.
                 let cuts = *id == writing.section_id && !writing.reading && !writing.editor.read(cx).text().trim().is_empty();
                 if cuts || at > 0 { breaks.push(items.len()) }
@@ -959,6 +1003,10 @@ impl Workspace {
                 // And with EndNote: its fields, and the cited works as a library of EndNote's beside the file (`endnote`).
                 items.push(item(t("Word（.docx）：引用交给 EndNote，附文库（.enl）").into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxEndNote)));
                 items.push(item(t("复制全文").into(), false, Cmd::ExportManuscript(ManuscriptExport::Copy)));
+                // A part of it alone (#825): 摘要, or 结果 with its subsections.
+                if writing.current().is_some_and(|m| (0..m.sections.len()).filter(|&at| manuscript::written_under(&m.sections, at)).count() > 1) {
+                    items.push(item(t("只导出一节…").into(), false, Cmd::OpenMenu(MenuKind::ExportParts)));
+                }
                 // What it cites, as a file of its own for a reference manager: the .bib beside the Markdown for Pandoc, or EndNote's.
                 breaks.push(items.len());
                 items.push(item(tf!("所引文献：{}", "Cited papers: {}", "BibTeX（.bib）"), false, Cmd::WriteExportCited(ExportKind::Bibtex, true)));
@@ -976,6 +1024,27 @@ impl Workspace {
                 // How it cites is the manuscript's own, chosen in a dialog of its own: the menu says which style it is.
                 breaks.push(items.len());
                 items.push(MenuItem { label: t("引用样式…").into(), checked: false, note: Some(self.cite_style_name(&self.cite_style_key()).into()), cmd: Cmd::OpenCiteStyles });
+            }
+            MenuKind::ExportParts => {
+                // The outline, each written section by its name with its subsections under it, the one on show ticked.
+                let Some(m) = writing.current() else { return (items, breaks) };
+                for (at, section) in m.sections.iter().enumerate().filter(|&(at, _)| manuscript::written_under(&m.sections, at)) {
+                    let indent = "    ".repeat(usize::from(section.level.saturating_sub(1)));
+                    let name = if section.name.trim().is_empty() { label(&SECTIONS, &section.kind).to_string() } else { section.name.trim().to_string() };
+                    let subsections = manuscript::under(&m.sections, at).len() - 1;
+                    let note = (subsections > 0).then(|| tn!("连同 {n} 个小节", "with {n}", subsections, "subsection").into());
+                    let on = section.id == writing.section_id && !writing.reading_whole();
+                    items.push(MenuItem { label: format!("{indent}{name}").into(), checked: on, note, cmd: Cmd::OpenMenu(MenuKind::SectionExport(section.id.clone())) });
+                }
+            }
+            MenuKind::SectionExport(id) => {
+                // What the whole is exported as, but always a new Word file: revisions and the layout of a file it came from are the whole's.
+                let part = |kind| Cmd::ExportPart(id.clone(), kind);
+                items.push(item("Word（.docx）".into(), false, part(ManuscriptExport::Docx)));
+                items.push(item(t("Word（.docx）：引用交给 Zotero").into(), false, part(ManuscriptExport::DocxZotero)));
+                items.push(item(t("Word（.docx）：引用交给 EndNote，附文库（.enl）").into(), false, part(ManuscriptExport::DocxEndNote)));
+                items.push(item("Markdown（.md）".into(), false, part(ManuscriptExport::Markdown)));
+                items.push(item(t("复制这一节").into(), false, part(ManuscriptExport::Copy)));
             }
             MenuKind::ManuscriptMore => {
                 // Under the names the bar gives them in a wide column; the way of looking in force is ticked.

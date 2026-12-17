@@ -426,6 +426,7 @@ impl Workspace {
                     breaks.push(items.len());
                 }
                 items.push(item(t("编辑这一节"), Cmd::WriteSection(section.clone())));
+                if !*facing { items.push(item(t("复制这一节"), Cmd::ExportPart(section.clone(), crate::manuscripts::ManuscriptExport::Copy))) }
                 items.push(item(t("复制全文"), Cmd::ExportManuscript(crate::manuscripts::ManuscriptExport::Copy)));
             }
             MenuKind::Answer(paper, text) => {
