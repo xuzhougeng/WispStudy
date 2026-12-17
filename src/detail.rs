@@ -365,6 +365,26 @@ impl Workspace {
         let Some(p) = lib.selected_paper() else { return div().into_any_element() };
         let id = p.id.clone();
         let section = |title: &'static str| div().flex().flex_col().gap(px(6.)).child(ui::caption(title));
+        // A section that takes files let go over it for this paper (#815, `attach_dropped`) and says so while they are over it:
+        // it hears of a drag only with a drop of its own, the sign over it only with a group of its own.
+        let takes_files = |section: Div, [group, sign]: [&'static str; 2], words: &'static str, kind: &'static str, cx: &mut Context<Self>| {
+            let paper = p.id.clone();
+            section
+                .group(group)
+                .relative()
+                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                    cx.stop_propagation();
+                    this.attach_dropped(&paper, kind, paths.paths(), cx)
+                }))
+                .child(
+                    div().group(sign).absolute().top(px(-6.)).left(px(-6.)).right(px(-6.)).bottom(px(-6.)).flex().items_center().justify_center().gap(px(8.)).rounded(px(10.)).border_2().border_dashed().border_color(Theme::accent()).bg(Theme::bg_body().opacity(0.9))
+                        .text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::accent())
+                        .invisible()
+                        .group_drag_over::<ExternalPaths>(group, |style| style.visible())
+                        .child(ui::icon("files", 16., Theme::accent()))
+                        .child(words),
+                )
+        };
         // A status the reader changes with one click.
         let pick = |element_id: &'static str, value: &str, text: &str, kind: MenuKind, this: &Self, cx: &mut Context<Self>| {
             let (color, fill) = theme::status_colors(value);
@@ -700,9 +720,9 @@ impl Workspace {
             }))
             .children(abstract_later)
             .child(div().flex().flex_col().gap(px(6.)).child(notes_head).child(notes_body))
-            // The paper itself and what comes with it, each with its own way to add one.
-            .child(section(t("正文 PDF")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文 PDF")).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))))
-            .child(section(t("附件／补充材料")).child(div().flex().flex_col().gap(px(6.)).children(attachment_rows).when(files.iter().all(|f| f.kind == "fulltext"), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("补图、补表、补充方法等文件放在这里；PDF 附件可以在阅读器里打开，提问时会和正文一起读。")))).child(div().flex().child(ui::secondary_button("attach-more", t("添加附件")).on_click(self.on(Cmd::AttachAs(id.clone(), "supplement"), cx))))))
+            // The paper itself and what comes with it, each with its own way to add one, and each taking files dragged onto it.
+            .child(takes_files(section(t("正文 PDF")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文 PDF")).tooltip(ui::tip(t("也可以把 PDF 直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))), ["main-takes", "main-dropping"], t("松开，添加为正文 PDF"), "fulltext", cx))
+            .child(takes_files(section(t("附件／补充材料")).child(div().flex().flex_col().gap(px(6.)).children(attachment_rows).when(files.iter().all(|f| f.kind == "fulltext"), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("补图、补表、补充方法等文件放在这里，可以直接拖进来；PDF 附件可以在阅读器里打开，提问时会和正文一起读。")))).child(div().flex().child(ui::secondary_button("attach-more", t("添加附件")).tooltip(ui::tip(t("也可以把文件直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "supplement"), cx))))), ["more-takes", "more-dropping"], t("松开，添加为这篇的附件"), "supplement", cx))
             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("来源：{} · 添加于 {}", "Source: {} · Added {}", crate::i18n::phrase(&p.source), time::date_text(&p.added_at))))
             .into_any_element()
     }
