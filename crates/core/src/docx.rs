@@ -2905,6 +2905,9 @@ pub struct Rewritten {
     pub fields: usize,
     /// The citation fields of a file taken in that stay as it had them (`WordCites::left`): said by whoever asked, too.
     pub left: usize,
+    /// Formulas written as Word's equations, and those left as their TeX (`equations`).
+    pub formulas: usize,
+    pub formulas_left: usize,
 }
 
 /// The widest and the tallest a picture is set in a document, in EMU (914400 to the inch): the text of a page with
@@ -3500,6 +3503,118 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
     if let Some((name, value)) = &options.property { keep_property(&mut zip, name, value)? }
     done.bytes = zip.write();
     Ok(done)
+}
+
+/// The file with an equation of Word's (`omml`) where its text has a character that stands for a formula (`held`), and
+/// how many formulas are equations now and how many are their TeX, which Word has no equation for. A formula that is
+/// all its paragraph says stands on a line of its own, in the middle; in a cell, whose column says how it is set, and
+/// among words it stays in the line. An equation is set as large and in the colour of the words it stands among, and
+/// one in words put in or struck as a revision is in the revision. Anywhere else than in the body's text (a comment
+/// that names words that are gone) the character is the formula as it was written.
+pub fn equations(bytes: &[u8], held: &crate::omml::Held) -> Result<(Vec<u8>, usize, usize)> {
+    if held.is_empty() { return Ok((bytes.to_vec(), 0, 0)) }
+    let mut zip = Zip::read(bytes)?;
+    let main = zip.main()?;
+    let (mut set, mut left) = (0, 0);
+    for name in zip.entries.iter().map(|entry| entry.name.clone()).filter(|name| name.ends_with(".xml")).collect::<Vec<_>>() {
+        let xml = zip.text(&name)?;
+        if !xml.chars().any(|c| held.get(c).is_some()) { continue }
+        let out = if name == main { equations_in(&xml, held, &mut set, &mut left) } else { as_written(&xml, held) };
+        zip.set(&name, out.as_bytes());
+    }
+    Ok((zip.write(), set, left))
+}
+
+/// A piece of XML with every formula held in it as it was written.
+fn as_written(xml: &str, held: &crate::omml::Held) -> String {
+    let mut out = String::with_capacity(xml.len());
+    for c in xml.chars() {
+        match held.get(c) {
+            Some((said, _)) => out.push_str(&crate::manuscript::xml_escape(&said)),
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+fn equations_in(xml: &str, held: &crate::omml::Held, set: &mut usize, left: &mut usize) -> String {
+    let opens = |before: &str, name: &str| before.rfind(&format!("<{name}>")).max(before.rfind(&format!("<{name} ")));
+    let space = if xml.contains("http://purl.oclc.org/ooxml/wordprocessingml/main") { crate::omml::STRICT_SPACE } else { crate::omml::SPACE };
+    let mut out = String::with_capacity(xml.len() + 4096);
+    let mut last = 0;
+    while let Some(at) = xml[last..].char_indices().find(|(_, c)| held.get(*c).is_some()).map(|(at, _)| last + at) {
+        // The run it is a letter of.
+        let run = opens(&xml[..at], "w:r").filter(|start| *start >= last && !xml[*start..at].contains("</w:r>")).map(|start| start..element_end(xml, start));
+        let Some(run) = run else {
+            let end = at + xml[at..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&as_written(&xml[last..end], held));
+            last = end;
+            continue;
+        };
+        out.push_str(&xml[last..run.start]);
+        last = run.end;
+        let whole = &xml[run.clone()];
+        let kids = children(inside(whole));
+        let rpr = kids.iter().find(|(name, _)| *name == "w:rPr").map_or("", |(_, rpr)| *rpr);
+        let look: String = children(inside(rpr)).into_iter().filter(|(name, _)| matches!(*name, "w:color" | "w:sz" | "w:szCs" | "w:highlight" | "w:shd")).map(|(_, piece)| piece).collect();
+        // Struck words are the old text's: not counted among what the file now says.
+        let struck = kids.iter().any(|(name, _)| *name == "w:delText");
+        // All its paragraph says, and not in a cell.
+        let alone = opens(&xml[..run.start], "w:p").is_some_and(|start| {
+            let para = &xml[start..element_end(xml, start)];
+            let said = Para::parse(para);
+            let mut words = said.text();
+            if struck { words = said.before().map(|before| before.text()).unwrap_or_default() }
+            let mut others = false;
+            leaves(&said.items, &mut |leaf| if let Leaf::Raw(xml) = leaf { others |= is_content(xml) });
+            let cell = opens(&xml[..start], "w:tc").is_some_and(|cell| !xml[cell..start].contains("</w:tc>"));
+            words.trim().chars().count() == 1 && !others && !cell
+        });
+        let mut open = false;
+        let mut part = |out: &mut String, piece: Option<&str>| match (piece, open) {
+            (Some(piece), _) => {
+                if !open { out.push_str(&format!("{}{rpr}", open_tag(whole))) }
+                out.push_str(piece);
+                open = true;
+            }
+            (None, true) => {
+                out.push_str("</w:r>");
+                open = false;
+            }
+            (None, false) => {}
+        };
+        for (name, piece) in &kids {
+            if *name == "w:rPr" { continue }
+            if !matches!(*name, "w:t" | "w:delText") || !has_content(piece) {
+                part(&mut out, Some(piece));
+                continue;
+            }
+            let mut words = String::new();
+            for c in unescape(inside(piece)).chars() {
+                let Some((said, formula)) = held.get(c) else {
+                    words.push(c);
+                    continue;
+                };
+                let Ok(equation) = crate::omml::equation(&formula.tex, formula.display || alone, &look) else {
+                    words.push_str(&said);
+                    if !struck { *left += 1 }
+                    continue;
+                };
+                if !struck { *set += 1 }
+                if !words.is_empty() { part(&mut out, Some(&text_xml(name, &std::mem::take(&mut words)))) }
+                part(&mut out, None);
+                out.push_str(&if alone {
+                    format!("<m:oMathPara xmlns:m=\"{space}\"><m:oMathParaPr><m:jc m:val=\"center\"/></m:oMathParaPr><m:oMath>{equation}</m:oMath></m:oMathPara>")
+                } else {
+                    format!("<m:oMath xmlns:m=\"{space}\">{equation}</m:oMath>")
+                });
+            }
+            if !words.is_empty() { part(&mut out, Some(&text_xml(name, &words))) }
+        }
+        part(&mut out, None);
+    }
+    out.push_str(&xml[last..]);
+    out
 }
 
 /// The most characters Word lets one custom property hold.

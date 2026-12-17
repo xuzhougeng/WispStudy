@@ -22,6 +22,7 @@ use crate::docx;
 use crate::endnote;
 use crate::headings;
 use crate::markdown;
+use crate::omml;
 use crate::restyle;
 use crate::model::{Paper, new_id};
 use crate::store::Store;
@@ -2560,10 +2561,26 @@ impl Store {
         }).collect())
     }
 
+    /// The manuscript as a Word file, its formulas as Word's equations: each stands in the texts as one character
+    /// while the file is made (`omml::Held`).
     fn word_file(&self, manuscript: &Manuscript, comments: &[Comment], track: bool, author: &str, style: cite::Style, manager: Manager) -> Result<(docx::Rewritten, bool)> {
         let source = self.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty());
         // The file says what it said when the manuscript was made of it: read the way that build read it.
         let _reading = source.as_ref().map(|source| docx::reading(source.reading));
+        // TeX the file came with is its author's: a paragraph nobody changed stays as it is.
+        let said = source.as_ref().and_then(|source| docx::read(&std::fs::read(self.source_file(source)).ok()?).ok());
+        let mut held = omml::Held::beside(&said.map(|read| read.paragraphs.iter().map(|para| para.text.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default());
+        let mut manuscript = manuscript.clone();
+        manuscript.title = held.hold(&manuscript.title);
+        for section in &mut manuscript.sections { (section.name, section.body) = (held.hold(&section.name), held.hold(&section.body)) }
+        let comments: Vec<Comment> = comments.iter().map(|comment| Comment { quote: held.hold(&comment.quote), ..comment.clone() }).collect();
+        let (mut done, from_file) = self.word_file_held(&manuscript, &comments, track, author, style, manager, source, &mut held)?;
+        (done.bytes, done.formulas, done.formulas_left) = docx::equations(&done.bytes, &held)?;
+        Ok((done, from_file))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn word_file_held(&self, manuscript: &Manuscript, comments: &[Comment], track: bool, author: &str, style: cite::Style, manager: Manager, source: Option<Source>, held_formulas: &mut omml::Held) -> Result<(docx::Rewritten, bool)> {
         // The file as it is written from: the citations the manuscript took over are its own now, so the fields the
         // file showed them by go first, their words left for the paragraph to be changed from (`docx::unfielded`);
         // a field left would write the old words back. So do EndNote's fields it cannot read itself
@@ -2623,7 +2640,7 @@ impl Store {
         if track && self.tracking(&manuscript.id)? {
             let baselines = self.baselines(&manuscript.id)?;
             let mut base = manuscript.clone();
-            for section in &mut base.sections { section.body = baselines.get(&section.id).cloned().unwrap_or_default() }
+            for section in &mut base.sections { section.body = held_formulas.hold(baselines.get(&section.id).map_or("", String::as_str)) }
             // The baseline's citations as it read them: a number or a letter it gave a citation that went is its own.
             let base_format = formatted(&base)?;
             let base_cites = Cites { format: &base_format, index: &index, zotero: false, endnote: None };
@@ -3724,6 +3741,75 @@ mod tests {
         let mut paragraphs = wanted(&written, None, &[], None, &|_| None);
         paragraphs[1 + 1].notes.push(docx::Note { range: 11..15, author: "Li Hua".into(), date: "2026-01-02T03:04:05Z".into(), body: "How far down?".into() });
         docx::rewrite(&docx(&written), &paragraphs, &docx::Options::default()).unwrap().bytes
+    }
+
+    /// The formulas of a Word file's body: how many stand in a line and how many on one of their own, and the body.
+    fn equations(bytes: &[u8]) -> (usize, usize, String) {
+        let xml = docx::Zip::read(bytes).unwrap().text("word/document.xml").unwrap();
+        assert!(!xml.chars().any(|c| c as u32 >= 0xF_0000), "{xml}");
+        let alone = xml.matches("<m:oMathPara ").count();
+        (xml.matches("<m:oMath ").count(), alone, xml)
+    }
+
+    #[test]
+    fn formulas_are_equations_of_the_word_file() {
+        let mut store = Store::in_memory(Path::new(".")).unwrap();
+        let made = store.create_manuscript("Binding", "en").unwrap();
+        let body = "The energy $E_b$ and *not* `$x$`, from $5 to $10, with $a*b*c$.\n\n$$\np = \\frac{1}{1 + e^{E_b}} \\\\\n  = q\n$$\n\n- item $\\alpha$\n\n| Sign | Is |\n|--|--|\n| $K_d$ | **bold $x$** |\n\nLeft as it is: $\\ce{H_2O}$.";
+        store.save_section_body(&made.sections[1].id, body).unwrap();
+        store.add_comment(&made.id, &made.sections[1].id, "The energy $E_b$ and", "Which?", "Xu", comment::PERSON).unwrap();
+        store.add_comment(&made.id, &made.sections[1].id, "gone $E_b$", "Where?", "Xu", comment::PERSON).unwrap();
+        let now = store.manuscript(&made.id).unwrap().unwrap();
+        let (out, _) = store.manuscript_word(&now, &store.comments(&made.id).unwrap(), false, "Xu", cite::Style::AuthorYear).unwrap();
+        assert_eq!((out.formulas, out.formulas_left, out.comments), (6, 1, 2), "{}", equations(&out.bytes).2);
+        let (inline, alone, xml) = equations(&out.bytes);
+        assert_eq!((inline, alone), (5, 1), "{xml}");
+        // The words around a formula are runs as they were, and a comment stands on the words with it.
+        assert!(xml.contains("<w:t xml:space=\"preserve\">The energy </w:t></w:r><m:oMath ") && xml.contains("</m:oMath><w:r><w:t xml:space=\"preserve\"> and</w:t></w:r><w:commentRangeEnd "), "{xml}");
+        assert!(xml.contains("$x$</w:t>") && xml.contains("from $5 to $10, with "), "{xml}");
+        // `*` in a formula is no emphasis, lines of one paragraph are lines of one equation.
+        assert!(xml.contains("a∗b∗c") && xml.contains("<m:oMathPara ") && xml.contains("<m:eqArr>"), "{xml}");
+        // Where Word has no equation for it, it is as it was written, `_` and all.
+        assert!(xml.contains("Left as it is: $\\ce{H_2O}$."), "{xml}");
+        // Words that are gone are named in the comment as they were written.
+        assert!(docx::Zip::read(&out.bytes).unwrap().text("word/comments.xml").unwrap().contains("「gone $E_b$」"));
+        // The manuscript keeps its TeX.
+        assert_eq!(store.manuscript(&made.id).unwrap().unwrap().sections[1].body, body);
+    }
+
+    #[test]
+    fn formulas_changed_are_revisions_and_a_files_own_stay_its_words() {
+        let dir = std::env::temp_dir().join(format!("wisp-manuscript-{}", new_id("T")));
+        let mut store = Store::open(&dir).unwrap();
+        let bytes = plain_docx("Roots", "en", [(1, "Introduction"), (0, "Typed as $k_1$ by its author."), (0, "Water goes in.")].into_iter());
+        let made = store.import_manuscript(&from_word(&docx::read(&bytes).unwrap(), "roots.docx"), "docx", "roots.docx", Some(&bytes)).unwrap();
+        let id = made.sections[0].id.clone();
+        let export = |store: &Store, track: bool| store.manuscript_word(&store.manuscript(&made.id).unwrap().unwrap(), &[], track, "Xu", cite::Style::AuthorYear).unwrap().0;
+        // Nothing changed: the paragraph with TeX its author typed is the one it was.
+        let same = export(&store, false);
+        assert_eq!((same.kept, same.changed, same.formulas), (4, 0, 0));
+        assert!(equations(&same.bytes).2.contains("Typed as $k_1$ by its author."));
+        // A formula put into a paragraph, and one on a line of its own.
+        store.save_section_body(&id, "Typed as $k_1$ by its author.\n\nWater goes in at $v_0$.\n\n$$v = \\frac{a}{b}$$").unwrap();
+        let out = export(&store, true);
+        assert_eq!((out.kept, out.changed, out.added, out.formulas), (3, 1, 1, 2));
+        let (inline, alone, xml) = equations(&out.bytes);
+        assert_eq!((inline, alone), (1, 1));
+        let put_in = |xml: &str| xml.match_indices("<w:ins ").filter(|(at, _)| !docx::open_tag(&xml[*at..]).ends_with("/>") && xml[*at..*at + xml[*at..].find("</w:ins>").unwrap()].contains("<m:oMath")).count();
+        assert_eq!(put_in(&xml), 2, "{xml}");
+        std::fs::remove_dir_all(&dir).ok();
+
+        // Begun here, changed in 修订模式: the formula it was is struck, the one it is stands beside it.
+        let made = store.create_manuscript("Roots", "en").unwrap();
+        let id = made.sections[1].id.clone();
+        store.save_section_body(&id, "The rate $v_0$ is kept, $k_1$ is not.").unwrap();
+        store.start_tracking(&made.id).unwrap();
+        store.save_section_body(&id, "The rate $v_0$ is kept, $k_2$ is not.").unwrap();
+        let (out, _) = store.manuscript_word(&store.manuscript(&made.id).unwrap().unwrap(), &[], true, "Xu", cite::Style::AuthorYear).unwrap();
+        let (inline, _, xml) = equations(&out.bytes);
+        assert_eq!((inline, out.formulas), (3, 2), "{xml}");
+        let struck = &xml[xml.find("<w:del ").unwrap()..xml.find("</w:del>").unwrap()];
+        assert!(struck.contains("<m:oMath ") && struck.contains(">1</m:t>") && put_in(&xml) == 1, "{xml}");
     }
 
     #[test]
