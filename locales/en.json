@@ -1628,6 +1628,7 @@
   "逐条核对上一个回答的依据": "Verify claims in the previous answer",
   "要核对的论断；不写就核对上一个回答": "Claims to verify; blank uses the previous answer",
   "开始一次新对话": "Start a new conversation",
+  "开始新对话，保留历史记录": "Start a new conversation and keep chat history",
   "还缺 API Key": "API key missing",
   "还缺模型名称": "Model name missing",
   "未命名模型": "Untitled model",

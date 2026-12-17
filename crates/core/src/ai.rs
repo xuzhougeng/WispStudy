@@ -1801,7 +1801,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 13] = [
+pub const SLASH: [Slash; 14] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1869,6 +1869,7 @@ pub const SLASH: [Slash; 13] = [
     Slash { name: PERMISSION, about: "这次对话里，助手的操作要不要先问你", hint: "full 不再询问；ask 恢复询问", template: "", alone: "" },
     Slash { name: COMPACT, about: "把较早的对话压缩成摘要，腾出模型的上下文", hint: "", template: "", alone: "" },
     Slash { name: "new", about: "开始一次新对话", hint: "", template: "", alone: "" },
+    Slash { name: "clear", about: "开始新对话，保留历史记录", hint: "", template: "", alone: "" },
 ];
 
 /// The command that makes a manuscript's typed citations the library's (`manuscript::TypedCites`): what the
@@ -1950,7 +1951,7 @@ pub fn command_name_problem<'a>(name: &str, mut others: impl Iterator<Item = &'a
 pub enum Input {
     /// A request for the model: the message itself, or what a slash command stands for.
     Ask(String),
-    /// `/new`: leave this conversation and start another.
+    /// `/new` or `/clear`: leave this conversation and start another.
     NewChat,
     /// `/compact`: have what was said so far summarised, and go on from the summary.
     Compact,
@@ -3784,7 +3785,9 @@ mod tests {
         // Letters of it in the description of a command or a skill do not put that one in the way of it.
         let bacteria = [Command { name: "strains".into(), about: "Compare bacteria".into(), template: "{}".into() }];
         assert!(slash_matches("/ria", &bacteria, &[], &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[], &[]).len() == 1);
-        assert_eq!(read_input("/new", &[], &[], &[]).unwrap(), Input::NewChat);
+        for typed in ["/new", "/clear", "  /clear  "] {
+            assert_eq!(read_input(typed, &[], &[], &[]).unwrap(), Input::NewChat);
+        }
         assert_eq!(read_input("/compact", &[], &[], &[]).unwrap(), Input::Compact);
         // Whether the assistant asks: one of two words, and nothing is granted by the name alone or by any other.
         assert_eq!((read_input("/permission full", &[], &[], &[]).unwrap(), read_input(" /permission  ASK ", &[], &[], &[]).unwrap()), (Input::Permission { full: true }, Input::Permission { full: false }));
@@ -3830,16 +3833,16 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "style-check", "润色", "empty"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
         let offers = slash_matches("/", &own, &[], &[]);
-        assert!(offers.iter().all(|offer| offer.custom == !SLASH.iter().any(|command| command.name == offer.name) && offer.runs == matches!(offer.name.as_str(), "new" | "compact" | "roundtable" | "werewolf" | "guandan")));
+        assert!(offers.iter().all(|offer| offer.custom == !SLASH.iter().any(|command| command.name == offer.name) && offer.runs == matches!(offer.name.as_str(), "new" | "clear" | "compact" | "roundtable" | "werewolf" | "guandan")));
 
         let problem = |name: &str| command_name_problem(name, own.iter().map(|command| command.name.as_str()));
         for good in ["methods-check", "检查方法", "a_1"] { assert_eq!(problem(good), None, "{good}") }
-        for bad in ["", "a b", "a/b", "{}", "Style", "new", "cite", "润色", "style-check", &"a".repeat(33)] { assert!(problem(bad).is_some(), "{bad}") }
+        for bad in ["", "a b", "a/b", "{}", "Style", "new", "clear", "cite", "润色", "style-check", &"a".repeat(33)] { assert!(problem(bad).is_some(), "{bad}") }
     }
 
     #[test]
@@ -3902,11 +3905,12 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[], &[]).is_err());
-        assert_eq!(names("/c"), ["cite", "compare", "citecheck", "compact"]);
+        assert_eq!(names("/c"), ["cite", "compare", "citecheck", "compact", "clear"]);
+        assert_eq!(names("/cl"), ["clear"]);
         assert_eq!(names("/RE"), ["review"]);
         // Found by what it does, after those found by name.
         assert_eq!(names("/配"), ["cite"]);
