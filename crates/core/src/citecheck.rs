@@ -31,10 +31,10 @@ pub const ALONE: &str = "这次对话正在读的那篇文献；在写作页的�
 pub const WHOLE: &str = "逐条核查一篇论文里的每一处引用是否合理：被引的文献有没有说过这件事，能不能支持引用它的那句话。要核查的是：{}。
 
 做法：
-1. 取出引用。文献库里的文献用 read_citations，写作页的稿件用 read_manuscript_citations；从头一批一批取，第一次用 resume=true 从未完成处读取，按第 3 步保存并自动接着取。需要重查已完成的条目时用 from 和 details=true，不传 resume。不要自己从正文里找引用：读到的正文里没有上标的编号，会漏。跨页、跨栏的句子可能只取到半句，看不明白时用 read_fulltext 读那一页；取到的其实不是引用（作者单位的编号、公式的编号）时，照样列出这一处，写「不是引用」。
+1. 这是一次完整的整篇核查。自动逐批执行到所有可读条目和复核都处理完毕。取出引用。文献库里的文献用 read_citations，写作页的稿件用 read_manuscript_citations；从头一批一批取，第一次用 resume=true 从未完成处读取，按第 3 步保存并自动接着取。需要重查已完成的条目时用 from 和 details=true，不传 resume。不要自己从正文里找引用：读到的正文里没有上标的编号，会漏。跨页、跨栏的句子可能只取到半句，看不明白时用 read_fulltext 读那一页；取到的其实不是引用（作者单位的编号、公式的编号）时，照样列出这一处，写「不是引用」。
 2. 逐处核对这一批。先看每条引用在句子里要支持哪一点：编号紧跟着哪半句，就该支持哪半句；几篇一起引时，各自支持其中一份就够。有全文的（fullText）看 candidates 里它自己的原文：已经把这一点说清楚的，直接下结论；没有候选、fair 为 false、只说到一部分，或者句子里有数字、条件、因果、比较而候选没有对上时，再到被引文献里查：用 find_passages（句子和文献不是同一种语言时，在 queries 里给出文献语言的检索词）、search_fulltext 或 read_fulltext。要查几篇时在同一步里一起调用。只有摘要的（abstract），摘要全文在 abstracts 里。若标有 published，提交时填 published=true、page=0。
 按每篇文献的 focus 和原句拆开论断。区分作者自己的结果、类比对象和已有工作，不能要求被引文献报告本稿的新数据。matches 是页文本（可能是表格或图注），anchors 是线索。实体编号、单位和区间要对到同一对象，查清表头、脚注、比较组和方向。possibleSecondary 为转引线索，读 context 与前后句，区分文中引用前人的估计和本文结果。checkContext 或候选缺少关键实体时先查完整编号及别名，不能据检索未命中断言全文未提及。需要看图例、颜色或行列时用 inspect_citation_page 核实指定页，查 supplements 里的副表用 read_table，PDF 附件用 resourceId。版本存疑（versionWarning）或怀疑原文不符时，可用 check_published_abstract 核查发表版摘要，遵守用户的联网限制。未取得发表版不能声称已查过。只有题录或文字乱码时也可用同一工具找摘要，补到后用 resume=true 重新取最新 revision。
-3. 每批写出简要依据后，必须调用 record_citation_checks 一次，传原目标 manuscript 或 paperId、revision、results 数组。每项填 n 和 verdict（supported 支持、partial 部分支持、secondary 转引、missing 未找到依据、contradicted 相反、uncertain 无法判断），有疑问填 reason。evidence 数组逐篇填本句 source 序号、page、quote 原文短摘录，不能只给标题。只看过摘要要标明，缺证据用 uncertain。工具会直接返回下一批 citations，无需另调读取。若保存失败，修正并重交本批。带 review 的条目是二次复核，包括摘录可定位但归属或编号可疑的支持项。先看 reviewFor，检查新增上下文、对照原始结果后再填 reviewed=true，给最终判断和理由。没有 citations 时查 progress.finishedReadable，勿把 pendingReview 当成已核对。继续时用 resume=true，以保存进度为准。
+3. 每批先核实证据并简短列出逐项依据，随即调用 record_citation_checks，传原目标 manuscript 或 paperId、revision、results 数组。每项填 n 和 verdict（supported 支持、partial 部分支持、secondary 转引、missing 未找到依据、contradicted 相反、uncertain 无法判断），有疑问填 reason。evidence 数组逐篇填本句 source 序号、page、quote 原文短摘录，不能只给标题。只看过摘要要标明，缺证据用 uncertain。工具会直接返回下一批 citations，无需另调读取。若保存失败，修正并重交本批。带 review 的条目是二次复核，包括摘录可定位但归属或编号可疑的支持项。先看 reviewFor，检查新增上下文、对照原始结果后再填 reviewed=true，给最终判断和理由。没有 citations 时查 progress.finishedReadable，勿把 pendingReview 当成已核对。收到下一批时直接核对并保存，不要求用户回复或确认。仅以工具返回的进度为准，progress.finishedReadable 为 false 时不能结束。输出过长时缩小批次，优先保存已有判断。
 
 每一处这样写，开头都是「第 n 处（第 p 页）」，稿件写节名：
 - 没有问题的写一行：所引的编号或文献、结论、一处原文摘录。
@@ -44,7 +44,7 @@ pub const WHOLE: &str = "逐条核查一篇论文里的每一处引用是否合�
 4. 能核对的都核对完后，看第一批结果里的 unchecked：不在文献库里的（notInLibrary），直接调用 import_cited_works 把它们收进来并找全文，一次最多 30 条，多的在同一步里分几次调用；界面会先问用户同不同意，不用在对话里再问。收进来以后，用 read_citations 的 numbers 取引用它们的句子，接着核对。用户不同意，就不要再收。稿件引用的文献都在文献库里，没有文字的列出来，请用户添加 PDF。
 5. 最后严格照工具最新 progress 的 total、checked、counts、basis、pendingReview、remaining、unavailable、incompleteSources 汇总，逐项照录数字，不自行心算。fullText 表示材料可用，不代表看过全文。incompleteSources 中的编号须标明来源核查不全。有问题的按严重程度列出第几处和一句话的原因；没有核对的按原因列出编号（不在文献库、没有全文也没有摘要、参考文献表里没有认出），疑似手打的引用（typed）有几处也写上。没有核对的只说没有核对，不要凭印象判断。
 
-要求：摘录写成 [P3 p.5 \"逐字的一句原文\"]，必须逐字出自那一页，不翻译、不改写、不把几处拼成一句；界面会拿它和原文逐字比对；原句只在方括号里写一次，外面不再抄。「没有找到依据」要在查过全文之后才能说，并说明查了哪些部分。只有摘要的，摘录写成 [P3 \"摘要里的一句原文\"]，说明依据只是摘要；摘要里没有提到，或者只说到这句话的一部分，都写「无法判断」，不算有问题；摘要说的和这句话不一致，才算有问题。一句话引了几篇而有的没有核对时，缺的那一点可能出自没有核对的那几篇，也写「无法判断」。步数快用完时，写清楚核对到第几处，告诉用户回复「继续」就从下一处接着核查。";
+要求：摘录写成 [P3 p.5 \"逐字的一句原文\"]，必须逐字出自那一页，不翻译、不改写、不把几处拼成一句；界面会拿它和原文逐字比对；原句只在方括号里写一次，外面不再抄。「没有找到依据」要在查过全文之后才能说，并说明查了哪些部分。只有摘要的，摘录写成 [P3 \"摘要里的一句原文\"]，说明依据只是摘要；摘要里没有提到，或者只说到这句话的一部分，都写「无法判断」，不算有问题；摘要说的和这句话不一致，才算有问题。一句话引了几篇而有的没有核对时，缺的那一点可能出自没有核对的那几篇，也写「无法判断」。有疑点也要记录并继续其余条目。中断后用 resume=true 从已保存的进度恢复。";
 
 /// The text whose every citation is to be checked, when what follows the command names no more than that: nothing, the
 /// words for all of it, or papers alone (`[@Wu2025]`, `P3`). `None` for a sentence, which is checked by itself.
@@ -273,6 +273,7 @@ mod tests {
         let read = |typed: &str| match crate::ai::read_input(typed, &[], &[], &[]) { Ok(crate::ai::Input::Ask(prompt)) => prompt, other => panic!("{other:?}") };
         for typed in ["/citecheck", "/citecheck  ", "/citecheck 全文"] { assert!(read(typed).contains(ALONE) && read(typed).contains("read_citations"), "{typed}") }
         assert!(read("/citecheck [@Wu2025]").contains("要核查的是：[@Wu2025]。") && read("/citecheck P3").contains("要核查的是：P3。"));
+        assert!(read("/citecheck").contains("progress.finishedReadable") && !read("/citecheck").contains("告诉用户回复"));
         // A sentence is checked by itself, the paper it is from named or not.
         for typed in ["/citecheck Roots grow toward water [6].", "/citecheck [@Wu2025] 第 2 页：Roots grow [6]", "/citecheck [@tag:root]", "/citecheck PIN1"] {
             assert!(!read(typed).contains("read_citations") && read(typed).contains("核查下面这处引用"), "{typed}");

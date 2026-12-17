@@ -338,6 +338,8 @@ pub struct Chat {
     pub(crate) phone: Option<crate::remote::Asked>,
     /// Requests made for the question being answered.
     pub steps: usize,
+    /// Progress for this question's whole-document citation check only.
+    pub(crate) citation_run: crate::chat_run::citation::Run,
     /// The step whose request the service failed, by where its answer piece stood among `messages`: everything before it is
     /// in `wire`, so 继续 sends the request again from there and the calls already run stay done (`Workspace::continue_chat`).
     pub(crate) stalled: Option<usize>,
@@ -599,6 +601,7 @@ impl Chat {
             wire: vec![],
             protocol: None,
             steps: 0,
+            citation_run: Default::default(),
             stalled: None,
             cut_off: false,
             resuming: false,
@@ -819,6 +822,7 @@ impl Chat {
         self.wire.clear();
         self.protocol = None;
         self.steps = 0;
+        self.citation_run = Default::default();
         self.stalled = None;
         self.cut_off = false;
         self.resuming = false;

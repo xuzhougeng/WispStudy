@@ -330,6 +330,13 @@ fn report(store: &mut Store, target: &str, cites: Vec<Citing>, works: Vec<Work>,
     });
     out["revision"] = json!(progress.revision);
     out["progress"] = progress.summary(cites.len(), &all_readable, args["details"] == true);
+    if resume && out["progress"]["finishedReadable"] == false {
+        out["nextAction"] = json!(if rows.is_empty() {
+            "仍有未完成的引用。用同一目标、resume=true 重新读取，去掉 numbers 筛选。"
+        } else {
+            "继续核对本批并调用 record_citation_checks 保存，带 review 的条目须二次核对后填 reviewed=true。不要等待用户确认下一批。"
+        });
+    }
     if !abstracts.is_empty() { out["abstracts"] = json!(abstracts) }
     if let Some(next) = batch.last().and_then(|last| remaining.iter().skip_while(|n| *n != last).nth(1)) { out["next"] = json!(next + 1) }
     if from == 1 && only.is_empty() {

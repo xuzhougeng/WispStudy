@@ -128,12 +128,14 @@ fn results_are_atomic_resumable_and_invalidated_by_edits() {
     second["verdict"] = json!("uncertain");
     let pending = f.save(rev, json!([second])).unwrap();
     assert_eq!(pending["progress"]["pendingReview"], json!([2]));
+    assert!(pending["nextAction"].as_str().unwrap().contains("reviewed=true"));
     assert_eq!(pending["citations"][0]["review"]["verdict"], "uncertain");
     second["reviewed"] = json!(true);
     let done = f.save(rev, json!([second])).unwrap();
     assert_eq!(done["progress"]["counts"]["uncertain"], 1);
     assert_eq!(done["progress"]["checked"], 2);
     assert_eq!(done["citations"], json!([]));
+    assert!(done.get("nextAction").is_none());
     f.store.save_section_body(&f.section, "Changed [@Test2024].\n\nGrowth decreased [@Test2024].").unwrap();
     assert!(f.save(rev, json!([one])).is_err());
     let new = f.read();
