@@ -153,12 +153,13 @@ pub fn shown(held: &[Held], order: &[(usize, usize)], kind: Kind, library: Optio
     order.iter().copied().filter(|&(of, at)| held.get(of).is_some_and(|one| library.is_none_or(|id| one.library == id) && one.says(kind, at, words))).collect()
 }
 
-/// Whether every word is found in a paper's record: its title, authors, journal, year, identifiers, tags and notes.
+/// Whether every word is found in a paper's record: its title, authors, journal, year, identifiers, tags and notes,
+/// or in its name in one word (`cite::one_word`).
 /// The words are lowercase already.
 pub fn paper_matches(paper: &Paper, words: &[String]) -> bool {
     if words.is_empty() { return true }
     let mut hay = [paper.title.as_str(), paper.authors.as_str(), paper.journal.as_str(), paper.doi.as_str(), paper.pmid.as_str(), paper.notes.as_str()].join("\n");
-    if let Some(year) = paper.year { hay.push_str(&format!("\n{year}")) }
+    if let Some(year) = paper.year { hay.push_str(&format!("\n{year}\n{}", crate::cite::one_word(paper))) }
     for tag in &paper.tags { hay.push('\n'); hay.push_str(tag) }
     let hay = hay.to_lowercase();
     words.iter().all(|word| hay.contains(word.as_str()))
@@ -265,6 +266,7 @@ mod tests {
         assert!(shown(&held, &order, Kind::Figures, Some("roots"), &search_words("stomata")).is_empty());
         let papers = merged(&held, Kind::Papers);
         assert_eq!(shown(&held, &papers, Kind::Papers, None, &search_words("zhang 2021 根")), papers);
+        assert_eq!(shown(&held, &papers, Kind::Papers, None, &search_words("Zhang2021")), papers);
         assert_eq!(shown(&held, &papers, Kind::Papers, None, &search_words("auxin")), [(0, 0)]);
         assert_eq!(shown(&held, &merged(&held, Kind::Intros), Kind::Intros, None, &search_words("临床")).len(), 2);
         assert_eq!((Kind::from_key("methods"), Kind::from_key("notes")), (Some(Kind::Methods), None));

@@ -155,7 +155,7 @@ impl Figure {
         if words.is_empty() { return true }
         let mut hay = [self.label.as_str(), self.legend.as_str(), self.notes.as_str(), self.file_name.as_str()].join("\n");
         for tag in &self.tags { hay.push('\n'); hay.push_str(tag) }
-        if let Some(paper) = paper { hay.push_str(&format!("\n{}\n{}\n{}\n{}", paper.title, paper.authors, paper.journal, paper.year.map(|y| y.to_string()).unwrap_or_default())) }
+        if let Some(paper) = paper { hay.push_str(&format!("\n{}", crate::filter::byline(paper))) }
         let hay = hay.to_lowercase();
         words.iter().all(|word| hay.contains(word.as_str()))
     }
@@ -816,7 +816,7 @@ mod tests {
     fn figures_are_found_by_their_words_and_their_paper() {
         let paper = Paper { title: "Auxin and the root stem cell niche".into(), authors: "Zhang, Wei".into(), year: Some(2021), ..Default::default() };
         let figure = Figure { label: "Fig. 2".into(), legend: "Confocal images of WOX5 expression.".into(), tags: vec!["共聚焦".into(), "root".into()], notes: "配色好看".into(), ..Default::default() };
-        for (query, found) in [("", true), ("wox5 confocal", true), ("共聚焦", true), ("配色", true), ("zhang 2021", true), ("fig. 2 niche", true), ("leaf", false), ("wox5 leaf", false)] {
+        for (query, found) in [("", true), ("wox5 confocal", true), ("共聚焦", true), ("配色", true), ("zhang 2021", true), ("Zhang2021", true), ("fig. 2 niche", true), ("leaf", false), ("wox5 leaf", false)] {
             assert_eq!(figure.matches(Some(&paper), &search_words(query)), found, "{query}");
         }
         assert!(!figure.matches(None, &search_words("zhang")));
