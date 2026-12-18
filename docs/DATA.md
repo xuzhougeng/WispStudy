@@ -26,6 +26,7 @@
 | 压缩前的 PDF | 文献库文件夹里的 `removed/`，名字是附件 ID（压缩过不止一次时加 `-1`、`-2`）；数据库表 `former_files` 记着它的 SHA-256，再导入原文件时认得是哪篇文献 |
 | 撤销一次导入时移出的文献记录 | 文献库文件夹里的 `removed/undone-import-<批次号>.bib`（BibTeX，可以再导入）；处理过的文献不移出 |
 | 署名：谁改了稿件的什么（题目、大纲、每段文字、批注，改前和改后的内容、时间、哪台电脑、助手写的还写明模型） | 文献库的 `wisp-paper.sqlite` 中 `changes` 表（改动记录），`members` 表（在这个文献库里写过的人：编号、名字、颜色），`section_blocks` 表（每节现在的各段与记录里的段落编号），`change_queue` 表（刚写下、还没整理成按段记录的改动，读记录前整理）；旧版本打开时不认识这几张表，照常使用，只是它的改动不记 |
+| 助手的批注被你删掉或忽略时留下的记录（针对哪几个字、它说了什么、是采纳过的、已处理的还是没有采纳的），再让助手审阅时带给它，免得重提 | 文献库的 `wisp-paper.sqlite` 中 `review_past` 表；只在这台电脑上，不随共享文件夹同步 |
 | 收回稿件往返包时对方的改动建议 | 文献库的 `wisp-paper.sqlite` 中 `manuscript_comments` 表，`origin` 为 `member`，`member`、`proposal`、`blocks` 三列记着是谁的、哪种改动、带来的段落编号；采纳的段落算谁写的，先记在 `change_credits` 表里，整理改动记录时用掉 |
 | 共享文件夹的连接（它在这台电脑上的路径）、各设备的记录已同步到哪里、别处同一篇文献在这里对应的编号 | 文献库的 `wisp-paper.sqlite` 中 `share_link`、`share_sent`、`share_aliases` 表；每篇文献上次记录下的共享部分在 `paper_views` 表 |
 | 小组服务器：服务器上记录的统一顺序、每台设备属于哪位成员；成员这边连着哪个服务器、已收到第几条 | 文献库的 `wisp-paper.sqlite` 中 `serve_log`、`serve_devices`（服务器）和 `serve_link`（成员）表；收发的文件按内容存在文献库的 `.serve-files/` 里（导出文献库时不带） |
