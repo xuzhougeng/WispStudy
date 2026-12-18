@@ -3888,7 +3888,7 @@ mod tests {
         store.save_section_body(&intro, "Roots grow two metres down into the soil.\n\nThey take up water.\n\nA new paragraph.").unwrap();
         store.add_section(&made.id, "Outlook", "discussion").unwrap();
         store.add_comment(&made.id, &intro, "take up water", "And salts?", "Xu", comment::PERSON).unwrap();
-        let remark = store.add_remarks(&made.id, &methods, &[comment::Remark { quote: "We grew plants.".into(), body: "说明品种".into(), suggestion: "We grew Arabidopsis.".into() }]).unwrap();
+        let remark = store.add_remarks(&made.id, &methods, &[comment::Remark { quote: "We grew plants.".into(), body: "说明品种".into(), suggestion: "We grew Arabidopsis.".into(), ..Default::default() }]).unwrap();
         store.add_comment(&made.id, &methods, "words that are gone", "Lost its place.", "Xu", comment::PERSON).unwrap();
         let now = store.manuscript(&made.id).unwrap().unwrap();
         let (out, _) = store.manuscript_word(&now, &store.comments(&made.id).unwrap(), true, "Xu", cite::Style::AuthorYear).unwrap();

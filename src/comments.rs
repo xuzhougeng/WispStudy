@@ -87,6 +87,44 @@ pub enum Do {
     FromReview(String),
 }
 
+/// Whether a review is of the whole section: nothing is selected, or what is selected are the words of one of its
+/// comments. Pointing at a comment's card selects its words, and so do taking its proposal and taking it back:
+/// words the person did not pick themself are not what they ask about. (A review after 采纳 read only the words
+/// just put in, and found something to say of them every time.)
+fn reviews_whole(text: &str, selection: &Range<usize>, comments: &[Comment], section: &str) -> bool {
+    let Some(picked) = text.get(selection.clone()).map(str::trim).filter(|picked| !picked.is_empty()) else { return true };
+    comments.iter().any(|comment| comment.section_id == section && comment::locate(picked, &comment.quote, None).is_some_and(|found| found == (0..picked.len())))
+}
+
+/// The comments of one section, for `comment::earlier`.
+fn section_comments(list: &[Comment], section: &str) -> Vec<Comment> {
+    list.iter().filter(|comment| comment.section_id == section).cloned().collect()
+}
+
+/// What the line under the review's button says of a review that came: how many remarks it left, and whatever
+/// else the person would not see from the cards: that the assistant holds the section to be ready, what it held
+/// back in a review after others (`again`) with nothing asked for (`wished`), what still waits from before,
+/// what was lost. `whole`: the review was of the section, not of words selected in it.
+fn review_said(count: usize, review: &comment::Review, whole: bool, again: bool, wished: bool, waiting: usize) -> String {
+    let what = if whole { tf!("这一节", "this section") } else { tf!("选中的文字", "the selection") };
+    let mut said = match (count, again && !wished, review.ready) {
+        (0, _, true) => tf!("助手认为{}可以了：没有必须改的地方。", "The assistant holds {} to be ready: nothing in it must be changed.", what),
+        (0, true, false) => t("助手没有新的批注。").to_string(),
+        (0, false, false) => t("助手没有要说的。").to_string(),
+        (count, true, _) => tn!("复审：助手又留了 {n} 条它认为必须改的批注。", "A second look: the assistant left {n} it holds must be seen to.", count, "comment"),
+        (count, false, true) => tn!("助手留了 {n} 条批注，都是可改可不改的：它认为{}已经可以了。", "The assistant left {n}, none of which must be taken: it holds {} to be ready.", count, "comment", what),
+        (count, false, false) => tn!("助手留了 {n} 条批注。", "The assistant left {n}.", count, "comment"),
+    };
+    let mut add = |more: String| {
+        if crate::i18n::is_english() { said.push(' ') }
+        said.push_str(&more);
+    };
+    if review.held > 0 { add(tn!("另有 {n} 处它觉得可改可不改，没有留下；想看的话，在上面写一句想让它看什么再审。", "It held back {n} that may stay as written; to see them, say above what it should look at and review again.", review.held, "remark")) }
+    if again && waiting > 0 { add(tn!("之前的 {n} 条还在等你处理。", "{n} from before still waiting for you.", waiting, "comment")) }
+    if review.lost > 0 { add(tn!("另有 {n} 条引的原文在稿件里找不到，没有留下。", "{n} more quoted text not found in the manuscript and left nothing.", review.lost, "remark")) }
+    said
+}
+
 impl Commenting {
     pub fn new(list: Vec<Comment>, source: Option<Source>, cx: &mut Context<Workspace>) -> (Self, Vec<Subscription>) {
         let wish = cx.new(|cx| TextInput::new("想让助手看什么，可不填。例如：补充方法细节", cx));
@@ -340,10 +378,11 @@ impl Workspace {
             Do::Back(id) => self.comment_back(&id, cx),
             Do::Drop(id) => {
                 let Some(lib) = self.lib.as_mut() else { return };
-                // Another member's change left as it was: recorded, so they are asked about the words kept here.
+                // Another member's change left as it was: recorded, so they are asked about the words kept here. A remark of
+                // the assistant's leaves what became of it, so the next review does not say it again (`put_comment_away`).
                 let member = lib.writing.comments.list.iter().find(|comment| comment.id == id && comment.origin == comment::MEMBER && comment.proposes()).cloned();
                 let left = member.is_some();
-                let removed = match member { Some(proposal) => lib.store.keep_mine(&proposal), None => lib.store.remove_comment(&id) };
+                let removed = match member { Some(proposal) => lib.store.keep_mine(&proposal), None => lib.store.put_comment_away(&id) };
                 if let Err(err) = removed { return self.fail(format!("{err:#}"), cx) }
                 // The words kept are recorded as this person's again: the margin reads whose they are anew.
                 if left { lib.writing.signing.stale = true }
@@ -508,7 +547,7 @@ impl Workspace {
             let editor = writing.editor.read(cx);
             (editor.text().to_string(), editor.selection())
         };
-        let whole = selection.is_empty();
+        let whole = reviews_whole(&text, &selection, &writing.comments.list, &writing.section_id);
         let scope = if whole { text } else { text[selection].to_string() };
         let scope_text = scope.clone();
         let (manuscript_id, section_id) = (writing.manuscript.clone(), writing.section_id.clone());
@@ -516,11 +555,15 @@ impl Workspace {
         let wish = writing.comments.wish.read(cx).text().trim().to_string();
         // What others said about this text, for the assistant to answer first.
         let theirs: Vec<(String, String, String)> = writing.comments.list.iter().filter(|comment| comment.origin != comment::ASSISTANT && comment.state == comment::OPEN && comment.section_id == section_id && (comment.quote.is_empty() || comment::locate(&scope, &comment.quote, None).is_some())).map(|comment| (comment.quote.clone(), comment.author.clone(), comment.body.clone())).collect();
+        // What the reviews before this one came to, of the words now to be reviewed: the comments that are still here, and those put away.
+        let past = lib.store.remarks_put_away(&section_id).unwrap_or_default();
+        let earlier = comment::earlier(&scope, &section_comments(&writing.comments.list, &section_id), &past);
+        let wished = !wish.is_empty();
         writing.side = Side::Comments;
         writing.side_open = true;
         let comments = &mut writing.comments;
         (comments.error, comments.note) = (String::new(), String::new());
-        let request = comment::review_prompt(&language, &name, &scope, &wish, &theirs, reply_in).and_then(|(system, message)| ai::plain_request(&profile, &system, &message));
+        let request = comment::review_prompt(&language, &name, &scope, &wish, &theirs, &earlier, reply_in).and_then(|(system, message)| ai::plain_request(&profile, &system, &message));
         let request = match request {
             Ok(request) => request,
             Err(error) => {
@@ -541,24 +584,23 @@ impl Workspace {
                 cx.notify();
                 // The section as it stands now: it may have been written on meanwhile.
                 let Some(text) = writing.manuscripts.iter().flat_map(|m| &m.sections).find(|section| section.id == section_id).map(|section| section.body.clone()) else { return };
-                let (remarks, lost) = match reply.and_then(|reply| comment::parse_review(&reply, &text)) {
-                    Ok(read) => read,
+                // What stands of the earlier reviews now: a proposal may have been taken while this one was written.
+                let earlier = comment::earlier(&scope_text, &section_comments(&writing.comments.list, &section_id), &past);
+                let review = match reply.and_then(|reply| comment::parse_review(&reply, &text, &earlier, wished)) {
+                    Ok(review) => review,
                     Err(error) => return writing.comments.error = error,
                 };
-                // A new review of the same text takes the place of the last one's remarks that still wait: those taken or marked as dealt with stay.
-                let superseded: Vec<String> = writing.comments.list.iter().filter(|comment| comment.origin == comment::ASSISTANT && comment.state == comment::OPEN && comment.section_id == section_id && (whole || comment::locate(&scope_text, &comment.quote, None).is_some())).map(|comment| comment.id.clone()).collect();
+                // Remarks that still wait stay, and the review adds to them (it was told of them, and holds no second
+                // one on their words). Those whose words the section no longer has go: there is nothing left to take.
+                let superseded: Vec<String> = writing.comments.list.iter().filter(|comment| whole && comment.origin == comment::ASSISTANT && comment.state == comment::OPEN && comment.section_id == section_id && comment::locate(&text, &comment.quote, None).is_none()).map(|comment| comment.id.clone()).collect();
                 for id in &superseded { let _ = lib.store.remove_comment(id); }
                 writing.comments.list.retain(|comment| !superseded.contains(&comment.id));
-                let fresh = remarks;
-                match lib.store.add_remarks(&manuscript_id, &section_id, &fresh) {
+                let waiting = earlier.iter().filter(|one| one.fate == comment::Fate::Waiting).count();
+                match lib.store.add_remarks(&manuscript_id, &section_id, &review.remarks) {
                     Ok(made) => {
                         let count = made.len();
                         if writing.manuscript == manuscript_id { writing.comments.list.extend(made) }
-                        writing.comments.note = match (count, lost) {
-                            (0, 0) => t("助手没有要说的。").to_string(),
-                            (count, 0) => tf!("助手留了 {count} 条批注。", "The assistant left {count} comments."),
-                            (count, lost) => tf!("助手留了 {count} 条批注；另有 {lost} 条引的原文在稿件里找不到，没有留下。", "The assistant left {count} comments; {lost} more quoted text not found in the manuscript and were dropped."),
-                        };
+                        writing.comments.note = review_said(count, &review, whole, !earlier.is_empty(), wished, waiting);
                     }
                     Err(err) => writing.comments.error = format!("{err:#}"),
                 }
@@ -854,7 +896,10 @@ impl Workspace {
         let writing = &lib.writing;
         let comments = &writing.comments;
         let text = writing.editor.read(cx).text().to_string();
-        let selected = !writing.editor.read(cx).selection().is_empty();
+        let selection = writing.editor.read(cx).selection();
+        let selected = !selection.is_empty();
+        // What the review's button says it is about is what a press reviews (`comment_review`).
+        let part = !reviews_whole(&text, &selection, &comments.list, &writing.section_id);
         let configured = self.settings.profile_for_or_default(Task::Chat).missing().is_none();
         let shown = self.comments_in_order(&text);
         let done = shown.iter().filter(|(_, comment)| comment.state == comment::DONE).count();
@@ -887,7 +932,7 @@ impl Workspace {
                             .items_center()
                             .flex_wrap()
                             .gap(px(6.))
-                            .when(configured && !comments.busy, |d| d.child(small("comment-review", Some("sparkle"), if selected { t("让助手审阅选中的文字").into() } else { t("让助手审阅这一节").into() }).on_click(self.on(Cmd::Comment(Do::Review), cx))))
+                            .when(configured && !comments.busy, |d| d.child(small("comment-review", Some("sparkle"), if part { t("让助手审阅选中的文字").into() } else { t("让助手审阅这一节").into() }).on_click(self.on(Cmd::Comment(Do::Review), cx))))
                             .when(!configured, |d| d.child(ui::ghost_button("comment-settings", Some("settings-gear"), Some(t("配置模型后可以让助手审阅").into())).h(text_px(28.)).text_size(text_px(12.)).on_click(self.on(Cmd::OpenSettings(SettingsPage::Ai), cx))))
                             .when(comments.busy, |d| d.child(div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(ui::spinner("comment-busy", 12., Theme::accent())).child(t("助手正在审阅…"))).child(small("comment-stop", None, t("停止").into()).on_click(self.on(Cmd::Comment(Do::Stop), cx))))
                             .child(small("comment-write", None, if selected { t("给选中的文字写批注").into() } else { t("写批注").into() }).on_click(self.on(Cmd::Comment(Do::Write), cx))),
@@ -1098,8 +1143,20 @@ fn quoted(quote: &str, anchored: bool) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{clipped, is_manuscript_file, take_file};
+    use super::{clipped, is_manuscript_file, reviews_whole, take_file};
     use std::path::Path;
+    use wisp_core::comment::Comment;
+
+    #[test]
+    fn words_a_comment_left_selected_are_not_what_a_review_is_of() {
+        let text = "Roots grow down. Root hairs take up water.\n\nThey are short-lived.";
+        let comments = [Comment { section_id: "s1".into(), quote: "Root hairs take up water.".into(), ..Default::default() }, Comment { section_id: "s2".into(), quote: "They are short-lived.".into(), ..Default::default() }];
+        let at = |words: &str| text.find(words).map(|at| at..at + words.len()).unwrap();
+        // Nothing selected, and the words 采纳 or a click on the card selected: the section.
+        assert!(reviews_whole(text, &(4..4), &comments, "s1") && reviews_whole(text, &at("Root hairs take up water."), &comments, "s1"));
+        // Words the person picked, a part of a comment's words, and the words of another section's comment: those words.
+        assert!(!reviews_whole(text, &at("Roots grow down."), &comments, "s1") && !reviews_whole(text, &at("take up water"), &comments, "s1") && !reviews_whole(text, &at("They are short-lived."), &comments, "s1"));
+    }
 
     #[test]
     fn files_a_manuscript_can_start_from() {

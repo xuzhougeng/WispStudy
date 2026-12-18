@@ -1732,6 +1732,7 @@
   "这条批注所指的文字已经改动，找不到了：可以照它的建议自己改，再删掉批注。": "The text this comment is about has changed and cannot be found. Make the change by hand, then remove the comment.",
   "改后的文字又被改动过，找不到了：可以在「历史版本」里找回原来的文字。": "The changed text was edited again and cannot be found. The original is in the section's version history.",
   "助手没有要说的。": "The assistant has nothing to add.",
+  "助手没有新的批注。": "The assistant has no new comments.",
   "。文件里未接受的修订按接受后的文字读入": ". Tracked changes in the file were read as accepted",
   "这份综述已经不在了。": "This review no longer exists.",
   "候选句": "Candidates",
