@@ -32,12 +32,25 @@ pub enum ManuscriptExport {
 /// number after it when that name is taken: nothing is written over), and what the toast says of it.
 fn library_beside(path: &std::path::Path, records: &[(i64, String)]) -> String {
     let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
-    let Some(beside) = (1..100).map(|n| path.with_file_name(if n == 1 { format!("{stem}.enl") } else { format!("{stem}-{n}.enl") })).find(|beside| !beside.exists()) else { return String::new() };
+    let Some(beside) = (1..100).map(|n| path.with_file_name(if n == 1 { format!("{stem}.enl") } else { format!("{stem}-{n}.enl") })).find(|beside| !beside.exists() && !beside.with_extension("Data").exists()) else { return tf!("。同名文库过多，未能新建 EndNote 文库。", ". Too many existing libraries with this name. No EndNote library was created.") };
     let name = beside.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
     match wisp_core::endnote::library(&beside, records) {
-        Ok(()) => tf!("。所引的 {} 篇文献在旁边的 EndNote 文库 {name} 里", ". The {} cited papers are in the EndNote library {name} beside it", records.len()),
-        Err(err) => tf!("。旁边的 EndNote 文库没有写成：{err:#}", ". The EndNote library beside it was not written: {err:#}"),
+        Ok(()) => tf!("。已回读核对配套库 {name} 的 {} 条记录。EndNote 转换后请在 Word 中刷新核对。", ". Verified {} records in {name} on disk. Refresh in Word after EndNote converts the library.", records.len()),
+        Err(err) => tf!("。配套库 {name} 写入或核对失败：{err:#}", ". Could not write or verify {name}: {err:#}"),
     }
+}
+
+pub(crate) struct WordExport {
+    pub bytes: Vec<u8>,
+    pub note: String,
+    records: wisp_core::endnote::Records,
+}
+
+fn save_document(path: &std::path::Path, bytes: &[u8], records: &wisp_core::endnote::Records) -> std::io::Result<String> {
+    std::fs::write(path, bytes)?;
+    if records.is_empty() { return Ok(String::new()) }
+    if std::fs::read(path)? != bytes { return Err(std::io::Error::other(tf!("Word 文件写入后回读不一致，未生成配套库", "The Word file changed on disk. No library was created."))) }
+    Ok(library_beside(path, records))
 }
 
 impl Writing {
@@ -758,6 +771,7 @@ impl Workspace {
         if manuscript.sections.iter().all(|s| s.body.trim().is_empty()) { return self.fail(t("这份稿件还没有写什么。"), cx) }
         // What a Word file was made of: said once it is written.
         let mut note = String::new();
+        let mut records = vec![];
         let (bytes, extension) = match kind {
             // A part goes among other text, without the manuscript's title.
             ManuscriptExport::Copy if manuscript::is_part(&manuscript) => {
@@ -771,9 +785,10 @@ impl Workspace {
             }
             ManuscriptExport::Markdown => (manuscript::markdown(&manuscript).into_bytes(), "md"),
             ManuscriptExport::Docx | ManuscriptExport::DocxTracked | ManuscriptExport::DocxZotero | ManuscriptExport::DocxEndNote => match self.manuscript_word(&manuscript, kind) {
-                Ok((bytes, said)) => {
-                    note = said;
-                    (bytes, "docx")
+                Ok(word) => {
+                    note = word.note;
+                    records = word.records;
+                    (word.bytes, "docx")
                 }
                 Err(error) => return self.fail(error, cx),
             },
@@ -787,17 +802,14 @@ impl Workspace {
         let name = format!("{}.{extension}", file_name(&title));
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
         let pictures = if kind == ManuscriptExport::Markdown { self.markdown_pictures(&manuscript) } else { vec![] };
-        // For EndNote, the works the file cites go beside it as a library of EndNote's.
-        let records = if kind == ManuscriptExport::DocxEndNote { self.manuscript_endnote_records(&manuscript) } else { vec![] };
         let picked = self.pick_new_path(Pick::Manuscript, &directory, &name, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(extension); }
-                let result = std::fs::write(&path, bytes);
+                let result = save_document(&path, &bytes, &records);
                 let note = if result.is_ok() && !pictures.is_empty() { pictures_beside(&path, &pictures) } else { note };
-                let note = if result.is_ok() && !records.is_empty() { format!("{note}{}", library_beside(&path, &records)) } else { note };
                 this.update(cx, |this, cx| match result {
-                    Ok(()) => this.say(tf!("已导出到 {}{note}", "Exported to {}{note}", path.display()), cx),
+                    Ok(beside) => this.say(tf!("已导出到 {}{note}{beside}", "Exported to {}{note}{beside}", path.display()), cx),
                     Err(err) => this.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
                 })
                 .ok();
@@ -808,7 +820,7 @@ impl Workspace {
 
     /// The manuscript as a Word file with its comments, and what was done in words: one that came from a Word file is that file written again.
     /// `kind` is which Word file: plain, with its changes as revisions, or with its citations as Zotero's or EndNote's fields.
-    pub(crate) fn manuscript_word(&self, manuscript: &Manuscript, kind: ManuscriptExport) -> Result<(Vec<u8>, String), String> {
+    pub(crate) fn manuscript_word(&self, manuscript: &Manuscript, kind: ManuscriptExport) -> Result<WordExport, String> {
         let (track, zotero, endnote) = (kind == ManuscriptExport::DocxTracked, kind == ManuscriptExport::DocxZotero, kind == ManuscriptExport::DocxEndNote);
         let Some(lib) = self.lib.as_ref() else { return Err(String::new()) };
         let part = manuscript::is_part(manuscript);
@@ -830,7 +842,8 @@ impl Workspace {
         let (done, from_file) = written.map_err(|err| tf!("没有导出：{err:#}", "Not exported: {err:#}"))?;
         let mut said = vec![];
         if zotero && done.fields == 0 { said.push(t("稿件里没有引用，没有可交给 Zotero 的").to_string()) }
-        if endnote && done.fields == 0 { said.push(t("稿件里没有引用，没有可交给 EndNote 的").to_string()) }
+        if let Some(issue) = done.endnote_warnings.first() { said.push(tf!("有 {} 处需在 Word 核对，首处为 {issue}", "{} items need review in Word, starting at {issue}", done.endnote_warnings.len())) }
+        if endnote && done.endnote_records.is_empty() { said.push(tf!("没有可写入 EndNote 配套库的引用", "No citations could be written to a companion library")) }
         if zotero && done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 Zotero 的域，在 Word 里点 Zotero 的 Refresh 接手", "{} citations and the reference list are Zotero fields: press Refresh on Zotero's tab in Word to take over", done.fields)) }
         if zotero && done.fields > 0 && !style_named { said.push(t("Zotero 第一次用时会让你选引用样式").to_string()) }
         if endnote && done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 EndNote 的域，在 Word 的 EndNote 选项卡里点 Update Citations and Bibliography 接手", "{} citations and the reference list are EndNote fields: press Update Citations and Bibliography on EndNote's tab in Word to take over", done.fields)) }
@@ -865,7 +878,8 @@ impl Workspace {
         if done.formulas_left > 0 { said.push(tf!("{} 个公式转不成 Word 公式，留着 LaTeX 原文", "{} formulas could not be made Word equations and stay as LaTeX", done.formulas_left)) }
         // A picture whose file is gone, or a WebP, which Word does not read: its caption stands alone.
         if !done.left_out.is_empty() { said.push(tf!("{} 张图片没有放进去（文件不在了，或是 Word 读不了的 WebP）", "{} pictures left out (file missing, or a WebP, which Word cannot read)", done.left_out.len())) }
-        Ok((done.bytes, if said.is_empty() { String::new() } else { tf!("（{}）", " ({})", said.join(if crate::i18n::is_english() { ", " } else { "，" })) }))
+        let note = if said.is_empty() { String::new() } else { tf!("（{}）", " ({})", said.join(if crate::i18n::is_english() { ", " } else { "，" })) };
+        Ok(WordExport { bytes: done.bytes, note, records: done.endnote_records })
     }
 
     /// The pictures a manuscript's Markdown names, with where each is kept. The file names them by their place in
@@ -904,22 +918,12 @@ impl Workspace {
     }
 
     fn write_word_of(&mut self, manuscript: Manuscript, path: std::path::PathBuf, kind: ManuscriptExport, cx: &mut Context<Self>) {
-        let records = if kind == ManuscriptExport::DocxEndNote { self.manuscript_endnote_records(&manuscript) } else { vec![] };
-        match self.manuscript_word(&manuscript, kind).and_then(|(bytes, said)| std::fs::write(&path, bytes).map(|_| said).map_err(|err| err.to_string())) {
-            Ok(said) => {
-                let beside = if records.is_empty() { String::new() } else { library_beside(&path, &records) };
+        match self.manuscript_word(&manuscript, kind).and_then(|word| save_document(&path, &word.bytes, &word.records).map(|beside| (word.note, beside)).map_err(|err| err.to_string())) {
+            Ok((said, beside)) => {
                 self.say(tf!("已导出到 {}{said}{beside}", "Exported to {}{said}{beside}", path.display()), cx)
             }
             Err(error) => self.fail(error, cx),
         }
-    }
-
-    /// The works a manuscript cites as the records of an EndNote library, each under the number the Word file
-    /// written for EndNote names it by (`Store::manuscript_endnote_records`); none when it cites nothing.
-    fn manuscript_endnote_records(&self, manuscript: &Manuscript) -> Vec<(i64, String)> {
-        let Some(lib) = self.lib.as_ref() else { return vec![] };
-        let Ok(style) = wisp_core::csl::style(if manuscript.cite_style.is_empty() { &self.settings.cite_style } else { &manuscript.cite_style }, &self.data_root()) else { return vec![] };
-        lib.store.manuscript_endnote_records(manuscript, style).unwrap_or_default()
     }
 
     /// The folder that holds the libraries, and the citation styles the person added (`csl::FOLDER`).

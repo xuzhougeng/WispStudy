@@ -72,6 +72,7 @@ pub enum Linking {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CiteNote {
     pub taken: Option<Taken>,
+    pub health: wisp_core::endnote::Health,
     pub typed: Option<TypedCites>,
     pub linking: Linking,
 }
@@ -97,12 +98,20 @@ impl CiteNote {
     /// None for a file that cites nothing a note is about.
     pub fn of(draft: &Draft, new: usize) -> Option<CiteNote> {
         let taken = draft.cites.as_ref().map(|cites| Taken { manager: cites.manager.clone(), cites: cites.cites.len(), papers: cites.works.len(), new, beside: cites.others.iter().filter(|other| other.follows()).count(), left: cites.left, broken: cites.broken });
-        (taken.is_some() || draft.typed.is_some()).then_some(CiteNote { taken, typed: draft.typed, linking: Linking::Offered })
+        let health = draft.endnote_health.clone();
+        (taken.is_some() || draft.typed.is_some() || health != Default::default()).then_some(CiteNote { taken, health, typed: draft.typed, linking: Linking::Offered })
     }
 
     /// What it says, in one paragraph.
     pub fn said(&self) -> String {
         let mut said = String::new();
+        if self.health != Default::default() {
+            said.push_str(&tf!("原稿副本已保留。", "A copy of the original is saved. "));
+            if !self.health.large_numbers.is_empty() { said.push_str(&tf!("{} 个 EndNote 源编号过大，配套库将重新编号。", "{} oversized EndNote record numbers will be reassigned in the companion library. ", self.health.large_numbers.len())) }
+            if self.health.deleted > 0 { said.push_str(&tf!("删除修订中有 {} 组引用。", "{} citation groups occur in tracked deletions. ", self.health.deleted)) }
+            if self.health.short_read_risk > 0 { said.push_str(&tf!("{} 组引用有 Word 读取不全的风险，导出时会给可读的域补齐换行。", "{} groups risk incomplete reads in Word. Export adds the missing line endings to readable fields. ", self.health.short_read_risk)) }
+            if let Some(issue) = self.health.issues.first() { said.push_str(&tf!("有 {} 处需核对，首处为 {issue}。", "{} items need review, starting at {issue}. ", self.health.issues.len())) }
+        }
         if let Some(taken) = &self.taken {
             said.push_str(&tf!("文件里的 {} 处 {} 引用已经换成稿件的引用，关联到文献库的 {} 篇文献", "{} {} citations of the file are the manuscript's own now, tied to {} papers of the library", taken.cites, taken.manager, taken.papers));
             if taken.new > 0 { said.push_str(&tf!("（其中 {} 篇随文件新收进了文献库）", " ({} of them came into the library with the file)", taken.new)) }

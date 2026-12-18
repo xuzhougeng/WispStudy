@@ -2886,6 +2886,10 @@ pub struct Options {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rewritten {
     pub bytes: Vec<u8>,
+    /// Records paired with this exact Word export, in the order of its bibliography.
+    pub endnote_records: crate::endnote::Records,
+    /// Parts and locations that could not be reconciled safely with that bibliography.
+    pub endnote_warnings: Vec<String>,
     /// Paragraphs left as they were, changed, put in and taken out.
     pub kept: usize,
     pub changed: usize,
