@@ -95,7 +95,7 @@ def read(path, source=False):
     bibliography = [line for line in bibliography if "doi.org/" in line]
     print(path.name, "groups", len(groups), "deleted", len(deleted), "works", len(records),
           "comments", len(comments), "bibliography", len(bibliography))
-    return groups, deleted, records, counts, revisions, media, bibliography
+    return groups, deleted, records, counts, revisions, media, bibliography, libraries
 
 
 def library(path, converted=False):
@@ -121,13 +121,19 @@ def main():
     parser.add_argument("documents", type=Path, nargs="+")
     parser.add_argument("--converted", type=Path)
     args = parser.parse_args()
-    groups, deleted, records, counts, revisions, media, _ = read(args.source, source=True)
+    groups, deleted, records, counts, revisions, media, _, _ = read(args.source, source=True)
     rows = library(args.library)
+    native = None
     if args.converted:
         check(library(args.converted, True) == rows, "native conversion changed records")
+        with sqlite3.connect(args.converted.resolve().as_uri() + "?mode=ro&immutable=1", uri=True) as db:
+            # Observed in the EndNote 2025 format. Other versions may use different metadata.
+            result = db.execute("SELECT value FROM misc WHERE code=14").fetchone()
+            if result:
+                native = result[0].decode() if isinstance(result[0], bytes) else result[0]
     check({doi: (None, *row[1:]) for doi, row in rows.items()} == records, "source metadata differs")
     for i, path in enumerate(args.documents):
-        active, history, saved, parts, changes, images, bibliography = read(path)
+        active, history, saved, parts, changes, images, bibliography, libraries = read(path)
         check([x[0] for x in active] == [x[0] for x in groups], "cited works or their order changed")
         check([x[0] for x in history] == [x[0] for x in deleted], "deleted citations changed")
         check(saved == rows, "travelling records differ from library")
@@ -136,10 +142,14 @@ def main():
             check(changes == revisions and images == media, "export changed revisions or images")
         else:
             check(active == groups, "updated citation display numbers changed")
+            if images != media:
+                print("Review media quality. Word changed the embedded image files on save.")
+        if args.converted and libraries != {native}:
+            print("Native link unconfirmed. Travelling and converted library IDs differ or are unavailable.")
         check(len(bibliography) == len(rows), "bibliography length changed")
         for doi, row in rows.items():
             check(doi in bibliography[row[0] - 1], "bibliography order mismatch")
-    print("Verified", len(rows), "works across", len(args.documents), "documents")
+    print("Verified citations for", len(rows), "works across", len(args.documents), "documents")
 
 
 if __name__ == "__main__":
