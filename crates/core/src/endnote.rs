@@ -19,12 +19,9 @@
 //!   `word/settings.xml`). None are written: a file that came from EndNote keeps its own, and for any other
 //!   EndNote formats with the style chosen in it, as it does a citation pasted into a new document.
 //!
-//! A work is to EndNote its number in a library. One that came here in a field of a Word file keeps what
-//! that field said of it (`Store::keep_endnote_record`): library, number and record are written back as they
-//! came, so the file returns to the person's own library as it left. Any other work gets a number of this
-//! library's own (`Store::endnote_known`), under an id made for it, and travels in the file. So does one whose
-//! field names no library and no number (a file another program wrote has `<RecNum>0</RecNum>` in every
-//! citation): its record is kept as it came, but for the name.
+//! Source identity and metadata belong to the manuscript (`Cited::endnote`). A new companion library has
+//! its own numbering, shared with the travelling records. EndNote 2025 can assign its own native library
+//! identifier on conversion. The travelling identifier is not a promise of a native link.
 //!
 //! One work is one record in a file, wherever it is cited: EndNote lists a work twice that a table names by one
 //! record and the text by another. So the citations in tables and notes, and those that stay as the file has them,
@@ -36,16 +33,22 @@
 //! records and their numbers stay: seen with a library of 187, #478). That newer form cannot be written
 //! from outside (its sort keys are EndNote's own code), which is why the older one is.
 //!
-//! Not seen: that EndNote's plug-in takes such a file over. No machine here has Word with EndNote; the tests
-//! read the file back with `restyle::inspect`, as EndNote's own files are read.
+//! See also the Windows Word/CWYW regression in scripts/ and the final package check in `fields`.
 
 use crate::import::{inside_all, xml_text};
 use crate::model::Paper;
 use crate::store::Store;
 use anyhow::{Context, Result, bail};
 use rusqlite::{OptionalExtension, params};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+
+mod fields;
+pub use fields::{Health, health};
+pub(crate) use fields::{check_body, finish, inspect};
+
+// Some EndNote 2025 sort indexes truncate record numbers to their low 24 bits.
+const MAX_NUMBER: usize = 0xff_ffff;
 
 pub(crate) const SCHEMA: &str = r#"
 -- What EndNote knows a paper by (`endnote`): the library it is of there and its number in it, and for a
@@ -71,7 +74,7 @@ const CITE: &str = "ADDIN EN.CITE";
 const IN_CODE: usize = 2000;
 
 /// What EndNote knows a paper by.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Known {
     /// The id of the EndNote library the work is of (`db-id`): 36 letters and digits.
     pub library: String,
@@ -170,6 +173,51 @@ pub(crate) fn carried(xml: &str) -> (String, String) {
 
 // ---- the library beside the file
 
+/// The record XML in a Word file is a manuscript snapshot, independent of the shared paper.
+pub type Snapshots = BTreeMap<String, Known>;
+pub type Records = Vec<(i64, String)>;
+
+/// Format the bibliography from the same metadata that will travel in the fields. Only the
+/// temporary copies used to render this manuscript change. Keep the identifiers used by cite::Index.
+pub(crate) fn apply_snapshots(papers: &mut [Paper], snapshots: &Snapshots) -> Result<()> {
+    for paper in papers {
+        if let Some(source) = snapshots.get(&paper.id) {
+            let mut original = crate::import::endnote_record(&source.record).context("稿件中的 EndNote 题录无法解析")?;
+            original.id = paper.id.clone();
+            original.added_at = paper.added_at.clone();
+            *paper = original;
+        }
+    }
+    Ok(())
+}
+
+/// A change in order or identity must not silently reuse the same (library, number) for a different
+/// paper. Re-exporting the same ordered works, including after re-import, keeps the travelling id.
+pub(crate) fn companion(ids: &[&str], index: &crate::cite::Index, snapshots: &Snapshots) -> Result<(HashMap<String, Known>, Records)> {
+    use sha2::{Digest, Sha256};
+    if ids.len() > MAX_NUMBER { bail!("EndNote 配套库的文献数超出兼容范围。") }
+    let mut digest = Sha256::new();
+    for id in ids {
+        let paper = index.paper(id).context("找不到稿件引用的文献")?;
+        for value in [&paper.doi, &paper.pmid, &paper.title, &paper.authors, &paper.year.unwrap_or_default().to_string()] {
+            digest.update(value.as_bytes());
+            digest.update([0]);
+        }
+    }
+    let library = format!("{:x}", digest.finalize())[..36].to_string();
+    let mut names = HashMap::new();
+    let mut records = Vec::with_capacity(ids.len());
+    for (i, &id) in ids.iter().enumerate() {
+        let number = (i + 1) as i64;
+        let paper = index.paper(id).context("找不到稿件引用的文献")?;
+        let carried = snapshots.get(id).map(|source| renamed(&source.record, &library, number)).unwrap_or_default();
+        let known = Known { number, library: library.clone(), record: carried };
+        records.push((number, record(paper, &known, index.key(id).unwrap_or_default(), false)));
+        if names.insert(id.to_string(), known).is_some() { bail!("参考文献表中有重复的文献。") }
+    }
+    Ok((names, records))
+}
+
 /// The columns of `enl_refs`, the one table of an EndNote library as EndNote X8 to 21 keep it (and
 /// `import::parse_endnote_library` reads it).
 const TABLE: &str = "CREATE TABLE enl_refs(id INTEGER PRIMARY KEY AUTOINCREMENT,trash_state INTEGER NOT NULL DEFAULT 0,text_styles TEXT NOT NULL DEFAULT \"\",reference_type INTEGER NOT NULL DEFAULT 0,author TEXT NOT NULL DEFAULT \"\",year TEXT NOT NULL DEFAULT \"\",title TEXT NOT NULL DEFAULT \"\",pages TEXT NOT NULL DEFAULT \"\",secondary_title TEXT NOT NULL DEFAULT \"\",volume TEXT NOT NULL DEFAULT \"\",number TEXT NOT NULL DEFAULT \"\",number_of_volumes TEXT NOT NULL DEFAULT \"\",secondary_author TEXT NOT NULL DEFAULT \"\",place_published TEXT NOT NULL DEFAULT \"\",publisher TEXT NOT NULL DEFAULT \"\",subsidiary_author TEXT NOT NULL DEFAULT \"\",edition TEXT NOT NULL DEFAULT \"\",keywords TEXT NOT NULL DEFAULT \"\",type_of_work TEXT NOT NULL DEFAULT \"\",date TEXT NOT NULL DEFAULT \"\",abstract TEXT NOT NULL DEFAULT \"\",label TEXT NOT NULL DEFAULT \"\",url TEXT NOT NULL DEFAULT \"\",tertiary_title TEXT NOT NULL DEFAULT \"\",tertiary_author TEXT NOT NULL DEFAULT \"\",notes TEXT NOT NULL DEFAULT \"\",isbn TEXT NOT NULL DEFAULT \"\",custom_1 TEXT NOT NULL DEFAULT \"\",custom_2 TEXT NOT NULL DEFAULT \"\",custom_3 TEXT NOT NULL DEFAULT \"\",custom_4 TEXT NOT NULL DEFAULT \"\",alternate_title TEXT NOT NULL DEFAULT \"\",accession_number TEXT NOT NULL DEFAULT \"\",call_number TEXT NOT NULL DEFAULT \"\",short_title TEXT NOT NULL DEFAULT \"\",custom_5 TEXT NOT NULL DEFAULT \"\",custom_6 TEXT NOT NULL DEFAULT \"\",section TEXT NOT NULL DEFAULT \"\",original_publication TEXT NOT NULL DEFAULT \"\",reprint_edition TEXT NOT NULL DEFAULT \"\",reviewed_item TEXT NOT NULL DEFAULT \"\",author_address TEXT NOT NULL DEFAULT \"\",caption TEXT NOT NULL DEFAULT \"\",custom_7 TEXT NOT NULL DEFAULT \"\",electronic_resource_number TEXT NOT NULL DEFAULT \"\",translated_author TEXT NOT NULL DEFAULT \"\",translated_title TEXT NOT NULL DEFAULT \"\",name_of_database TEXT NOT NULL DEFAULT \"\",database_provider TEXT NOT NULL DEFAULT \"\",research_notes TEXT NOT NULL DEFAULT \"\",language TEXT NOT NULL DEFAULT \"\",access_date TEXT NOT NULL DEFAULT \"\",last_modified_date TEXT NOT NULL DEFAULT \"\",record_properties TEXT NOT NULL DEFAULT \"\",added_to_library INTEGER NOT NULL DEFAULT 0,record_last_updated INTEGER NOT NULL DEFAULT 0,reserved3 INTEGER NOT NULL DEFAULT 0,fulltext_downloads TEXT NOT NULL DEFAULT \"\",read_status TEXT NOT NULL DEFAULT \"\",rating TEXT NOT NULL DEFAULT \"\",reserved7 TEXT NOT NULL DEFAULT \"\",reserved8 TEXT NOT NULL DEFAULT \"\",reserved9 TEXT NOT NULL DEFAULT \"\",reserved10 TEXT NOT NULL DEFAULT \"\")";
@@ -235,22 +283,18 @@ fn row(record: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// An EndNote library (`.enl`) of these records at `path`, which must not be there yet: each record
-/// (`record`, whole) under the number given, as the citations of the Word file beside it name it. Two
-/// records under one number (works of two EndNote libraries) cannot both keep it: the later one gets the
-/// next free number, and is found in the library by what it is, not by that number.
+/// A fresh library always uses 1..=N in bibliography order. External record numbers can be PMIDs,
+/// duplicates, zero, or beyond what a native sort index can represent.
 pub fn library(path: &Path, records: &[(i64, String)]) -> Result<()> {
-    if path.exists() { bail!("{} 已存在，不会覆盖。", path.display()) }
+    if records.len() > MAX_NUMBER { bail!("EndNote 配套库的文献数超出兼容范围。") }
+    std::fs::File::create_new(path).with_context(|| format!("无法新建 {}，已存在的文件不会覆盖。", path.display()))?;
     let written = (|| -> rusqlite::Result<()> {
         let mut db = rusqlite::Connection::open(path)?;
         let tx = db.transaction()?;
         tx.execute_batch(TABLE)?;
         let now = crate::time::now_millis() / 1000;
-        let mut taken: Vec<i64> = vec![];
-        let mut free = records.iter().map(|(number, _)| *number).max().unwrap_or(0);
-        for (number, record) in records {
-            let id = if *number > 0 && !taken.contains(number) { *number } else { free += 1; free };
-            taken.push(id);
+        for (position, (_, record)) in records.iter().enumerate() {
+            let id = (position + 1) as i64;
             let values = row(record);
             let columns: Vec<&str> = values.iter().map(|(column, _)| *column).collect();
             let marks: Vec<String> = (0..values.len()).map(|n| format!("?{}", n + 4)).collect();
@@ -264,6 +308,21 @@ pub fn library(path: &Path, records: &[(i64, String)]) -> Result<()> {
         let _ = std::fs::remove_file(path);
         return Err(err).with_context(|| format!("无法写入 {}", path.display()));
     }
+    // Reopen the actual file read-only. Check every record in order, including the fields that
+    // distinguish different versions of one article. A failure here must reach the caller.
+    let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut statement = db.prepare("SELECT id,author,year,title,volume,pages,electronic_resource_number,accession_number FROM enl_refs ORDER BY id")?;
+    let mut rows = statement.query([])?;
+    for (i, (_, xml)) in records.iter().enumerate() {
+        let id = (i + 1) as i64;
+        let saved = rows.next()?.context("EndNote 配套库缺少记录")?;
+        if saved.get::<_, i64>(0)? != id { bail!("EndNote 配套库第 {id} 条编号不符。") }
+        for (column, value) in row(xml) {
+            if let Ok(index) = saved.as_ref().column_index(column)
+                && saved.get::<_, String>(index)? != value { bail!("EndNote 配套库第 {id} 条的 {column} 回读不符。") }
+        }
+    }
+    if rows.next()?.is_some() { bail!("EndNote 配套库包含多余记录。") }
     Ok(())
 }
 
@@ -285,7 +344,7 @@ impl Store {
     }
 
     /// What EndNote knows each of these papers by. One it does not know yet gets a number of this library's
-    /// own, after every number kept, under the id EndNote is to know this library by (made the first time),
+    /// own, after every locally allocated number, under the id EndNote is to know this library by (made the first time),
     /// and keeps it: a file exported again names its works as the one before did.
     pub fn endnote_known(&self, paper_ids: &[&str]) -> Result<HashMap<String, Known>> {
         paper_ids.iter().map(|id| Ok((id.to_string(), self.endnote_named(id)?))).collect()
@@ -296,7 +355,7 @@ impl Store {
         let kept = self.db.query_row("SELECT library, number, record FROM endnote_records WHERE paper_id = ?1", [paper_id], |r| Ok(Known { library: r.get(0)?, number: r.get(1)?, record: r.get(2)? })).optional()?;
         if let Some(known) = kept { return Ok(known) }
         let own: Option<String> = self.db.query_row("SELECT library FROM endnote_records WHERE record = '' OR own = 1 LIMIT 1", [], |r| r.get(0)).optional()?;
-        let known = Known { library: own.unwrap_or_else(library_id), number: self.db.query_row("SELECT COALESCE(MAX(number), 0) + 1 FROM endnote_records", [], |r| r.get(0))?, record: String::new() };
+        let known = Known { library: own.unwrap_or_else(library_id), number: self.db.query_row("SELECT COALESCE(MAX(number), 0) + 1 FROM endnote_records WHERE own = 1", [], |r| r.get(0))?, record: String::new() };
         self.db.execute("INSERT INTO endnote_records(paper_id, library, number, record, own) VALUES (?1, ?2, ?3, '', 1)", params![paper_id, known.library, known.number])?;
         Ok(known)
     }
@@ -336,21 +395,21 @@ mod tests {
     }
 
     #[test]
-    fn a_library_file_holds_each_record_under_its_number_and_is_read_back() {
+    fn a_library_uses_dense_numbers_even_for_collisions_and_pmids() {
         let folder = std::env::temp_dir().join(crate::model::new_id("enl"));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("cited.enl");
         let (first, second) = (paper("p1", "Zhang, Wei; Li, Qiang", 2024, "Root hairs & water"), paper("p2", "Bono, M", 2019, "根毛"));
         let own = |number| Known { library: "w".repeat(36), number, record: String::new() };
         let book = "<record><rec-number>12</rec-number><ref-type name=\"Book\">6</ref-type><contributors><authors><author>MacFarlane, John</author></authors></contributors><titles><title>Assessment sensitivity</title></titles><dates><year>2014</year></dates><pub-location>Oxford</pub-location><publisher>OUP Oxford</publisher><isbn>0191021245</isbn></record>".to_string();
-        // Two records under 12: the second one of them gets the next free number.
-        library(&path, &[(12, book), (3, record(&first, &own(3), "Zhang2024", false)), (12, record(&second, &own(12), "Bono2019", false))]).unwrap();
+        // Two records under 12, and one with a PMID as its number.
+        library(&path, &[(40168994, record(&first, &own(40168994), "Zhang2024", false)), (12, book), (12, record(&second, &own(12), "Bono2019", false))]).unwrap();
         let db = rusqlite::Connection::open(&path).unwrap();
         let rows: Vec<(i64, i64, String, String, String, String, String, String)> = db.prepare("SELECT id, reference_type, author, title, year, publisher, label, abstract FROM enl_refs ORDER BY id").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
         assert_eq!(rows, [
-            (3, 0, "Zhang, Wei\rLi, Qiang".to_string(), "Root hairs & water".to_string(), "2024".to_string(), String::new(), "Zhang2024".to_string(), "Water moves.\rRoots follow.".to_string()),
-            (12, 1, "MacFarlane, John".to_string(), "Assessment sensitivity".to_string(), "2014".to_string(), "OUP Oxford".to_string(), String::new(), String::new()),
-            (13, 0, "Bono, M".to_string(), "根毛".to_string(), "2019".to_string(), String::new(), "Bono2019".to_string(), "Water moves.\rRoots follow.".to_string()),
+            (1, 0, "Zhang, Wei\rLi, Qiang".to_string(), "Root hairs & water".to_string(), "2024".to_string(), String::new(), "Zhang2024".to_string(), "Water moves.\rRoots follow.".to_string()),
+            (2, 1, "MacFarlane, John".to_string(), "Assessment sensitivity".to_string(), "2014".to_string(), "OUP Oxford".to_string(), String::new(), String::new()),
+            (3, 0, "Bono, M".to_string(), "根毛".to_string(), "2019".to_string(), String::new(), "Bono2019".to_string(), "Water moves.\rRoots follow.".to_string()),
         ]);
         drop(db);
         // The reader of EndNote's libraries takes it for one.
@@ -370,8 +429,8 @@ mod tests {
         store.keep_endnote_record("P1", &Known { number: 99, ..theirs.clone() }).unwrap();
         let known = store.endnote_known(&["P1", "P2", "P3"]).unwrap();
         assert_eq!(known["P1"], theirs);
-        // Numbers of this library's own come after every number kept, under one id.
-        assert_eq!((known["P2"].number, known["P3"].number, known["P2"].record.as_str()), (41, 42, ""));
+        // Numbers of this library's own are independent of external ids.
+        assert_eq!((known["P2"].number, known["P3"].number, known["P2"].record.as_str()), (1, 2, ""));
         assert!(known["P2"].library == known["P3"].library && known["P2"].library.len() == 36 && known["P2"].library != theirs.library && known["P2"].library.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
         assert_eq!(store.endnote_known(&["P3", "P2"]).unwrap()["P2"], known["P2"]);
         // A number given here gives way when the person's own file says what the paper is.
@@ -383,9 +442,9 @@ mod tests {
         store.keep_endnote_record("P3", &nameless).unwrap();
         store.keep_endnote_record("P4", &nameless).unwrap();
         let known = store.endnote_known(&["P3", "P4", "P5"]).unwrap();
-        assert_eq!((known["P3"].number, known["P4"].number, known["P5"].number), (42, 43, 44));
+        assert_eq!((known["P3"].number, known["P4"].number, known["P5"].number), (2, 3, 4));
         assert!(known["P3"].library == known["P4"].library && known["P4"].library == known["P5"].library && !known["P4"].library.is_empty());
-        assert!(known["P4"].record.starts_with(&format!("<rec-number>43</rec-number><foreign-keys><key app=\"EN\" db-id=\"{}\" timestamp=", known["P4"].library)) && known["P4"].record.ends_with(">43</key></foreign-keys><ref-type name=\"Electronic Article\">43</ref-type>"), "{}", known["P4"].record);
+        assert!(known["P4"].record.starts_with(&format!("<rec-number>3</rec-number><foreign-keys><key app=\"EN\" db-id=\"{}\" timestamp=", known["P4"].library)) && known["P4"].record.ends_with(">3</key></foreign-keys><ref-type name=\"Electronic Article\">43</ref-type>"), "{}", known["P4"].record);
         store.keep_endnote_record("P4", &Known { number: 50, ..theirs.clone() }).unwrap();
         assert_eq!(store.endnote_known(&["P4"]).unwrap()["P4"], Known { number: 50, ..theirs });
     }

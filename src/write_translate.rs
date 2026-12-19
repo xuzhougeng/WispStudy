@@ -1857,7 +1857,7 @@ impl Workspace {
                 let Some(manuscript) = self.build_bilingual_manuscript(&id, &code) else { return };
                 if manuscript.sections.iter().all(|s| s.body.trim().is_empty()) { return self.fail(t("这份稿件还没有写什么。"), cx) }
                 let (bytes, note) = match self.manuscript_word(&manuscript, ManuscriptExport::Docx) {
-                    Ok(done) => done,
+                    Ok(done) => (done.bytes, done.note),
                     Err(err) => return self.fail(err, cx),
                 };
                 let base = self.lib.as_ref().and_then(|l| l.writing.manuscripts.iter().find(|m| m.id == id)).map(|m| crate::manuscripts::file_name(crate::i18n::manuscript_title(m))).unwrap_or_else(|| manuscript::UNTITLED.to_string());
