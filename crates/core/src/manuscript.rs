@@ -823,7 +823,7 @@ pub fn plain_sections(manuscript: &Manuscript) -> String {
 /// the section as a heading as many levels under the section's (of `level`)
 /// as `heading_down` reads in its marks, the words with their bold, italic, strike-through,
 /// code, underline and colours (`docx::Look::of`). Empty for a line that says nothing (blank, a fence, a rule).
-fn word_paragraph(body: &str, line: &markdown::Line, level: u8) -> String {
+fn word_paragraph(body: &str, line: &markdown::Line, level: u8, set: Set) -> String {
     let mut runs = String::new();
     for piece in &line.pieces {
         let text = match piece.part {
@@ -840,10 +840,199 @@ fn word_paragraph(body: &str, line: &markdown::Line, level: u8) -> String {
         (1.., 0, _) => format!("Heading{}", (heading_down(line.heading) + level).min(6)),
         (_, 1.., _) => "Quote".into(),
         (_, _, true) => "Code".into(),
+        _ if set.front => "TitlePage".into(),
+        _ if set.list => "Bibliography".into(),
+        _ if line.item.is_some() => "ListParagraph".into(),
+        _ if line.picture.is_some() || legend(&markdown::plain_line(body, line)) => "Caption".into(),
         _ => String::new(),
     };
-    let style = if style.is_empty() { String::new() } else { format!("<w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>") };
-    format!("<w:p>{style}{runs}</w:p>")
+    let caption = set.keep && style == "Caption";
+    let keep = if caption { "<w:keepNext/>" } else { "" };
+    // A table's caption stands close over it; the text after a table a line from it.
+    let apart = match (set.apart, caption) {
+        (true, true) => "<w:spacing w:before=\"240\" w:after=\"120\"/>",
+        (true, false) => "<w:spacing w:before=\"240\"/>",
+        (false, true) => "<w:spacing w:after=\"120\"/>",
+        (false, false) => "",
+    };
+    let style = if style.is_empty() { String::new() } else { format!("<w:pStyle w:val=\"{style}\"/>") };
+    let ppr = format!("{style}{keep}{apart}");
+    let ppr = if ppr.is_empty() { ppr } else { format!("<w:pPr>{ppr}</w:pPr>") };
+    format!("<w:p>{ppr}{runs}</w:p>")
+}
+
+/// How a line of a section is set beyond what its Markdown says (`word_paragraph`).
+#[derive(Clone, Copy, Default)]
+struct Set {
+    /// A line of the title page: the authors, their affiliations, whom to write to.
+    front: bool,
+    /// An entry of a reference list.
+    list: bool,
+    /// A table comes next: a caption stays on its page.
+    keep: bool,
+    /// A table came before: the paragraph stands a line apart from it.
+    apart: bool,
+}
+
+/// A paragraph of a title page as a journal wants it: its words, those raised (the numbers of the affiliations, the
+/// mark of whom to write to), and whether it is the line of the authors, which stands in the middle.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FrontLine {
+    pub text: String,
+    pub raised: Vec<Range<usize>>,
+    pub authors: bool,
+}
+
+/// The lines of a title page written one author to a line (`Name: affiliation`), set as journals ask for them: each
+/// name with the numbers of its affiliations raised after it and a `*` for whom to write to, the affiliations listed
+/// once each under their numbers, and the line of correspondence marked with the `*`.
+///
+/// ```text
+/// Zhou-Geng Xu, Jianing Gao                     Zhou-Geng Xu¹, Jianing Gao²*
+/// Zhou-Geng Xu: Lab A, Shanghai.          →     ¹Lab A, Shanghai.
+/// Jianing Gao: Westlake University.             ²Westlake University.
+/// Correspondence: Jianing Gao, j@w.cn.          *Correspondence: Jianing Gao, j@w.cn.
+/// ```
+///
+/// An author with more than one affiliation has them apart by `;`; authors with the same one share its number. Lines
+/// that are neither (keywords, a running title) stay as they are. `None` when the lines are not written so: no line of
+/// names, a name already marked, or no affiliation said by a name of that line.
+pub(crate) fn title_page(lines: &[&str]) -> Option<Vec<FrontLine>> {
+    let lines: Vec<&str> = lines.iter().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
+    fn said(line: &str) -> Option<(&str, &str)> {
+        line.split_once([':', '：']).map(|(head, rest)| (head.trim(), rest.trim()))
+    }
+    let corresponding = |head: &str| {
+        let head = head.trim_start_matches('*').to_lowercase();
+        head.starts_with("correspond") || head.starts_with("通讯作者") || head.starts_with("通信作者") || head.starts_with("联系人")
+    };
+    // The line of names: the first one that says nothing under a heading of its own.
+    let at = lines.iter().position(|line| said(line).is_none())?;
+    let line = lines[at];
+    let chinese = line.contains(['，', '、']);
+    let names: Vec<&str> = line.split([',', ';', '，', '、', '；', '&']).flat_map(|part| part.split(" and ")).map(|name| name.trim().trim_start_matches("and ").trim()).filter(|name| !name.is_empty()).collect();
+    if names.is_empty() || names.iter().any(|name| name.contains(|c: char| c.is_ascii_digit() || matches!(c, '*' | '†' | '^' | '¹' | '²' | '³')) || name.split_whitespace().count() > 5) { return None }
+    let known = |head: &str| names.iter().position(|name| name.eq_ignore_ascii_case(head.trim()));
+    // The affiliations, numbered as the authors first name them.
+    let mut places: Vec<String> = vec![];
+    let mut of: Vec<Vec<usize>> = vec![vec![]; names.len()];
+    let mut taken = vec![false; lines.len()];
+    for (n, line) in lines.iter().enumerate() {
+        let Some((head, rest)) = said(line) else { continue };
+        let Some(author) = known(head) else { continue };
+        taken[n] = true;
+        for place in rest.split(['；', ';']).map(|place| place.trim()).filter(|place| !place.is_empty()) {
+            let number = places.iter().position(|kept| kept == place).unwrap_or_else(|| {
+                places.push(place.to_string());
+                places.len() - 1
+            });
+            if !of[author].contains(&number) { of[author].push(number) }
+        }
+    }
+    if places.is_empty() { return None }
+    let correspondence = lines.iter().position(|line| said(line).is_some_and(|(head, _)| corresponding(head)));
+    let starred: Vec<bool> = names.iter().map(|name| correspondence.is_some_and(|n| lines[n].contains(name))).collect();
+    // The numbers in the order the authors name them.
+    let mut order: Vec<usize> = vec![];
+    for number in of.iter().flatten() {
+        if !order.contains(number) { order.push(*number) }
+    }
+    let label = |number: usize| (order.iter().position(|&n| n == number).unwrap_or(number) + 1).to_string();
+    let mut authors = FrontLine { text: String::new(), raised: vec![], authors: true };
+    for (n, name) in names.iter().enumerate() {
+        if n > 0 { authors.text.push_str(if chinese { "，" } else { ", " }) }
+        authors.text.push_str(name);
+        let mut mark = of[n].iter().map(|&number| label(number)).collect::<Vec<_>>().join(",");
+        if starred[n] { mark.push('*') }
+        if !mark.is_empty() {
+            authors.raised.push(authors.text.len()..authors.text.len() + mark.len());
+            authors.text.push_str(&mark);
+        }
+    }
+    let mut out = vec![];
+    let mut placed = false;
+    for (n, line) in lines.iter().enumerate() {
+        if n == at {
+            out.push(authors.clone());
+        } else if taken[n] {
+            // The affiliations stand where the first of the lines that said them stood.
+            if placed { continue }
+            placed = true;
+            for &number in &order {
+                let mark = label(number);
+                out.push(FrontLine { text: format!("{mark}{}", places[number]), raised: std::iter::once(0..mark.len()).collect(), authors: false });
+            }
+        } else if Some(n) == correspondence && starred.contains(&true) && !line.starts_with('*') {
+            out.push(FrontLine { text: format!("*{line}"), raised: std::iter::once(0..1).collect(), authors: false });
+        } else {
+            out.push(FrontLine { text: line.to_string(), raised: vec![], authors: false });
+        }
+    }
+    Some(out)
+}
+
+/// The section of a manuscript that is its title page, when it has one: a first section under no heading, with others
+/// written after it (the authors, their affiliations, whom to write to). A file made here sets it apart.
+fn front_of(sections: &[Section]) -> Option<usize> {
+    let mut shown = (0..sections.len()).filter(|&at| written_under(sections, at));
+    let first = shown.next()?;
+    (sections[first].bare && shown.next().is_some()).then_some(first)
+}
+
+/// The title page a section is, its authors numbered by their affiliations (`title_page`).
+fn front_page(section: &Section) -> Option<Vec<FrontLine>> {
+    let text = section.body.trim();
+    let said: Vec<String> = markdown::lines(text).iter().map(|line| markdown::plain_line(text, line)).collect();
+    title_page(&said.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// A line of the title page as a paragraph of a Word file made here: the authors in the middle, the rest at the left.
+fn front_paragraph(line: &FrontLine) -> String {
+    let style = if line.authors { "TitlePage" } else { "Affiliation" };
+    let mut runs = String::new();
+    let mut at = 0;
+    let run = |text: &str, raised: bool| if text.is_empty() { String::new() } else { format!("<w:r>{}<w:t xml:space=\"preserve\">{}</w:t></w:r>", if raised { "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>" } else { "" }, xml_escape(text)) };
+    for range in &line.raised {
+        runs.push_str(&run(&line.text[at..range.start], false));
+        runs.push_str(&run(&line.text[range.clone()], true));
+        at = range.end;
+    }
+    runs.push_str(&run(&line.text[at..], false));
+    format!("<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>{runs}</w:p>")
+}
+
+/// Whether a paragraph is a figure's or a table's legend by how it begins: `Figure 1.`, `Fig. 2:`, `Table S1 |`,
+/// `图 3 `, `表2：`. A sentence that begins with the figure it is about (`Figure 2 shows …`) is none.
+fn legend(text: &str) -> bool {
+    let text = text.trim_start();
+    for label in ["Supplementary Figure", "Supplementary Fig.", "Supplementary Table", "Extended Data Fig.", "Extended Data Figure", "Extended Data Table", "Figure", "Fig.", "Table", "Scheme", "图", "表"] {
+        let Some(rest) = text.strip_prefix(label) else { continue };
+        let rest = rest.trim_start();
+        let rest = rest.strip_prefix('S').unwrap_or(rest);
+        let number = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if number == 0 { return false }
+        let after = rest[number..].trim_start_matches(|c: char| c.is_ascii_lowercase() && c < 'i');
+        let chinese = label == "图" || label == "表";
+        return after.is_empty() || after.starts_with(['.', ':', '|', '．', '：', '。', '｜']) || after.trim_start().starts_with(['|', '｜']) || (chinese && after.starts_with([' ', '\u{3000}']));
+    }
+    false
+}
+
+/// Whether a section is a list of references by its name: what the export puts under one is set as entries are.
+fn reference_list(name: &str) -> bool {
+    let name = name.trim().trim_end_matches([':', '：']).to_lowercase();
+    ["references", "reference list", "bibliography", "literature cited", "works cited", "参考文献"].contains(&name.as_str())
+}
+
+/// Whether a picture's caption is said again at the start of the line after it (`![Figure 1](…)` over
+/// `**Figure 1.** …`): that line is its legend, and the caption goes into no file.
+fn caption_below(body: &str, lines: &[markdown::Line], at: usize) -> bool {
+    if lines[at].picture.is_none() || bare_picture(body, &lines[at]) { return false }
+    let caption = markdown::plain_line(body, &lines[at]);
+    let caption = caption.trim();
+    let Some(next) = lines[at + 1..].iter().map(|line| markdown::plain_line(body, line)).find(|said| !said.trim().is_empty()) else { return false };
+    let next = next.trim();
+    next.starts_with(caption) && !next[caption.len()..].starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// A line of a section as a paragraph of a Word file says it: its words as `markdown::plain_line` reads them, the
@@ -942,10 +1131,10 @@ fn word_rich_table(html: &str, cites: Option<&Cites>) -> Option<docx::Table> {
             while occupied[r].get(col).is_some_and(Option::is_some) { col += 1; }
             let colspan = cell.colspan.max(1);
             let rowspan = cell.rowspan.max(1).min(table.rows.len() - r);
-            for rr in r..r + rowspan {
-                let needed = occupied[rr].len().max(col + colspan);
-                occupied[rr].resize(needed, None);
-                for cc in col..col + colspan { occupied[rr][cc] = Some((r, col, c, colspan, rowspan)); }
+            for slots in occupied.iter_mut().skip(r).take(rowspan) {
+                let needed = slots.len().max(col + colspan);
+                slots.resize(needed, None);
+                for slot in slots.iter_mut().skip(col).take(colspan) { *slot = Some((r, col, c, colspan, rowspan)); }
             }
             col += colspan;
         }
@@ -953,12 +1142,12 @@ fn word_rich_table(html: &str, cites: Option<&Cites>) -> Option<docx::Table> {
     let cell = |text: &str| vec![docx::Wanted { text: text.to_string(), ..Default::default() }];
     let mut rows = Vec::new();
     let mut spans = Vec::new();
-    for r in 0..occupied.len() {
+    for (r, slots) in occupied.iter().enumerate() {
         let mut row = Vec::new();
         let mut row_spans = Vec::new();
         let mut col = 0;
-        while col < occupied[r].len() {
-            let Some((sr, start_col, source_col, colspan, rowspan)) = occupied[r][col] else { col += 1; continue };
+        while col < slots.len() {
+            let Some((sr, start_col, source_col, colspan, rowspan)) = slots[col] else { col += 1; continue };
             if sr == r && start_col == col {
                 let source = table.rows[sr].get(source_col).unwrap();
                 row.push(cell(&source.text));
@@ -981,7 +1170,7 @@ fn word_rich_table(html: &str, cites: Option<&Cites>) -> Option<docx::Table> {
             let start = *at;
             *at += cell.colspan.max(1);
             (start <= col && col < *at).then_some(cell.align)
-        }).find_map(|align| Some(align))).map(|align| match align {
+        }).next()).map(|align| match align {
             crate::rich_table::CellAlign::Center => crate::markdown::Align::Center,
             crate::rich_table::CellAlign::Right => crate::markdown::Align::Right,
             crate::rich_table::CellAlign::Left => crate::markdown::Align::Left,
@@ -1068,11 +1257,29 @@ fn document(manuscript: &Manuscript, tables: bool) -> Vec<u8> {
         format!("<w:p>{style}<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", xml_escape(text))
     };
     let mut body = paragraph("Title", manuscript.shown_title());
-    for (level, name, text) in sections_with_text(manuscript) {
-        body.push_str(&paragraph(&format!("Heading{level}"), name));
+    let sections = &manuscript.sections;
+    let shown: Vec<usize> = (0..sections.len()).filter(|&at| written_under(sections, at)).collect();
+    let front = front_of(sections);
+    // The section after the title page opens a page.
+    let mut paged = front.is_none();
+    for &n in &shown {
+        let section = &sections[n];
+        let (level, text) = (section.level, section.body.trim());
+        // A section under no heading has a name nobody wrote as one.
+        if !section.bare {
+            let style = format!("Heading{level}");
+            body.push_str(&if paged { paragraph(&style, section.name.trim()) } else { format!("<w:p><w:pPr><w:pStyle w:val=\"{style}\"/><w:pageBreakBefore/></w:pPr><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", xml_escape(section.name.trim())) });
+            paged = true;
+        }
+        let set = Set { front: Some(n) == front, list: reference_list(&section.name), ..Set::default() };
+        if let Some(page) = front_page(section).filter(|_| set.front) {
+            for line in page { body.push_str(&front_paragraph(&line)) }
+            continue;
+        }
         let lines = markdown::lines(text);
         let written: Vec<&str> = lines.iter().map(|line| &text[line.range.clone()]).collect();
         let mut at = 0;
+        let mut apart = false;
         while at < lines.len() {
             let rows = table_rows(&lines, &written, at);
             if let Some(table) = word_table(&written[at..at + rows], None) {
@@ -1080,10 +1287,18 @@ fn document(manuscript: &Manuscript, tables: bool) -> Vec<u8> {
                 if tables && body.ends_with("</w:tbl>") { body.push_str("<w:p/>") }
                 if tables { body.push_str(&table.plain()) }
                 at += rows;
+                apart = true;
                 continue;
             }
             // A picture's line is its caption: the picture itself is put over it when the file is written (`wanted`).
-            if !bare_picture(text, &lines[at]) { body.push_str(&word_paragraph(text, &lines[at], level)) }
+            if !bare_picture(text, &lines[at]) && !caption_below(text, &lines, at) {
+                // A caption over a table stays with it.
+                let next = (at + 1..lines.len()).find(|&k| !written[k].trim().is_empty());
+                let keep = next.is_some_and(|k| table_rows(&lines, &written, k) > 0);
+                let written = word_paragraph(text, &lines[at], level, Set { keep, apart, ..set });
+                apart = apart && written.is_empty();
+                body.push_str(&written);
+            }
             at += 1;
         }
     }
@@ -1106,35 +1321,89 @@ pub(crate) fn plain_docx<'a>(title: &str, language: &str, paragraphs: impl Itera
     word_file(&body, language)
 }
 
+/// How a document made here spaces its paragraphs, in twentieths of a point (`word_file`).
+struct Spacing {
+    /// Between the lines of a paragraph of text (240 is single).
+    line: u32,
+    /// Of a paragraph's first line.
+    indent: u32,
+    /// After a paragraph of text.
+    gap: u32,
+    jc: &'static str,
+    heading_font: &'static str,
+    /// Over and under a heading of the first level, the second, and the rest.
+    over: [u32; 3],
+    under: [u32; 3],
+    /// Between a figure and its legend under it.
+    legend: u32,
+}
+
 /// The Word file around a document's body: its styles and what a package needs.
+///
+/// It is set as a manuscript is sent to a journal: Times New Roman (SimSun for Chinese) at 12 points, English double
+/// spaced with a line's space between paragraphs and no indent, Chinese at one and a half lines with each paragraph's
+/// first line indented by two characters (`Spacing`), headings no larger than they need to be, the lines numbered
+/// through the whole document and the pages at their foot, a reference list's entries hanging, tables of three rules
+/// (`docx::Table`). Nothing is coloured.
 pub(crate) fn word_file(body: &str, language: &str) -> Vec<u8> {
+    const W: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+    const R: &str = "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
     let document = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document {W} {R}><w:body>{body}<w:sectPr><w:footerReference w:type=\"default\" r:id=\"rIdFooter\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/><w:lnNumType w:countBy=\"1\" w:distance=\"360\" w:restart=\"continuous\"/></w:sectPr></w:body></w:document>"
     );
+    let chinese = language == "zh";
     let lang = match language {
         "zh" => "zh-CN",
         "en" | "" => "en-US",
         other => other,
     };
+    // English is set ragged right, double spaced, its paragraphs a line's space apart with no indent; Chinese justified
+    // at one and a half lines, each paragraph's first line in by two characters and none apart, its headings in a bold
+    // face of its own. Every space is in steps of 6 points, and greater over a heading than under it, which keeps it
+    // with its text.
+    let look = if chinese { Spacing { line: 360, indent: 480, gap: 0, jc: "both", heading_font: "<w:rFonts w:eastAsia=\"SimHei\"/>", over: [480, 360, 240], under: [240, 120, 120], legend: 120 } } else { Spacing { line: 480, indent: 0, gap: 240, jc: "left", heading_font: "", over: [240, 120, 120], under: [120, 0, 0], legend: 0 } };
+    let Spacing { line, indent, gap, jc, heading_font, over, under, legend } = look;
+    // No indent: `w:firstLine` alone, so that a hanging indent is not undone by the characters' count.
+    let flush = "<w:ind w:firstLine=\"0\"/>";
+    let heading = |level: u8, look: &str| {
+        let step = (level as usize - 1).min(2);
+        format!(
+            "<w:style w:type=\"paragraph\" w:styleId=\"Heading{level}\"><w:name w:val=\"heading {level}\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"9\"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before=\"{}\" w:after=\"{}\"/>{flush}<w:jc w:val=\"left\"/><w:outlineLvl w:val=\"{}\"/></w:pPr><w:rPr>{heading_font}{look}</w:rPr></w:style>",
+            over[step], under[step], level - 1
+        )
+    };
+    let headings: String = [(1, "<w:b/><w:bCs/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/>"), (2, "<w:b/><w:bCs/>"), (3, "<w:b/><w:bCs/><w:i/><w:iCs/>"), (4, "<w:i/><w:iCs/>"), (5, "<w:i/><w:iCs/>"), (6, "<w:i/><w:iCs/>")].into_iter().map(|(level, look)| heading(level, look)).collect();
+    // What is set tighter than the text: the title, the lines of the title page and a reference list's entries, at one
+    // and a half lines with space between them, so that the lines of one stand closer than one does to the next.
+    let close = 360;
+    let mono = docx::MONO;
     let styles = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
-<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val=\"24\"/><w:lang w:val=\"{lang}\" w:eastAsia=\"zh-CN\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"360\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\
-<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:spacing w:after=\"320\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/></w:rPr></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"360\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"30\"/></w:rPr></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"27\"/></w:rPr></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"80\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"25\"/></w:rPr></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Heading4\"><w:name w:val=\"heading 4\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"160\" w:after=\"80\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Heading5\"><w:name w:val=\"heading 5\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"120\" w:after=\"60\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Heading6\"><w:name w:val=\"heading 6\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"120\" w:after=\"60\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/></w:rPr></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/></w:rPr></w:style>\
-<w:style w:type=\"paragraph\" w:styleId=\"Code\"><w:name w:val=\"Code\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:sz w:val=\"20\"/></w:rPr></w:style>\
-</w:styles>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles {W}>\
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:eastAsia=\"SimSun\" w:cs=\"Times New Roman\"/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/><w:lang w:val=\"{lang}\" w:eastAsia=\"zh-CN\" w:bidi=\"ar-SA\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"0\" w:line=\"{line}\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\
+<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/><w:pPr><w:spacing w:after=\"{gap}\"/><w:ind w:firstLine=\"{indent}\"/><w:jc w:val=\"{jc}\"/></w:pPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"TitlePage\"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"480\" w:line=\"{close}\" w:lineRule=\"auto\"/>{flush}<w:jc w:val=\"center\"/></w:pPr><w:rPr>{heading_font}<w:b/><w:bCs/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"TitlePage\"><w:name w:val=\"Title Page\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:spacing w:after=\"360\" w:line=\"{close}\" w:lineRule=\"auto\"/>{flush}<w:jc w:val=\"center\"/></w:pPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Affiliation\"><w:name w:val=\"Affiliation\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:spacing w:after=\"120\" w:line=\"{close}\" w:lineRule=\"auto\"/>{flush}<w:jc w:val=\"left\"/></w:pPr></w:style>\
+{headings}\
+<w:style w:type=\"paragraph\" w:styleId=\"Caption\"><w:name w:val=\"caption\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"35\"/><w:qFormat/><w:pPr><w:spacing w:before=\"{legend}\" w:after=\"{}\"/>{flush}<w:jc w:val=\"{jc}\"/></w:pPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Bibliography\"><w:name w:val=\"Bibliography\"/><w:basedOn w:val=\"Normal\"/><w:uiPriority w:val=\"37\"/><w:pPr><w:spacing w:after=\"120\" w:line=\"{close}\" w:lineRule=\"auto\"/><w:ind w:left=\"720\" w:hanging=\"720\"/><w:jc w:val=\"left\"/></w:pPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/><w:basedOn w:val=\"Normal\"/><w:uiPriority w:val=\"34\"/><w:qFormat/><w:pPr><w:spacing w:after=\"{}\"/><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:ind w:left=\"720\" w:right=\"720\" w:firstLine=\"0\"/></w:pPr><w:rPr><w:i/><w:iCs/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Code\"><w:name w:val=\"Code\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/>{flush}<w:jc w:val=\"left\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"{mono}\" w:hAnsi=\"{mono}\"/><w:sz w:val=\"20\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Footer\"><w:name w:val=\"footer\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/>{flush}<w:jc w:val=\"center\"/></w:pPr></w:style>\
+<w:style w:type=\"character\" w:styleId=\"LineNumber\"><w:name w:val=\"line number\"/><w:rPr><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr></w:style>\
+</w:styles>",
+        gap.max(240),
+        gap / 2,
     );
-    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>";
+    // The page's number, at its foot.
+    let footer = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:ftr {W}><w:p><w:pPr><w:pStyle w:val=\"Footer\"/></w:pPr><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p></w:ftr>"
+    );
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/></Types>";
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
-    let document_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
-    stored_zip(&[("[Content_Types].xml", content_types.as_bytes()), ("_rels/.rels", rels.as_bytes()), ("word/document.xml", document.as_bytes()), ("word/_rels/document.xml.rels", document_rels.as_bytes()), ("word/styles.xml", styles.as_bytes())])
+    let document_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rIdFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/></Relationships>";
+    stored_zip(&[("[Content_Types].xml", content_types.as_bytes()), ("_rels/.rels", rels.as_bytes()), ("word/document.xml", document.as_bytes()), ("word/_rels/document.xml.rels", document_rels.as_bytes()), ("word/styles.xml", styles.as_bytes()), ("word/footer1.xml", footer.as_bytes())])
 }
 
 pub(crate) fn crc32(data: &[u8]) -> u32 {
@@ -2332,14 +2601,22 @@ fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[C
         }
         None => out.push(paragraph(manuscript.shown_title(), docx::Role::Title)),
     }
+    let front = front_of(&manuscript.sections).filter(|_| source.is_none());
     for (n, section) in manuscript.sections.iter().enumerate() {
         // A file made here leaves out the sections with nothing written in them or under them; one written again keeps every heading it had.
         if source.is_none() && !written_under(&manuscript.sections, n) { continue }
-        let heading = (source.is_none() || !section.bare).then(|| {
+        let heading = (!section.bare).then(|| {
             out.push(docx::Wanted { depth: section.level, ..paragraph(section.name.trim(), docx::Role::Heading) });
             out.len() - 1
         });
         let start = out.len();
+        // A title page made here: its authors numbered by their affiliations, as `document` writes them.
+        if let Some(page) = front_page(section).filter(|_| front == Some(n)) {
+            let raised = docx::Look { sup: true, ..Default::default() };
+            out.extend(page.into_iter().map(|line| docx::Wanted { looks: line.raised.iter().map(|range| (range.clone(), raised)).collect(), ..paragraph(&line.text, docx::Role::Body) }));
+            places.push((section.id.as_str(), heading, start..out.len()));
+            continue;
+        }
         // What a paragraph says, as the editor draws it: a Word file has its own bold and headings.
         let body = section.body.as_str();
         let lines = markdown::lines(body);
@@ -2360,6 +2637,11 @@ fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[C
             let said = markdown::plain_line(body, line);
             let said = said.trim();
             let picture = line.picture.as_ref().and_then(|address| pictures(&body[address.clone()]));
+            // A picture whose legend is the line after it stands over that line (`caption_below`), in a file made here.
+            if source.is_none() && caption_below(body, &lines, at) {
+                waiting.extend(picture);
+                continue;
+            }
             if bare_picture(body, line) {
                 // No caption to stand over: under the paragraph before it, or over the first one there will be.
                 match (picture, out.last_mut()) {
@@ -3537,6 +3819,7 @@ mod tests {
             language: "en".into(),
             cite_style: String::new(),
             requirement: String::new(),
+            direction: Default::default(),
             created_at: String::new(),
             updated_at: String::new(),
             sections: vec![Section { id: "s".into(), name: "Results".into(), kind: "results".into(), body: crate::rich_table::Table::new(vec![vec![crate::rich_table::Cell::new("Panel A").span(2, 1)], vec![crate::rich_table::Cell::new("1"), crate::rich_table::Cell::new("2")]]).html(), ..Default::default() }],
@@ -3550,7 +3833,7 @@ mod tests {
     #[test]
     fn markdown_keeps_simple_tables_but_images_complex_tables() {
         let complex = crate::rich_table::Table::new(vec![vec![crate::rich_table::Cell::new("Panel A").span(2, 1)], vec![crate::rich_table::Cell::new("x"), crate::rich_table::Cell::new("y")]]).markdown();
-        let manuscript = Manuscript { id: "m".into(), title: "Tables".into(), language: "en".into(), cite_style: String::new(), requirement: String::new(), created_at: String::new(), updated_at: String::new(), sections: vec![Section { id: "s".into(), name: "Results".into(), kind: "results".into(), body: format!("| A | B |\n|---|---|\n| 1 | 2 |\n\n{complex}"), ..Default::default() }] };
+        let manuscript = Manuscript { id: "m".into(), title: "Tables".into(), language: "en".into(), cite_style: String::new(), requirement: String::new(), direction: Default::default(), created_at: String::new(), updated_at: String::new(), sections: vec![Section { id: "s".into(), name: "Results".into(), kind: "results".into(), body: format!("| A | B |\n|---|---|\n| 1 | 2 |\n\n{complex}"), ..Default::default() }] };
         let (text, assets) = markdown_with_table_images(&manuscript);
         assert!(text.contains("| A | B |"));
         assert!(text.contains("![Table 1](tables/table-1.png)"));
@@ -4301,6 +4584,72 @@ mod tests {
     }
 
     #[test]
+    fn a_title_page_numbers_the_authors_by_their_affiliations() {
+        let lines = ["Zhou-Geng Xu, Guihui Qin, Jianing Gao", "Zhou-Geng Xu: Lab A, Shanghai.", "Guihui Qin: Lab B; Lab A, Shanghai.", "Jianing Gao: Westlake University.", "Keywords: cells", "Correspondence: Jianing Gao, j@w.cn."];
+        let page = title_page(&lines).unwrap();
+        fn raised(line: &FrontLine) -> Vec<&str> { line.raised.iter().map(|range| &line.text[range.clone()]).collect() }
+        assert_eq!(page[0].text, "Zhou-Geng Xu1, Guihui Qin2,1, Jianing Gao3*");
+        assert!(page[0].authors && raised(&page[0]) == ["1", "2,1", "3*"]);
+        // Each affiliation once, under its number, where the first line that said one stood.
+        assert_eq!(page[1..].iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), ["1Lab A, Shanghai.", "2Lab B", "3Westlake University.", "Keywords: cells", "*Correspondence: Jianing Gao, j@w.cn."]);
+        assert_eq!((raised(&page[2]), raised(&page[4]), raised(&page[5])), (vec!["2"], vec![], vec!["*"]));
+        // Chinese names keep their own commas.
+        assert_eq!(title_page(&["张三，李四", "张三：甲大学", "李四：乙研究所", "通讯作者：李四"]).unwrap()[0].text, "张三1，李四2*");
+        // Written as a journal wants it already, or with no affiliation said by a name: left as it is.
+        assert!(title_page(&["Zhou-Geng Xu1, Jianing Gao2*", "1 Lab A"]).is_none());
+        assert!(title_page(&["Zhou-Geng Xu, Jianing Gao", "Lab A, Shanghai"]).is_none());
+    }
+
+    #[test]
+    fn a_word_file_made_here_is_set_as_a_manuscript_for_a_journal() {
+        let section = |name: &str, body: &str, bare: bool| Section { name: name.into(), kind: "other".into(), body: body.into(), bare, ..Default::default() };
+        let manuscript = Manuscript { title: "Roots".into(), language: "en".into(), sections: vec![
+            section("Front matter", "Ann Lee, Bo Wu\n\nAnn Lee: Lab A.\n\nBo Wu: Lab B.\n\nCorrespondence: Bo Wu, b@w.cn.", true),
+            section("Results", "Roots grew.\n\n![Figure 1](figures/G1.png)\n\n**Figure 1. Roots.** They grew.\n\nFigure 1 shows roots.\n\n**Table 1.** Counts.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter the table.", false),
+            section("References", "Lee, A. (2020). Roots. Nature.", false),
+        ], ..Default::default() };
+        let bytes = docx(&manuscript);
+        let zip = docx::Zip::read(&bytes).unwrap();
+        let part = |name: &str| String::from_utf8(zip.get(name).unwrap().unwrap()).unwrap();
+        let (body, styles) = (part("word/document.xml"), part("word/styles.xml"));
+        // A section under no heading has none in the file, and is the title page: the next section opens a page.
+        assert!(!body.contains("Front matter"), "{body}");
+        assert!(body.contains("<w:pStyle w:val=\"TitlePage\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Ann Lee</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t xml:space=\"preserve\">1</w:t>"), "{body}");
+        assert!(body.contains("<w:pStyle w:val=\"Heading1\"/><w:pageBreakBefore/></w:pPr><w:r><w:t xml:space=\"preserve\">Results"), "{body}");
+        // The legend under the picture says its label once; it, and the table's over the table, are captions; a sentence about a figure is text.
+        assert!(!body.contains(">Figure 1</w:t>"), "{body}");
+        assert!(body.contains("<w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">Figure 1. Roots."), "{body}");
+        assert!(body.contains("<w:p><w:r><w:t xml:space=\"preserve\">Figure 1 shows roots."), "{body}");
+        assert!(body.contains("<w:pStyle w:val=\"Caption\"/><w:keepNext/><w:spacing w:after=\"120\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">Table 1."), "{body}");
+        assert!(body.contains("<w:p><w:pPr><w:spacing w:before=\"240\"/></w:pPr><w:r><w:t xml:space=\"preserve\">After the table."), "{body}");
+        assert!(body.contains("<w:pStyle w:val=\"Bibliography\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Lee, A. (2020)"), "{body}");
+        // Three rules: over and under the table, and under its head.
+        assert!(body.contains("<w:top w:val=\"single\" w:sz=\"12\"") && body.contains("<w:insideV w:val=\"nil\"") && body.matches("<w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\"").count() == 2, "{body}");
+        // Lines numbered through the document, the page's number at its foot.
+        assert!(body.contains("<w:footerReference w:type=\"default\" r:id=\"rIdFooter\"/>") && body.contains("<w:lnNumType w:countBy=\"1\" w:distance=\"360\" w:restart=\"continuous\"/>"));
+        assert!(part("word/footer1.xml").contains(" PAGE ") && part("word/_rels/document.xml.rels").contains("Target=\"footer1.xml\""));
+        // English: Times New Roman, double spaced, no indent and a line's space between paragraphs.
+        assert!(styles.contains("w:ascii=\"Times New Roman\"") && styles.contains("w:line=\"480\""), "{styles}");
+        assert!(styles.contains("<w:spacing w:after=\"240\"/><w:ind w:firstLine=\"0\"/><w:jc w:val=\"left\"/>"), "{styles}");
+        // Chinese: one and a half lines, the first line in by two characters, justified, nothing between.
+        let chinese = docx(&Manuscript { language: "zh".into(), ..manuscript.clone() });
+        let styles = String::from_utf8(docx::Zip::read(&chinese).unwrap().get("word/styles.xml").unwrap().unwrap()).unwrap();
+        assert!(styles.contains("w:line=\"360\"") && styles.contains("<w:spacing w:after=\"0\"/><w:ind w:firstLine=\"480\"/><w:jc w:val=\"both\"/>") && styles.contains("w:eastAsia=\"SimHei\""), "{styles}");
+        // The same paragraphs as a file is written with, pictures and citations put in: the title page and the legend too.
+        let wanted = wanted(&manuscript, None, &[], None, &|_| Some(docx::Art::New(docx::Picture { bytes: vec![], kind: "png", width: 1, height: 1 })));
+        assert_eq!(wanted[1].text, "Ann Lee1, Bo Wu2*");
+        assert_eq!(wanted[1].looks.iter().map(|(range, _)| &wanted[1].text[range.clone()]).collect::<Vec<_>>(), ["1", "2*"]);
+        assert!(wanted.iter().any(|one| one.text.starts_with("Figure 1. Roots.") && one.above.len() == 1) && !wanted.iter().any(|one| one.text == "Figure 1"));
+    }
+
+    #[test]
+    fn a_legend_is_known_by_how_it_begins() {
+        for text in ["Figure 1. Roots.", "Fig. 2: Shoots", "Table S1 | Counts", "Figure 3a. Leaves", "Supplementary Figure 2. More", "图 3 根的生长", "表2：数量", "Figure 4"] { assert!(legend(text), "{text}") }
+        for text in ["Figure 2 shows roots.", "Tables are below.", "图1显示根", "Figure legends follow."] { assert!(!legend(text), "{text}") }
+        assert!(reference_list("References") && reference_list("参考文献") && reference_list("Literature Cited:") && !reference_list("Results"));
+    }
+
+    #[test]
     fn a_docx_is_a_zip_with_the_text_escaped() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         let bytes = docx(&sample());
@@ -4310,10 +4659,10 @@ mod tests {
         assert!(text.contains("Roots &amp; &lt;shoots&gt;"));
         assert!(text.contains("<w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Results"));
         assert!(!text.contains("Methods"));
-        // The end of central directory says five entries.
+        // The end of central directory says six entries: the page's foot is one.
         let end = &bytes[bytes.len() - 22..];
         assert_eq!(&end[..4], b"PK\x05\x06");
-        assert_eq!(u16::from_le_bytes([end[10], end[11]]), 5);
+        assert_eq!(u16::from_le_bytes([end[10], end[11]]), 6);
     }
 
     #[test]
@@ -4598,7 +4947,7 @@ mod tests {
         // The header is set apart and said again on every page; a column is set to the side its line of dashes names.
         let cell = |side: &str, look: &str, text: &str| format!("<w:jc w:val=\"{side}\"/></w:pPr><w:r>{look}<w:t xml:space=\"preserve\">{text}</w:t></w:r>");
         assert!(table.starts_with("<w:tbl><w:tblPr><w:tblW w:w=\"9026\" w:type=\"dxa\"/><w:tblBorders><w:top w:val=\"single\""), "{table}");
-        assert_eq!(table.matches("<w:tr><w:trPr><w:tblHeader/></w:trPr>").count(), 1);
+        assert_eq!(table.matches("<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>").count(), 1);
         for (side, text) in [("left", "Tissue"), ("center", "Finding"), ("right", "n")] { assert!(table.contains(&cell(side, "<w:rPr><w:b/></w:rPr>", text)), "{text}: {table}") }
         assert!(table.contains(&cell("left", "<w:rPr><w:b/></w:rPr>", "Root")) && table.contains(&cell("center", "<w:rPr><w:i/></w:rPr>", "deep")) && table.contains(&cell("right", "", "12")), "{table}");
         // A citation in a cell is written as one in a paragraph is: for a reader, and leading to its entry.
@@ -4663,7 +5012,7 @@ mod tests {
         // As tracked changes, each row is one put in, and so are the words in its cells.
         let (tracked, _) = store.manuscript_word(&now, &[], true, "Xu", cite::Style::AuthorYear).unwrap();
         let body = docx::tests::body_of(&tracked.bytes);
-        assert_eq!((body.matches("<w:tr><w:trPr>").count(), body.matches("<w:trPr><w:tblHeader/><w:ins w:id=").count(), body.matches("<w:trPr><w:ins w:id=").count()), (4, 2, 2), "{body}");
+        assert_eq!((body.matches("<w:tr><w:trPr>").count(), body.matches("<w:trPr><w:cantSplit/><w:tblHeader/><w:ins w:id=").count(), body.matches("<w:trPr><w:cantSplit/><w:ins w:id=").count()), (4, 2, 2), "{body}");
         assert!(body.contains("<w:ins w:id=\"7\" w:author=\"Xu\"") && body.contains(&paras[2]) && body.contains(theirs) && docx::read(&tracked.bytes).unwrap().tracked, "{body}");
         // The manuscript taken in again from the file written has its tables in the file, not in its text.
         let again = from_word(&docx::read(&out.bytes).unwrap(), "Roots.docx");

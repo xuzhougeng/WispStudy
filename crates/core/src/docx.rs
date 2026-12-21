@@ -2836,18 +2836,39 @@ impl Table {
         }).collect();
         let shares = crate::markdown::column_shares(&widths);
         let mut wide: Vec<u32> = (0..columns).map(|c| (width as f32 * shares.get(c).copied().unwrap_or(1. / columns as f32)) as u32).collect();
+        // No column narrower than its longest word, which would else be broken inside it ("Record|s"): what it
+        // lacks is taken from the columns wider than theirs, by how much wider, when the table has room for it.
+        let least: Vec<u32> = (0..columns).map(|c| {
+            let words = self.rows.iter().filter_map(|row| row.get(c)).flatten().flat_map(|para| para.text.split_whitespace()).map(crate::markdown::width).max().unwrap_or(0);
+            words as u32 * WORD_TWIPS + 216 + 60
+        }).collect();
+        if least.iter().sum::<u32>() <= width {
+            let short: u32 = wide.iter().zip(&least).map(|(&w, &l)| l.saturating_sub(w)).sum();
+            let spare: u32 = wide.iter().zip(&least).map(|(&w, &l)| w.saturating_sub(l)).sum();
+            if short > 0 && spare >= short {
+                for (w, &l) in wide.iter_mut().zip(&least) {
+                    *w = if *w < l { l } else { *w - ((*w - l) as u64 * short as u64 / spare as u64) as u32 };
+                }
+            }
+        }
         // What rounding left over goes to the last column: the columns are as wide as the table.
         let left = width.saturating_sub(wide.iter().sum());
         if let Some(last) = wide.last_mut() { *last += left }
-        let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"].iter().map(|side| format!("<w:{side} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>")).collect();
+        // A three-line table, as journals set theirs: a heavy rule over it and under it, a light one under its head,
+        // no other line.
+        let rule = |side: &str, size: u32| format!("<w:{side} w:val=\"single\" w:sz=\"{size}\" w:space=\"0\" w:color=\"auto\"/>");
+        let borders: String = [rule("top", 12), rule("left", 0).replace("single", "nil"), rule("bottom", 12), rule("right", 0).replace("single", "nil"), rule("insideH", 0).replace("single", "nil"), rule("insideV", 0).replace("single", "nil")].concat();
+        let under_head = format!("<w:tcBorders>{}</w:tcBorders>", rule("bottom", 6));
         let grid: String = wide.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect();
         let mut out = format!("<w:tbl><w:tblPr><w:tblW w:w=\"{width}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>{grid}</w:tblGrid>");
         let bold = with_look(rpr, Look { bold: true, ..Default::default() });
         for (r, row) in self.rows.iter().enumerate() {
-            let head = if r == 0 { "<w:tblHeader/>" } else { "" };
+            // A row is not broken over two pages; the table is kept on one where it fits (its cells keep with the next row).
+            let head = if r == 0 { "<w:cantSplit/><w:tblHeader/>" } else { "<w:cantSplit/>" };
+            let keep = if r + 1 < self.rows.len() { "<w:keepNext/>" } else { "" };
             let put_in = track.as_deref_mut().map(|track| format!("<w:ins{}/>", track.attrs())).unwrap_or_default();
             out.push_str("<w:tr>");
-            if !head.is_empty() || !put_in.is_empty() { out.push_str(&format!("<w:trPr>{head}{put_in}</w:trPr>")) }
+            out.push_str(&format!("<w:trPr>{head}{put_in}</w:trPr>"));
             let mut col = 0;
             for (c, cell) in row.iter().enumerate() {
                 let span = self.spans.get(r).and_then(|spans| spans.get(c)).copied().unwrap_or(CellSpan { colspan: 1, rowspan: 1 });
@@ -2859,11 +2880,13 @@ impl Table {
                     _ => "left",
                 };
                 // Whatever the document's text has for a first line or between its lines, a cell's is plain.
-                let ppr = format!("<w:pPr><w:spacing w:before=\"60\" w:after=\"60\" w:line=\"240\" w:lineRule=\"auto\"/><w:ind w:leftChars=\"0\" w:left=\"0\" w:firstLineChars=\"0\" w:firstLine=\"0\"/><w:jc w:val=\"{side}\"/></w:pPr>");
+                let ppr = format!("<w:pPr>{keep}<w:spacing w:before=\"40\" w:after=\"40\" w:line=\"240\" w:lineRule=\"auto\"/><w:ind w:leftChars=\"0\" w:left=\"0\" w:firstLineChars=\"0\" w:firstLine=\"0\"/><w:jc w:val=\"{side}\"/></w:pPr>");
                 let rpr = if r == 0 { bold.as_str() } else { rpr };
                 let merge = if span.rowspan == 0 { "<w:vMerge/>" } else if span.rowspan > 1 { "<w:vMerge w:val=\"restart\"/>" } else { "" };
                 let grid_span = if colspan > 1 { format!("<w:gridSpan w:val=\"{colspan}\"/>") } else { String::new() };
-                out.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{cell_width}\" w:type=\"dxa\"/>{grid_span}{merge}</w:tcPr>"));
+                // The head's rule is under the cells of its first row, and under those of a cell that runs down from it.
+                let ruled = if (r == 0 && span.rowspan <= 1) || (r > 0 && self.head_reaches(r, col)) { under_head.as_str() } else { "" };
+                out.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{cell_width}\" w:type=\"dxa\"/>{grid_span}{merge}{ruled}</w:tcPr>"));
                 let paras: Vec<&Wanted> = cell.iter().filter(|para| !para.text.trim().is_empty()).collect();
                 for para in &paras { out.push_str(&set(new_para(&ppr, rpr, para.text.trim(), track.as_deref_mut()), para)) }
                 // A cell ends in a paragraph, also one that says nothing.
@@ -2883,11 +2906,31 @@ impl Table {
         out
     }
 
+    /// Whether the cell at row `r` (below the first), column `col` is the last of a cell of the head that runs down
+    /// over the rows from the first: the head's rule goes under it.
+    fn head_reaches(&self, r: usize, col: usize) -> bool {
+        // Where each row's cells begin, by column.
+        let starting = |row: usize, at: usize| -> Option<CellSpan> {
+            let mut column = 0;
+            for (c, _) in self.rows.get(row)?.iter().enumerate() {
+                let span = self.spans.get(row).and_then(|spans| spans.get(c)).copied().unwrap_or(CellSpan { colspan: 1, rowspan: 1 });
+                if column == at { return Some(span) }
+                column += span.colspan.max(1);
+            }
+            None
+        };
+        let Some(first) = starting(0, col) else { return false };
+        first.rowspan > 1 && r == first.rowspan - 1
+    }
+
     /// The table in a document made here, with the looks of its cells and nothing else: no links, no comments.
     pub(crate) fn plain(&self) -> String {
         self.xml(TEXT_WIDTH, "", None, &mut |para, wanted| dressed(para, wanted, &Anchors::new()))
     }
 }
+
+/// How wide a character of a cell is at most, near enough, in twips: a bold digit or letter at 12 points.
+const WORD_TWIPS: u32 = 135;
 
 /// Whether a piece of a document's body is a table.
 fn is_table(xml: &str) -> bool {
