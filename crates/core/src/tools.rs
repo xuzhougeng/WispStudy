@@ -283,7 +283,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "list_figures",
             "查询图片库",
-            "查询图片库：用户收藏的图片，不是文献里有哪些图的清单（一篇文献在这里没有图片，只说明它的图没被收藏；文献自己的图见它的图注）。从文献 PDF 里截下来收藏的图片，各自的图号、图注、标签、备注，以及它出自哪篇文献的哪一页；drawn 为 true 的是生图模型按描述画的，uploaded 为 true 的是用户自己上传的（多半是自己的结果图，fileName 是原来的文件名），都不出自任何文献。file 是图片文件在本机的路径。address 是它在稿件里的地址：在稿件一节的正文里单独一行写 ![图注](address)，这张图就放在那里，导出 Word 时会嵌进文件；出自文献的图，图注里要引用那篇文献。回收站中文献的图片不返回。",
+            "查询图片库：用户收藏的图片，不是文献里有哪些图的清单（一篇文献在这里没有图片，只说明它的图没被收藏；文献自己的图见它的图注）。从文献 PDF 里截下来收藏的图片，各自的图号、图注、标签、备注，以及它出自哪篇文献的哪一页；drawn 为 true 的是生图模型按描述画的，uploaded 为 true 的是用户自己上传的（多半是自己的结果图，fileName 是原来的文件名），都不出自任何文献。file 是图片文件在本机的路径。要看图本身（核对图注与画面、图里画了什么）用 view_figure。address 是它在稿件里的地址：在稿件一节的正文里单独一行写 ![图注](address)，这张图就放在那里，导出 Word 时会嵌进文件；出自文献的图，图注里要引用那篇文献。回收站中文献的图片不返回。",
             json!({
                 "query": {"type": "string", "description": "在图号、图注、标签、备注，以及所属文献的题目、作者、期刊和年份中搜索；空格分开的每个词都必须出现。"},
                 "tag": {"type": "string", "description": "只返回带这个图片标签的图片。"},
@@ -1145,12 +1145,12 @@ pub fn catalog() -> Vec<ToolDef> {
             }),
             &["paperId", "files"],
         ),
-        // For an agent outside the window, which takes a picture as one (`LOOK`); not in the assistant's tables.
+        // For an agent outside the window, which takes a picture as one (`LOOK`); the window's assistant has it as `WINDOW_FIGURE_NOTE` says.
         scoped(
-            "view_figure",
+            VIEW_FIGURE,
             "看图片库的图",
             "把图片库里的一张图作为图片返回，好让你看图本身，回答图里画了什么、标了什么。ID 来自 list_figures；同时返回图号、图注、出自哪篇文献的哪一页，以及在 Wisp Study 里打开这张图的链接 link。只读。",
-            json!({"figure": {"type": "string", "description": "图的 ID（list_figures 返回的 id）。"}}),
+            json!({"figure": {"type": "string", "description": "图的 ID（list_figures 返回的 id），或稿件里 ![图注](address) 的 address。"}}),
             &["figure"],
         ),
         scoped(
@@ -1171,14 +1171,24 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !LOOK.contains(&t.name) && !PAGES.contains(&t.name));
+    // Of the pictures, a figure of the 图片库 (`VIEW_FIGURE`): the window hands its picture to the model as the user's.
+    tools.retain(|t| !["list_libraries", "create_library", "create_citing_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !(LOOK.contains(&t.name) && t.name != VIEW_FIGURE) && !PAGES.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
         looking_back(tool);
         from_here(tool);
+        if tool.name == VIEW_FIGURE { tool.description = WINDOW_FIGURE_NOTE }
     }
     tools
 }
+
+/// The tool that shows the model a figure of the 图片库, the one of `LOOK` a library's assistant in the window has
+/// too (in the group `collections`): asked whether a manuscript's legends match its figures, it said it saw none.
+pub const VIEW_FIGURE: &str = "view_figure";
+
+/// What the window's assistant is told of `view_figure`: the picture comes after the result, and stays for the rest of
+/// the question (`chat_run::FIGURE_SEEN`), so figures to be compared are asked for together.
+pub const WINDOW_FIGURE_NOTE: &str = "看图片库里的一张图本身：图片会紧跟在结果后面交给你，这个问题答完之前一直看得到。用户要核对图注（legend）与图是否相符、子图编号和顺序、颜色、坐标轴、标注，或问图里画了什么时用它，不要说看不到图。figure 填 list_figures 的 id，或稿件里 ![图注](address) 的 address。几张图要一起看时一次调用几次。结果还有图片库里的图号和图注，以及它出自哪篇文献的哪一页。只读。";
 
 /// What the window's assistant is told of `search_shelf`, in place of what an agent outside is told: the library it
 /// is in is not searched, a paper found is named by the label its result carries (`ai::add_sources_of`), which the
@@ -1222,8 +1232,8 @@ pub const WINDOW_HAS: [&str; 8] = ["check_retractions", "manuscript_contribution
 pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 
 /// The tools that hand an agent outside the window a picture (`tools/look.rs`): a figure of the 图片库 and a page of a
-/// PDF. Neither assistant of the window is given them, so its requests stay as they were; nor are they part of the
-/// contract with extensions (`OUTSIDE`).
+/// PDF. Of them a library's assistant in the window has `view_figure` (`VIEW_FIGURE`), behind its group; the home page's
+/// has neither, so its requests stay as they were. Neither is part of the contract with extensions (`OUTSIDE`).
 pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 
 /// The tools that hand a front end a list a person reads as a page of its own: 筛选's queue (`screening_queue`, which a
@@ -1303,7 +1313,7 @@ pub const GROUPS: [Group; 11] = [
     // Both come in without being asked for where there is something to read: a pasted text and a picked excerpt name the tool
     // in the question, `get_paper` beside a Word attachment (`readWith`), and a paper's own open `files` (`ai::Context::names_files`).
     Group { key: "files", title: "Word 附件与本机文本", about: "读文献的 Word 附件（补充材料的图注、方法），读取、检索本机的文本文件", tools: &["read_text_file", "search_text_file"] },
-    Group { key: "collections", title: "收藏的图片与摘录", about: "查用户自己收藏的图片（图片库）、实验方法（方法库）和引言段落（导言库），不是文献里有哪些图", tools: &["list_figures", "list_methods", "list_introductions"] },
+    Group { key: "collections", title: "收藏的图片与摘录", about: "查用户自己收藏的图片（图片库，稿件里的图也在这里）并看图本身，查实验方法（方法库）和引言段落（导言库），不是文献里有哪些图", tools: &["list_figures", VIEW_FIGURE, "list_methods", "list_introductions"] },
     // The shelf from inside a library (`tools/shelf.rs`). A conversation of the home page reads it with `library` (`ACROSS`) and has neither.
     Group { key: "shelf", title: "别的文献库", about: "用户书架上别的文献库：在其中按词找文献，找到的可以照常读全文和引用，把其中的文献复制到这个文献库。用户问到别的文献库、所有文献库里有没有什么，或要从别处拿文献过来时取用", tools: &["search_shelf", "copy_papers"] },
 ];
@@ -4196,8 +4206,10 @@ pub(crate) mod tests {
         std::fs::write(&pdf, b"%PDF-1.4 not really").unwrap();
         let held = store.import_file(&atlas, &pdf, "fulltext").unwrap();
         drop(store);
-        // Neither assistant of the window is given them; MCP lists them, and not the window's own offer_action.
-        assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| !LOOK.contains(&t.name)));
+        // The home page's assistant is given neither, a library's only the figure; MCP lists them, and not the window's own offer_action.
+        assert!(draft_catalog().iter().all(|t| !LOOK.contains(&t.name)));
+        assert_eq!(library_catalog().iter().filter(|t| LOOK.contains(&t.name)).map(|t| t.name).collect::<Vec<_>>(), [VIEW_FIGURE]);
+        assert_eq!(group_of(VIEW_FIGURE).map(|group| group.key), Some("collections"));
         let server = crate::mcp::Server { fetch: &offline, download: &no_download, reach: Reach::default(), read_only: true };
         let listed = crate::mcp::handle(&root, &json!({"id": 1, "method": "tools/list"}), &server).unwrap();
         let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -4214,6 +4226,9 @@ pub(crate) mod tests {
         assert_eq!(words["paper"]["pdf"], true);
         assert_eq!(crate::openlink::parse(words["link"].as_str().unwrap()).unwrap().figure, niche.id);
         assert!(call(&root, "view_figure", &json!({"figure": "G-none"})).unwrap_err().contains("list_figures"));
+        // Named by its address in a manuscript, as `![legend](address)` has it.
+        let addressed = call(&root, "view_figure", &json!({"figure": niche.local_path})).unwrap();
+        assert_eq!((addressed["id"].as_str(), addressed[IMAGE]["mimeType"].as_str()), (Some(niche.id.as_str()), Some("image/png")));
         // A page is drawn by what the front end lends, from 0; without it the tool says so.
         assert!(call(&root, "view_page", &json!({"paperId": atlas, "page": 3})).unwrap_err().contains("不能画出"));
         let asked = std::cell::RefCell::new(vec![]);
@@ -5158,7 +5173,7 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 5 - WINDOW_HAS.len() - OUTSIDE.len() - LOOK.len() - PAGES.len());
+        assert_eq!(inside.len(), catalog().len() - 5 - WINDOW_HAS.len() - OUTSIDE.len() - (LOOK.len() - 1) - PAGES.len());
         assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
     }
 

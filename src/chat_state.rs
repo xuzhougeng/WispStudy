@@ -791,6 +791,8 @@ impl Chat {
         self.pending = None;
         self.running.clear();
         self.live.clear();
+        // The figures looked at go as words: the next question does not send them again.
+        crate::chat_run::release_figures(&mut self.wire, false);
         // After the step that only offers a card (`Chat::quiet`) the answer before it is the last word.
         let quiet = std::mem::take(&mut self.quiet);
         self.cue = false;
