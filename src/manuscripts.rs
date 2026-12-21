@@ -1272,6 +1272,10 @@ impl Workspace {
                             .when(unresolved, |d| d.child(div().flex_none().size(px(6.)).rounded(px(3.)).bg(Theme::danger())))
                             .when(cited > 0, |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(cited.to_string()))),
                     )
+                    .child(
+                        small_row("outline-flow", "waypoints", t("创作流程").into(), writing.flow_open)
+                            .on_click(self.on(Cmd::WritingFlow(!writing.flow_open), cx)),
+                    )
                     .child(small_row("outline-manuscripts", "list", tf!("稿件 {}", "Manuscripts {}", writing.manuscripts.len()), false).on_click(self.on_menu(MenuKind::Manuscripts, cx))),
             )
             .into_any_element()
@@ -1309,6 +1313,7 @@ impl Workspace {
                 if !outlined && draft { parts.push(37. + wide(&shelf)) }
                 if tools {
                     if !outlined { parts.push(button(t("资料库"))) }
+                    if !outlined { parts.push(button(t("流程"))) }
                     parts.extend([scaled(26.); 3]);
                     parts.push(39. + wide(&languages(short)) + if named { wide(t("写作：")) } else { 0. });
                 }
@@ -1511,6 +1516,7 @@ impl Workspace {
                     .when(!outlined && self.in_draft(), |d| d.child(ui::ghost_button("write-manuscripts", Some("list"), Some(tf!("稿件 {}", "Manuscript {}", writing.manuscripts.len()).into())).h(text_px(26.)).px(px(7.)).text_size(text_px(12.)).on_click(self.on_menu(MenuKind::Manuscripts, cx))))
                     // 资料库 is a row of the outline: here while that is put away.
                     .when(!outlined && tools, |d| d.child(tool("write-materials", "image", Some(t("资料库").into())).on_click(self.on(Cmd::WriteFigures(crate::write_figures::Do::Open), cx))))
+                    .when(!outlined && tools, |d| d.child(tool("write-flow-toggle", "waypoints", Some(t("创作流程").into())).on_click(self.on(Cmd::WritingFlow(!writing.flow_open), cx))))
                     .when(tools, |d| d.child(cards_button))
                     // 预览 shows the whole manuscript as it reads, Markdown drawn; lit while it does, a click goes back to writing.
                     .when(tools, |d| d.child(preview))

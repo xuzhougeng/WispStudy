@@ -923,6 +923,8 @@ pub enum Cmd {
     WriteOnly(String, bool),
     /// Show or hide the sentences around a candidate, by its card's id.
     WriteUnfold(String),
+    /// Show or hide the guided four-step writing workflow.
+    WritingFlow(bool),
     /// 批注, and manuscripts that start from a file (`comments.rs`).
     Comment(crate::comments::Do),
     /// The colours of what is selected in the manuscript (`tint`): open or put away the swatches of one; give it one
@@ -1635,6 +1637,12 @@ impl Workspace {
             Cmd::WriteOnly(tag, starred) => self.write_narrow(tag, starred, cx),
             Cmd::WriteUnfold(card) => {
                 if let Some(unfolded) = self.lib.as_mut().map(|lib| &mut lib.writing.search.unfolded) && !unfolded.remove(&card) { unfolded.insert(card); }
+            }
+            Cmd::WritingFlow(open) => {
+                if let Some(lib) = self.lib.as_mut() {
+                    lib.writing.flow_open = open;
+                    cx.notify();
+                }
             }
             Cmd::Comment(what) => self.run_comment(what, window, cx),
             Cmd::Read(what) => self.run_read(what, window, cx),
