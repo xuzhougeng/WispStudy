@@ -194,6 +194,33 @@ pub(crate) fn pictures_beside(path: &std::path::Path, pictures: &[(String, std::
     }
 }
 
+/// Write SVG table assets beside a Markdown document.
+pub(crate) fn table_assets_beside(path: &std::path::Path, assets: &[wisp_core::manuscript::TableAsset]) -> String {
+    let beside = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let mut written = 0;
+    for asset in assets {
+        let target = beside.join(asset.path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let Some(bytes) = table_png(&asset.svg) else { continue };
+        if target.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok()) && std::fs::write(target, bytes).is_ok() { written += 1; }
+    }
+    if written == assets.len() {
+        tf!("（{written} 张表格图片在它旁边的 tables 文件夹里）", " ({written} table images in the tables folder beside it)")
+    } else {
+        tf!("（{written} 张表格图片已写入，{} 张没有写入）", " ({written} table images written, {} could not be written)", assets.len() - written)
+    }
+}
+
+fn table_png(svg: &str) -> Option<Vec<u8>> {
+    let mut fonts = resvg::usvg::fontdb::Database::new();
+    fonts.load_system_fonts();
+    let options = resvg::usvg::Options { fontdb: std::sync::Arc::new(fonts), ..Default::default() };
+    let tree = resvg::usvg::Tree::from_str(svg, &options).ok()?;
+    let size = tree.size().to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+    pixmap.encode_png().ok()
+}
+
 /// The size the words of a manuscript read through are set in.
 pub(crate) const READ_SIZE: f32 = 15.;
 
@@ -692,6 +719,7 @@ impl Workspace {
             }
             Cmd::ExportManuscript(kind) => self.export_manuscript(kind, cx),
             Cmd::ExportPart(section, kind) => self.export_part(&section, kind, cx),
+            Cmd::InsertComplexTable => self.insert_complex_table(window, cx),
             Cmd::WriteHistory => {
                 self.write_snapshot("leave");
                 let Some(lib) = self.lib.as_ref() else { return };
@@ -710,6 +738,27 @@ impl Workspace {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// Insert a structured HTML table that the writer can edit in place. The
+    /// merged panel rows are preserved for Word and become an SVG sidecar in
+    /// Markdown exports.
+    fn insert_complex_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let editor = lib.writing.editor.clone();
+        let mut panel_a = wisp_core::rich_table::Cell::new("Panel A").span(4, 1);
+        panel_a.header = true;
+        panel_a.align = wisp_core::rich_table::CellAlign::Center;
+        let mut panel_b = wisp_core::rich_table::Cell::new("Panel B").span(4, 1);
+        panel_b.header = true;
+        panel_b.align = wisp_core::rich_table::CellAlign::Center;
+        let mut headers = vec![wisp_core::rich_table::Cell::new("Group"), wisp_core::rich_table::Cell::new("A"), wisp_core::rich_table::Cell::new("B"), wisp_core::rich_table::Cell::new("Value")];
+        for cell in &mut headers { cell.header = true; }
+        let table = wisp_core::rich_table::Table::new(vec![vec![panel_a], headers, vec![wisp_core::rich_table::Cell::new("Control"), wisp_core::rich_table::Cell::new("1"), wisp_core::rich_table::Cell::new("2"), wisp_core::rich_table::Cell::new("3")], vec![panel_b], vec![wisp_core::rich_table::Cell::new("Treatment"), wisp_core::rich_table::Cell::new("4"), wisp_core::rich_table::Cell::new("5"), wisp_core::rich_table::Cell::new("6")]]);
+        let insertion = format!("\n\n{}\n\n", table.html());
+        self.write_snapshot("insert");
+        editor.update(cx, |input, cx| input.insert(&insertion, cx));
+        editor.read(cx).focus(window);
     }
 
     /// The section dialog's or the history's button.
@@ -772,6 +821,7 @@ impl Workspace {
         // What a Word file was made of: said once it is written.
         let mut note = String::new();
         let mut records = vec![];
+        let mut table_assets = vec![];
         let (bytes, extension) = match kind {
             // A part goes among other text, without the manuscript's title.
             ManuscriptExport::Copy if manuscript::is_part(&manuscript) => {
@@ -783,7 +833,11 @@ impl Workspace {
                 cx.write_to_clipboard(ClipboardItem::new_string(manuscript::plain_text(&manuscript)));
                 return self.say(t("已复制整份稿件。"), cx);
             }
-            ManuscriptExport::Markdown => (manuscript::markdown(&manuscript).into_bytes(), "md"),
+            ManuscriptExport::Markdown => {
+                let (text, assets) = manuscript::markdown_with_table_images(&manuscript);
+                table_assets = assets;
+                (text.into_bytes(), "md")
+            }
             ManuscriptExport::Docx | ManuscriptExport::DocxTracked | ManuscriptExport::DocxZotero | ManuscriptExport::DocxEndNote => match self.manuscript_word(&manuscript, kind) {
                 Ok(word) => {
                     note = word.note;
@@ -803,13 +857,15 @@ impl Workspace {
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
         let pictures = if kind == ManuscriptExport::Markdown { self.markdown_pictures(&manuscript) } else { vec![] };
         let picked = self.pick_new_path(Pick::Manuscript, &directory, &name, cx);
+        let table_assets = table_assets.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(extension); }
                 let result = save_document(&path, &bytes, &records);
                 let note = if result.is_ok() && !pictures.is_empty() { pictures_beside(&path, &pictures) } else { note };
+                let table_note = if result.is_ok() && !table_assets.is_empty() { table_assets_beside(&path, &table_assets) } else { String::new() };
                 this.update(cx, |this, cx| match result {
-                    Ok(beside) => this.say(tf!("已导出到 {}{note}{beside}", "Exported to {}{note}{beside}", path.display()), cx),
+                    Ok(beside) => this.say(tf!("已导出到 {}{note}{beside}{table_note}", "Exported to {}{note}{beside}{table_note}", path.display()), cx),
                     Err(err) => this.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
                 })
                 .ok();
@@ -905,8 +961,13 @@ impl Workspace {
 
     fn write_markdown_of(&mut self, manuscript: Manuscript, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let pictures = self.markdown_pictures(&manuscript);
-        match std::fs::write(&path, manuscript::markdown(&manuscript)) {
-            Ok(()) => self.say(tf!("已导出到 {}{}", "Exported to {}{}", path.display(), if pictures.is_empty() { String::new() } else { pictures_beside(&path, &pictures) }), cx),
+        let (text, table_assets) = manuscript::markdown_with_table_images(&manuscript);
+        match std::fs::write(&path, text) {
+            Ok(()) => {
+                let picture_note = if pictures.is_empty() { String::new() } else { pictures_beside(&path, &pictures) };
+                let table_note = if table_assets.is_empty() { String::new() } else { table_assets_beside(&path, &table_assets) };
+                self.say(tf!("已导出到 {}{picture_note}{table_note}", "Exported to {}{picture_note}{table_note}", path.display()), cx)
+            }
             Err(err) => self.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
         }
     }
@@ -1322,7 +1383,7 @@ impl Workspace {
                 if let Some((at, count)) = version { parts.push(58. + wide(&version_said(at, count, short))) }
                 parts.push(scaled(26.));
                 // 历史 and 导出, or ⋯ in their place.
-                if tools { parts.extend([30., button(t("导出"))]) } else { parts.push(30.) }
+                if tools { parts.extend([30., button(t("插入表格")), button(t("导出"))]) } else { parts.push(30.) }
                 if draft { parts.push(30.) }
                 32. + parts.iter().sum::<f32>() + 4. * (parts.len() - 1) as f32
             };
@@ -1530,6 +1591,7 @@ impl Workspace {
                     // 修订模式: lit while the changes since it was turned on are marked (tracking.rs).
                     .child(self.render_track_button(cx))
                     .when(tools, |d| d.child(tool("write-history", "history", None).on_click(self.on(Cmd::WriteHistory, cx))))
+                    .when(tools, |d| d.child(tool("write-table", "table", Some(t("插入表格").into())).on_click(self.on(Cmd::InsertComplexTable, cx))))
                     .when(tools, |d| d.child(tool("write-export", "export", Some(t("导出").into())).on_click(self.on_menu(MenuKind::ManuscriptExport, cx))))
                     // What the bar has no room for, under the same names; the way of looking in force is ticked there.
                     .when(!tools, |d| d.child(tool("write-more", "ellipsis", None).tooltip(ui::tip(t("更多：引用卡片、预览、铺满、写作语言、历史、导出"))).on_click(self.on_menu(MenuKind::ManuscriptMore, cx))))

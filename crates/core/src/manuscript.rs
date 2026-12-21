@@ -588,7 +588,11 @@ fn bare_picture(body: &str, line: &markdown::Line) -> bool {
 /// open no table.
 pub(crate) fn table_rows(lines: &[markdown::Line], written: &[&str], at: usize) -> usize {
     let line = &lines[at];
-    if line.code || line.item.is_some() || line.heading > 0 || line.quote > 0 { 0 } else { markdown::table_lines(&written[at..]) }
+    if line.code || line.item.is_some() || line.heading > 0 || line.quote > 0 { return 0 }
+    if written[at].contains("<table data-wisp-table=\"complex\">") {
+        return written[at..].iter().position(|line| line.contains("</table>")).map_or(0, |end| end + 1)
+    }
+    markdown::table_lines(&written[at..])
 }
 
 /// A section's text as Markdown to stand under a heading of level
@@ -667,6 +671,53 @@ pub fn markdown(manuscript: &Manuscript) -> String {
         if !body.is_empty() { out.push_str(&format!("\n{}\n", crate::tint::portable(&section_markdown(body, depth)))) }
     }
     out
+}
+
+/// A Markdown export with complex tables replaced by image references. Simple
+/// rectangular pipe tables remain native Markdown. The image bytes are
+/// returned separately so callers can place them beside the `.md` file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableAsset {
+    pub path: String,
+    pub svg: String,
+}
+
+pub fn markdown_with_table_images(manuscript: &Manuscript) -> (String, Vec<TableAsset>) {
+    let source = markdown(manuscript);
+    let lines: Vec<&str> = source.lines().collect();
+    let mut out = Vec::with_capacity(lines.len());
+    let mut assets = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        if lines[at].contains("<table data-wisp-table=\"complex\">") {
+            let Some(end) = (at..lines.len()).find(|index| lines[*index].contains("</table>")) else {
+                out.push(lines[at].to_string());
+                at += 1;
+                continue;
+            };
+            let html = lines[at..=end].join("\n");
+            if let Some(table) = crate::rich_table::Table::from_html(&html).filter(|table| table.is_complex()) {
+                let number = assets.len() + 1;
+                let path = format!("tables/table-{number}.png");
+                assets.push(TableAsset { path: path.clone(), svg: table.svg() });
+                out.push(format!("![Table {number}]({path})"));
+                at = end + 1;
+                continue;
+            }
+        }
+        let used = markdown::table_lines(&lines[at..]);
+        if used > 0 {
+            // Rectangular pipe tables are native Markdown and stay editable.
+            out.extend(lines[at..at + used].iter().map(|line| (*line).to_string()));
+            at += used;
+        } else {
+            out.push(lines[at].to_string());
+            at += 1;
+        }
+    }
+    let mut text = out.join("\n");
+    if source.ends_with('\n') { text.push('\n'); }
+    (text, assets)
 }
 
 /// The manuscript as plain text, for the clipboard: headings on lines of their own, without the Markdown.
@@ -778,6 +829,9 @@ fn on_the_line(rich: &cite::Rich) -> Vec<Range<usize>> {
 /// in it, and with `cites` its citations are written for a reader as a paragraph's are, each leading to its
 /// paper's entry in the reference list.
 fn word_table(written: &[&str], cites: Option<&Cites>) -> Option<docx::Table> {
+    if written.first().is_some_and(|line| line.contains("<table data-wisp-table=\"complex\">")) {
+        return word_rich_table(&written.join("\n"), cites);
+    }
     let (markdown::Block::Table { aligns, rows }, _) = markdown::pipe_table(written)? else { return None };
     let cell = |rich: &markdown::Rich| -> Vec<docx::Wanted> {
         let mut paras: Vec<cite::Rich> = vec![];
@@ -796,7 +850,65 @@ fn word_table(written: &[&str], cites: Option<&Cites>) -> Option<docx::Table> {
         }
         paras.into_iter().map(|para| set(para.trimmed(), cites)).filter(|para| !para.text.is_empty()).collect()
     };
-    Some(docx::Table { aligns, rows: rows.iter().map(|row| row.iter().map(cell).collect()).collect() })
+    Some(docx::Table { aligns, rows: rows.iter().map(|row| row.iter().map(cell).collect()).collect(), spans: vec![] })
+}
+
+fn word_rich_table(html: &str, cites: Option<&Cites>) -> Option<docx::Table> {
+    let table = crate::rich_table::Table::from_html(html)?;
+    let mut occupied: Vec<Vec<Option<(usize, usize, usize, usize, usize)>>> = vec![vec![]; table.rows.len()];
+    for (r, row) in table.rows.iter().enumerate() {
+        let mut col = 0;
+        for (c, cell) in row.iter().enumerate() {
+            while occupied[r].get(col).is_some_and(Option::is_some) { col += 1; }
+            let colspan = cell.colspan.max(1);
+            let rowspan = cell.rowspan.max(1).min(table.rows.len() - r);
+            for rr in r..r + rowspan {
+                let needed = occupied[rr].len().max(col + colspan);
+                occupied[rr].resize(needed, None);
+                for cc in col..col + colspan { occupied[rr][cc] = Some((r, col, c, colspan, rowspan)); }
+            }
+            col += colspan;
+        }
+    }
+    let cell = |text: &str| vec![docx::Wanted { text: text.to_string(), ..Default::default() }];
+    let mut rows = Vec::new();
+    let mut spans = Vec::new();
+    for r in 0..occupied.len() {
+        let mut row = Vec::new();
+        let mut row_spans = Vec::new();
+        let mut col = 0;
+        while col < occupied[r].len() {
+            let Some((sr, start_col, source_col, colspan, rowspan)) = occupied[r][col] else { col += 1; continue };
+            if sr == r && start_col == col {
+                let source = table.rows[sr].get(source_col).unwrap();
+                row.push(cell(&source.text));
+                row_spans.push(docx::CellSpan { colspan, rowspan: if rowspan > 1 { rowspan } else { 1 } });
+                col += colspan;
+            } else if start_col == col {
+                row.push(cell(""));
+                row_spans.push(docx::CellSpan { colspan, rowspan: 0 });
+                col += colspan;
+            } else {
+                col += 1;
+            }
+        }
+        rows.push(row);
+        spans.push(row_spans);
+    }
+    let width = occupied.iter().map(Vec::len).max().unwrap_or(0);
+    let aligns = (0..width).map(|col| {
+        table.rows.iter().find_map(|row| row.iter().scan(0, |at, cell| {
+            let start = *at;
+            *at += cell.colspan.max(1);
+            (start <= col && col < *at).then_some(cell.align)
+        }).find_map(|align| Some(align))).map(|align| match align {
+            crate::rich_table::CellAlign::Center => crate::markdown::Align::Center,
+            crate::rich_table::CellAlign::Right => crate::markdown::Align::Right,
+            crate::rich_table::CellAlign::Left => crate::markdown::Align::Left,
+        }).unwrap_or(crate::markdown::Align::Left)
+    }).collect();
+    let _ = cites;
+    Some(docx::Table { aligns, rows, spans })
 }
 
 /// The paragraph among these that says `words`, one in a cell of a table too, and where in it.
@@ -3330,6 +3442,34 @@ impl Store {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn markdown_table_export_can_use_sidecar_images() {
+        let manuscript = Manuscript {
+            id: "m".into(),
+            title: "A table".into(),
+            language: "en".into(),
+            cite_style: String::new(),
+            requirement: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            sections: vec![Section { id: "s".into(), name: "Results".into(), kind: "results".into(), body: crate::rich_table::Table::new(vec![vec![crate::rich_table::Cell::new("Panel A").span(2, 1)], vec![crate::rich_table::Cell::new("1"), crate::rich_table::Cell::new("2")]]).html(), ..Default::default() }],
+        };
+        let (text, assets) = markdown_with_table_images(&manuscript);
+        assert!(text.contains("![Table 1](tables/table-1.png)"));
+        assert_eq!(assets.len(), 1);
+        assert!(assets[0].svg.starts_with("<svg "));
+    }
+
+    #[test]
+    fn markdown_keeps_simple_tables_but_images_complex_tables() {
+        let complex = crate::rich_table::Table::new(vec![vec![crate::rich_table::Cell::new("Panel A").span(2, 1)], vec![crate::rich_table::Cell::new("x"), crate::rich_table::Cell::new("y")]]).markdown();
+        let manuscript = Manuscript { id: "m".into(), title: "Tables".into(), language: "en".into(), cite_style: String::new(), requirement: String::new(), created_at: String::new(), updated_at: String::new(), sections: vec![Section { id: "s".into(), name: "Results".into(), kind: "results".into(), body: format!("| A | B |\n|---|---|\n| 1 | 2 |\n\n{complex}"), ..Default::default() }] };
+        let (text, assets) = markdown_with_table_images(&manuscript);
+        assert!(text.contains("| A | B |"));
+        assert!(text.contains("![Table 1](tables/table-1.png)"));
+        assert_eq!(assets.len(), 1);
+    }
 
     fn store() -> Store {
         Store::in_memory(Path::new("/tmp/wisp-manuscript-test")).unwrap()

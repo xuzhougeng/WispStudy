@@ -203,6 +203,7 @@ pub mod slideref;
 pub mod sources;
 pub mod storage;
 pub mod table;
+pub mod rich_table;
 pub mod taglook;
 pub mod talks;
 pub mod tidy;

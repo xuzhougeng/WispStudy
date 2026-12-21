@@ -2785,6 +2785,15 @@ pub struct Table {
     /// The first row is the header. A cell is its paragraphs, each with its looks, its links and its comments; one
     /// without any is empty.
     pub rows: Vec<Vec<Vec<Wanted>>>,
+    /// Cell spans in the same shape as `rows`. A zero `rowspan` marks a
+    /// continuation cell for a vertical merge.
+    pub spans: Vec<Vec<CellSpan>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellSpan {
+    pub colspan: usize,
+    pub rowspan: usize,
 }
 
 /// The width of the text on a page a document is made with here (`manuscript::docx`), in twentieths of a point:
@@ -2812,8 +2821,19 @@ impl Table {
     /// page the table goes on to. A cell's paragraph is one of the document's own style without its indent, its
     /// text set by `rpr`; `set` gives each its looks, links and comments. With `track`, every row is one put in.
     fn xml(&self, width: u32, rpr: &str, mut track: Option<&mut Track>, set: &mut dyn FnMut(String, &Wanted) -> String) -> String {
-        let columns = self.rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
-        let widths: Vec<Vec<usize>> = self.rows.iter().map(|row| row.iter().map(|cell| cell.iter().map(|para| crate::markdown::width(&para.text)).max().unwrap_or(0)).collect()).collect();
+        let columns = self.rows.iter().enumerate().map(|(r, row)| row.iter().enumerate().map(|(c, _)| self.spans.get(r).and_then(|spans| spans.get(c)).map_or(1, |span| span.colspan.max(1))).sum::<usize>()).max().unwrap_or(0).max(1);
+        let widths: Vec<Vec<usize>> = self.rows.iter().enumerate().map(|(r, row)| {
+            let mut expanded = vec![0; columns];
+            let mut col = 0;
+            for (c, cell) in row.iter().enumerate() {
+                let span = self.spans.get(r).and_then(|spans| spans.get(c)).copied().unwrap_or(CellSpan { colspan: 1, rowspan: 1 });
+                let colspan = span.colspan.max(1);
+                let words = cell.iter().map(|para| crate::markdown::width(&para.text)).max().unwrap_or(0) / colspan;
+                for width in expanded.iter_mut().skip(col).take(colspan) { *width = (*width).max(words); }
+                col += colspan;
+            }
+            expanded
+        }).collect();
         let shares = crate::markdown::column_shares(&widths);
         let mut wide: Vec<u32> = (0..columns).map(|c| (width as f32 * shares.get(c).copied().unwrap_or(1. / columns as f32)) as u32).collect();
         // What rounding left over goes to the last column: the columns are as wide as the table.
@@ -2823,14 +2843,17 @@ impl Table {
         let grid: String = wide.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect();
         let mut out = format!("<w:tbl><w:tblPr><w:tblW w:w=\"{width}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>{grid}</w:tblGrid>");
         let bold = with_look(rpr, Look { bold: true, ..Default::default() });
-        let none: Vec<Wanted> = vec![];
         for (r, row) in self.rows.iter().enumerate() {
             let head = if r == 0 { "<w:tblHeader/>" } else { "" };
             let put_in = track.as_deref_mut().map(|track| format!("<w:ins{}/>", track.attrs())).unwrap_or_default();
             out.push_str("<w:tr>");
             if !head.is_empty() || !put_in.is_empty() { out.push_str(&format!("<w:trPr>{head}{put_in}</w:trPr>")) }
-            for (c, wide) in wide.iter().enumerate() {
-                let side = match self.aligns.get(c) {
+            let mut col = 0;
+            for (c, cell) in row.iter().enumerate() {
+                let span = self.spans.get(r).and_then(|spans| spans.get(c)).copied().unwrap_or(CellSpan { colspan: 1, rowspan: 1 });
+                let colspan = span.colspan.max(1).min(wide.len().saturating_sub(col).max(1));
+                let cell_width = wide.iter().skip(col).take(colspan).sum::<u32>();
+                let side = match self.aligns.get(col) {
                     Some(Align::Center) => "center",
                     Some(Align::Right) => "right",
                     _ => "left",
@@ -2838,8 +2861,10 @@ impl Table {
                 // Whatever the document's text has for a first line or between its lines, a cell's is plain.
                 let ppr = format!("<w:pPr><w:spacing w:before=\"60\" w:after=\"60\" w:line=\"240\" w:lineRule=\"auto\"/><w:ind w:leftChars=\"0\" w:left=\"0\" w:firstLineChars=\"0\" w:firstLine=\"0\"/><w:jc w:val=\"{side}\"/></w:pPr>");
                 let rpr = if r == 0 { bold.as_str() } else { rpr };
-                out.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{wide}\" w:type=\"dxa\"/></w:tcPr>"));
-                let paras: Vec<&Wanted> = row.get(c).unwrap_or(&none).iter().filter(|para| !para.text.trim().is_empty()).collect();
+                let merge = if span.rowspan == 0 { "<w:vMerge/>" } else if span.rowspan > 1 { "<w:vMerge w:val=\"restart\"/>" } else { "" };
+                let grid_span = if colspan > 1 { format!("<w:gridSpan w:val=\"{colspan}\"/>") } else { String::new() };
+                out.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{cell_width}\" w:type=\"dxa\"/>{grid_span}{merge}</w:tcPr>"));
+                let paras: Vec<&Wanted> = cell.iter().filter(|para| !para.text.trim().is_empty()).collect();
                 for para in &paras { out.push_str(&set(new_para(&ppr, rpr, para.text.trim(), track.as_deref_mut()), para)) }
                 // A cell ends in a paragraph, also one that says nothing.
                 if paras.is_empty() {
@@ -2850,6 +2875,7 @@ impl Table {
                     out.push_str(&format!("<w:p>{ppr}</w:p>"));
                 }
                 out.push_str("</w:tc>");
+                col += colspan;
             }
             out.push_str("</w:tr>");
         }
@@ -4035,7 +4061,7 @@ pub(crate) mod tests {
     fn a_table_is_put_in_after_the_paragraph_before_it_and_matched_with_none() {
         let source = file(BODY, "");
         let cell = |text: &str| vec![body(text)];
-        let table = |name: &str| Wanted { table: Some(Table { aligns: vec![Align::Left, Align::Right], rows: vec![vec![cell(name), cell("n")], vec![cell("Roots grow down into the soil."), vec![]]] }), ..Default::default() };
+        let table = |name: &str| Wanted { table: Some(Table { aligns: vec![Align::Left, Align::Right], rows: vec![vec![cell(name), cell("n")], vec![cell("Roots grow down into the soil."), vec![]]], spans: vec![] }), ..Default::default() };
         let mut wanted: Vec<Wanted> = texts(&source).iter().map(|text| body(text)).collect();
         // One before every paragraph, two after the paragraph the file's own table follows, one at the end.
         wanted.insert(3, table("second"));
