@@ -117,10 +117,90 @@ pub struct Manuscript {
     /// What every translation and new version of its words is to follow (American spelling, a journal's habits),
     /// as the person wrote it; the library's 术语表 is apart from it (`glossary`).
     pub requirement: String,
+    /// Where it is going, as the person settled it before writing (创作流程's 定方向): what the conversation that
+    /// writes it is told with every question (`compose::note`).
+    #[serde(skip_serializing_if = "Direction::is_empty")]
+    pub direction: Direction,
     pub created_at: String,
     pub updated_at: String,
     /// In the order they are written.
     pub sections: Vec<Section>,
+}
+
+/// Where a manuscript is going, settled before it is written (创作流程's 定方向): the one judgement it is to leave
+/// with its reader, how it comes at it, whom it is for and what it leaves alone. The person writes it; the
+/// conversation that writes the manuscript is given it with every question (`compose::note`), so a section is
+/// written toward it and not toward whatever the papers at hand say. Kept as JSON in one column; a text that is no
+/// JSON (written by hand, or by a build that kept one line) is the claim.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Direction {
+    /// 核心观点: what the reader is to remember.
+    pub claim: String,
+    /// 角度与新意: where it comes in from, and what is new beside the work before it.
+    pub angle: String,
+    /// 写给谁: the journal and the readers.
+    pub readers: String,
+    /// 不写什么: the related questions it does not open.
+    pub bounds: String,
+}
+
+/// The parts of a `Direction` in the order they are asked: the key, the name, what the model is told it is.
+pub const DIRECTION_PARTS: [(&str, &str, &str); 4] = [
+    ("claim", "核心观点", "核心观点（读者读完要记住的判断）"),
+    ("angle", "角度与新意", "角度与新意（从哪里切入，和已有研究比新在哪里）"),
+    ("readers", "写给谁", "写给谁（投稿期刊和读者）"),
+    ("bounds", "不写什么", "不写什么（不展开的相关话题）"),
+];
+
+impl Direction {
+    pub fn read(text: &str) -> Direction {
+        let text = text.trim();
+        if text.is_empty() { return Direction::default() }
+        serde_json::from_str(text).unwrap_or_else(|_| Direction { claim: text.to_string(), ..Default::default() })
+    }
+
+    /// As the column keeps it: empty when nothing was written.
+    pub fn write(&self) -> String {
+        if self.is_empty() { String::new() } else { serde_json::to_string(self).unwrap_or_default() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.parts().iter().all(|part| part.trim().is_empty())
+    }
+
+    /// A direction is settled once its claim is: the rest helps, and may stay open.
+    pub fn settled(&self) -> bool {
+        !self.claim.trim().is_empty()
+    }
+
+    /// The parts in the order of `DIRECTION_PARTS`.
+    pub fn parts(&self) -> [&str; 4] {
+        [&self.claim, &self.angle, &self.readers, &self.bounds]
+    }
+
+    /// The part of a key of `DIRECTION_PARTS`, to be written.
+    pub fn part_mut(&mut self, key: &str) -> Option<&mut String> {
+        match key {
+            "claim" => Some(&mut self.claim),
+            "angle" => Some(&mut self.angle),
+            "readers" => Some(&mut self.readers),
+            "bounds" => Some(&mut self.bounds),
+            _ => None,
+        }
+    }
+
+    /// What the conversation that writes the manuscript is told of it: the parts written, one a line, each said
+    /// as what it is; empty when none is.
+    pub fn note(&self) -> String {
+        if self.is_empty() { return String::new() }
+        let mut out = String::from("方向（用户动笔前定下的，写每一节、改每一处都朝着它：论断围绕核心观点展开，按写给谁定详略和说法，不写的话题不展开；用户在对话里改了主意时照新说的做，并提醒用户到创作流程的「定方向」里改过来）：\n");
+        for ((_, _, said), part) in DIRECTION_PARTS.iter().zip(self.parts()) {
+            let part = part.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !part.is_empty() { out.push_str(&format!("- {said}：{part}\n")) }
+        }
+        out
+    }
 }
 
 /// How long a text is, as a writer counts it: a Chinese, Japanese or Korean letter is one, and so is every word
@@ -2959,14 +3039,14 @@ impl Store {
 
     /// The manuscripts of the library that were not removed, oldest first, with their sections.
     pub fn manuscripts(&self) -> Result<Vec<Manuscript>> {
-        let mut stmt = self.db.prepare("SELECT id, title, language, created_at, updated_at, cite_style, requirement FROM manuscripts WHERE removed_at = '' ORDER BY created_at, id")?;
-        let mut list = stmt.query_map([], |r| Ok(Manuscript { id: r.get(0)?, title: r.get(1)?, language: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, cite_style: r.get(5)?, requirement: r.get(6)?, sections: vec![] }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = self.db.prepare("SELECT id, title, language, created_at, updated_at, cite_style, requirement, direction FROM manuscripts WHERE removed_at = '' ORDER BY created_at, id")?;
+        let mut list = stmt.query_map([], |r| Ok(Manuscript { id: r.get(0)?, title: r.get(1)?, language: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, cite_style: r.get(5)?, requirement: r.get(6)?, direction: Direction::read(&r.get::<_, String>(7)?), sections: vec![] }))?.collect::<rusqlite::Result<Vec<_>>>()?;
         for manuscript in &mut list { manuscript.sections = self.sections_of(&manuscript.id)? }
         Ok(list)
     }
 
     pub fn manuscript(&self, id: &str) -> Result<Option<Manuscript>> {
-        let found = self.db.query_row("SELECT id, title, language, created_at, updated_at, cite_style, requirement FROM manuscripts WHERE id = ?1 AND removed_at = ''", [id], |r| Ok(Manuscript { id: r.get(0)?, title: r.get(1)?, language: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, cite_style: r.get(5)?, requirement: r.get(6)?, sections: vec![] })).optional()?;
+        let found = self.db.query_row("SELECT id, title, language, created_at, updated_at, cite_style, requirement, direction FROM manuscripts WHERE id = ?1 AND removed_at = ''", [id], |r| Ok(Manuscript { id: r.get(0)?, title: r.get(1)?, language: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, cite_style: r.get(5)?, requirement: r.get(6)?, direction: Direction::read(&r.get::<_, String>(7)?), sections: vec![] })).optional()?;
         let Some(mut manuscript) = found else { return Ok(None) };
         manuscript.sections = self.sections_of(id)?;
         Ok(Some(manuscript))
@@ -3056,6 +3136,12 @@ impl Store {
     /// space at its end stays until the person goes on; it is no change to the manuscript's words or date.
     pub fn set_manuscript_requirement(&mut self, id: &str, requirement: &str) -> Result<()> {
         self.db.execute("UPDATE manuscripts SET requirement = ?2 WHERE id = ?1", params![id, requirement])?;
+        Ok(())
+    }
+
+    /// Where a manuscript is going (创作流程's 定方向). Kept as it is typed, as the requirement is; no change to its words or date.
+    pub fn set_manuscript_direction(&mut self, id: &str, direction: &Direction) -> Result<()> {
+        self.db.execute("UPDATE manuscripts SET direction = ?2 WHERE id = ?1", params![id, direction.write()])?;
         Ok(())
     }
 
@@ -3495,6 +3581,31 @@ mod tests {
         let kept = store.manuscript(&made.id).unwrap().unwrap();
         assert_eq!((kept.requirement.as_str(), kept.updated_at == now.updated_at), ("American spelling", true));
         assert_eq!(store.manuscript(&made.id).unwrap().unwrap().cite_style, "");
+        // So is its direction (创作流程's 定方向), read back part by part; emptied, the column is empty again.
+        assert_eq!(kept.direction, Direction::default());
+        let direction = Direction { claim: "Compaction shortens root hairs".into(), bounds: "Not lateral roots".into(), ..Default::default() };
+        store.set_manuscript_direction(&made.id, &direction).unwrap();
+        let directed = store.manuscript(&made.id).unwrap().unwrap();
+        assert_eq!((&directed.direction, directed.updated_at == now.updated_at), (&direction, true));
+        assert_eq!(store.manuscripts().unwrap().iter().find(|m| m.id == made.id).unwrap().direction, direction);
+        assert_eq!(store.manuscript(&other.id).unwrap().unwrap().direction, Direction::default());
+        store.set_manuscript_direction(&made.id, &Direction::default()).unwrap();
+        let column: String = store.db.query_row("SELECT direction FROM manuscripts WHERE id = ?1", [&made.id], |r| r.get(0)).unwrap();
+        assert_eq!(column, "");
+    }
+
+    #[test]
+    fn a_direction_reads_what_was_kept() {
+        let direction = Direction { claim: "A".into(), angle: "B".into(), readers: "C".into(), bounds: "D".into() };
+        assert_eq!(Direction::read(&direction.write()), direction);
+        assert_eq!((Direction::read(""), Direction::default().write()), (Direction::default(), String::new()));
+        // A line that is no JSON is the claim; a claim of spaces settles nothing.
+        assert_eq!(Direction::read(" 根毛变短 "), Direction { claim: "根毛变短".into(), ..Default::default() });
+        let blank = Direction { claim: "  ".into(), angle: "B".into(), ..Default::default() };
+        assert!(!blank.settled() && !blank.is_empty() && Direction::default().note().is_empty());
+        let mut written = Direction::default();
+        *written.part_mut("readers").unwrap() = "Plant Cell".into();
+        assert!(written.part_mut("title").is_none() && written.readers == "Plant Cell");
     }
 
     #[test]
