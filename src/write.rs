@@ -262,6 +262,7 @@ impl Workspace {
             // Over the panel in a narrow page: what the panel leaves of the height.
             .when(stacked, |d| d.min_h_0())
             .child(self.render_manuscript_bar(width, window, cx))
+            .children(self.render_write_flow(width, window, cx))
             .child(body)
     }
 
