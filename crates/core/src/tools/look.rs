@@ -1,7 +1,7 @@
 //! Pictures for an agent outside the window (`tools::LOOK`): a figure of the 图片库 as it was kept, and a page of a
 //! paper's PDF drawn (`Reach::draw`, which `wisp_net` lends). The picture is the result's `image`, which MCP hands
-//! over as an image of the reply (`mcp::handle`) and `wisp` prints as it is. The window's assistant is not given
-//! them: its tables stay as they were, byte for byte.
+//! over as an image of the reply (`mcp::handle`) and `wisp` prints as it is. A library's assistant in the window has
+//! `view_figure` (`tools::VIEW_FIGURE`), whose picture the window sends as the user's (`chat_run::FIGURE_SEEN`).
 
 use super::{Draw, number, text};
 use crate::libraries::LibraryInfo;
@@ -36,7 +36,8 @@ pub(super) fn view_figure(store: &mut Store, info: &LibraryInfo, args: &Value) -
     let id = text(args, "figure")?.trim();
     if id.is_empty() { bail!("请给出图的 ID（list_figures 列出的 id）。") }
     let figures = store.list_figures()?;
-    let figure = figures.iter().find(|f| f.id == id).ok_or_else(|| anyhow!("图片库里没有 {id} 这张图；用 list_figures 查 ID。"))?;
+    // By its id, or by the address a manuscript shows it at (`![legend](address)`).
+    let figure = figures.iter().find(|f| f.id == id || f.local_path == id.trim_start_matches('<').trim_end_matches('>')).ok_or_else(|| anyhow!("图片库里没有 {id} 这张图；用 list_figures 查 ID。"))?;
     let path = store.figure_path(figure);
     let kind = media_type(&path)?;
     let bytes = std::fs::read(&path).with_context(|| format!("这张图的文件读不出来：{}", path.display()))?;
