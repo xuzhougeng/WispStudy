@@ -812,7 +812,7 @@ impl Store {
         let queue = |sql: &str| -> Result<()> { self.db.execute(sql, params![now, device])?; Ok(()) };
         queue("INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op) SELECT ?1, '', ?2, '', 'paper', id, 'touch' FROM papers WHERE id NOT IN (SELECT paper_id FROM paper_views)")?;
         let json = |columns: &[&str]| -> String { format!("json_object({})", columns.iter().map(|c| format!("'{c}', {c}")).collect::<Vec<_>>().join(", ")) };
-        queue(&format!("INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op, new) SELECT ?1, '', ?2, '', 'manuscript', id, 'insert', {} FROM manuscripts WHERE id NOT IN (SELECT entity_id FROM changes WHERE entity = 'manuscript' AND op = 'add')", json(&["title", "language", "removed_at", "cite_style", "requirement"])))?;
+        queue(&format!("INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op, new) SELECT ?1, '', ?2, '', 'manuscript', id, 'insert', {} FROM manuscripts WHERE id NOT IN (SELECT entity_id FROM changes WHERE entity = 'manuscript' AND op = 'add')", json(&["title", "language", "removed_at", "cite_style", "requirement", "direction"])))?;
         queue(&format!("INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op, new) SELECT ?1, '', ?2, '', 'section', id, 'insert', {} FROM manuscript_sections WHERE id NOT IN (SELECT entity_id FROM changes WHERE entity = 'section' AND op = 'add') ORDER BY manuscript_id, position", json(&["manuscript_id", "position", "name", "kind", "body", "level", "bare"])))?;
         queue(&format!("INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op, new) SELECT ?1, '', ?2, '', 'comment', id, 'insert', {} FROM manuscript_comments WHERE origin != 'member' AND id NOT IN (SELECT entity_id FROM changes WHERE entity = 'comment' AND op = 'add')", json(&["manuscript_id", "section_id", "quote", "body", "author", "origin", "suggestion", "replaced", "state", "created_at"])))?;
         queue(&format!("INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op, new) SELECT ?1, '', ?2, '', 'file', id, 'insert', {} FROM resources WHERE id NOT IN (SELECT entity_id FROM changes WHERE entity = 'file' AND op = 'add')", json(&["paper_id", "resource_type", "title", "format", "size_bytes", "sha256", "added_at", "note", "local_path"])))?;
@@ -1240,7 +1240,7 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
         (MANUSCRIPT, ADD) => {
             if !exists("manuscripts", &change.entity_id)? {
                 let language = Some(text(&after, "language")).filter(|l| crate::manuscript::is_language(l)).unwrap_or_else(|| crate::manuscript::DEFAULT_LANGUAGE.into());
-                tx.execute("INSERT INTO manuscripts(id, title, language, created_at, updated_at, removed_at, cite_style, requirement) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7)", params![change.entity_id, text(&after, "title"), language, change.at, text(&after, "removed_at"), text(&after, "cite_style"), text(&after, "requirement")])?;
+                tx.execute("INSERT INTO manuscripts(id, title, language, created_at, updated_at, removed_at, cite_style, requirement, direction) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8)", params![change.entity_id, text(&after, "title"), language, change.at, text(&after, "removed_at"), text(&after, "cite_style"), text(&after, "requirement"), text(&after, "direction")])?;
             }
         }
         (MANUSCRIPT, SET) => {
@@ -1249,7 +1249,7 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             if change.field == changes::OUTLINE {
                 let order: Vec<(String, i64)> = change.after.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
                 put_outline(tx, &change.entity_id, &order)?;
-            } else if ["title", "language", "removed_at", "cite_style", "requirement"].contains(&change.field.as_str()) {
+            } else if ["title", "language", "removed_at", "cite_style", "requirement", "direction"].contains(&change.field.as_str()) {
                 tx.execute(&format!("UPDATE manuscripts SET {} = ?2 WHERE id = ?1", change.field), params![change.entity_id, change.after.clone().unwrap_or_default()])?;
             }
         }

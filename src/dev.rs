@@ -975,6 +975,11 @@ impl Workspace {
                 "memory" => self.memory_step(arg, cx),
                 // `habit:order;yes|no`, `habit:requirement;yes|no` answer the question a count put on 写作's card of versions; `habit:unorder` is 设置 › 记忆's way back (habit.rs).
                 "habit" => self.habit_step(arg),
+                // `flow` and its arguments: 创作流程's band under the manuscript's bar (write_flow.rs, `flow_step`).
+                "flow" => {
+                    self.flow_step(arg, window, cx);
+                    None
+                }
                 // `about` and its arguments: the card under the manuscript's title (write_about.rs, `about_step`).
                 "about" => {
                     self.about_step(arg, window, cx);

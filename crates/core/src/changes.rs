@@ -155,7 +155,7 @@ CREATE TABLE IF NOT EXISTS change_queue (
 /// The tables a trigger watches: (table, entity, what names the row (`ROW` stands for `NEW` or `OLD`), the columns
 /// a record is made of).
 const WATCHED: [(&str, &str, &str, &[&str]); 6] = [
-    ("manuscripts", MANUSCRIPT, "ROW.id", &["title", "language", "removed_at", "cite_style", "requirement"]),
+    ("manuscripts", MANUSCRIPT, "ROW.id", &["title", "language", "removed_at", "cite_style", "requirement", "direction"]),
     ("manuscript_sections", SECTION, "ROW.id", &["manuscript_id", "position", "name", "kind", "body", "level", "bare"]),
     ("manuscript_comments", COMMENT, "ROW.id", &["manuscript_id", "section_id", "quote", "body", "author", "origin", "suggestion", "replaced", "state", "created_at"]),
     // A paper's files: the file itself is known by its bytes (`sha256`); where it lies here is this copy's.
@@ -179,7 +179,7 @@ const FIGURE_FIELDS: [&str; 7] = ["paper_id", "page", "bbox", "label", "legend",
 
 /// The fields of a section and a manuscript that are set one by one (the others are the outline or the text).
 const SECTION_FIELDS: [&str; 3] = ["name", "kind", "bare"];
-const MANUSCRIPT_FIELDS: [&str; 5] = ["title", "language", "removed_at", "cite_style", "requirement"];
+const MANUSCRIPT_FIELDS: [&str; 6] = ["title", "language", "removed_at", "cite_style", "requirement", "direction"];
 const COMMENT_FIELDS: [&str; 7] = ["section_id", "quote", "body", "suggestion", "replaced", "state", "author"];
 
 /// The person this installation writes as, and the installation.

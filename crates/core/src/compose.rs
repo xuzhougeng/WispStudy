@@ -480,6 +480,8 @@ pub fn note(asked: &Asked) -> String {
         let indent = "  ".repeat(section.level.saturating_sub(1) as usize);
         out.push_str(&format!("{indent}{number} {} · {} · {kind} · {length}{}\n", section.id, section.name, if section.id == asked.showing { " ← 右边正显示这一节" } else { "" }));
     }
+    // Where the person set it going (创作流程's 定方向), when they did: after the outline, so a section is written toward it.
+    out.push_str(&manuscript.direction.note());
     if asked.quoted {
         out.push_str("用户这次的话前面引了稿件里的文字：每段上面一行写着它选自哪一节（或哪种语言的译稿的哪一段），下面以 > 开头的几行是原文。这次的要求多半是针对这些文字的；要改时在所注的那一节里找到它们，别处不动。\n");
     }
@@ -1156,6 +1158,15 @@ mod tests {
         // Nothing on show: only that the version is there.
         let said = note(&Asked { manuscript: &now, showing: "", quoted: false, beside: Some(Beside { languages: &languages[..1], ..Default::default() }) });
         assert!(said.contains("这份稿件另有英文译稿") && !said.contains("右边正开着") && !said.contains("用户正在改"));
+        // No direction, nothing said of one; a settled one after the outline, each part written as what it is, an empty part left out.
+        assert!(!plain.contains("方向（"));
+        let direction = crate::manuscript::Direction { claim: "紧实土壤\n抑制根毛".into(), readers: "Plant Cell".into(), ..Default::default() };
+        store.set_manuscript_direction(&made.id, &direction).unwrap();
+        let directed = store.manuscript(&made.id).unwrap().unwrap();
+        let said = note(&Asked { manuscript: &directed, showing: "", quoted: false, beside: None });
+        let (outline_at, direction_at) = (said.find("大纲（").unwrap(), said.find("方向（用户动笔前定下的").unwrap());
+        assert!(outline_at < direction_at && direction_at < said.find("做法：").unwrap());
+        assert!(said.contains("- 核心观点（读者读完要记住的判断）：紧实土壤 抑制根毛\n- 写给谁（投稿期刊和读者）：Plant Cell\n") && !said.contains("不写什么（"));
     }
 
     #[test]
