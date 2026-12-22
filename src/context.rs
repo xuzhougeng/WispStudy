@@ -239,6 +239,8 @@ impl Workspace {
                 if let Some(file) = pdf {
                     items.push(item(t("打开 PDF"), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
                     items.extend(self.phone_file_items(&file.id));
+                } else if lib.readable(id) {
+                    items.push(item(t("打开 EPUB"), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
                 }
                 // Its PDF in a window of its own, the library's window left free (#194).
                 if pdf.is_some() { items.push(item(t("在新窗口中阅读"), Cmd::PaperWindow(id.clone()))) }
@@ -410,6 +412,8 @@ impl Workspace {
                 items.push(item(t("删除这次对话…"), Cmd::AskRemoveChat(*paper, id.clone())));
             }
             MenuKind::Text(text) => {
+                // Words selected in an EPUB (`book.rs`): they can go with the next question, as a passage of a PDF does.
+                if self.book_picked() && self.picked.as_ref().is_some_and(|picked| picked.text.as_ref() == text.as_str()) { items.push(item(t("添加到对话"), Cmd::Book(crate::book::Do::Quote))) }
                 // Words of 讨论本句 selected: they can go before the next question (`write_discuss.rs`).
                 if self.discuss_picked() && self.picked.as_ref().is_some_and(|picked| picked.text.as_ref() == text.as_str()) { items.push(item(t("引用追问"), Cmd::Translate(crate::write_translate::Do::DiscussQuote))) }
                 if self.picked.as_ref().is_some_and(|picked| picked.text.as_ref() == text.as_str() && !picked.chosen().is_empty()) { items.push(MenuItem { label: t("复制").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-c").into()), cmd: Cmd::CopySelected }) }
@@ -532,7 +536,7 @@ impl Workspace {
         match nav {
             Nav::Open => {
                 // As a double click does: the paper's PDF, when it has one.
-                if let Some(id) = place(&lib.selected).map(|at| ids[at].clone()).filter(|id| lib.pdf_file(id).is_some()) { self.run(Cmd::OpenPaper(id, Tab::Pdf), window, cx) }
+                if let Some(id) = place(&lib.selected).map(|at| ids[at].clone()).filter(|id| lib.readable(id)) { self.run(Cmd::OpenPaper(id, Tab::Pdf), window, cx) }
                 return;
             }
             Nav::Trash => {

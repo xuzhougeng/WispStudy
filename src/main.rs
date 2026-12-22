@@ -10,6 +10,7 @@ mod i18n;
 mod app;
 mod answer_files;
 mod asked;
+mod book;
 mod assets;
 mod chat_run;
 mod chat_state;

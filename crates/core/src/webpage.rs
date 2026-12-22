@@ -92,7 +92,7 @@ pub fn meta(html: &str, base: &str) -> PageMeta {
 
 /// The attributes of one tag, from just after its name to its `>`: names in lowercase, values with their entities
 /// read. Either quote, or none; in any order. Also where the tag ends.
-fn attributes(html: &str, start: usize) -> (Vec<(String, String)>, usize) {
+pub(crate) fn attributes(html: &str, start: usize) -> (Vec<(String, String)>, usize) {
     let bytes = html.as_bytes();
     let mut out = vec![];
     let mut at = start;

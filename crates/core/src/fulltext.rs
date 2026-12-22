@@ -22,14 +22,16 @@ const PARSER: &str = "两种读取方式都解析不了这个 PDF。这是解析
 /// (the window, an agent): `file` (it could not be opened), `locked`,
 /// `parser` (the readers could not make sense of it), `encoding` (text
 /// that cannot be told from its glyphs), `no_text` (nothing but pictures),
-/// `unsupported`. Messages kept by earlier builds are known too.
+/// `protected` (a book sold with a lock on it), `unsupported`. Messages kept by earlier builds are known too.
 pub fn failure_kind(message: &str) -> &'static str {
     if message == LOCKED || message.starts_with("这个 PDF 加了密") {
         "locked"
     } else if message == NO_ENCODING || message.starts_with("这个 PDF 的字体没有给出文字编码") {
         "encoding"
-    } else if message == NO_TEXT_LAYER || message.starts_with("页面上没有文字层") || message.starts_with("文件里没有可提取的文字") {
+    } else if message == NO_TEXT_LAYER || message.starts_with("页面上没有文字层") || message.starts_with("文件里没有可提取的文字") || message == crate::epub::NO_WORDS {
         "no_text"
+    } else if message == crate::epub::PROTECTED {
+        "protected"
     } else if message.starts_with("无法读取文件") {
         "file"
     } else if message.starts_with("不支持提取") {
@@ -45,6 +47,7 @@ pub fn failure_brief(message: &str) -> &'static str {
         "locked" => "有打开密码",
         "encoding" => "字体没有文字编码",
         "no_text" => "页面没有文字层",
+        "protected" => "带版权保护",
         "file" => "文件读不了",
         "unsupported" => "不支持这种文件",
         _ => "解析不了",
@@ -64,6 +67,8 @@ pub fn file_pages(path: &Path) -> Result<Vec<String>, String> {
     let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let pages = match extension.as_str() {
         "txt" | "md" | "markdown" => vec![std::fs::read_to_string(path).map_err(|e| format!("无法读取文件：{e}"))?],
+        // Its pages are counted by `epub::paged`; what it says of a book it cannot read is kept as it is.
+        "epub" => return kept_pages(crate::epub::file_pages(path)?),
         "pdf" => pdf_text(std::fs::read(path).map_err(|e| format!("无法读取文件：{e}"))?)?,
         other => return Err(format!("不支持提取 .{other} 文件的文字。")),
     };

@@ -387,7 +387,7 @@ impl Workspace {
         match lib.extract_cited(key) {
             Some((page, quote)) => self.run(Cmd::GotoSource(key.0.clone(), Some(page), quote), window, cx),
             None => {
-                let tab = if lib.pdf_file(&key.0).is_some() { Tab::Pdf } else { Tab::Info };
+                let tab = if lib.readable(&key.0) { Tab::Pdf } else { Tab::Info };
                 self.run(Cmd::OpenPaper(key.0.clone(), tab), window, cx);
             }
         }
@@ -926,7 +926,7 @@ impl Workspace {
         let cursor = review.cursor.as_ref().filter(|_| !state.put_away).and_then(|key| rows.iter().find(|row| row.key() == *key)).map(|row| {
             let (paper, proposal) = (row.paper, row.proposal);
             let beside = lib.selected.as_deref() == Some(paper.id.as_str());
-            let open = ui::ghost_button("extract-beside", Some("file-text"), Some(if beside { t("收起").into() } else if lib.pdf_file(&paper.id).is_some() { t("对照 PDF").into() } else { t("完整记录").into() })).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::Extract(Do::Beside), cx));
+            let open = ui::ghost_button("extract-beside", Some("file-text"), Some(if beside { t("收起").into() } else if lib.readable(&paper.id) { t("对照 PDF").into() } else { t("完整记录").into() })).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::Extract(Do::Beside), cx));
             let again = ui::ghost_button("extract-ask-again", Some("sparkle"), Some(t("再问一次").into())).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::Extract(Do::Ask(row.key())), cx));
             let close = ui::ghost_button("extract-cursor-close", Some("x"), None).h(text_px(24.)).min_w(px(24.)).tooltip(ui::tip(t("收起详情"))).on_click(self.on(Cmd::Extract(Do::Close), cx));
             let asking = state.asking.contains(&row.key());

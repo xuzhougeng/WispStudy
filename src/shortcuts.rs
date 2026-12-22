@@ -49,7 +49,7 @@ pub const SHORTCUTS: [Shortcut; 26] = [
     Shortcut { id: "new-window", label: "新建窗口：再开一个 Wisp Study 窗口", group: 0, default: "secondary-alt-n" },
     Shortcut { id: "search", label: "搜索：文献库里搜文献，写作里搜稿件，PDF 里搜原文", group: 1, default: "secondary-f" },
     Shortcut { id: "add", label: "通过 DOI / PMID 添加文献", group: 1, default: "secondary-n" },
-    Shortcut { id: "import-pdf", label: "导入 PDF 文件", group: 1, default: "secondary-o" },
+    Shortcut { id: "import-pdf", label: "导入 PDF 或 EPUB", group: 1, default: "secondary-o" },
     Shortcut { id: "shelve", label: "把正在读的 PDF 收进文献库", group: 1, default: "secondary-s" },
     Shortcut { id: "ask", label: "打开助手", group: 1, default: "secondary-l" },
     Shortcut { id: "continue", label: "回答中断后，从中断处继续", group: 1, default: "secondary-r" },

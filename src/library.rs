@@ -1137,7 +1137,7 @@ impl Workspace {
                     .child(ui::primary_button("empty-titles", t("过标题")).on_click(self.on(Cmd::ScreenMode(crate::app::ScreenMode::Titles), cx)))
                     .into_any_element()
             } else if lib.papers.is_empty() {
-                ui::empty_state("library", t("这个文献库还是空的"), t("点击左侧「添加文献」：粘贴 DOI 或 PMID、导入题录文件，或者直接把 PDF、题录文件或整个文件夹拖进窗口（子文件夹的名字会成为标签）。")).into_any_element()
+                ui::empty_state("library", t("这个文献库还是空的"), t("点击左侧「添加文献」：粘贴 DOI 或 PMID、导入题录文件，或者直接把 PDF、EPUB、题录文件或整个文件夹拖进窗口（子文件夹的名字会成为标签）。")).into_any_element()
             } else {
                 ui::empty_state("search", t("没有匹配的文献"), t("调整搜索词或筛选条件。"))
                     .child(div().flex().gap(px(8.)).child(ui::secondary_button("empty-clear", t("清空筛选")).on_click(self.on(Cmd::ClearFilters, cx)))
@@ -1166,7 +1166,7 @@ impl Workspace {
         } else if marked > 0 {
             tf!("已选 {marked} 篇 · 右键批量操作 · Esc 取消", "{marked} selected · Right-click for batch actions · Esc to cancel")
         } else if let Some(run) = lib.import.as_ref().filter(|run| run.running()) {
-            if run.ids == 0 { tf!("正在导入 PDF，已完成 {} / {}", "Importing PDFs, {} / {} complete", run.rows.len(), run.total) } else { tf!("正在导入，已完成 {} / {}", "Importing, {} / {} complete", run.rows.len(), run.total) }
+            if run.ids == 0 { tf!("正在导入文件，已完成 {} / {}", "Importing files, {} / {} complete", run.rows.len(), run.total) } else { tf!("正在导入，已完成 {} / {}", "Importing, {} / {} complete", run.rows.len(), run.total) }
         } else if let Some((work, done, total)) = lib.text_work() {
             match work {
                 crate::paper_files::TextWork::Sorting => tf!("正在按新的规则整理全文 {done} / {total}，可以照常使用", "Sorting full texts by the new rules, {done} / {total}; the library can be used meanwhile"),
@@ -1456,7 +1456,7 @@ impl Workspace {
                                     None => muted("—"),
                                 }), tip)
                             }
-                            ColumnKind::Fulltext => chip(cell, &p.fulltext, label(&FULLTEXTS, &p.fulltext)),
+                            ColumnKind::Fulltext => chip(cell, &p.fulltext, lib.fulltext_label(p)),
                             ColumnKind::Reading => chip(cell, &p.reading, label(&READINGS, &p.reading)),
                             ColumnKind::Screening => chip(cell, &p.screening, label(&SCREENINGS, &p.screening)),
                         }
@@ -1552,7 +1552,7 @@ impl Workspace {
         if held.secondary() || held.shift { return self.mark(id, held.shift, window, cx) }
         if let Some(lib) = self.lib.as_mut() { (lib.anchor, lib.cursor) = (Some(id.to_string()), None) }
         // A double click opens the PDF straight away; beside a paper that is asked about, its PDF is on show already.
-        if ev.click_count() >= 2 && !self.asking(window) && let Some(lib) = self.lib.as_mut() && lib.pdf_file(id).is_some() { lib.tab = Tab::Pdf }
+        if ev.click_count() >= 2 && !self.asking(window) && let Some(lib) = self.lib.as_mut() && lib.readable(id) { lib.tab = Tab::Pdf }
         self.run(Cmd::Select(id.to_string()), window, cx);
         self.run(Cmd::SetTab(self.lib.as_ref().map_or(Tab::Info, |l| l.tab)), window, cx);
         // The keyboard stays with the list, for the arrow keys; a question about the paper keeps its box.
@@ -1668,7 +1668,7 @@ impl Workspace {
                                         .child(div().min_w_0().truncate().child(if meta.is_empty() { t("作者、年份待补").to_string() } else { meta.join(" · ") }))
                                         .when(p.starred, |d| d.child(ui::icon("star", 11., Theme::star())))
                                         // Asked about without its PDF, the answer has only the record to go by.
-                                        .when(lib.pdf_file(&p.id).is_none(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(t("无 PDF")))),
+                                        .when(!lib.readable(&p.id), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(t("无 PDF")))),
                                 ),
                         )
                         .into_any_element(),

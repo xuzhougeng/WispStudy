@@ -16,7 +16,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashMap;
 use std::ops::Range;
 use wisp_core::ai;
-use wisp_core::model::{FULLTEXTS, Paper, SCREENINGS};
+use wisp_core::model::{Paper, SCREENINGS};
 use wisp_core::screening::{self, Confirming, DECISIONS, Round};
 use wisp_core::settings::Task;
 use wisp_core::store::translation_key;
@@ -142,7 +142,7 @@ impl Workspace {
                 let Some(id) = id else { return };
                 // Asked for a second time, it is put away again.
                 if lib.selected.as_deref() == Some(id.as_str()) && lib.screen.mode != ScreenMode::Batch { return self.select(None, window, cx) }
-                let tab = if lib.pdf_file(&id).is_some() { Tab::Pdf } else { Tab::Info };
+                let tab = if lib.readable(&id) { Tab::Pdf } else { Tab::Info };
                 self.run(Cmd::OpenPaper(id, tab), window, cx);
             }
             _ => {}
@@ -321,7 +321,7 @@ impl Workspace {
     /// longer than it was measured ran over the abstract's heading, and the scroll stopped short of the end).
     fn render_round_paper(&self, paper: &Paper, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
-        let has_pdf = lib.pdf_file(&paper.id).is_some();
+        let has_pdf = lib.readable(&paper.id);
         let beside = lib.selected.as_deref() == Some(paper.id.as_str());
         let mut about: Vec<String> = vec![paper.journal.clone(), paper.year.map(|y| y.to_string()).unwrap_or_default()];
         about.retain(|part| !part.is_empty());
@@ -341,7 +341,7 @@ impl Workspace {
             .items_center()
             .gap(px(6.))
             .child(ui::status_chip(&paper.screening, label(&SCREENINGS, &paper.screening)))
-            .child(ui::status_chip(&paper.fulltext, label(&FULLTEXTS, &paper.fulltext)))
+            .child(ui::status_chip(&paper.fulltext, lib.fulltext_label(paper)))
             .when(lib.screen_group(paper) == "differs", |d| d.child(ui::chip(t("助手按当前目标看法不同"), Theme::warning(), theme::status_colors("uncertain").1)))
             .child(div().flex_1())
             .child(tools);

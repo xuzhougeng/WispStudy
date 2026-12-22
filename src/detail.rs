@@ -148,7 +148,8 @@ impl Workspace {
         // So it is in reading mode: where it comes over the pages alone (immersed.rs), it stands on the other tabs too.
         let immersed = self.immersed();
         let in_strip = (asking && (edged || folded) || reading && !window.is_fullscreen()) && ui::custom_titlebar();
-        let has_pdf = lib.pdf_file(&p.id).is_some();
+        let has_pdf = lib.readable(&p.id);
+        let file_tab = if lib.book_file(&p.id).is_some() { "EPUB" } else if has_pdf { "PDF" } else { t("PDF（无）") };
         let title = if lib.show_translation && let Some(Translated::Done(text)) = lib.translations.get(&translation_key(&p.title, ai::translation_prompt(&self.settings.translation_prompt))) { text } else { &p.title };
         // Asking about a paper: the conversation, and the paper's PDF to its right where the panel has room for both
         // (to its left once the reader swapped them, `Settings::pdf_first`).
@@ -218,7 +219,7 @@ impl Workspace {
                 .when(folded, |d| d.pl(px(10. + ui::traffic_lights_width())).child(self.corner_buttons(true, true, cx)))
                 .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(title.clone()))
                 .child(tab_button("tab-info", t("信息"), Tab::Info, self, cx))
-                .child(tab_button("tab-pdf", if has_pdf { "PDF" } else { t("PDF（无）") }, Tab::Pdf, self, cx))
+                .child(tab_button("tab-pdf", file_tab, Tab::Pdf, self, cx))
                 .child(tab_button("tab-figures", t("图库"), Tab::Figures, self, cx))
                 .child(tab_button("tab-references", t("参考文献"), Tab::References, self, cx))
                 .child(tab_button("tab-ask", t("提问"), Tab::Ask, self, cx))
@@ -276,7 +277,7 @@ impl Workspace {
                     .border_color(Theme::line())
                     .bg(Theme::bg_sunken())
                     .child(tab_button("tab-info", t("信息"), Tab::Info, self, cx))
-                    .child(tab_button("tab-pdf", if has_pdf { "PDF" } else { t("PDF（无）") }, Tab::Pdf, self, cx))
+                    .child(tab_button("tab-pdf", file_tab, Tab::Pdf, self, cx))
                     .child(tab_button("tab-figures", t("图库"), Tab::Figures, self, cx))
                     .child(tab_button("tab-references", t("参考文献"), Tab::References, self, cx))
                     .child(tab_button("tab-ask", t("提问"), Tab::Ask, self, cx))
@@ -464,7 +465,7 @@ impl Workspace {
         let field_rows = self.render_field_rows(p, cx);
         let files = lib.paper_files(&id);
         // The file read in the viewer, and the numbers the attachments are cited by.
-        let (shown, attachments) = (lib.pdf_file(&id).map(|f| f.id.clone()), lib.attachments(&id).iter().map(|f| f.id.clone()).collect::<Vec<_>>());
+        let (shown, attachments) = (lib.book_file(&id).or(lib.pdf_file(&id)).map(|f| f.id.clone()), lib.attachments(&id).iter().map(|f| f.id.clone()).collect::<Vec<_>>());
         let (main_rows, attachment_rows): (Vec<(bool, AnyElement)>, Vec<(bool, AnyElement)>) = files
             .iter()
             .enumerate()
@@ -511,7 +512,7 @@ impl Workspace {
                     .rounded(px(8.))
                     .border_1()
                     .border_color(Theme::line())
-                    .when(shown.as_deref() == Some(file.id.as_str()) && files.iter().filter(|f| f.format == "pdf").count() > 1, |d| d.border_color(Theme::accent()))
+                    .when(shown.as_deref() == Some(file.id.as_str()) && files.iter().filter(|f| matches!(f.format.as_str(), "pdf" | "epub")).count() > 1, |d| d.border_color(Theme::accent()))
                     .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::File(file.id.clone()), cx))
                     .child(
                         div()
@@ -532,7 +533,7 @@ impl Workspace {
                             )
                             // A PDF is read in the viewer here, an attachment as well as the main text.
                             .when(heavy && !shrinking, |d| d.child(small(("file-compress", i), t("压缩")).tooltip(ui::tip(t("把过大的图片缩小，文字、页面和标注不变。原文件移到 removed 文件夹。"))).on_click(self.on(Cmd::CompressFile(file.id.clone()), cx))))
-                            .when(file.format == "pdf", |d| d.child(small(("file-read", i), crate::i18n::tc("阅读·打开文件", "阅读")).on_click(self.on(Cmd::ReadFile(file.id.clone()), cx))))
+                            .when(matches!(file.format.as_str(), "pdf" | "epub"), |d| d.child(small(("file-read", i), crate::i18n::tc("阅读·打开文件", "阅读")).on_click(self.on(Cmd::ReadFile(file.id.clone()), cx))))
                             .child(ui::ghost_button(("file-open", i), Some("link"), None).tooltip(ui::tip(t("用系统应用打开"))).on_click(self.on(Cmd::OpenFile(file.id.clone()), cx)))
                             // The file's menu, as its right click opens it: 换成另一个文件…, 备注 and the rest (#359).
                             .child(ui::ghost_button(("file-more", i), Some("ellipsis"), None).tooltip(ui::tip(t("更多操作"))).on_click(self.on_menu(MenuKind::File(file.id.clone()), cx)))
@@ -693,7 +694,7 @@ impl Workspace {
                     .gap(px(6.))
                     .child(pick("pick-reading", &p.reading, label(&READINGS, &p.reading), MenuKind::Reading(id.clone()), self, cx))
                     .child(pick("pick-screening", &p.screening, label(&SCREENINGS, &p.screening), MenuKind::Screening(id.clone()), self, cx))
-                    .child(ui::status_chip(&p.fulltext, label(&FULLTEXTS, &p.fulltext)))
+                    .child(ui::status_chip(&p.fulltext, lib.fulltext_label(p)))
                     .child(ui::ghost_button("detail-star", Some("star"), Some(if p.starred { t("已收藏").into() } else { t("收藏").into() })).when(p.starred, |d| d.text_color(Theme::star())).on_click(self.on(Cmd::ToggleStar(id.clone()), cx))),
             )
             // A paper of the inbox is not on the list: said under its decision, which is what takes it there.
@@ -733,7 +734,7 @@ impl Workspace {
             .children(abstract_later)
             .child(div().flex().flex_col().gap(px(6.)).child(notes_head).child(notes_body))
             // The paper itself and what comes with it, each with its own way to add one, and each taking files dragged onto it.
-            .child(takes_files(section(t("正文 PDF")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文 PDF")).tooltip(ui::tip(t("也可以把 PDF 直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))), &id, "fulltext", px(-6.), cx))
+            .child(takes_files(section(t("正文文件")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文")).tooltip(ui::tip(t("也可以把 PDF 或 EPUB 直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))), &id, "fulltext", px(-6.), cx))
             .child(takes_files(section(t("附件／补充材料")).child(div().flex().flex_col().gap(px(6.)).children(attachment_rows).when(files.iter().all(|f| f.kind == "fulltext"), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("补图、补表、补充方法等文件放在这里，可以直接拖进来；PDF 附件可以在阅读器里打开，提问时会和正文一起读。")))).child(div().flex().child(ui::secondary_button("attach-more", t("添加附件")).tooltip(ui::tip(t("也可以把文件直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "supplement"), cx))))), &id, "supplement", px(-6.), cx))
             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("来源：{} · 添加于 {}", "Source: {} · Added {}", crate::i18n::phrase(&p.source), time::date_text(&p.added_at))))
             .into_any_element()
@@ -888,6 +889,8 @@ impl Workspace {
     pub(crate) fn render_pdf_parts(&mut self, width: f32, hidden: &[String], clear: Option<f32>, window: &mut Window, cx: &mut Context<Self>) -> (Option<AnyElement>, AnyElement) {
         let lib = self.lib.as_ref().unwrap();
         let Some(p) = lib.selected_paper() else { return (None, div().into_any_element()) };
+        // An EPUB in the PDF's place (book.rs). The figures are a PDF's: beside a PDF they are its.
+        if lib.book_file(&p.id).is_some() && (lib.tab != Tab::Figures || lib.pdf_file(&p.id).is_none()) { return (None, self.render_book(width, window, cx)) }
         let Some(file) = lib.pdf_file(&p.id) else {
             let looking = lib.fetching.as_ref().is_some_and(|run| run.running() && (run.working.contains(&p.id)));
             let last = lib.fetching.as_ref().and_then(|run| run.rows.iter().rev().find(|row| row.paper_id == p.id)).map(|row| row.detail.clone()).filter(|detail| !detail.is_empty());
@@ -905,7 +908,7 @@ impl Workspace {
             let empty = ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
                 .when((lib.reading || self.asking(window)) && !p.doi.is_empty(), |d| d.child(self.paper_identifier(Identifier::Doi(p.doi.clone()), false, cx)))
                 .child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(take).child(attach).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }).children(by_browser))
-                .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("也可以把 PDF 直接拖到这里")))
+                .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("也可以把 PDF 或 EPUB 直接拖到这里")))
                 .when_some(last, |d, detail| d.child(div().max_w(px(420.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(detail)))
                 .size_full();
             return (None, takes_files(empty, &p.id, "fulltext", px(8.), cx).into_any_element());
@@ -915,7 +918,7 @@ impl Workspace {
         // The paper's PDFs beyond the one on show: the title becomes a menu of them, saying which is read.
         let attachments = lib.attachments(&p.id);
         let number = attachments.iter().position(|f| f.id == file_id).map(|i| i + 1);
-        let others = lib.paper_files(&p.id).iter().filter(|f| f.format == "pdf").count() > 1;
+        let others = lib.pdf_choices(&p.id).len() > 1;
         // Among the panes of several papers each bar names its paper, whichever is worked in: the title over them names one only.
         let paned = !lib.pins.is_empty();
         let paper_title = ui::one_line(&p.title);

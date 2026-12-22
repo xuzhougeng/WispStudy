@@ -949,6 +949,30 @@ impl Workspace {
                 }
                 "select" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::Select(l.papers[i].id.clone()))),
                 "tab" => Some(Cmd::SetTab(Tab::from_key(arg))),
+                // An EPUB on show (book.rs): `book:contents`, `book:go:<piece>`, `book:page:<n>`, `book:find:<words>`,
+                // `book:next`, `book:back`, `book:quote` (what is selected), `book:cite:<page>;<words>` as a citation leads there.
+                "book" => {
+                    use crate::book::Do;
+                    match arg.split_once(':').unwrap_or((arg, "")) {
+                        ("contents", _) => Some(Cmd::Book(Do::Contents)),
+                        ("go", n) => n.parse().ok().map(|n| Cmd::Book(Do::Go(n))),
+                        ("find", words) => {
+                            self.book_do(Do::Find(true), window, cx);
+                            if let Some(book) = self.lib.as_ref().and_then(|lib| lib.book.as_ref()) { book.find.update(cx, |input, cx| input.replace_apart(0..input.text().len(), words, cx)) }
+                            None
+                        }
+                        ("quote", _) => Some(Cmd::Book(Do::Quote)),
+                        ("next", _) => Some(Cmd::Book(Do::Step(true))),
+                        ("back", _) => Some(Cmd::Book(Do::Back)),
+                        ("page", n) => { self.book_to(n.parse().unwrap_or(1), "", cx); None }
+                        ("cite", rest) => {
+                            let (page, words) = rest.split_once(';').unwrap_or((rest, ""));
+                            let paper = self.lib.as_ref().and_then(|lib| lib.selected.clone()).unwrap_or_default();
+                            Some(Cmd::GotoFile(paper, None, page.parse().ok(), words.into()))
+                        }
+                        _ => None,
+                    }
+                }
                 "page" => Some(Cmd::SetPage(Page::from_key(arg))),
                 // `restore` goes back to where `session.json` says the window was, as a start that is not scripted does.
                 "restore" => {

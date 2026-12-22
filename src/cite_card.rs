@@ -135,7 +135,7 @@ impl Workspace {
             rows.push(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(cut(&ui::one_line(&paper.abstract_text), ABSTRACT_CHARS)).into_any_element());
         }
         // Without a PDF to open at it, a page is no place to go: the click shows the paper.
-        let opens_pdf = page.is_some() && (attachment.is_some() || lib.pdf_file(&paper.id).is_some());
+        let opens_pdf = page.is_some() && (attachment.is_some() || lib.readable(&paper.id));
         let hint = match page {
             Some(_) if opens_pdf && !citation.quote.is_empty() => t("点击：打开原文，定位到这句").to_string(),
             Some(page) if opens_pdf => tf!("点击：打开原文第 {} 页", "Click: open the paper at page {}", page),

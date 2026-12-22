@@ -19,7 +19,7 @@ Wisp Study 是本地优先的文献管理软件。每个文献库是独立文件
 | 从在线数据库批量导入书目信息和摘要 | 支持 | `search_online` → `save_search` → `run_search` |
 | 搜索网页（文献数据库之外的信息） | 支持；需要 DeepSeek、Jina 或 You.com 的 Key | `web_search` |
 | 按 DOI / PMID 直接添加条目，挂上本机文件 | 支持 | `find_paper` 先查是否已有；`add_paper`（已有时原样返回，新条目直接进文献列表）；`add_files` 一次挂几个本机文件。详见 [写扩展](docs/EXTENSIONS.md) |
-| 导入本地 PDF、PDF 文件夹 | 支持 | `import_pdf`；可用 `--paper-id` 将单文件附到已有条目 |
+| 导入本地 PDF、EPUB，或装着它们的文件夹 | 支持 | `import_pdf`；可用 `--paper-id` 将单文件附到已有条目 |
 | 导入题录文件（BibTeX、RIS、EndNote `.enl` 文库 / `.enw` / XML、PubMed `.nbib`、Web of Science、RefWorks、NoteExpress、CSL JSON） | 支持 | `import_references`，按内容自动识别格式 |
 | 从 Zotero 本地数据库迁移 | 支持 | `import_zotero`；`list_zotero_libraries` 列出个人库、群组库和分类，`--zotero-library` 只导入其中一个文献库，`--zotero-collections` 只导入几个分类 |
 | 为已有条目下载开放获取 PDF | 支持 | `find_pdf` |
@@ -100,6 +100,7 @@ $Library = $Created.id
 - **建库**：`--name` 必填，最多 60 字；`--topic` 最多 2000 字；`--color` 默认为 `blue`，还可选 `green`、`amber`、`rose`、`violet`、`teal`、`slate`。返回 `id`、`name`、`topic`、`color`、`directory`、`papers`。
 - **题录文件**（BibTeX、RIS、EndNote、PubMed 等）：按文件内容识别格式，只导入参考文献记录，不自动带入 PDF。返回 `total`、`added`、`skipped`、`addedPapers`、`skippedPapers`。重复记录保留原内容；`skippedPapers` 带 `existingId` 和 `inTrash`。
 - **PDF / 文件夹**：离线读取前两页中的 DOI，题目暂用文件名；不自动联网补全元数据。按 DOI、PMID、题目去重；首个 PDF 是全文，后续不同内容的 PDF 是补充附件，同一条目的相同文件内容只存一次。文件夹递归扫描 PDF，各层子文件夹名称转为标签；隐藏项和链接目录跳过，读取失败会报告。
+- **EPUB**：同一个 `import_pdf`。题目、作者、年份取自书里自带的信息；`read_fulltext` 的页码按字数划分，不是纸质书的页码；带版权保护（DRM）的书只建条目，`textError` 里写明。
 - **指定附件归属**：对缺 DOI 的 PDF 或扫描件，先确定文献 ID，再运行 `import_pdf -l $Library --path 'D:\Literature\paper.pdf' --paper-id $PaperId`。不能把 `--paper-id` 与文件夹一起使用。已有元数据和笔记保留，回收站中的目标跳过。
 - **Zotero**：建议先退出 Zotero，再导入本机 `zotero.sqlite`；`storage` 目录应在数据库旁边。读取个人库和群组库，迁移支持的书目信息、标签、笔记及可访问的本地 PDF；只读源库、复制附件。相对链接附件和云端未下载 PDF 的限制见 [Zotero 教程](docs/ZOTERO.md)。全文在后续阅读或检索时提取。
 

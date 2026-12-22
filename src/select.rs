@@ -7,7 +7,9 @@
 use crate::app::{Cmd, MenuKind, Workspace};
 use crate::theme::Theme;
 use gpui::{prelude::FluentBuilder, *};
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 
 /// What is selected: in which text (a key and the text itself, so that
 /// another paper's abstract under the same key is not marked), from where
@@ -19,8 +21,8 @@ pub struct Picked {
     head: usize,
     /// The button is still down.
     pub held: bool,
-    /// The text as it was laid out when the button went down: where the pointer is in it.
-    layout: TextLayout,
+    /// The text as it was last laid out: where the pointer is in it, and where the selection stands (`spot`).
+    layout: Rc<RefCell<TextLayout>>,
     /// A link waits for release; moving the pointer to select text cancels it.
     link: Option<(Follow, Point<Pixels>)>,
 }
@@ -39,6 +41,16 @@ impl Picked {
 
     pub fn chosen(&self) -> &str {
         self.text.get(self.range()).unwrap_or("")
+    }
+
+    /// Where the selection stands in the window, asked once the text is laid out: the top left of its first character,
+    /// that of where it ends, and how high a line is. For a bar of what can be done with it (`chat::beside_selection`).
+    pub fn spot(&self) -> impl Fn() -> Option<(Point<Pixels>, Point<Pixels>, Pixels)> + 'static {
+        let (layout, range) = (self.layout.clone(), self.range());
+        move || {
+            let layout = layout.borrow().clone();
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Some((layout.position_for_index(range.start)?, layout.position_for_index(range.end)?, layout.line_height())))).ok().flatten()
+        }
     }
 }
 
@@ -118,6 +130,7 @@ impl Workspace {
         let selected = self.picked.as_ref().filter(|picked| picked.key == key && picked.text == text).map(Picked::range).filter(|range| !range.is_empty());
         let styled = StyledText::new(text.clone()).with_highlights(highlights(selected, marks.iter().map(|(range, _)| range.clone()), styles));
         let layout = styled.layout().clone();
+        if let Some(picked) = self.picked.as_ref().filter(|picked| picked.key == key && picked.text == text) { picked.layout.replace(layout.clone()); }
         // Over a mention that leads somewhere the pointer is a hand, as over a link.
         let clickable: Vec<Range<usize>> = marks.iter().filter(|(_, go)| go.is_some()).map(|(range, _)| range.clone()).collect();
         let over = self.mark_over.as_ref() == Some(&key) || fallback.is_some();
@@ -151,7 +164,7 @@ impl Workspace {
                     // A click on a mention goes where it leads; a drag from it selects, as from a link.
                     let run = marks.iter().find(|(range, go)| go.is_some() && range.start <= at && at <= range.end).and_then(|(_, go)| go.clone()).map(Follow::Run);
                     let link = run.or(url.clone().map(Follow::Url)).or(fallback.clone().map(Follow::Run)).filter(|_| held).map(|follow| (follow, event.position));
-                    this.picked = Some(Picked { key: key.clone(), text: text.clone(), anchor: range.start, head: range.end, held, layout: layout.clone(), link });
+                    this.picked = Some(Picked { key: key.clone(), text: text.clone(), anchor: range.start, head: range.end, held, layout: Rc::new(RefCell::new(layout.clone())), link });
                     cx.notify();
                 }
             }))
@@ -166,7 +179,7 @@ impl Workspace {
         if event.pressed_button != Some(MouseButton::Left) { return self.pick_end(cx) }
         let Some(picked) = self.picked.as_mut().filter(|picked| picked.held) else { return };
         if picked.link.as_ref().is_some_and(|(_, start)| (event.position - *start).magnitude() > 4.) { picked.link = None }
-        let head = index_at(&picked.layout, &picked.text, event.position);
+        let head = index_at(&picked.layout.borrow(), &picked.text, event.position);
         if head != picked.head {
             picked.head = head;
             cx.notify();

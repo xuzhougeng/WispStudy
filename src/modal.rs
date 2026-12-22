@@ -734,7 +734,7 @@ impl Workspace {
                 match crate::library::page_typed(&typed, count) {
                     Ok(page) => {
                         self.run(Cmd::CloseModal, window, cx);
-                        if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.go_to(page, cx)) }
+                        if self.lib.as_ref().is_some_and(|lib| lib.book_shown()) { self.book_to(page, "", cx); } else if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.go_to(page, cx)) }
                     }
                     Err(why) => self.modal_error = why,
                 }

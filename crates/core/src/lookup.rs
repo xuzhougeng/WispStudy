@@ -372,6 +372,24 @@ pub fn is_of(paper: &Paper, text: &str) -> bool {
     title_shown(title, text) >= TITLE_SHOWN
 }
 
+/// The record of an EPUB: what the book says of itself (`own`), or a database's, by the DOI it gives or those of its first
+/// pages, when that record's title is the book's. The DOIs in a book are as often of the works it cites.
+pub fn recognise_book(own: Option<Paper>, pages: &[String], fetch: crate::sources::Fetch) -> Option<Paper> {
+    let Some(own) = own else { return recognise(pages, fetch).paper };
+    let printed = find_dois(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n"));
+    let dois = std::iter::once(own.doi.clone()).filter(|doi| !doi.is_empty()).chain(printed.into_iter().filter(|doi| !doi.eq_ignore_ascii_case(&own.doi)));
+    for doi in dois.take(DOIS_ASKED) {
+        match find(&Identifier::Doi(doi), fetch) {
+            // The one title within the other: a subtitle is as often in one of the two only.
+            Ok(paper) if is_of(&paper, &own.title) || title_shown(&own.title, &paper.title) >= TITLE_SHOWN => return Some(paper),
+            Ok(_) => {}
+            Err(why) if why != NOT_FOUND => break,
+            Err(_) => {}
+        }
+    }
+    Some(own)
+}
+
 /// The paper a PDF is, by the DOIs its first two pages print, each asked about in turn (`DOIS_ASKED` at the most)
 /// until a record is of these pages (`is_of`): a DOI there may be another work's (one cited, the journal's own, one
 /// read wrong), and its record would go into the library as this paper's.
@@ -545,5 +563,21 @@ mod tests {
         let tries = std::cell::Cell::new(0);
         let found = recognise(&pages("10.1000/own.1 10.1000/own.2"), &|_: &str| { tries.set(tries.get() + 1); Err("连不上".to_string()) });
         assert_eq!((found.doi.as_deref(), tries.get()), (Some("10.1000/own.1"), 2));
+    }
+
+    #[test]
+    fn a_book_keeps_its_own_record_unless_a_doi_is_the_books() {
+        let fetch = |url: &str| -> Result<String, String> {
+            if !url.contains("crossref") { return Err("404".into()) }
+            let title = if url.contains("cited") { "Another work that this one cites at its beginning" } else { "Roots and Water in Dry Soil: A Field Guide" };
+            Ok(json!({"message": {"title": [title], "type": "book", "publisher": "Press"}}).to_string())
+        };
+        let own = |doi: &str| Some(Paper { title: "Roots and Water in Dry Soil".into(), doi: doi.into(), authors: "Ann Lee".into(), ..Default::default() });
+        // A work cited on the first page is not the book.
+        assert_eq!(recognise_book(own(""), &["see 10.1000/cited.1".to_string()], &fetch).unwrap().authors, "Ann Lee");
+        // The subtitle the file leaves out makes no other book of it.
+        assert_eq!(recognise_book(own("10.1000/own.1"), &[], &fetch).unwrap().title, "Roots and Water in Dry Soil: A Field Guide");
+        assert_eq!(recognise_book(own("10.1000/own.1"), &[], &|_: &str| Err("连不上".to_string())).unwrap().authors, "Ann Lee");
+        assert!(recognise_book(None, &[], &fetch).is_none());
     }
 }

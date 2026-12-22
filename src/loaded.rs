@@ -70,10 +70,26 @@ pub fn file(path: PathBuf) -> ImageSource {
         let (path, svg) = (path.clone(), cx.svg_renderer());
         Box::new(move || {
             let bytes = std::fs::read(&path).map_err(|err| err.to_string())?;
-            let format = image::guess_format(&bytes).ok().and_then(|format| ImageFormat::from_mime_type(format.to_mime_type())).or_else(|| bytes.starts_with(b"<").then_some(ImageFormat::Svg)).ok_or("不认识的图片格式")?;
-            Image::from_bytes(format, bytes).to_image_data(svg).map_err(|err| err.to_string())
+            Image::from_bytes(format_of(&bytes)?, bytes).to_image_data(svg).map_err(|err| err.to_string())
         })
     }))
+}
+
+/// A picture inside another file (an EPUB's), known by `key`: its bytes are had by `read`, off the main thread.
+pub fn within(key: impl Hash, read: impl Fn() -> Option<Vec<u8>> + Send + Sync + 'static) -> ImageSource {
+    let read = Arc::new(read);
+    made_by(("within", key), Arc::new(move |cx| {
+        let (read, svg) = (read.clone(), cx.svg_renderer());
+        Box::new(move || {
+            let bytes = read().ok_or("文件里没有这张图片")?;
+            Image::from_bytes(format_of(&bytes)?, bytes).to_image_data(svg).map_err(|err| err.to_string())
+        })
+    }))
+}
+
+fn format_of(bytes: &[u8]) -> Result<ImageFormat, String> {
+    let svg = || { let start = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start(); start.starts_with(b"<").then_some(ImageFormat::Svg) };
+    image::guess_format(bytes).ok().and_then(|format| ImageFormat::from_mime_type(format.to_mime_type())).or_else(svg).ok_or_else(|| "不认识的图片格式".to_string())
 }
 
 fn made_by(key: impl Hash, make: Make) -> ImageSource {

@@ -2335,7 +2335,7 @@ impl Store {
     pub fn unread_files(&self) -> Result<Vec<PaperFile>> {
         self.read_files(
             "WHERE (resource_type = 'fulltext' AND NOT EXISTS (SELECT 1 FROM structures s WHERE s.resource_id = resources.id)) \
-             OR (resource_type <> 'fulltext' AND format = 'pdf' AND NOT EXISTS (SELECT 1 FROM fulltext_text t WHERE t.resource_id = resources.id))",
+             OR (resource_type <> 'fulltext' AND format IN ('pdf', 'epub') AND NOT EXISTS (SELECT 1 FROM fulltext_text t WHERE t.resource_id = resources.id))",
             [],
         )
     }
@@ -2612,6 +2612,7 @@ fn shown_name(name: &str) -> String {
 }
 
 pub(crate) fn file_hash(source: &Path) -> Result<String> {
+    if source.is_dir() && crate::epub::is_epub(source) { return Ok(crate::update::sha256(&crate::epub::packed(source)?)) }
     let mut input = std::fs::File::open(source)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 16];
@@ -2624,6 +2625,12 @@ pub(crate) fn file_hash(source: &Path) -> Result<String> {
 }
 
 pub(crate) fn copy_hashed(source: &Path, target: &Path) -> Result<(u64, String)> {
+    // A book as Apple Books keeps it, a folder: stored as the one file it is.
+    if source.is_dir() && crate::epub::is_epub(source) {
+        let bytes = crate::epub::packed(source)?;
+        std::fs::write(target, &bytes)?;
+        return Ok((bytes.len() as u64, crate::update::sha256(&bytes)));
+    }
     let mut input = std::fs::File::open(source)?;
     let mut output = std::fs::File::create(target)?;
     let mut hasher = Sha256::new();

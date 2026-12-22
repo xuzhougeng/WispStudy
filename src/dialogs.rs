@@ -314,7 +314,7 @@ impl Workspace {
                     })
                     .collect();
                 ui::dialog(720.).max_w(relative(0.92)).h(px(620.))
-                    .child(ui::dialog_title(match run.ids { 0 => t("PDF 导入"), _ if run.urls == run.total => t("按网址导入"), ids if ids == run.total && run.urls == 0 => t("按 DOI / PMID 导入"), _ => t("导入") }))
+                    .child(ui::dialog_title(match run.ids { 0 => t("导入文件"), _ if run.urls == run.total => t("按网址导入"), ids if ids == run.total && run.urls == 0 => t("按 DOI / PMID 导入"), _ => t("导入") }))
                     .child(ui::progress_overview(run.rows.len(), run.total, if run.running() { t("正在导入") } else { t("导入完成") }, run.running(), crate::mascot::Activity::from_run(run.running(), run.rows.len(), run.total, crate::mascot::Activity::Importing), &ui::import_segments(run))
                         .when(!run.working.is_empty(), |d| d.child(div().flex().flex_col().gap(px(6.)).p(px(10.)).rounded(px(8.)).bg(theme::accent_of("blue").soft())
                             .child(div().text_size(text_px(12.)).text_color(theme::accent_of("blue").strong()).child(if run.ids == 0 { t("正在读取") } else { t("正在处理") }))

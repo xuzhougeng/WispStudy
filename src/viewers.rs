@@ -83,6 +83,12 @@ impl Library {
         files.iter().find(|f| f.kind == "fulltext" && f.format == "pdf").or(files.iter().find(|f| f.format == "pdf")).copied()
     }
 
+    /// The paper's main text, a PDF or an EPUB (`book.rs`): the file its text is read from, and so the one a page is cited of.
+    pub fn main_file(&self, id: &str) -> Option<&PaperFile> {
+        let first = self.paper_files(id).into_iter().find(|f| f.kind == "fulltext" && matches!(f.format.as_str(), "pdf" | "epub"));
+        first.or_else(|| self.main_pdf(id)).or_else(|| self.paper_files(id).into_iter().find(|f| f.format == "epub"))
+    }
+
     /// The paper's PDF attachments, in the order `S1`, `S2`, … count them (`Store::attachment_pages`).
     pub fn attachments(&self, id: &str) -> Vec<&PaperFile> {
         self.paper_files(id).into_iter().filter(|f| f.kind != "fulltext" && f.format == "pdf").collect()
@@ -112,7 +118,7 @@ impl Library {
 
     /// Put the viewer away, both its halves while it shows two files.
     pub fn close_pdf(&mut self) {
-        (self.pdf, self.pdf_events, self.beside) = (None, None, None);
+        (self.pdf, self.pdf_events, self.beside, self.book) = (None, None, None, None);
         // The next paper opens with even halves.
         self.split_share = 0.5;
     }
@@ -142,6 +148,7 @@ impl Library {
         let mut places: Vec<(String, (usize, f32))> = views.map(|view| { let view = view.read(cx); (view.resource_id().to_string(), view.place()) }).collect();
         // A kept podcast is read at a sample of its sound.
         places.extend(self.podcast_place());
+        places.extend(self.book.as_ref().and_then(|book| Some((book.file.clone(), book.place()?))));
         for (id, place) in &places { self.file_places.insert(id.clone(), *place); }
         let _ = self.store.save_reading_places(&places);
     }
@@ -152,7 +159,7 @@ impl Library {
 
     /// Whether the translation is beside the pages now: the switch is on and the PDF is on show (#193).
     pub fn facing_shown(&self) -> bool {
-        self.facing && self.pdf_on_show()
+        self.facing && self.pdf_on_show() && !self.book_shown()
     }
 
     /// The viewer's size as it was laid out, both halves of it while it shows two files.
@@ -167,11 +174,14 @@ impl Library {
         }
     }
 
-    /// The paper's PDFs as the viewer offers them: the main text, then each attachment, labelled as the toolbar's title names them.
+    /// The files of the paper read here: the main text, then each attachment, labelled as the toolbar's title names
+    /// them, then what else there is of it to read (an EPUB beside the PDF, or the other way round).
     pub fn pdf_choices(&self, id: &str) -> Vec<(String, String)> {
-        let main = self.main_pdf(id).map(|f| (f.id.clone(), tf!("正文 · {}", "Main text · {}", f.title)));
+        let main_id = self.main_file(id).map(|f| f.id.as_str()).unwrap_or_default();
+        let main = self.main_file(id).map(|f| (f.id.clone(), tf!("正文 · {}", "Main text · {}", f.title)));
+        let rest = self.paper_files(id).into_iter().filter(|f| f.id != main_id && (f.format == "epub" || f.format == "pdf" && f.kind == "fulltext")).map(|f| (f.id.clone(), format!("{} · {}", f.format.to_uppercase(), f.title))).collect::<Vec<_>>();
         let attachments = self.attachments(id).into_iter().enumerate().map(|(i, f)| (f.id.clone(), tf!("附件 S{} · {}", "Attachment S{} · {}", i + 1, f.title)));
-        main.into_iter().chain(attachments).collect()
+        main.into_iter().chain(attachments.filter(|(file, _)| file != main_id)).chain(rest).collect()
     }
 
     /// The number an attachment is cited by (`S2` is 2); `None` for the main text.
@@ -184,6 +194,7 @@ impl Workspace {
     /// Open the PDF viewer when its tab is showing and the paper has a PDF.
     pub(crate) fn ensure_pdf(&mut self, cx: &mut Context<Self>) {
         self.open_pdf(cx);
+        self.ensure_book(cx);
         // The translation beside the pages follows the file on show.
         self.load_facing(cx);
     }
@@ -241,7 +252,7 @@ impl Workspace {
 
     fn open_pdf(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
-        if !(lib.pdf_on_show() || lib.tab == Tab::Figures) || lib.pdf.is_some() { return }
+        if !(lib.pdf_on_show() || lib.tab == Tab::Figures) || lib.pdf.is_some() || lib.book_shown() { return }
         let Some(file) = lib.selected.as_deref().and_then(|id| lib.pdf_file(id)).cloned() else { return };
         let Some((pdf, events)) = self.pdf_view(&file, cx) else { return };
         let Some(lib) = self.lib.as_mut() else { return };
@@ -377,7 +388,7 @@ impl Workspace {
         lib.close_pdf();
         // The file its pane shows is the one the paper is read in.
         let file = pin.view.read(cx).resource_id().to_string();
-        if lib.main_pdf(&pin.paper).is_some_and(|main| main.id == file) { lib.read_file.remove(&pin.paper); } else { lib.read_file.insert(pin.paper.clone(), file); }
+        if lib.main_file(&pin.paper).is_some_and(|main| main.id == file) { lib.read_file.remove(&pin.paper); } else { lib.read_file.insert(pin.paper.clone(), file); }
         (lib.pdf, lib.pdf_events, lib.facing_text) = (Some(pin.view), Some(pin._events), pin.facing);
         lib.order_panes(&order);
         lib.detail_scroll = ScrollHandle::new();
@@ -573,7 +584,7 @@ impl Workspace {
         beside.first = !beside.first;
         let file = view.read(cx).resource_id().to_string();
         if let Some(paper) = lib.selected.clone() {
-            if lib.main_pdf(&paper).is_some_and(|main| main.id == file) { lib.read_file.remove(&paper); } else { lib.read_file.insert(paper, file); }
+            if lib.main_file(&paper).is_some_and(|main| main.id == file) { lib.read_file.remove(&paper); } else { lib.read_file.insert(paper, file); }
         }
         cx.notify();
     }
@@ -586,7 +597,13 @@ impl Workspace {
             Some(file) => lib.read_file.insert(paper.to_string(), file),
             None => lib.read_file.remove(paper),
         };
-        let wanted = lib.pdf_file(paper).map(|f| f.id.clone());
+        // An EPUB is read by itself: the viewer, both its halves, is put away for it, and it for the viewer.
+        let book = lib.book_file(paper).map(|f| f.id.clone());
+        if lib.selected.as_deref() == Some(paper) && (lib.book.is_some() || book.is_some()) && lib.book.as_ref().map(|open| &open.file) != book.as_ref() {
+            lib.keep_places(cx);
+            lib.close_pdf();
+        }
+        let wanted = lib.pdf_file(paper).filter(|_| book.is_none()).map(|f| f.id.clone());
         // A file in the other half is gone to there; the half worked in keeps its own.
         if lib.selected.as_deref() == Some(paper) && let Some(other) = lib.beside.as_ref().map(|beside| beside.view.clone()) && wanted.as_deref() == Some(other.read(cx).resource_id()) && !lib.beside_itself(cx) {
             self.work_in(&other, cx);
@@ -616,7 +633,7 @@ impl Workspace {
     fn read_in_panel(&mut self, file: &str, cx: &mut Context<Self>) -> Option<Entity<PdfView>> {
         let lib = self.lib.as_ref()?;
         let paper = lib.selected.clone()?;
-        let main = lib.main_pdf(&paper).map(|f| f.id.clone());
+        let main = lib.main_file(&paper).map(|f| f.id.clone());
         self.show_file(&paper, (main.as_deref() != Some(file)).then(|| file.to_string()), cx);
         self.lib.as_ref()?.pdf.clone().filter(|pdf| pdf.read(cx).resource_id() == file)
     }
@@ -986,7 +1003,7 @@ impl Workspace {
     /// Something from the PDF went to the paper's own conversation: the
     /// conversation comes up with the PDF to its right, the window laid
     /// out for the two.
-    fn show_paper_chat(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_paper_chat(&mut self, cx: &mut Context<Self>) {
         // In reading mode it comes over the pages, which stay as they are.
         if self.immersed() { return self.immersed_keep(crate::immersed::Panel::Talk, cx) }
         self.unfold_chat(cx);
