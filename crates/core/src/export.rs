@@ -22,6 +22,31 @@ pub fn bibtex(papers: &[&Paper]) -> String {
     bibtex_keyed(&keys.iter().map(String::as_str).zip(papers.iter().copied()).collect::<Vec<_>>())
 }
 
+/// The entries a LaTeX document is typeset with: what a reference list prints and nothing else, each character
+/// written by `letters` as the engine takes it; an address as it is, for the command that prints it reads it raw.
+pub fn bibtex_typeset(papers: &[(&str, &Paper)], letters: &dyn Fn(&str) -> String) -> String {
+    let mut out = String::new();
+    for &(key, p) in papers {
+        let title = letters(&p.title);
+        let fields = [
+            ("title", if title.is_empty() { title } else { format!("{{{title}}}") }),
+            ("author", letters(&bib_authors(&p.authors))),
+            ("journal", letters(&p.journal)),
+            ("volume", letters(&p.volume)),
+            ("number", letters(&p.issue)),
+            ("pages", letters(&p.pages).replace("--", "-").replace('-', "--")),
+            ("year", p.year.map(|y| y.to_string()).unwrap_or_default()),
+            ("doi", p.doi.replace('%', "\\%")),
+            ("url", if p.doi.is_empty() { p.url.replace('%', "\\%") } else { String::new() }),
+            ("note", if p.publication_status == "preprint" { "Preprint".into() } else { String::new() }),
+        ];
+        out.push_str(&format!("@article{{{key},\n"));
+        for (name, value) in fields.iter().filter(|(_, value)| !value.is_empty()) { out.push_str(&format!("  {name} = {{{value}}},\n")) }
+        out.push_str("}\n\n");
+    }
+    out
+}
+
 /// The same with the keys given: those a manuscript cites the papers by (`cite::bibtex`).
 pub fn bibtex_keyed(papers: &[(&str, &Paper)]) -> String {
     let mut out = String::new();

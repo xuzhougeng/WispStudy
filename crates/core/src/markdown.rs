@@ -75,6 +75,32 @@ pub enum Align {
     Right,
 }
 
+/// What a place in a table's grid is, some of its cells merged. A pipe table has no merged cells of its own: a cell
+/// that says only `<` is part of the one to its left, one that says only `^` of the one above it, so every row
+/// still has a cell to a column and the table stays one to any reader of Markdown. A mark with no cell to join, or
+/// one that would make a shape that is no rectangle, stays the character it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Merge {
+    /// A cell of its own, so many columns wide and rows high.
+    Own { cols: usize, rows: usize },
+    /// Where a cell above comes down into this row: its first column, with how many it takes. `last` in its last row.
+    Under { cols: usize, last: bool },
+    /// Reached over by the cell to its left.
+    Within,
+}
+
+impl Merge {
+    pub const ONE: Merge = Merge::Own { cols: 1, rows: 1 };
+
+    /// How many columns it takes of its row: 0 where the cell to the left has it.
+    pub fn cols(self) -> usize {
+        match self {
+            Merge::Own { cols, .. } | Merge::Under { cols, .. } => cols,
+            Merge::Within => 0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marker {
     Bullet,
@@ -92,8 +118,8 @@ pub enum Block {
     Code { lang: String, text: String, closed: bool },
     Quote(Vec<Block>),
     Rule,
-    /// The first row is the header; every row has one cell per column.
-    Table { aligns: Vec<Align>, rows: Vec<Vec<Rich>> },
+    /// The first row is the header; every row has one cell per column, one another cell reaches over (`spans`) empty.
+    Table { aligns: Vec<Align>, rows: Vec<Vec<Rich>>, spans: Vec<Vec<Merge>> },
     /// A formula that stands alone, its TeX: `$$…$$` or `\[…\]` on lines of their own, or a paragraph that is
     /// nothing but one formula. `closed` is whether its closing mark was read, as for code.
     Math { tex: String, closed: bool },
@@ -373,6 +399,89 @@ fn table_cells(line: &str) -> Vec<String> {
     cells
 }
 
+/// The cells of a table that say only a mark, with the cell each is part of (`Merge`).
+fn merged(cells: &[Vec<String>], columns: usize) -> Vec<Vec<Merge>> {
+    let said = |r: usize, c: usize| cells[r].get(c).map_or("", |cell| cell.as_str());
+    let mut spans = vec![vec![Merge::ONE; columns]; cells.len()];
+    for r in 0..cells.len() {
+        for c in 0..columns {
+            if spans[r][c] != Merge::ONE || matches!(said(r, c), "<" | "^") { continue }
+            let cols = 1 + (c + 1..columns).take_while(|&k| spans[r][k] == Merge::ONE && said(r, k) == "<").count();
+            let rows = 1 + (r + 1..cells.len()).take_while(|&below| said(below, c) == "^" && (c + 1..c + cols).all(|k| matches!(said(below, k), "<" | "^"))).count();
+            for (n, row) in spans[r..r + rows].iter_mut().enumerate() {
+                row[c..c + cols].fill(Merge::Within);
+                row[c] = if n == 0 { Merge::Own { cols, rows } } else { Merge::Under { cols, last: n + 1 == rows } };
+            }
+        }
+    }
+    spans
+}
+
+/// Whether a table has merged cells.
+pub fn has_merged(spans: &[Vec<Merge>]) -> bool {
+    spans.iter().flatten().any(|span| *span != Merge::ONE)
+}
+
+/// Whether a row of a table is one cell across all its columns: a title of the rows under it (`Panel B`).
+pub fn is_title(row: &[Merge]) -> bool {
+    row.len() > 1 && matches!(row[0], Merge::Own { cols, rows: 1 } if cols == row.len())
+}
+
+/// How many rows a table's head takes: the first, the rows its cells come down into, and under a title across the
+/// table the row that names the columns.
+pub fn head_rows(spans: &[Vec<Merge>]) -> usize {
+    let (mut head, mut at) = (spans.len().min(1), 0);
+    while at < head {
+        let reach = spans[at].iter().map(|span| if let Merge::Own { rows, .. } = span { at + rows } else { 0 }).max().unwrap_or(0);
+        // A title with one row under it is over what the table says, not over the names of its columns.
+        let titled = if head == at + 1 && is_title(&spans[at]) && at + 2 < spans.len() { at + 2 } else { 0 };
+        head = head.max(reach).max(titled);
+        at += 1;
+    }
+    head
+}
+
+/// To which side a cell of a table is set: its column's, and in the head a cell over several columns in their middle.
+pub fn side(aligns: &[Align], spans: &[Vec<Merge>], r: usize, c: usize) -> Align {
+    let over = matches!(spans[r][c], Merge::Own { cols, .. } if cols > 1) && !is_title(&spans[r]) && r < head_rows(spans);
+    if over { Align::Center } else { aligns.get(c).copied().unwrap_or(Align::Left) }
+}
+
+/// How wide the cells of a table are (`width` of each), as its columns must hold them: a cell over several columns
+/// asks each for its part, and a title across the table asks for nothing, it has room anywhere.
+pub fn shared_widths(widths: &[Vec<usize>], spans: &[Vec<Merge>]) -> Vec<Vec<usize>> {
+    widths.iter().zip(spans).map(|(row, spans)| {
+        let mut out = vec![0; spans.len()];
+        if is_title(spans) { return out }
+        for (c, span) in spans.iter().enumerate() {
+            let Merge::Own { cols, .. } = *span else { continue };
+            for room in &mut out[c..c + cols] { *room = row.get(c).copied().unwrap_or(0).div_ceil(cols) }
+        }
+        out
+    }).collect()
+}
+
+/// Where the marks that merge cells stand in the lines of a pipe table, in bytes of each line: they are how the
+/// table is written, and nothing it says.
+pub fn merge_marks(lines: &[&str]) -> Vec<(usize, usize)> {
+    let Some((Block::Table { spans, .. }, used)) = pipe_table(lines) else { return vec![] };
+    let mut out = vec![];
+    for (r, row) in spans.iter().enumerate() {
+        // The line of dashes stands between the head and the rows.
+        let n = if r == 0 { 0 } else { r + 1 };
+        let Some(line) = lines[..used].get(n) else { continue };
+        let bars: Vec<usize> = line.char_indices().filter(|&(at, c)| c == '|' && !line[..at].ends_with('\\')).map(|(at, _)| at).collect();
+        // A line may begin with its first cell, without a bar before it.
+        let starts = (!line.trim_start().starts_with('|')).then_some(0).into_iter().chain(bars.iter().map(|at| at + 1));
+        for (start, span) in starts.zip(row) {
+            if let Merge::Own { .. } = span { continue }
+            let end = bars.iter().copied().find(|&at| at >= start).unwrap_or(line.len());
+            if let Some(at) = line[start..end].find(['<', '^']) { out.push((n, start + at)) }
+        }
+    }
+    out
+}
+
 /// A pipe table at the start of `lines`: the table, and the lines it took.
 pub fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
     let (head, sep) = (lines.first()?, lines.get(1)?);
@@ -393,9 +502,11 @@ pub fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
         used += 1;
     }
     let columns = seps.len();
-    // `<br>` is how a cell holds two lines.
-    let rows = rows.iter().map(|row| (0..columns).map(|c| inline(&row.get(c).map_or(String::new(), |cell| cell.replace("<br>", "\n").replace("<br/>", "\n")))).collect()).collect();
-    Some((Block::Table { aligns: aligns.collect(), rows }, used))
+    let spans = merged(&rows, columns);
+    // `<br>` is how a cell holds two lines. A mark that merged its cell is nothing the cell says.
+    let said = |r: usize, c: usize| if let Merge::Own { .. } = spans[r][c] { rows[r].get(c).map_or(String::new(), |cell| cell.replace("<br>", "\n").replace("<br/>", "\n")) } else { String::new() };
+    let rows = (0..rows.len()).map(|r| (0..columns).map(|c| inline(&said(r, c))).collect()).collect();
+    Some((Block::Table { aligns: aligns.collect(), rows, spans }, used))
 }
 
 /// How many of `lines` a pipe table at their start takes: its header, the line of dashes under it and its rows;
@@ -1528,7 +1639,8 @@ mod tests {
     #[test]
     fn pipe_tables() {
         let parsed = parse("| 比较维度 | scRNA-seq | snRNA-seq |\n|---|:---:|---:|\n| **RNA 信息范围** | 整细胞 [P260] | 核内 |\n| 材料 | 需酶解 |\n后面的话");
-        let Block::Table { aligns, rows } = &parsed[0] else { panic!("{:?}", parsed[0]) };
+        let Block::Table { aligns, rows, spans } = &parsed[0] else { panic!("{:?}", parsed[0]) };
+        assert!(!has_merged(spans) && head_rows(spans) == 1);
         assert_eq!(aligns[..], [Align::Left, Align::Center, Align::Right]);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[1][0], Rich { text: "RNA 信息范围".into(), runs: vec![("RNA 信息范围".len(), bold())] });
@@ -1538,6 +1650,53 @@ mod tests {
         assert_eq!(parsed[1], Block::Paragraph(Rich::plain("后面的话")));
         // Before its second line has arrived, a table is still a paragraph.
         assert!(matches!(parse("| a | b |")[0], Block::Paragraph(_)));
+    }
+
+    /// The table a text begins with: its cells' words, and what each place of its grid is.
+    fn table_of(text: &str) -> (Vec<Vec<String>>, Vec<Vec<Merge>>) {
+        let Block::Table { rows, spans, .. } = parse(text).remove(0) else { panic!("{text}") };
+        (rows.iter().map(|row| row.iter().map(|cell| cell.text.clone()).collect()).collect(), spans)
+    }
+
+    #[test]
+    fn cells_of_a_pipe_table_are_merged_by_marks() {
+        let own = |cols, rows| Merge::Own { cols, rows };
+        // Two rows of a head: one name over two columns, one down over both rows.
+        let (rows, spans) = table_of("| Group | Yield | < |\n|---|---|---|\n| ^ | 2023 | 2024 |\n| Control | 1 | 2 |");
+        assert_eq!(rows, [["Group", "Yield", ""], ["", "2023", "2024"], ["Control", "1", "2"]]);
+        assert_eq!(spans[0], [own(1, 2), own(2, 1), Merge::Within]);
+        assert_eq!(spans[1], [Merge::Under { cols: 1, last: true }, Merge::ONE, Merge::ONE]);
+        assert_eq!(head_rows(&spans), 2);
+        let aligns = [Align::Left, Align::Right, Align::Right];
+        assert_eq!((side(&aligns, &spans, 0, 0), side(&aligns, &spans, 0, 1), side(&aligns, &spans, 1, 1)), (Align::Left, Align::Center, Align::Right));
+        // Titles across the table: the first has the names of the columns under it in the head, a later one stands alone.
+        let (_, spans) = table_of("| Panel A | < | < |\n|---|---|---|\n| Group | a | b |\n| x | 1 | 2 |\n| Panel B | < | < |\n| y | 3 | 4 |");
+        assert_eq!((head_rows(&spans), spans.iter().map(|row| is_title(row)).collect::<Vec<_>>()), (2, vec![true, false, false, true, false]));
+        // A block of two by two, its lower row written either way; the last row ends it.
+        for below in ["| ^ | ^ | z |", "| ^ | < | z |"] {
+            let (_, spans) = table_of(&format!("| h | i | j |\n|---|---|---|\n| A | < | y |\n{below}\n| k | l | m |"));
+            assert_eq!((spans[1][0], spans[2][0], spans[2][1], spans[3][0]), (own(2, 2), Merge::Under { cols: 2, last: true }, Merge::Within, Merge::ONE), "{below}");
+        }
+        // A mark that joins nothing, or no rectangle, stays what is written; so does one with its backslash, and words with it.
+        let (rows, spans) = table_of("| < | b |\n|---|---|\n| A | < |\n| ^ | x |\n| p | \\< |\n| q | < 0.05 |");
+        assert_eq!(rows, [["<", "b"], ["A", ""], ["^", "x"], ["p", "<"], ["q", "< 0.05"]]);
+        assert_eq!(spans.iter().flatten().filter(|span| **span != Merge::ONE).count(), 2);
+        // A table of one column has no title across it.
+        assert_eq!(head_rows(&table_of("| a |\n|---|\n| b |\n| c |").1), 1);
+    }
+
+    #[test]
+    fn the_marks_of_merged_cells_are_found_in_the_lines() {
+        let lines = ["| Group \\| x | Yield | < |", "|---|---|---|", "| ^ | 2023 | < 1 |", "a | b | <"];
+        let marks = merge_marks(&lines);
+        assert_eq!(marks.iter().map(|&(n, at)| (n, &lines[n][at..at + 1])).collect::<Vec<_>>(), [(0, "<"), (2, "^"), (3, "<")]);
+        assert_eq!((marks[0].1, marks[2].1), (lines[0].len() - 3, 8));
+        assert!(merge_marks(&["| a | b |", "|---|---|", "| 1 | 2 |"]).is_empty() && merge_marks(&["a | <"]).is_empty());
+        // A cell over two columns asks each for half of its words, a title for none.
+        let (_, spans) = table_of("| A long title of it all | < |\n|---|---|\n| abcdefg | < |\n| a | b |");
+        assert_eq!(shared_widths(&[vec![22, 0], vec![7, 0], vec![1, 1]], &spans), [[0, 0], [0, 0], [1, 1]]);
+        let (_, spans) = table_of("| g | Yield of it | < |\n|---|---|---|\n| a | b | c |");
+        assert_eq!(shared_widths(&[vec![1, 11, 0], vec![1, 1, 1]], &spans), [[1, 6, 6], [1, 1, 1]]);
     }
 
     /// Each piece of a line as (its text, part, bold, cite).

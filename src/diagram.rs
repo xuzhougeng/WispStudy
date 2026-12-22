@@ -104,7 +104,7 @@ pub(crate) fn hex(color: Hsla, ground: Hsla) -> String {
 
 /// The font families a diagram asks for, first found first: the person's own choices, then one of the platform
 /// that has Chinese as well as Latin letters, so that a label in both is set in one face.
-fn families() -> String {
+pub fn families() -> String {
     let chosen = theme::ui_font();
     let mut names: Vec<String> = vec![];
     if chosen.family.as_ref() != theme::UI_FONT { names.push(chosen.family.to_string()) }
@@ -196,7 +196,12 @@ fn pixels(svg: &str, scale: f32, ground: [u8; 3], opaque: bool) -> Result<image:
 pub fn png(source: &str) -> Result<Vec<u8>, String> {
     let palette = Palette { font: families(), ..Palette::light() };
     let drawing = mermaid::draw(source, &palette)?;
-    let picture = pixels(&drawing.svg, COPY_SCALE, [255, 255, 255], true)?;
+    svg_png(&drawing.svg, COPY_SCALE)
+}
+
+/// An SVG as a PNG on white, `scale` pixels to a unit.
+pub fn svg_png(svg: &str, scale: f32) -> Result<Vec<u8>, String> {
+    let picture = pixels(svg, scale, [255, 255, 255], true)?;
     let mut out = vec![];
     picture.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|err| err.to_string())?;
     Ok(out)

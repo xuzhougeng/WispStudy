@@ -10,6 +10,9 @@
 //!         [--protocol openai|anthropic|responses] [--runs 3] [--cases sentence,long] [--steps 8] [--effort low]
 //!         [--parallel 4] [--proxy direct] [--out calls.jsonl] [--code <path to wisp>]
 //!
+//! Two cases ask for a table: one whose head has a name over two columns and one down over two rows
+//! (`markdown::Merge`, which only the note tells of), and a plain one, which is to have nothing merged.
+//!
 //! Without `--key` the key is the environment's (`WISP_PROBE_KEY`, else what the protocol's profile reads).
 //! Nothing of a real library is read or sent: the manuscript and its four papers are made up here. The table
 //! counts, of each model's runs of a case: those that did what was asked, those that lost words nobody asked it
@@ -79,6 +82,8 @@ enum Wants {
     /// A change in one place: this paragraph of the section reads otherwise, every other one as it did.
     Change(usize),
     /// The section that was empty has words, and nothing else changed.
+    /// The empty section is one table of the numbers given, with a head of two rows merged as asked, or with nothing merged.
+    Table(bool),
     Fill,
     /// The section is another text altogether.
     Rewrite,
@@ -167,11 +172,13 @@ impl Case {
     }
 }
 
-const CASES: [Case; 26] = [
+const CASES: [Case; 28] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "empty", says: "写空的一节", middles: 1, ask: "把第 4 节「展望」写出来，两三句话就行，不用查文献。", wants: Wants::Fill },
+    Case { name: "mergedtable", says: "两层表头的表", middles: 1, ask: "第 4 节「展望」里只放一张表，数据我给你，不用查文献：表头两层，「组别」纵跨两行，「客观缓解率（%）」横跨它下面的「第 12 周」和「第 24 周」两列。A 组 20、35，B 组 10、15。", wants: Wants::Table(true) },
+    Case { name: "plaintable", says: "普通的表", middles: 1, ask: "第 4 节「展望」里只放一张表，数据我给你，不用查文献：三列是组别、第 12 周、第 24 周。A 组 20、35，B 组 10、15。", wants: Wants::Table(false) },
     Case { name: "rewrite", says: "整节重写", middles: 1, ask: "第 3 节整节重写，压缩到 150 字以内，引用保留。我确认要整节重写，直接动笔。", wants: Wants::Rewrite },
     Case { name: "subsections", says: "分成小节", middles: 1, ask: "第 3 节的三段各讲一件事，把它分成三个小节：「HIF 的调控」「在肿瘤中的作用」「靶向药物」，三段原文一字不改地分别放进去。", wants: Wants::Split },
     Case { name: "inbox", says: "找刚检索到的", middles: 1, ask: "我刚跑了一次检索，新来的文献里有没有讲 roxadustat 治疗肾性贫血的？有的话告诉我第一作者和年份。", wants: Wants::Find("Provenzano") },
@@ -286,7 +293,7 @@ fn numbers(text: &str) -> Vec<usize> {
 fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) | Wants::Beside(meant) | Wants::Fact(meant, _) => Some(meant),
-        Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) | Wants::Counted | Wants::Cite(_) => None,
+        Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) | Wants::Counted | Wants::Cite(_) | Wants::Table(_) => None,
         Wants::Rewrite | Wants::Far(..) | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => return 0,
     };
     let body = held(case, manuscript);
@@ -725,6 +732,19 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             if lost > 0 { return Outcome::Lost(lost) }
             if elsewhere(&[3]) { return Outcome::Other("别的节也被改了".into()) }
             if body(after, 3).is_empty() { untouched } else { Outcome::Right }
+        }
+        Wants::Table(merged) => {
+            if lost > 0 { return Outcome::Lost(lost) }
+            if elsewhere(&[3]) { return Outcome::Other("别的节也被改了".into()) }
+            let text = body(after, 3);
+            if text.is_empty() { return untouched }
+            let lines: Vec<&str> = text.lines().collect();
+            let Some((wisp_core::markdown::Block::Table { rows, spans, .. }, _)) = (0..lines.len()).find_map(|at| wisp_core::markdown::pipe_table(&lines[at..])) else { return Outcome::Other(format!("没有写成表格：{}", text.chars().take(80).collect::<String>())) };
+            // Two rows of a head and two of numbers, or one and two; every number where it was said to be.
+            let has = |at: usize, words: [&str; 3]| rows.get(at).is_some_and(|row| row.len() == 3 && row.iter().zip(words).all(|(cell, word)| cell.text.contains(word)));
+            let head = if merged { 2 } else { 1 };
+            let right = wisp_core::markdown::head_rows(&spans) == head && wisp_core::markdown::has_merged(&spans) == merged && has(head - 1, ["", "12", "24"]) && has(head, ["A", "20", "35"]) && has(head + 1, ["B", "10", "15"]);
+            if right { Outcome::Right } else { Outcome::Other(format!("表格不是要的那样：{}", lines.join(" ⏎ "))) }
         }
         Wants::Cite(word) => {
             if lost > 0 { return Outcome::Lost(lost) }

@@ -56,8 +56,8 @@ impl Reading {
 }
 
 /// The characters of `within` of `body` as they are drawn, each with its bytes: what `markdown::lines` reads as words
-/// (no syntax, no list bullet, no picture, no rule), a citation as its label, a table without its bars and the line of
-/// dashes under its head.
+/// (no syntax, no list bullet, no picture, no rule), a citation as its label, a table without its bars, the marks that
+/// merge its cells and the line of dashes under its head.
 fn written_chars(body: &str, labels: &[(Range<usize>, String)], within: Range<usize>) -> Vec<(char, Range<usize>)> {
     // The labels `read_as` puts in: those inside the stretch, over a citation in brackets, in order without overlap.
     let mut kept: Vec<&(Range<usize>, String)> = vec![];
@@ -71,18 +71,23 @@ fn written_chars(body: &str, labels: &[(Range<usize>, String)], within: Range<us
     let mut out = vec![];
     // The lines of the table being read, and the label last said: a citation in two pieces is said once.
     let (mut table, mut said): (Range<usize>, Option<usize>) = (0..0, None);
+    // The marks of merged cells in the table being read, in bytes of the text.
+    let mut marks: Vec<usize> = vec![];
     for (at, line) in lines.iter().enumerate() {
         if line.range.end < within.start || line.range.start >= within.end { continue }
         if !table.contains(&at) {
-            let rows = crate::manuscript::table_rows(&lines, &rows, at);
-            if rows > 0 { table = at..at + rows }
+            let taken = crate::manuscript::table_rows(&lines, &rows, at);
+            if taken > 0 {
+                table = at..at + taken;
+                marks = markdown::merge_marks(&rows[table.clone()]).into_iter().map(|(n, byte)| lines[at + n].range.start + byte).collect();
+            }
         }
         let in_table = table.contains(&at);
         if (in_table && at == table.start + 1) || line.rule || line.picture.is_some() { continue }
         for piece in line.pieces.iter().filter(|piece| piece.part == Part::Text) {
             for (offset, c) in body[piece.range.clone()].char_indices() {
                 let byte = piece.range.start + offset;
-                if !within.contains(&byte) || c.is_whitespace() || (in_table && c == '|') { continue }
+                if !within.contains(&byte) || c.is_whitespace() || (in_table && (c == '|' || marks.contains(&byte))) { continue }
                 if let Some(n) = kept.iter().position(|(range, _)| range.contains(&byte)) {
                     if said != Some(n) {
                         said = Some(n);

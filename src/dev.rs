@@ -1157,6 +1157,8 @@ impl Workspace {
                     if let Some(comments) = self.lib.as_ref().map(|lib| &lib.writing.comments) { (if name == "wish" { &comments.wish } else { &comments.draft }).update(cx, |input, cx| input.set_text(arg, cx)) }
                     None
                 }
+                // `table` puts a table into the section being written, as 插入表格 does (`table:grouped`, `table:titled` with merged cells).
+                "table" => Some(Cmd::InsertTable(match arg { "grouped" => wisp_core::manuscript::Starter::Grouped, "titled" => wisp_core::manuscript::Starter::Titled, _ => wisp_core::manuscript::Starter::Plain })),
                 // `exportmd:<path>` writes the manuscript as Markdown there, its pictures in `figures/` beside it.
                 "exportmd" => {
                     self.write_markdown_to(PathBuf::from(arg), cx);
@@ -1175,6 +1177,13 @@ impl Workspace {
                     if name == "exportas" { self.export(kind, Some(PathBuf::from(path)), cx) } else { self.export_cited(kind, true, Some(PathBuf::from(path)), cx) }
                     None
                 }
+                // `exporttex:<path>` writes the manuscript as a LaTeX project's zip there; `manuscriptlayout:<key>` sets how its Word and
+                // LaTeX files are laid out (`typeset::LAYOUTS`), and opens the export menu as choosing one does.
+                "exporttex" => {
+                    self.write_latex_to(PathBuf::from(arg), cx);
+                    None
+                }
+                "manuscriptlayout" => Some(Cmd::SetManuscriptLayout(wisp_core::typeset::Layout::from_key(arg))),
                 "exportdoc" => {
                     let (kind, path) = match (arg.strip_prefix("track;"), arg.strip_prefix("zotero;"), arg.strip_prefix("endnote;")) {
                         (Some(path), _, _) => (ManuscriptExport::DocxTracked, path),
@@ -2385,8 +2394,8 @@ impl Workspace {
                     return;
                 }
                 "menu" => {
-                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "exportparts" => MenuKind::ExportParts, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
-                    self.open_menu(kind, point(px(if matches!(arg, "zoom" | "manuscripts" | "export" | "retry" | "listexport" | "citedexport") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
+                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "exportparts" => MenuKind::ExportParts, "manuscriptlayout" => MenuKind::ManuscriptLayout, "table" => MenuKind::InsertTable, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
+                    self.open_menu(kind, point(px(if matches!(arg, "zoom" | "manuscripts" | "export" | "table" | "retry" | "listexport" | "citedexport") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
                     return;
                 }
                 "search" => {
