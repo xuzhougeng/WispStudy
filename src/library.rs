@@ -805,6 +805,7 @@ impl Workspace {
             // Folded, the tags leave their room empty: what is managed stays at the foot.
             .when(self.settings.tags_folded, |d| d.child(div().flex_1()))
             .children(self.render_import(cx))
+            .children(self.render_zotero_since(lib, cx))
             .when_some(lib.zotero.as_ref(), |d, run| d.child(
                 ui::progress_entry("zotero-progress", if run.running { t("导入 Zotero") } else if !run.error.is_empty() { t("Zotero 导入失败") } else { t("Zotero 导入完成") }, run.rows.len(), run.total, run.running, &ui::zotero_segments(run))
                     .on_click(self.on(Cmd::ShowZotero, cx))

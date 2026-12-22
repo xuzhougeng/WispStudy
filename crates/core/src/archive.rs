@@ -123,6 +123,12 @@ fn snapshot_database(database: &Path, snapshot: &Path, attachments: bool) -> Res
     db.execute("VACUUM INTO ?1", [into]).context("无法复制数据库")?;
     drop(db);
     let copy = rusqlite::Connection::open(snapshot)?;
+    // Where Zotero's database lies is of this computer, with the person's name in it as a rule. What came of which item
+    // stays: an import from the same Zotero elsewhere goes on from there (`zotero::since::begin`).
+    if copy.query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'zotero_sources'", [], |r| r.get(0))? {
+        copy.pragma_update(None, "secure_delete", "ON")?;
+        copy.execute("UPDATE zotero_sources SET path = '', stamp = '' WHERE path != ''", [])?;
+    }
     if !attachments {
         // What refers to a file goes with it (`ON DELETE CASCADE`); a picture cut from a page keeps its own image.
         copy.pragma_update(None, "foreign_keys", "ON")?;
@@ -588,6 +594,8 @@ mod tests {
             std::fs::write(&long, b"png").unwrap();
             std::fs::create_dir_all(info.dir.join("removed")).unwrap();
             std::fs::write(info.dir.join("removed").join("old.pdf"), b"old").unwrap();
+            let from = crate::zotero::Import { path: "/Users/someone/Zotero/zotero.sqlite".into(), scopes: vec![Default::default()], ..Default::default() };
+            crate::zotero::since::begin(&mut store, &from).unwrap();
             let manifest = export(&info, &whole, true).unwrap();
             assert_eq!((manifest.format, manifest.papers, manifest.files, manifest.attachments, manifest.name.as_str()), (FORMAT, 1, 2, true, "植物根单细胞"));
             assert!(!out.join("植物根单细胞.wispstudy.part").exists());
@@ -608,6 +616,9 @@ mod tests {
         let store = Store::open(&first.dir).unwrap();
         let papers = store.list_papers().unwrap();
         assert_eq!((papers.len(), papers[0].title.as_str(), papers[0].fulltext.as_str()), (1, "Root atlas", "stored"));
+        // It was imported from Zotero, and where that lies on the first computer is nobody else's.
+        assert_eq!(store.zotero_sources().unwrap().iter().map(|source| source.path.clone()).collect::<Vec<_>>(), [PathBuf::new()]);
+        assert!(!std::fs::read(first.dir.join(DB_FILE)).unwrap().windows(7).any(|bytes| bytes == b"someone"));
         let files = store.paper_files(&papers[0].id).unwrap();
         assert_eq!(std::fs::read(store.file_path(&files[0])).unwrap(), b"%PDF-1.4 root");
         assert_eq!(std::fs::read(first.dir.join("figures").join(format!("{}.png", "图".repeat(40)))).unwrap(), b"png");

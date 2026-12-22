@@ -825,6 +825,7 @@ impl Store {
         db.execute_batch(SCHEMA)?;
         db.execute_batch(crate::manuscript::SCHEMA)?;
         db.execute_batch(crate::endnote::SCHEMA)?;
+        db.execute_batch(crate::zotero::since::SCHEMA)?;
         db.execute_batch(crate::tracking::SCHEMA)?;
         db.execute_batch(crate::follow::SCHEMA)?;
         db.execute_batch(crate::comment::SCHEMA)?;
@@ -1746,7 +1747,10 @@ impl Store {
             let held = |sql: &str| -> Result<bool> { Ok(self.db.query_row(sql, [&paper_id], |_| Ok(())).optional()?.is_some()) };
             let trashed = held("SELECT 1 FROM trashed_papers WHERE paper_id = ?1")?;
             let used = held("SELECT 1 FROM conversations WHERE paper_id = ?1")? || held("SELECT 1 FROM cite_keys WHERE paper_id = ?1")?;
-            let touched = paper.screening != "pending" || paper.reading != "unread" || paper.starred || !paper.notes.trim().is_empty() || !paper.tags.is_empty() || !paper.fields.is_empty() || trashed || used || !self.paper_files(&paper_id)?.is_empty();
+            let files: Vec<String> = self.paper_files(&paper_id)?.into_iter().map(|file| file.id).collect();
+            // Notes, tags and files are the person's work, but for those the import from Zotero being undone brought itself.
+            let worked = !paper.notes.trim().is_empty() || !paper.tags.is_empty() || !files.is_empty();
+            let touched = paper.screening != "pending" || paper.reading != "unread" || paper.starred || !paper.fields.is_empty() || trashed || used || (worked && !self.only_from_zotero(id, &paper, &files)?);
             if touched { undone.kept.push((paper.id, paper.title)) } else { leaving.push(paper) }
         }
         if !leaving.is_empty() {
@@ -1767,6 +1771,7 @@ impl Store {
             undone.removed = leaving.len();
         }
         self.db.execute("UPDATE import_batches SET undone_at = ?2 WHERE id = ?1", params![id, now_iso()])?;
+        self.forget_zotero_batch(id)?;
         // What was removed is missing anywhere in the list: the search's next run looks at all of it again.
         self.db.execute("UPDATE import_batches SET depth = 0 WHERE search_id = (SELECT search_id FROM import_batches WHERE id = ?1) AND search_id != ''", [id])?;
         Ok(undone)

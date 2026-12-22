@@ -119,11 +119,13 @@ pub(super) fn import_zotero(store: &mut Store, args: &Value) -> Result<Value> {
     let collections: Vec<zotero::Collection> = if named.is_empty() { vec![] } else { zotero::collections(&path)?.into_iter().filter(|c| library.is_none_or(|l| c.library == l)).collect() };
     let only = zotero::choose_collections(&collections, &named)?;
     let imported = zotero::read(&path, library, &only)?;
-    let rows = imported.entries.into_iter().map(|entry| Row { record: zotero::import_entry(store, entry), ..Default::default() }).collect();
+    let run = zotero::since::begin(store, &imported)?;
+    let rows = imported.entries.into_iter().map(|entry| Row { record: zotero::since::take(store, &run, entry), ..Default::default() }).collect();
     let mut result = report(&path, rows);
     // Zotero copies attachments here; text is extracted by the reading tools.
     result.as_object_mut().unwrap().remove("textless");
     result["otherAttachments"] = json!(imported.other_attachments);
+    result["batchId"] = json!(run.batch);
     if let Some(chosen) = listed.iter().find(|l| Some(l.id) == library) { result["zoteroLibrary"] = json!(chosen.name) }
     if !only.is_empty() { result["zoteroCollections"] = json!(only.iter().filter_map(|id| collections.iter().find(|c| c.id == *id)).map(|c| &c.path).collect::<Vec<_>>()) }
     Ok(result)
@@ -172,7 +174,7 @@ fn import_one_pdf(store: &mut Store, path: &Path, tags: &[String], target: Optio
         tags: tags.to_vec(),
         ..Default::default()
     });
-    row.record = zotero::import_entry(store, zotero::Entry { paper, pdfs: vec![Ok(path.to_path_buf())] });
+    row.record = zotero::import_entry(store, zotero::Entry { item: Default::default(), paper, pdfs: vec![zotero::Pdf { key: String::new(), file: Ok(path.to_path_buf()) }] });
     let Some(id) = row.record.paper_id.as_deref() else { return Ok(()) };
     if !row.record.problems.is_empty() { return Ok(()) }
     let mut paper = store.get_paper(id)?;

@@ -140,6 +140,8 @@ pub enum Modal {
     /// and which of its collections (`picked`, `zotero::Collection::id`; none: the whole library).
     ZoteroLibraries { path: PathBuf, libraries: Vec<zotero::Library>, chosen: Option<i64>, collections: Vec<zotero::Collection>, picked: Vec<i64> },
     ZoteroReport,
+    /// What is new and changed in Zotero, to be ticked (`Library::zotero_since`).
+    ZoteroSince,
     /// What came of looking for each paper's open full text (`Library::fetching`).
     FetchReport,
     /// An answer about a paper, to be looked over before it joins that paper's notes.
@@ -621,7 +623,7 @@ impl Workspace {
             Modal::ZoteroReport => self.run(Cmd::CloseModal, window, cx),
             Modal::FetchReport => self.run(Cmd::CloseModal, window, cx),
             // What is written is the button's alone: Enter does not write rows the person has not looked over.
-            Modal::CompleteMany => {}
+            Modal::CompleteMany | Modal::ZoteroSince => {}
             Modal::Library { editing, name, topic, color, hex, .. } => {
                 let (name, topic, color) = (text(name, cx), text(topic, cx), color.clone());
                 // Something typed in the colour's field that is no colour is said, not passed over for the swatch chosen before.
