@@ -24,7 +24,7 @@ use crate::manuscript::xml_escape as escape;
 use crate::pptx::{Frame, Holder, Place, Stage};
 use anyhow::{Result, anyhow, bail};
 
-const NOT_PPTX: &str = "这不是 PowerPoint 的 .pptx 文件（旧的 .ppt 和加了密码的文件读不了）。";
+pub(crate) const NOT_PPTX: &str = "这不是 PowerPoint 的 .pptx 文件（旧的 .ppt 和加了密码的文件读不了）。";
 const MAIN_TYPE: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
 /// What a presentation leads to that a new deck keeps; its slides and what only they need are left out.
 const KEPT: [&str; 7] = ["slideMaster", "notesMaster", "handoutMaster", "theme", "presProps", "tableStyles", "font"];
@@ -61,7 +61,7 @@ fn relations(xml: &str) -> Vec<Rel> {
 }
 
 /// Where the first element of this name at or after `from` starts and ends.
-fn find(xml: &str, name: &str, from: usize) -> Option<(usize, usize)> {
+pub(crate) fn find(xml: &str, name: &str, from: usize) -> Option<(usize, usize)> {
     let open = format!("<{name}");
     let mut from = from;
     while let Some(found) = xml.get(from..)?.find(&open) {
@@ -73,7 +73,7 @@ fn find(xml: &str, name: &str, from: usize) -> Option<(usize, usize)> {
 }
 
 /// The first element of this name in `xml`, whole.
-fn first<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn first<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     find(xml, name, 0).map(|(start, end)| &xml[start..end])
 }
 
@@ -92,14 +92,14 @@ fn points(tag: &str, name: &str) -> Option<f32> {
     attr(tag, name).and_then(|value| value.trim().parse::<f64>().ok()).map(|emu| (emu / 12700.0) as f32)
 }
 
-struct Package {
-    zip: Zip,
+pub(crate) struct Package {
+    pub(crate) zip: Zip,
     /// The presentation's part: `ppt/presentation.xml`.
-    main: String,
+    pub(crate) main: String,
 }
 
 impl Package {
-    fn open(bytes: &[u8]) -> Result<Package> {
+    pub(crate) fn open(bytes: &[u8]) -> Result<Package> {
         let zip = Zip::read(bytes).map_err(|_| anyhow!(NOT_PPTX))?;
         let root = zip.text("_rels/.rels").map_err(|_| anyhow!(NOT_PPTX))?;
         let main = relations(&root).into_iter().find(|rel| rel.is("officeDocument")).map_or("ppt/presentation.xml".to_string(), |rel| beside("", &rel.target));
@@ -108,7 +108,7 @@ impl Package {
         Ok(package)
     }
 
-    fn text(&self, part: &str) -> String {
+    pub(crate) fn text(&self, part: &str) -> String {
         self.zip.text(part).unwrap_or_default()
     }
 
@@ -117,7 +117,7 @@ impl Package {
     }
 
     /// The part a relation of `part` of this kind leads to.
-    fn led(&self, part: &str, kind: &str) -> Option<String> {
+    pub(crate) fn led(&self, part: &str, kind: &str) -> Option<String> {
         self.relations(part).into_iter().find(|rel| rel.is(kind) && !rel.external).map(|rel| beside(part, &rel.target))
     }
 }
@@ -145,7 +145,7 @@ fn shapes<'a>(tree: &'a str, out: &mut Vec<Shape<'a>>) {
     }
 }
 
-fn frame(shape: &str) -> Option<Frame> {
+pub(crate) fn frame(shape: &str) -> Option<Frame> {
     let place = first(first(shape, "p:spPr")?, "a:xfrm")?;
     let (from, size) = (open_tag(first(place, "a:off")?), open_tag(first(place, "a:ext")?));
     let frame = Frame { x: points(from, "x")?, y: points(from, "y")?, w: points(size, "cx")?, h: points(size, "cy")? };

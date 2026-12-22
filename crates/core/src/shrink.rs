@@ -260,7 +260,7 @@ fn scaled(pixels: Vec<u8>, width: u32, height: u32, channels: u8, to_width: u32,
 
 /// The objects nothing reached from the trailer points at: pictures replaced
 /// by an earlier edit, objects of an incremental update that were let go.
-fn unused(doc: &Document) -> Vec<ObjectId> {
+pub(crate) fn unused(doc: &Document) -> Vec<ObjectId> {
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut todo: VecDeque<&Object> = doc.trailer.iter().map(|(_, v)| v).collect();
     while let Some(object) = todo.pop_front() {

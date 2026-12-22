@@ -43,7 +43,7 @@ pub struct Passage {
 const REFERENCE_LISTS: [&str; 16] = ["references", "reference", "literature cited", "bibliography", "literatur", "literaturverzeichnis", "références", "bibliographie", "referencias", "bibliografía", "referências", "bibliografia", "参考文献", "參考文獻", "引用文献", "참고문헌"];
 
 /// Whether a heading opens the list of references: `References`, `7. REFERENCES`, `参考文献`.
-fn reference_list(heading: &str) -> bool {
+pub(crate) fn reference_list(heading: &str) -> bool {
     let name: String = heading.to_lowercase().chars().map(|c| if c.is_alphabetic() { c } else { ' ' }).collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     REFERENCE_LISTS.iter().any(|list| name == *list || name.strip_suffix(list).is_some_and(|before| before.ends_with(' ')))
@@ -52,7 +52,7 @@ fn reference_list(heading: &str) -> bool {
 /// Running text, as against the letters of a figure (`B C D E`, `batlow`,
 /// `1.5 0.5`): five words of three letters or more, or a dozen Chinese,
 /// Japanese or Korean characters.
-fn wordy(text: &str) -> bool {
+pub(crate) fn wordy(text: &str) -> bool {
     text.split_whitespace().filter(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 3).count() >= 5 || text.chars().filter(|c| structure::is_cjk(*c)).count() >= 12
 }
 

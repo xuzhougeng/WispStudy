@@ -47,7 +47,7 @@ impl Workspace {
     pub(crate) fn watch_nap(&mut self, cx: &mut Context<Self>) {
         if !cfg!(target_os = "macos") { return }
         cx.observe_self(|this, _| {
-            let at_work = this.lib.as_ref().is_some_and(|lib| lib.under_way(true)) || this.parked.iter().any(|lib| lib.under_way(false));
+            let at_work = this.file_translate.busy() || this.lib.as_ref().is_some_and(|lib| lib.under_way(true)) || this.parked.iter().any(|lib| lib.under_way(false));
             this.nap.hold_off(at_work);
         })
         .detach();

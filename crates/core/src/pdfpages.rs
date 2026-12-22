@@ -277,7 +277,7 @@ impl Sources {
 }
 
 /// What the page tree hands down to a page that does not say it itself.
-fn inherited(doc: &Document, page: ObjectId, key: &[u8]) -> Option<Object> {
+pub(crate) fn inherited(doc: &Document, page: ObjectId, key: &[u8]) -> Option<Object> {
     let mut at = page;
     let mut seen = HashSet::new();
     while seen.insert(at) {
@@ -735,9 +735,14 @@ pub fn by_source(picks: &[Pick]) -> Vec<(usize, Vec<Pick>)> {
 /// Write a result under a name of its own in `folder`: 「name.pdf」, or 「name 2.pdf」 where that is taken. No file that is
 /// there is written over.
 pub fn write_beside(folder: &Path, stem: &str, bytes: &[u8]) -> Result<PathBuf> {
+    write_beside_as(folder, stem, "pdf", bytes)
+}
+
+/// The same of a file of another kind, by its ending.
+pub fn write_beside_as(folder: &Path, stem: &str, ending: &str, bytes: &[u8]) -> Result<PathBuf> {
     let mut number = 1;
     let path = loop {
-        let path = folder.join(if number == 1 { format!("{stem}.pdf") } else { format!("{stem} {number}.pdf") });
+        let path = folder.join(if number == 1 { format!("{stem}.{ending}") } else { format!("{stem} {number}.{ending}") });
         if path.symlink_metadata().is_err() { break path }
         number += 1;
     };

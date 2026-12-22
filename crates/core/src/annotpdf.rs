@@ -219,15 +219,15 @@ pub fn stamped(data: &[u8], stamps: &[Stamp]) -> Result<Vec<u8>> {
 }
 
 /// Where a page as the window draws it lies in the PDF's space.
-struct Place {
+pub(crate) struct Place {
     /// From points from the top left of the page drawn to the PDF's default user space.
-    to_pdf: Affine,
+    pub(crate) to_pdf: Affine,
     /// The page's `/Rotate`, in degrees.
     rotate: i64,
 }
 
 /// Each page's place, read by hayro as the window reads it.
-fn places(pdf: &Pdf) -> Vec<Place> {
+pub(crate) fn places(pdf: &Pdf) -> Vec<Place> {
     pdf.pages().iter().map(|page| {
         let rotate = match page.rotation() { Rotation::None => 0, Rotation::Horizontal => 90, Rotation::Flipped => 180, Rotation::FlippedHorizontal => 270 };
         Place { to_pdf: page.initial_transform(true).to_kurbo().inverse(), rotate }
@@ -403,13 +403,13 @@ fn bounds(place: &Place, boxes: &[[f32; 4]]) -> [f32; 4] {
 }
 
 /// The operator that turns the window's points into the PDF's space.
-fn cm(to_pdf: Affine) -> String {
+pub(crate) fn cm(to_pdf: Affine) -> String {
     let [a, b, c, d, e, f] = to_pdf.as_coeffs();
     format!("{} {} {} {} {} {} cm ", n(a as f32), n(b as f32), n(c as f32), n(d as f32), n(e as f32), n(f as f32))
 }
 
 /// A number as a content stream writes it: at most three decimals, no trailing zeros.
-fn n(v: f32) -> String {
+pub(crate) fn n(v: f32) -> String {
     let s = format!("{:.3}", if v.abs() < 0.0005 { 0. } else { v });
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
