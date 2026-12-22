@@ -604,6 +604,8 @@ Left out: the graph of who answers whom; an automatic plan of the rounds with mi
 - **DRM.** `META-INF/encryption.xml` that covers a document of the spine is `PROTECTED`: the record is still given, the text is an error of the kind `protected`. Obfuscated fonts alone are not DRM.
 - **A folder named `X.epub`** is how Apple Books keeps a book. `epub::bytes` packs it (`mimetype` first and uncompressed, names in order), so the library holds one file, and the same folder gives the same SHA-256.
 
+`Book::json` is the book as a phone is given it (the tool `read_book`; `docs/dev/mobile.md`, "The EPUB reader"): the pieces with their words as runs, the piece each page begins at, and the contents. A new kind of `Piece` needs an arm there and in `draw` of `ios/WispStudy/Web/book.js`.
+
 A PDF beside the EPUB stays a paper's PDF: the first file is the full text, a later one an attachment, as for two PDFs. `import_pdf` and `add_files` take both; the tool keeps its name, since scripts call it.
 
 ## Reference files (`import.rs`)

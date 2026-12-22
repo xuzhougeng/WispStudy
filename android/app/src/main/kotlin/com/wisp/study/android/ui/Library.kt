@@ -31,7 +31,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.rounded.Star
@@ -220,7 +220,7 @@ fun PaperRow(paper: JsonElement, hold: (() -> Unit)? = null, open: () -> Unit) {
                 Spacer(Modifier.size(6.dp))
             }
             if (paper.at("fulltext").text == "stored") {
-                Icon(Icons.Outlined.PictureAsPdf, contentDescription = stringResource(R.string.has_pdf), tint = wisp.muted, modifier = Modifier.size(14.dp))
+                Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = stringResource(R.string.has_full), tint = wisp.muted, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.size(6.dp))
             }
             val byline = listOf(paper.at("authors").text, paper.at("year").int?.toString() ?: "", paper.at("journal").text).filter { it.isNotEmpty() }.joinToString(" · ")

@@ -121,9 +121,11 @@
     <string name="papers_shown">Showing the first %2$d of %1$d papers</string>
     <string name="untitled">(Untitled)</string>
     <string name="starred">Starred</string>
-    <string name="has_pdf">Has PDF</string>
+    <string name="has_full">Has full text</string>
     <string name="paper">Paper</string>
     <string name="read_pdf">Read PDF</string>
+    <string name="read_epub">Read EPUB</string>
+    <string name="read_full">Read full text</string>
     <string name="ask_paper">Ask About This Paper</string>
     <!-- The floating ask button: a tap opens a conversation, a hold talks. -->
     <string name="ok">OK</string>
@@ -177,7 +179,7 @@
     <string name="open_address_title">Open this address?</string>
     <string name="open">Open</string>
     <string name="mermaid_note">This diagram could not be drawn; here is its source</string>
-    <string name="no_pdf">This paper has no PDF.</string>
+    <string name="no_pdf">This paper has no PDF or EPUB to read.</string>
     <string name="taking_pdf">Fetching this PDF from the computer</string>
     <string name="quote_not_found">The quoted sentence was not found on this page</string>
     <string name="quote_cannot_look">Before Android 15 this phone\'s PDF reader cannot search a page, so the quoted sentence is not marked. It is on page %d:</string>
@@ -195,6 +197,15 @@
     <string name="pdf_columns">Read by column</string>
     <string name="pdf_pages">Whole pages</string>
     <string name="pdf_spread">Next page beside</string>
+    <string name="taking_book">Fetching this book from the computer</string>
+    <string name="book_find">Find in the book</string>
+    <string name="book_back">Back to page %d</string>
+    <string name="book_quote_not_found">The cited sentence was not found in the book</string>
+    <string name="book_computer_too_old">Wisp Study on this computer cannot send EPUBs to the phone yet: please update it to the latest version.</string>
+    <string name="share_epub">Share EPUB</string>
+    <string name="text_size">Text size</string>
+    <string name="text_smaller">Smaller text</string>
+    <string name="text_larger">Larger text</string>
     <string name="reference_n">Reference %d</string>
     <string name="reference_unread">This entry was not found in the reference list.</string>
     <string name="figure">Figure</string>
@@ -215,9 +226,9 @@
     <string name="unpair_title">Unpair from this computer?</string>
     <string name="unpair_note">After unpairing, this phone forgets the pairing key and the computer stops answering it. To connect again, pair anew on the computer.</string>
     <string name="cache">Cache</string>
-    <string name="pdf_cache">PDF cache</string>
+    <string name="pdf_cache">Full-text cache</string>
     <string name="clear_cache">Clear Cache</string>
-    <string name="cache_note">PDFs you have read and podcasts you have heard stay on this phone so they open without fetching again; up to 300 MB of PDFs and 500 MB of podcasts, the ones used longest ago go first, but not what you kept with Keep for Offline (a long press on a paper or a library). While the computer is away you see the libraries, papers, notes and conversations as you last read them (Seen last, up to 50 MB). Clear Cache removes all of these; the system may also remove PDFs and podcasts when space runs low, and they are fetched from the computer again when needed.</string>
+    <string name="cache_note">PDFs and EPUBs you have read and podcasts you have heard stay on this phone so they open without fetching again; up to 300 MB of full texts and 500 MB of podcasts, the ones used longest ago go first, but not what you kept with Keep for Offline (a long press on a paper or a library). While the computer is away you see the libraries, papers, notes and conversations as you last read them (Seen last, up to 50 MB). Clear Cache removes all of these; the system may also remove PDFs and podcasts when space runs low, and they are fetched from the computer again when needed.</string>
     <string name="offline_banner">The computer isn’t there: this is what you saw last</string>
     <string name="keep_offline">Keep for Offline</string>
     <string name="keep_offline_stop">Stop Keeping for Offline</string>
@@ -456,7 +467,7 @@
     <string name="screen_read_abstract">read the abstract</string>
     <string name="screen_no_abstract">No abstract.</string>
     <string name="screen_open">Open this paper</string>
-    <string name="screen_open_pdf">Open the paper and its PDF</string>
+    <string name="screen_open_pdf">Open the paper and its full text</string>
     <string name="screen_include">Include</string>
     <string name="screen_uncertain">Uncertain</string>
     <string name="screen_exclude">Exclude</string>

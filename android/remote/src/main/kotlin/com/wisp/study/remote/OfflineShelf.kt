@@ -191,7 +191,7 @@ val Peer.cacheScope: String get() = when {
 val Peer.offlineShelf: OfflineShelf? get() = (this as? RelayPeer)?.shelf
 
 /**
- * 留着离线看 for one paper: what its screen asks (so that it opens offline), its first PDF and its podcast's sound and script,
+ * 留着离线看 for one paper: what its screen asks (so that it opens offline), its main text (a PDF or an EPUB) and its podcast's sound and script,
  * fetched into their caches and pinned there. Gives the names pinned, the sound's as `sound:<id>`.
  */
 suspend fun keepPaperOffline(library: String, paper: String, peer: Peer, pdfs: PdfCache, sounds: PodcastCache): List<String> {
@@ -204,8 +204,10 @@ suspend fun keepPaperOffline(library: String, paper: String, peer: Peer, pdfs: P
     }
     val scope = peer.cacheScope
     val pinned = mutableListOf<String>()
-    record.at("files").list.firstOrNull { it.at("format").text == "pdf" }?.let { pdf ->
-        val file = pdf.at("id").text
+    mainFile(record)?.let { main ->
+        val file = main.at("id").text
+        // An EPUB's words are an answer of the computer's, kept with the others; its file holds the pictures.
+        if (main.isEpub) try { peer.call("read_book", jsonOf("library" to library, "paperId" to paper, "resourceId" to file)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         pdfs.pin(file, scope)
         pinned += file
         pdfs.fetch(file, library, paper, peer) { _, _ -> }

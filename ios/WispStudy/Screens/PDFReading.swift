@@ -257,18 +257,30 @@ struct PDFSearchBar: View {
     }
 }
 
-/// The PDF's outline: its headings, indented by level, each with its page; the one being read stands out.
-struct OutlineSheet: View {
-    let reader: PDFReader
+/// The contents of what is read, a PDF's outline or a book's: the headings, indented by level, each with its page; the
+/// one being read stands out.
+struct ContentsSheet: View {
+    struct Row: Identifiable {
+        let id: Int
+        let title: String
+        let depth: Int
+        /// The page's number as the PDF itself says it.
+        let label: String
+        /// The page, from 1.
+        let page: Int
+    }
+
+    let rows: [Row]
+    let current: Int?
+    let go: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let current = OutlineEntry.current(reader.outline, page: reader.page)
         NavigationStack {
             ScrollViewReader { scroller in
-                List(reader.outline) { entry in
+                List(rows) { entry in
                     Button {
-                        reader.go(to: entry)
+                        go(entry.id)
                         dismiss()
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -277,7 +289,7 @@ struct OutlineSheet: View {
                                 .fontWeight(entry.id == current ? .semibold : .regular)
                                 .foregroundStyle(entry.id == current ? Color.accentColor : Color.primary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(verbatim: reader.view?.document?.page(at: entry.page)?.label ?? "\(entry.page + 1)")
+                            Text(verbatim: entry.label)
                                 .font(.footnote.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -286,7 +298,7 @@ struct OutlineSheet: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(verbatim: entry.title))
-                    .accessibilityValue(Text("第 \(entry.page + 1) 页"))
+                    .accessibilityValue(Text("第 \(entry.page) 页"))
                     .id(entry.id)
                 }
                 .listStyle(.plain)

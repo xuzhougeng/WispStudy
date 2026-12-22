@@ -122,9 +122,11 @@
     <string name="papers_shown">共 %1$d 篇，显示前 %2$d 篇</string>
     <string name="untitled">（无题）</string>
     <string name="starred">收藏</string>
-    <string name="has_pdf">有 PDF</string>
+    <string name="has_full">有全文</string>
     <string name="paper">文献</string>
     <string name="read_pdf">读 PDF</string>
+    <string name="read_epub">读 EPUB</string>
+    <string name="read_full">读全文</string>
     <string name="ask_paper">问这篇文献</string>
     <!-- The floating ask button: a tap opens a conversation, a hold talks. -->
     <string name="ok">好</string>
@@ -178,7 +180,7 @@
     <string name="open_address_title">打开这个网址？</string>
     <string name="open">打开</string>
     <string name="mermaid_note">这张图画不出来，下面是它的源码</string>
-    <string name="no_pdf">这篇文献没有 PDF。</string>
+    <string name="no_pdf">这篇文献没有可以读的 PDF 或 EPUB。</string>
     <string name="taking_pdf">正在从电脑取这个 PDF</string>
     <string name="quote_not_found">这一页上没找到引用的原句</string>
     <string name="quote_cannot_look">这部手机的 PDF 阅读器在 Android 15 以前不能在页面里找文字，引用的原句在第 %d 页：</string>
@@ -196,6 +198,15 @@
     <string name="pdf_columns">按栏阅读</string>
     <string name="pdf_pages">整页阅读</string>
     <string name="pdf_spread">并排下一页</string>
+    <string name="taking_book">正在从电脑取这本书</string>
+    <string name="book_find">在书里找</string>
+    <string name="book_back">回到第 %d 页</string>
+    <string name="book_quote_not_found">书里没找到引用的原句</string>
+    <string name="book_computer_too_old">这台电脑上的 Wisp Study 还不能把 EPUB 送到手机：请把它升级到最新版本。</string>
+    <string name="share_epub">分享 EPUB</string>
+    <string name="text_size">文字大小</string>
+    <string name="text_smaller">缩小文字</string>
+    <string name="text_larger">放大文字</string>
     <string name="reference_n">参考文献 %d</string>
     <string name="reference_unread">参考文献表里没有认出这一条。</string>
     <string name="figure">图</string>
@@ -216,9 +227,9 @@
     <string name="unpair_title">取消和这台电脑的配对？</string>
     <string name="unpair_note">取消配对后，这部手机忘掉配对用的密钥，电脑也不再回答它。要再连上，需要在电脑上重新配对。</string>
     <string name="cache">缓存</string>
-    <string name="pdf_cache">PDF 缓存</string>
+    <string name="pdf_cache">全文缓存</string>
     <string name="clear_cache">清除缓存</string>
-    <string name="cache_note">读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早读过、听过的先删掉，长按文献或文献库选「留着离线看」存下的不删。电脑不在时，看到的是上次读到的文献库、文献、笔记和对话（「上次看到的」，最多 50 MB）。清除缓存把这些都删掉；系统空间不够时也可能删掉 PDF 和播客，需要时会从电脑重新取。</string>
+    <string name="cache_note">读过的 PDF、EPUB 和听过的播客留在这部手机上，下次打开不用再取；全文最多 300 MB，播客最多 500 MB，最早读过、听过的先删掉，长按文献或文献库选「留着离线看」存下的不删。电脑不在时，看到的是上次读到的文献库、文献、笔记和对话（「上次看到的」，最多 50 MB）。清除缓存把这些都删掉；系统空间不够时也可能删掉 PDF 和播客，需要时会从电脑重新取。</string>
     <string name="offline_banner">电脑不在，这是上次看到的</string>
     <string name="keep_offline">留着离线看</string>
     <string name="keep_offline_stop">不再留着离线看</string>
@@ -446,7 +457,7 @@
     <string name="screen_read_abstract">读了摘要</string>
     <string name="screen_no_abstract">没有摘要。</string>
     <string name="screen_open">打开这篇文献</string>
-    <string name="screen_open_pdf">打开文献和 PDF</string>
+    <string name="screen_open_pdf">打开文献和全文</string>
     <string name="screen_include">纳入</string>
     <string name="screen_uncertain">不确定</string>
     <string name="screen_exclude">排除</string>

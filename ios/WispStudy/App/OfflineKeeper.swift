@@ -144,7 +144,7 @@ final class OfflineKeeper {
 
     private enum Stop: Error { case wifi }
 
-    /// One paper: what its screen asks (so that it opens offline), its first PDF and its podcast's sound and script, fetched and
+    /// One paper: what its screen asks (so that it opens offline), its main text (a PDF or an EPUB) and its podcast's sound and script, fetched and
     /// pinned. The names pinned, the sounds' as `sound:<id>`.
     nonisolated static func keepPaper(library: String, paper: String, peer: any Peer) async throws -> [String] {
         let record = try await peer.call("get_paper", ["library": .string(library), "paperId": .string(paper)]).json
@@ -152,8 +152,10 @@ final class OfflineKeeper {
         _ = try? await peer.call("list_note_sources", ["library": .string(library), "paperId": .string(paper)])
         let scope = peer.cacheScope
         var pinned: [String] = []
-        if let pdf = record["files"].array.first(where: { $0["format"].text == "pdf" }) {
-            let file = pdf["id"].text
+        if let main = mainFile(record) {
+            let file = main["id"].text
+            // An EPUB's words are an answer of the computer's, kept with the others; its file holds the pictures.
+            if isEPUB(main) { _ = try? await peer.call("read_book", ["library": .string(library), "paperId": .string(paper), "resourceId": .string(file)]) }
             await PDFCache.shared.pin(file, scope: scope)
             pinned.append(file)
             _ = try await PDFCache.shared.fetch(file, library: library, paper: paper, peer: peer) { _, _ in }

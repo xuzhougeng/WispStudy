@@ -65,7 +65,7 @@ private struct PaperActions: View {
             Label("快捷提问", systemImage: "sparkles")
         }
         if paper["fulltext"].text != "missing" {
-            Button { Task { await router.openFirstPDF(OpenLink(library: library, paper: id), fromList: inList) } } label: { Label("读 PDF", systemImage: "doc.richtext") }
+            Button { Task { await router.openFirstPDF(OpenLink(library: library, paper: id), fromList: inList) } } label: { Label("读全文", systemImage: "doc.richtext") }
         }
         Button { router.push(.notes(NotesScope(library: library, paper: id, title: title)), fromList: inList) } label: { Label("笔记", systemImage: "note.text") }
         Button { router.push(.history(library: library, paper: id, title: title), fromList: inList) } label: { Label("历史对话", systemImage: "clock.arrow.circlepath") }

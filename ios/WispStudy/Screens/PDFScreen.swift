@@ -27,7 +27,9 @@ struct PDFScreen: View {
     static let spreadWidth: CGFloat = 700
 
     var body: some View {
-        OnStack(.pdf(target)) { PDFSession() } content: { PDFOpen(target: target, session: $0) }
+        OnStack(.pdf(target)) { PDFSession(target) } content: { session in
+            if let book = session.book { BookOpen(target: target, session: book) } else { PDFOpen(target: target, session: session) }
+        }
     }
 }
 
@@ -58,8 +60,14 @@ final class PDFSession: Stacked {
     let asking = PDFAsk()
     /// Told by the view as the pages are scrolled; where a view made anew goes.
     @ObservationIgnored var place: PDFPlace?
+    /// The file is an EPUB: it is read in `BookOpen`, and nothing above is used.
+    var book: BookSession?
 
-    func left() {}
+    init(_ target: PDFTarget) {
+        if target.epub { book = BookSession(file: target.file) }
+    }
+
+    func left() { book?.left() }
 }
 
 private struct PDFOpen: View {
@@ -229,7 +237,11 @@ private struct PDFOpen: View {
                 }
             }
         }
-        .sheet(isPresented: $outlineShown, onDismiss: nil) { OutlineSheet(reader: reader) }
+        .sheet(isPresented: $outlineShown, onDismiss: nil) {
+            ContentsSheet(rows: reader.outline.map { .init(id: $0.id, title: $0.title, depth: $0.depth, label: reader.view?.document?.page(at: $0.page)?.label ?? "\($0.page + 1)", page: $0.page + 1) }, current: OutlineEntry.current(reader.outline, page: reader.page)) { id in
+                reader.go(to: reader.outline[id])
+            }
+        }
         .onChange(of: outlineShown) { _, shown in if shown { leaveColumns() } }
         .alert("电脑上的 Wisp Study 需要更新", isPresented: $tooOld) {
             Button("好", role: .cancel) {}
@@ -393,13 +405,14 @@ private struct PDFOpen: View {
         do {
             var file = target.file
             if file.isEmpty {
-                // A citation without a file: the paper's first PDF.
+                // A citation without a file: the paper's main text.
                 let record = try await peer.call("get_paper", ["library": .string(target.library), "paperId": .string(target.paper)]).json
-                guard let pdf = record["files"].array.first(where: { $0["format"].text == "pdf" }) else {
-                    state = .failed(PeerError(code: .notFound, message: String(localized: "这篇文献没有 PDF。")))
+                guard let main = mainFile(record) else {
+                    state = .failed(PeerError(code: .notFound, message: String(localized: "这篇文献没有可以读的 PDF 或 EPUB。")))
                     return
                 }
-                file = pdf["id"].text
+                file = main["id"].text
+                if isEPUB(main) { session.book = BookSession(file: file); return }
             }
             state = .fetching(held: 0, total: 0)
             let url = try await PDFCache.shared.fetch(file, library: target.library, paper: target.paper, peer: peer) { held, total in

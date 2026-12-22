@@ -9,7 +9,7 @@ Two Gradle modules:
 | `remote` | The protocol with no Android in it: keys and sealing, pairing and citation links, the relay's requests, frames and parts, `RelayPeer`, the PDF cache, the PDF reader's outline, remembered pages and word selection, the update check, and the demo (`DemoPeer`). Tested on the JVM, against `crates/core/data/remote_vectors.json` read in place and an in-memory relay. |
 | `app` | The screens (Compose), the pairing kept under the Android Keystore, the QR scanner (CameraX and ZXing), the answer drawn in a WebView (Markdown, formulas and Mermaid diagrams, from the iPhone's page), the local reading list and system sharing, signing a copy with PDFBox-Android (Apache-2.0), the screen's folds from Jetpack WindowManager (`androidx.window`, Apache-2.0; `Fold.kt`), the papers opened lately as the launcher's shortcuts (`PaperShortcuts`). |
 
-The app takes three things from the rest of the repository at build time, without copying them into `android/`: the answer page `ios/WispStudy/Web` (markdown-it, KaTeX) into its assets as `web/`, the demo's fixtures `ios/Demo/fixtures` as `demo/`, and the icon from `assets/branding/app-icon.png`. Its version is the desktop's, read from `Cargo.toml`.
+The app takes three things from the rest of the repository at build time, without copying them into `android/`: the pages `ios/WispStudy/Web` an answer (markdown-it, KaTeX) and an EPUB (`book.html`) are drawn in into its assets as `web/`, the demo's fixtures `ios/Demo/fixtures` as `demo/`, and the icon from `assets/branding/app-icon.png`. Its version is the desktop's, read from `Cargo.toml`.
 
 ## Commands
 

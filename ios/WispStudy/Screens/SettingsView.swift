@@ -72,7 +72,7 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    LabeledContent("PDF 缓存") {
+                    LabeledContent("全文缓存") {
                         Text(verbatim: cache.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
                     }
                     LabeledContent("播客缓存") {
@@ -95,7 +95,7 @@ struct SettingsView: View {
                 } header: {
                     Text("缓存")
                 } footer: {
-                    Text("读过的 PDF 和听过的播客留在这部手机上，下次打开不用再取；PDF 最多 300 MB，播客最多 500 MB，最早用过的先删掉，长按文献或文献库选「留着离线看」存下的不删。电脑不在时，看到的是上次读到的文献库、文献、笔记和对话（「上次看到的」，最多 50 MB）。清除缓存把这些都删掉；系统空间不够时也可能删掉 PDF 和播客，需要时会从电脑重新取。")
+                    Text("读过的 PDF、EPUB 和听过的播客留在这部手机上，下次打开不用再取；全文最多 300 MB，播客最多 500 MB，最早用过的先删掉，长按文献或文献库选「留着离线看」存下的不删。电脑不在时，看到的是上次读到的文献库、文献、笔记和对话（「上次看到的」，最多 50 MB）。清除缓存把这些都删掉；系统空间不够时也可能删掉 PDF 和播客，需要时会从电脑重新取。")
                 }
                 Section {
                     Text("Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到内容。")

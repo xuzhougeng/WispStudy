@@ -60,18 +60,23 @@ private fun uri(context: Context, file: File): Uri =
     FileProvider.getUriForFile(context, context.packageName + ".updates", file)
 
 /** Only a disposable copy of the selected PDF is lent, with a temporary read grant. */
-fun sharePdf(state: AppState, context: Context, file: File, title: String) {
+fun sharePdf(state: AppState, context: Context, file: File, title: String) = share(state, context, file, title, "pdf", "application/pdf")
+
+/** An EPUB lent the same way: the cache keeps it under a PDF's name. */
+fun shareEpub(state: AppState, context: Context, file: File, title: String) = share(state, context, file, title, "epub", "application/epub+zip")
+
+private fun share(state: AppState, context: Context, file: File, title: String, ending: String, kind: String) {
     state.scope.launch {
         try {
             val copy = withContext(Dispatchers.IO) {
                 val folder = File(context.cacheDir, "exports").also { it.mkdirs() }
                 folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000 }?.forEach { it.deleteRecursively() }
                 val stem = title.pdfStem().filter { it.isLetterOrDigit() || it in " -_" }.take(48).ifBlank { "Paper" }
-                file.copyTo(File(File(folder, randomHex()), "$stem.pdf"))
+                file.copyTo(File(File(folder, randomHex()), "$stem.$ending"))
             }
             val address = uri(context, copy)
             val share = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
+                type = kind
                 putExtra(Intent.EXTRA_STREAM, address)
                 clipData = ClipData.newUri(context.contentResolver, title, address)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

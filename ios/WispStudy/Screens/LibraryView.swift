@@ -209,7 +209,7 @@ struct PaperRow: View {
                 }
                 if paper["fulltext"].text == "stored" {
                     Image(systemName: "doc.richtext").foregroundStyle(.secondary).font(.caption)
-                        .accessibilityLabel(Text("有 PDF"))
+                        .accessibilityLabel(Text("有全文"))
                 }
                 Text(verbatim: byline)
                     .font(.footnote)

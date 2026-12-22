@@ -27,7 +27,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Share
@@ -110,7 +110,7 @@ fun PaperActions(s: Screen, library: String, paper: JsonElement, close: () -> Un
         }
         SheetRow(Icons.Outlined.EditNote, stringResource(R.string.ask_own)) { go(Route.Assistant(library, id, null, title)) }
         HorizontalDivider(Modifier.padding(vertical = 6.dp), color = wisp.line, thickness = 0.5.dp)
-        if (paper.at("fulltext").text != "missing") SheetRow(Icons.Outlined.PictureAsPdf, stringResource(R.string.read_pdf)) { go(Route.Pdf(PdfTarget(library, id, "", title))) }
+        if (paper.at("fulltext").text != "missing") SheetRow(Icons.AutoMirrored.Outlined.MenuBook, stringResource(R.string.read_full)) { go(Route.Pdf(PdfTarget(library, id, "", title))) }
         SheetRow(Icons.AutoMirrored.Outlined.Notes, stringResource(R.string.notes)) { go(Route.Notes(library, id, title)) }
         SheetRow(Icons.Outlined.History, stringResource(R.string.history_conversations)) { go(Route.History(library, id, title)) }
         KeepOfflineRow(s, library, id, close) { icon, label, onClick -> SheetRow(icon, label, onClick) }

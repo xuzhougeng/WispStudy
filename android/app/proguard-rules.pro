@@ -1,5 +1,8 @@
-# The answer's page calls these through addJavascriptInterface.
+# The answer's page and a book's call these through addJavascriptInterface.
 -keepclassmembers class com.wisp.study.android.ui.AnswerBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class com.wisp.study.android.ui.BookBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 

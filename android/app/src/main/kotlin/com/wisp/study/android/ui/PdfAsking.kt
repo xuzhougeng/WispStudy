@@ -166,6 +166,12 @@ fun AskButtons(s: Screen, ask: PdfAsk) {
     ) {
         Icon(Icons.Outlined.HighlightAlt, contentDescription = stringResource(R.string.ask_box), tint = if (ask.boxing) wisp.accent else wisp.ink)
     }
+    TooOld(ask)
+}
+
+/** Said when a computer of an earlier build cannot take a passage or a picture with a question. */
+@Composable
+fun TooOld(ask: PdfAsk) {
     if (ask.tooOld) AlertDialog(
         onDismissRequest = { ask.tooOld = false },
         title = { Text(stringResource(R.string.computer_too_old_title)) },

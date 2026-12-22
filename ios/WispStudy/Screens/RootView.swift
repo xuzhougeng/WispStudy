@@ -73,11 +73,11 @@ struct ShellView: View {
             model.notices.showing = Self.conversation(on: path)
             model.notices.showingPaper = Self.paper(on: path)
         }
-        .alert("这篇文献没有 PDF", isPresented: Binding { router.withoutPDF != nil } set: { if !$0 { router.withoutPDF = nil } }, presenting: router.withoutPDF) { link in
+        .alert("这篇文献没有全文", isPresented: Binding { router.withoutPDF != nil } set: { if !$0 { router.withoutPDF = nil } }, presenting: router.withoutPDF) { link in
             Button("看这篇文献") { router.path.append(.paper(library: link.library, paper: link.paper, title: "")) }
             Button("好", role: .cancel) {}
         } message: { _ in
-            Text("电脑上的这篇文献没有附 PDF，翻不到引用的那一页。")
+            Text("电脑上的这篇文献没有附 PDF 或 EPUB，翻不到引用的那一页。")
         }
     }
 

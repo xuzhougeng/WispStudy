@@ -17,6 +17,7 @@ use crate::model::Paper;
 use crate::structure::is_cjk;
 use crate::webpage::{attributes, percent_decoded};
 use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -148,6 +149,34 @@ impl Book {
         self.zip.get(file).ok().flatten()
     }
 
+    /// The book as a phone draws it (`read_book`, `docs/dev/mobile.md`, "The EPUB reader"): the first piece of each page,
+    /// the contents and the pieces, everything counted from 0. What is empty or not so of a piece is left out.
+    pub fn json(&self) -> Value {
+        let pieces: Vec<Value> = self.pieces.iter().map(|piece| {
+            let mut out = match &piece.kind {
+                Kind::Text => json!({"kind": "text"}),
+                Kind::Heading(level) => json!({"kind": "heading", "level": level}),
+                Kind::Item(mark) => json!({"kind": "item", "mark": mark}),
+                Kind::Code => json!({"kind": "code"}),
+                Kind::Rule => json!({"kind": "rule"}),
+                Kind::Table { rows, head } => json!({"kind": "table", "head": head, "rows": rows.iter().map(|row| row.iter().map(runs).collect()).collect::<Vec<Vec<Value>>>()}),
+                Kind::Math(tex) => json!({"kind": "math", "tex": tex, "said": crate::math::linear(tex)}),
+                Kind::Picture { file, alt } => {
+                    let size = self.picture(file).and_then(|bytes| image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok());
+                    let mut out = json!({"kind": "picture", "file": file, "alt": alt});
+                    if let Some((width, height)) = size { (out["width"], out["height"]) = (json!(width), json!(height)) }
+                    out
+                }
+            };
+            if !piece.text.text.is_empty() { out["text"] = runs(&piece.text) }
+            if piece.indent > 0 { out["indent"] = json!(piece.indent) }
+            if piece.quote { out["quote"] = json!(true) }
+            out
+        }).collect();
+        let contents: Vec<Value> = self.contents.iter().map(|entry| json!({"depth": entry.depth, "title": entry.title, "piece": entry.piece})).collect();
+        json!({"title": self.record.title, "pages": self.pages, "contents": contents, "pieces": pieces})
+    }
+
     /// The piece on the page `n` (from 0) a quotation begins in, or the nearest page's that has it.
     pub fn find(&self, n: usize, quote: &str) -> Option<usize> {
         let whole = crate::fulltext::bare(quote);
@@ -165,6 +194,20 @@ impl Book {
         }
         None
     }
+}
+
+/// A text as its runs, each `[words]`, `[words, marks]` or `[words, marks, link]`. The marks are letters: `b` bold,
+/// `i` italic, `s` struck out, `u` underlined, `c` code, `m` a formula in words, `^` raised, `_` lowered.
+fn runs(rich: &Rich) -> Value {
+    rich.spans().map(|(range, marks)| {
+        let letters: String = [(marks.bold, 'b'), (marks.italic, 'i'), (marks.strike, 's'), (marks.underline, 'u'), (marks.code, 'c'), (marks.math, 'm'), (marks.sup, '^'), (marks.sub, '_')].into_iter().filter(|(on, _)| *on).map(|(_, letter)| letter).collect();
+        let words = &rich.text[range];
+        match &marks.link {
+            Some(link) => json!([words, letters, link]),
+            None if letters.is_empty() => json!([words]),
+            None => json!([words, letters]),
+        }
+    }).collect()
 }
 
 /// The text of the EPUB at `path`, page by page, as `fulltext::file_pages` keeps it.
@@ -882,6 +925,28 @@ pub(crate) mod tests {
         assert!(matches!(kinds[11].0, Kind::Table { rows, head: 1 } if rows.len() == 2 && rows[1][0].text == "WOX5"));
         assert_eq!(kinds[13].0, &Kind::Math("\\frac{a}{{b}^{2}}".into()));
         assert_eq!(book.picture("OEBPS/img/root.png").as_deref(), Some(&b"png"[..]));
+    }
+
+    #[test]
+    fn a_phone_is_given_the_book_piece_by_piece() {
+        let mut png = std::io::Cursor::new(vec![]);
+        image::RgbImage::new(4, 3).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let mut zip = Zip::read(&book(&[])).unwrap();
+        zip.set("OEBPS/img/root.png", png.get_ref());
+        let read = Book::read(&zip.write()).unwrap();
+        let sent = read.json();
+        assert_eq!((sent["title"].clone(), sent["pages"].clone()), (json!("Roots & Water"), json!(read.pages)));
+        assert_eq!(sent["contents"][1], json!({"depth": 1, "title": "How it is", "piece": 3}));
+        let pieces = sent["pieces"].as_array().unwrap();
+        assert_eq!(pieces.len(), read.pieces.len());
+        assert_eq!(pieces[0], json!({"kind": "heading", "level": 1, "text": [["One"]]}));
+        assert_eq!(pieces[1]["text"], json!([["Roots grow toward "], ["water", "b"], [" — see "], ["1", "^", "#12"], ["."]]));
+        assert_eq!(pieces[2], json!({"kind": "picture", "file": "OEBPS/img/root.png", "alt": "A root", "width": 4, "height": 3}));
+        assert_eq!(pieces[6], json!({"kind": "item", "mark": "3.", "text": [["Deep"]], "indent": 2}));
+        assert_eq!((pieces[9]["quote"].clone(), pieces[11]["head"].clone(), pieces[11]["rows"][1][0].clone()), (json!(true), json!(1), json!([["WOX5"]])));
+        assert_eq!(pieces[13]["tex"], "\\frac{a}{{b}^{2}}");
+        // A picture whose size cannot be read is still one.
+        assert!(Book::read(&book(&[])).unwrap().json()["pieces"][2].get("width").is_none());
     }
 
     #[test]

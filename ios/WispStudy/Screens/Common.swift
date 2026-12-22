@@ -335,7 +335,17 @@ struct OnStack<Value: Stacked, Content: View>: View {
     }
 }
 
-/// A PDF to open: a file of a paper, at a page, with a quotation to find on it.
+/// The paper's main text among the files `get_paper` lists, as the desk has it: the first full text that is a PDF or
+/// an EPUB, the one its citations count pages by; without one the first PDF, then the first EPUB.
+func mainFile(_ record: JSON) -> JSON? {
+    let files = record["files"].array
+    let isPDF: (JSON) -> Bool = { $0["format"].text == "pdf" }
+    return files.first { $0["kind"].text == "fulltext" && (isPDF($0) || isEPUB($0)) } ?? files.first(where: isPDF) ?? files.first(where: isEPUB)
+}
+
+func isEPUB(_ file: JSON) -> Bool { file["format"].text == "epub" }
+
+/// A PDF or an EPUB to open: a file of a paper, at a page, with a quotation to find on it.
 struct PDFTarget: Hashable {
     var library: String
     var paper: String
@@ -343,6 +353,8 @@ struct PDFTarget: Hashable {
     var title: String = ""
     var page: Int = 0
     var quote: String = ""
+    /// `file` is an EPUB. Where `file` is empty the screen finds out which it is.
+    var epub = false
 }
 
 /// The one stack of the shelf. On a large screen it is drawn as two stacks side by side ([Panes]): the routes before
@@ -569,7 +581,7 @@ final class Router {
         }
     }
 
-    /// A citation that names a page and no file: the paper's first PDF, asked for before leaving the answer,
+    /// A citation that names a page and no file: the paper's main text, asked for before leaving the answer,
     /// so a paper with none is said where the citation was touched. When the asking fails the PDF's screen
     /// tries again and says why.
     func openFirstPDF(_ link: OpenLink, fromList: Bool = false) async {
@@ -578,11 +590,12 @@ final class Router {
         defer { resolving = false }
         var target = PDFTarget(library: link.library, paper: link.paper, file: "", page: link.page, quote: link.quote)
         if let peer, let record = try? await peer.call("get_paper", ["library": .string(link.library), "paperId": .string(link.paper)]).json {
-            guard let pdf = record["files"].array.first(where: { $0["format"].text == "pdf" }) else {
+            guard let main = mainFile(record) else {
                 withoutPDF = link
                 return
             }
-            target.file = pdf["id"].text
+            target.file = main["id"].text
+            target.epub = isEPUB(main)
             target.title = record["title"].text
         }
         push(.pdf(target), fromList: fromList)
