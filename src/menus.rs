@@ -94,6 +94,8 @@ pub enum MenuKind {
     WriteLanguage,
     /// The card under the manuscript's title: the title, its requirement and the memories 写作 is given (`write_about.rs`).
     ManuscriptAbout,
+    /// 工具 › 翻译: the prompt, written in a card under its button (`file_translate.rs`).
+    FilePrompt,
     /// What the bar over a manuscript has no room for in a narrow column (`manuscripts::BAR_NO_TOOLS`).
     ManuscriptMore,
     /// 插入表格: the tables there are to begin with.
@@ -456,6 +458,8 @@ impl Workspace {
                 if self.lib.as_ref().is_some_and(|lib| lib.zotero_since.followed) { items.push(item(t("查看 Zotero 的更新"), Cmd::ZoteroSince(crate::zotero_since::Do::Look))) }
                 items.push(item(t("手动录入…"), Cmd::AddManual));
             }
+            // A card of its own, with no rows (`render_file_prompt`).
+            MenuKind::FilePrompt => {}
             MenuKind::Manuscripts | MenuKind::Section(_) | MenuKind::ManuscriptExport | MenuKind::ExportParts | MenuKind::ManuscriptLayout | MenuKind::SectionExport(_) | MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::ManuscriptMore | MenuKind::InsertTable => (items, breaks) = self.manuscript_menu(&kind, cx),
             MenuKind::WriteFacingLanguage => (items, breaks) = self.translate_facing_menu(),
             MenuKind::TranslateLanguage => (items, breaks) = self.translate_language_menu(),
@@ -825,7 +829,7 @@ impl Workspace {
                 }
             }
         }
-        if items.is_empty() && !matches!(menu_kind, MenuKind::WriteLanguage | MenuKind::ManuscriptAbout) { return }
+        if items.is_empty() && !matches!(menu_kind, MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::FilePrompt) { return }
         let mut menu = Menu { kind: menu_kind, at, from: None, items, breaks, active: None, paper, filter, scroll: ScrollHandle::new() };
         if let Some(at) = reading { menu.open_at(at) }
         self.menu = Some(menu);

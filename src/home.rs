@@ -288,6 +288,7 @@ impl Workspace {
             let (from, at) = (menu.from, menu.at);
             return self.render_about_layer(from, at, window, cx);
         }
+        if menu.kind == crate::menus::MenuKind::FilePrompt { return self.render_file_prompt(menu.from, menu.at, window, cx) }
         let mut rows: Vec<AnyElement> = vec![];
         for (i, item) in menu.items.iter().enumerate() {
             // A tag's colours stand under what it is named and where it stands, over what takes it off.

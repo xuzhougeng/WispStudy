@@ -36,8 +36,9 @@ const LISTED: usize = 6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
-    /// 设置 › TeX: look for a TeX again, copy the prompt that has one installed; to that page.
+    /// TeX in 设置 › 写作: look for a TeX again, read the prompt that has one installed or put it away, copy it; to that setting.
     Find,
+    Prompt,
     CopyPrompt,
     Settings,
     /// 新建稿件's dialog: what the manuscript is written in.
@@ -257,6 +258,7 @@ impl Workspace {
     pub(crate) fn run_tex(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
         match what {
             Do::Find => self.find_tex(true, cx),
+            Do::Prompt => self.toggle_tex_prompt(cx),
             Do::CopyPrompt => self.copy_tex_prompt(cx),
             Do::Settings => self.open_tex_settings(window, cx),
             Do::Format(to) => {
