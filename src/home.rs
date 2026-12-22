@@ -146,6 +146,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::shortcuts::StepUp, window, cx| if this.audit_has_page() { this.audit_next(Nav::Up, window, cx) } else { cx.propagate() }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_paths(paths.paths().to_vec(), window, cx)))
 
+            // Before everything: it hears the middle button after all that is on the page (autoscroll.rs).
+            .child(crate::autoscroll::Autoscroll::ear(&self.autoscroll))
             .child(page)
             .children(follow)
             // 新手引导: the step on show, over the page and under whatever is opened over it (tour.rs).
@@ -208,6 +210,8 @@ impl Render for Workspace {
             .children(self.render_page_layer(window, cx))
             // The same while the player's bar is held (player.rs).
             .children(self.render_seek_layer(cx))
+            // The same while the middle button scrolls.
+            .child(self.autoscroll.clone())
             .children(ui::window_controls(window))
     }
 }

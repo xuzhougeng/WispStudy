@@ -1972,7 +1972,10 @@ impl Workspace {
             .child(div().absolute().left(px(corner.0)).top(px(corner.1)).child(self.picture_view(&folder, figure, &own, scale, cx)))
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| this.ground_wheel(Which::Settled, event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.picture_hold(event, cx)))
-            .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, _, cx| this.picture_hold(event, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                crate::autoscroll::drags_itself(cx);
+                this.picture_hold(event, cx)
+            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.ground_carry(Which::Settled, event, cx)));
         let view = div().flex().flex_col().flex_1().min_w_0().min_h_0()
             .child(div().id("picture-pane").flex().flex_col().flex_1().min_w_0().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(10.))

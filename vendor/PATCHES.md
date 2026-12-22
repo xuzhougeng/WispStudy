@@ -66,6 +66,8 @@ diff -ru $R/pdf-extract-0.9.0/src vendor/pdf-extract/src
 | 35 | `platform.rs`、`app.rs`、`platform/mac/platform.rs`、`platform/windows/clipboard.rs`、`platform/windows/platform.rs` | 新增 `Platform::read_html_from_clipboard` / `App::read_html_from_clipboard`：读剪贴板里的 HTML（macOS 的 `public.html`，Windows 的 `HTML Format`，按它开头写明的字节位置取出复制的那一段）；别的平台返回 `None` | 从 Word 复制的文字带着格式（上标、斜体、颜色）粘贴进稿件，而不是只拿到纯文字 |
 | 36 | `interactive.rs` | `ExternalPaths::new` | 脚本驱动的调试窗口能模拟从系统拖进文件（`src/dev.rs` 的 `filedrag:`） |
 | 37 | `platform/windows/util.rs` | `load_cursor`：`OpenHand`、`ClosedHand` 用系统的四向箭头（`IDC_SIZEALL`），原来落到普通箭头 | Windows 没有张开和握住的手；能拖的地方、正在拖的时候指针要说出来（拖动换位、浮动的对话、放大后的图、手形工具） |
+| 38 | `elements/div.rs`、`elements/list.rs` | 能上下滚动、内容又比自己高的容器和列表，收到滚轮事件时调用 `window.prevent_default()` | 发一个长度为 0 的滚轮事件，从 `DispatchEventResult::default_prevented` 就知道那个位置有没有东西可以滚：中键滚动（`src/autoscroll.rs`）只在有的地方开始 |
+| 39 | `platform/mac/platform.rs` | `CursorStyle::None` 用一个 1 像素的透明指针（`empty_cursor`），原来是 `setHiddenUntilMouseMoves` | 原来鼠标每动一下，上一个指针都会露出来，直到下一帧再藏起来。中键滚动时指针由窗口自己画 |
 
 
 ## taffy 0.9.0

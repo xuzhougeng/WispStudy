@@ -374,7 +374,10 @@ impl Workspace {
                 window.focus(&this.focus);
                 this.lit_press(nth, event, cx)
             }))
-            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, event: &MouseDownEvent, _, cx| this.lit_press(nth, event, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                crate::autoscroll::drags_itself(cx);
+                this.lit_press(nth, event, cx)
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(move |this, event: &MouseUpEvent, window, cx| this.lit_release(nth, event, window, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(move |this, event: &MouseUpEvent, window, cx| this.lit_release(nth, event, window, cx)))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| this.lit_move(nth, event, cx)))

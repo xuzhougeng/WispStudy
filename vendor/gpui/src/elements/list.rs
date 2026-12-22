@@ -536,6 +536,13 @@ impl StateInner {
         scroll_top.item_ix..cursor.start().count + 1
     }
 
+    /// quiet.md: whether the items are more than a view of `height` shows, those not measured yet among them.
+    fn taller_than(&self, height: Pixels) -> bool {
+        let padding = self.last_padding.unwrap_or_default();
+        let items = self.items.summary();
+        items.unrendered_count > 0 || items.height + padding.top + padding.bottom > height + px(1.)
+    }
+
     fn scroll(
         &mut self,
         scroll_top: &ListOffset,
@@ -1132,6 +1139,11 @@ impl Element for List {
         let mut accumulated_scroll_delta = ScrollDelta::default();
         window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+                // quiet.md: as in `Interactivity::paint_scroll_listener`, the answer to whether anything
+                // here scrolls up and down.
+                if list_state.0.borrow().taller_than(height) {
+                    window.prevent_default();
+                }
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
                 let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
                 list_state.0.borrow_mut().scroll(
