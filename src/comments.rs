@@ -208,6 +208,11 @@ pub(crate) fn is_word(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx"))
 }
 
+/// A manuscript as its writer keeps it, a Word file or LaTeX, by its name: at the head of a conversation it is what is talked about.
+pub(crate) fn is_written(path: &Path) -> bool {
+    is_word(path) || wisp_core::tex::file::is_tex(path)
+}
+
 /// A PowerPoint file, by its name: on 助手 it is the reference slides are made after (`wisp_core::slideref`).
 pub(crate) fn is_deck(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pptx") || e.eq_ignore_ascii_case("potx"))
@@ -215,7 +220,14 @@ pub(crate) fn is_deck(path: &Path) -> bool {
 
 /// A file a manuscript can start from, by its name.
 pub fn is_manuscript_file(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["docx", "md", "markdown"].iter().any(|known| e.eq_ignore_ascii_case(known)))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["docx", "md", "markdown", "tex", "ltx"].iter().any(|known| e.eq_ignore_ascii_case(known)))
+}
+
+/// A picture of a LaTeX document as one that is kept: a PDF, which most of them are, drawn as fine as print is, at
+/// the size it has there; any other kind as every picture is.
+fn tex_picture(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !bytes.starts_with(b"%PDF") { return crate::write_figures::as_kept(bytes) }
+    wisp_net::pages::print(bytes.to_vec()).ok()
 }
 
 fn take_file(path: &Path) -> Result<Taken, String> {
@@ -229,6 +241,12 @@ fn take_file(path: &Path) -> Result<Taken, String> {
         // Read here, off the main thread. Cut at other headings (`from_word_file` again), the draft shows the same ones.
         let pictures = manuscript::read_word_pictures(&bytes, &read, &draft, &crate::write_figures::as_kept);
         return Ok(Taken { draft, kind: "docx", bytes: Some(bytes), read: Some(read), pictures });
+    }
+    if wisp_core::tex::file::is_tex(path) {
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let draft = manuscript::from_tex(&bytes, &name, folder);
+        let pictures = manuscript::read_pictures(&draft, folder, &tex_picture);
+        return Ok(Taken { draft, kind: "latex", bytes: None, read: None, pictures });
     }
     let draft = manuscript::from_markdown(&String::from_utf8_lossy(&bytes), &name);
     // Read here, off the main thread, and written as a PNG where the kind is not one kept, as a picture brought into 资料库 is.
@@ -613,7 +631,7 @@ impl Workspace {
     // ---- a manuscript from a file, or from what the assistant wrote
 
     fn pick_manuscript_file(&mut self, cx: &mut Context<Self>) {
-        let picked = self.pick_paths(Pick::Manuscript, Choose::Files, t("导入"), Some(vec!["docx".into(), "md".into(), "markdown".into(), "txt".into()]), cx);
+        let picked = self.pick_paths(Pick::Manuscript, Choose::Files, t("导入"), Some(vec!["docx".into(), "md".into(), "markdown".into(), "tex".into(), "txt".into()]), cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 this.update(cx, |this, cx| this.import_manuscript_files(paths, cx)).ok();
@@ -622,7 +640,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Start a manuscript from each of these files (Word, Markdown or plain text), read off the main thread.
+    /// Start a manuscript from each of these files (Word, Markdown, LaTeX or plain text), read off the main thread.
     pub(crate) fn import_manuscript_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
         cx.spawn(async move |this, cx| {
@@ -696,7 +714,7 @@ impl Workspace {
         let pictures = std::mem::take(&mut taken.pictures);
         let in_file = taken.draft.pictures_in_file(&pictures);
         // How many of the works the file's citations name are new to the library: they come in with it.
-        let new_papers = taken.draft.cites.as_ref().map_or(0, |cites| lib.store.word_cites_new(cites));
+        let new_papers = taken.draft.cites.as_ref().map_or(0, |cites| lib.store.word_cites_new(cites)) + taken.draft.tex.as_ref().map_or(0, |tex| lib.store.tex_works_new(tex));
         let made = lib.store.bring_pictures(&mut taken.draft, pictures).and_then(|brought| Ok((lib.store.import_manuscript(&taken.draft, taken.kind, &name, taken.bytes.as_deref())?, brought)));
         let (made, brought) = match made {
             Ok(made) => made,
@@ -707,7 +725,7 @@ impl Workspace {
         };
         if brought.added > 0 { lib.gallery.items = lib.store.list_figures().unwrap_or_default() }
         // The papers the file's citations brought are in the list from now on.
-        if taken.draft.cites.is_some() { let _ = lib.reload(); }
+        if taken.draft.cites.is_some() || taken.draft.tex.as_ref().is_some_and(|tex| !tex.works.is_empty()) { let _ = lib.reload(); }
         let draft = &taken.draft;
         let (id, section) = (made.id.clone(), opening_section(&lib.store, &made));
         let mut said = tf!("已导入「{name}」：{} 节", "Imported “{name}”: {} sections", made.sections.len());

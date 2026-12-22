@@ -444,8 +444,14 @@ impl Workspace {
         let (documents, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| asking && path.is_file() && ((!draft && crate::comments::is_word(path)) || crate::comments::is_deck(path)));
         if !documents.is_empty() { self.attach_documents(Talk::Library, documents, cx) }
         if paths.is_empty() { return }
-        // Elsewhere a Word file is a manuscript to go on with; Markdown and plain text are, on the writing page.
+        // A LaTeX document is a manuscript wherever it is dropped, and what it is made of comes with it: its chapters, its
+        // `.bib`, its pictures and what TeX left beside it are no papers. On the writing page so is a project's folder.
         let writing = self.lib.as_ref().is_some_and(|lib| lib.page == Page::Write);
+        let paths = paths.into_iter().map(|path| if writing && path.is_dir() { wisp_core::tex::file::main_in(&path).unwrap_or(path) } else { path }).collect();
+        let (documents, paths) = wisp_core::tex::file::sorted(paths);
+        if !documents.is_empty() { self.import_manuscript_files(documents, cx) }
+        if paths.is_empty() { return }
+        // Elsewhere a Word file is a manuscript to go on with; Markdown and plain text are, on the writing page.
         let (drafts, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && (path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) || (writing && (crate::comments::is_manuscript_file(path) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"))))));
         if !drafts.is_empty() { self.import_manuscript_files(drafts, cx) }
         if paths.is_empty() { return }

@@ -267,15 +267,15 @@ pub(crate) fn number(n: usize) -> &'static str {
     DIGITS.get(n).copied().unwrap_or("?")
 }
 
-/// Whether a file can start a conversation: a Word file (a manuscript to review), a PDF (a paper to talk about) or
+/// Whether a file can start a conversation: a Word file or LaTeX (a manuscript to review), a PDF (a paper to talk about) or
 /// a PowerPoint file (the reference slides are made after).
 pub fn starts_one(path: &Path) -> bool {
-    path.is_file() && (crate::comments::is_deck(path) || path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx") || e.eq_ignore_ascii_case("pdf")))
+    path.is_file() && (crate::comments::is_deck(path) || path.extension().and_then(|e| e.to_str()).is_some_and(|e| crate::comments::is_written(path) || e.eq_ignore_ascii_case("pdf")))
 }
 
-/// Whether a file can be refereed: a PDF or a Word file.
+/// Whether a file can be refereed: a PDF, a Word file or LaTeX.
 fn reviewed(path: &Path) -> bool {
-    crate::comments::is_word(path) || path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    crate::comments::is_written(path) || path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
 impl Workspace {
@@ -351,7 +351,7 @@ impl Workspace {
             Do::Start(n) => {
                 let Some(Start { words, pick, .. }) = STARTS.get(n) else { return };
                 self.home.collect = n == COLLECT;
-                if *pick && !self.home.files.iter().any(|path| crate::comments::is_word(path)) { return self.draft_pick(Some(words), cx) }
+                if *pick && !self.home.files.iter().any(|path| crate::comments::is_written(path)) { return self.draft_pick(Some(words), cx) }
                 self.home.input.update(cx, |input, cx| input.set_text(t(words), cx));
                 self.home.input.read(cx).focus(window);
             }
@@ -430,13 +430,15 @@ impl Workspace {
     /// words that say what a document file is for; pictures stay quiet; nothing is sent by itself.
     pub(crate) fn home_attach(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let (pictures, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| crate::picture::is_picture(path));
-        let docs: Vec<PathBuf> = rest.into_iter().filter(|path| starts_one(path)).collect();
-        if pictures.is_empty() && docs.is_empty() { return self.fail(t("首页的助手收图片、Word 文件（.docx）、PDF 和 PowerPoint 文件（.pptx）。其他文件请拖进一个文献库。"), cx) }
+        // What a LaTeX document is made of comes with it.
+        let (documents, rest) = wisp_core::tex::file::sorted(rest);
+        let docs: Vec<PathBuf> = documents.into_iter().chain(rest).filter(|path| starts_one(path)).collect();
+        if pictures.is_empty() && docs.is_empty() { return self.fail(t("首页的助手收图片、Word 文件（.docx）、LaTeX 文件（.tex）、PDF 和 PowerPoint 文件（.pptx）。其他文件请拖进一个文献库。"), cx) }
         if !pictures.is_empty() {
             self.attach_images_at(crate::mention::Place::Home, pictures.into_iter().map(crate::chat_state::Picture::File).collect(), cx);
         }
         if !docs.is_empty() {
-            let word = docs.iter().any(|path| crate::comments::is_word(path));
+            let word = docs.iter().any(|path| crate::comments::is_written(path));
             // A PowerPoint file alone is a reference to be looked at; with a paper, what the paper's slides are made after.
             let (deck, paper) = (docs.iter().any(|path| crate::comments::is_deck(path)), docs.iter().chain(&self.home.files).any(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))));
             for path in docs {
@@ -455,11 +457,11 @@ impl Workspace {
     fn draft_pick(&mut self, words: Option<&'static str>, cx: &mut Context<Self>) {
         let with_pictures = words.is_none() && self.home.refereeing.is_none();
         let extensions: Vec<SharedString> = if with_pictures {
-            crate::picture::KINDS.into_iter().chain(["docx", "pdf", "pptx", "potx"]).map(SharedString::from).collect()
+            crate::picture::KINDS.into_iter().chain(["docx", "tex", "pdf", "pptx", "potx"]).map(SharedString::from).collect()
         } else {
-            ["docx", "pdf", "pptx", "potx"].into_iter().map(SharedString::from).collect()
+            ["docx", "tex", "pdf", "pptx", "potx"].into_iter().map(SharedString::from).collect()
         };
-        let prompt = if with_pictures { t("添加图片、Word、PowerPoint 文件或 PDF") } else { t("选择 Word 文件、PDF 或 PowerPoint 文件") };
+        let prompt = if with_pictures { t("添加图片、Word、LaTeX、PowerPoint 文件或 PDF") } else { t("选择 Word、LaTeX、PowerPoint 文件或 PDF") };
         let picked = self.pick_paths(Pick::ChatFile, Choose::Files, prompt, Some(extensions), cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -569,7 +571,7 @@ impl Workspace {
         }
         // A PowerPoint file is taken in nowhere: it goes with the question, read where it is.
         let (decks, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|path| crate::comments::is_deck(path));
-        let (words, papers): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|path| crate::comments::is_word(path));
+        let (words, papers): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|path| crate::comments::is_written(path));
         // Under 从 Word 建文献库 the Word files are read for what they cite: the conversation is named after the first of them.
         let (cited, words) = if std::mem::take(&mut self.home.collect) { (words, vec![]) } else { (vec![], words) };
         let stem = |path: &PathBuf| path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
@@ -810,7 +812,7 @@ impl Workspace {
                     .flex()
                     .items_end()
                     .gap(px(6.))
-                    .child(ui::ghost_button("home-attach", Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).tooltip(ui::tip(t("添加图片、Word、PowerPoint 文件或 PDF"))).on_click(self.on(Cmd::Draft(Do::Pick), cx)))
+                    .child(ui::ghost_button("home-attach", Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).tooltip(ui::tip(t("添加图片、Word、LaTeX、PowerPoint 文件或 PDF"))).on_click(self.on(Cmd::Draft(Do::Pick), cx)))
                     .child(div().id("home-input-scroll").flex().items_start().flex_1().min_w_0().my(px(5.)).max_h(px(170.)).overflow_y_scroll().track_scroll(&self.home.input_scroll).text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(input.clone()))
                     .children(self.voice_control("home-voice".into(), crate::mention::Place::Home, cx))
                     .child(send),

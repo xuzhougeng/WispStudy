@@ -2964,7 +2964,7 @@ impl Workspace {
                     .children(self.render_pending_images(Place::Chat(talk), &chat.attachments, chat.attaching, cx))
                     .child({
                         let attach_tip = if talk == Talk::Library && self.in_draft() {
-                            t("添加图片、Word、PowerPoint 文件或 PDF")
+                            t("添加图片、Word、LaTeX、PowerPoint 文件或 PDF")
                         } else if talk == Talk::Library {
                             t("添加图片、Word 或 PowerPoint 文件")
                         } else {

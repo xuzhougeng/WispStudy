@@ -207,6 +207,18 @@ pub fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// A PNG that says how large it is: `per_metre` of its dots to the metre (a `pHYs` chunk after its header), which is the
+/// size LaTeX sets it at when it is told none.
+pub fn png_sized(bytes: &[u8], per_metre: u32) -> Vec<u8> {
+    // The mark and the header: 8 bytes, then 4 of length, 4 of name, 13 of the header, 4 of its sum.
+    if png_size(bytes).is_none() || bytes.len() < 33 { return bytes.to_vec() }
+    let mut chunk = b"pHYs".to_vec();
+    for side in [per_metre; 2] { chunk.extend(side.to_be_bytes()) }
+    chunk.push(1);
+    let sum = crate::manuscript::crc32(&chunk);
+    [&bytes[..33], &9u32.to_be_bytes(), &chunk, &sum.to_be_bytes(), &bytes[33..]].concat()
+}
+
 /// The width and height a PNG says it has.
 pub(crate) fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if picture_kind(bytes) != Some("png") || bytes.len() < 24 || &bytes[12..16] != b"IHDR" { return None }

@@ -117,7 +117,7 @@ fn loads(line: &str) -> Option<Vec<&str>> {
 }
 
 /// Whether a preamble loads a package or is of a class.
-fn has(preamble: &str, package: &str) -> bool {
+pub(crate) fn has(preamble: &str, package: &str) -> bool {
     tex::uncommented(preamble).split(['{', '}', ',']).any(|name| name.trim() == package)
 }
 
@@ -219,16 +219,22 @@ impl Text<'_> {
 }
 
 /// The project of a manuscript written in LaTeX.
-pub(super) fn project(manuscript: &Manuscript, index: &cite::Index, style: &Style, pictures: HashMap<String, Option<Picture>>) -> Project {
+pub(super) fn project(manuscript: &Manuscript, index: &cite::Index, style: &Style, pictures: HashMap<String, Option<Picture>>, support: Vec<(String, Vec<u8>)>) -> Project {
     let sections = &manuscript.sections;
     let layout = Layout::from_key(&manuscript.layout);
     let eastern = matches!(manuscript.language.as_str(), "zh" | "ja");
-    let own = manuscript.preamble.split("\\begin{document}").next().unwrap_or("").trim_end();
+    let (own, page) = manuscript.preamble.split_once("\\begin{document}").unwrap_or((&manuscript.preamble, ""));
+    let own = own.trim_end();
     let whole = tex::uncommented(own).contains("\\documentclass");
     let class = |name: &str| if whole { has(own, name) } else { matches!((name, layout), ("IEEEtran", Layout::Ieee) | ("elsarticle", Layout::Elsevier)) };
     let biblatex = has(own, "biblatex");
     let ieee = class("IEEEtran") && !has(own, "natbib") && !biblatex;
-    let mut text = Text { index, eastern, ieee, biblatex, pictures, cited: vec![], unknown: 0, shown: vec![] };
+    // The title page as a document written elsewhere has it (`tex::file`), after `\\begin{document}` in the preamble.
+    let page = page.split("\\end{document}").next().unwrap_or("");
+    let page = if whole { page } else { "" };
+    // The package `cite` has numbers alone, as IEEE's class.
+    let by_number = ieee || (whole && has(own, "cite") && !has(own, "natbib") && !biblatex);
+    let mut text = Text { index, eastern, ieee: by_number, biblatex, pictures, cited: vec![], unknown: 0, shown: vec![] };
 
     // The text first: what it asks for goes before it.
     let shown: Vec<usize> = (0..sections.len()).filter(|&at| manuscript::written_under(sections, at)).collect();
@@ -247,21 +253,53 @@ pub(super) fn project(manuscript: &Manuscript, index: &cite::Index, style: &Styl
     let named = tex::uncommented(own);
     let mut out = String::new();
     let mut pieces: Vec<Piece> = vec![];
-    let mut put = |out: &mut String, section: Option<&Section>, words: &str, body: &str| {
+    let put = |pieces: &mut Vec<Piece>, out: &mut String, section: Option<&Section>, words: &str, body: &str| {
         // The blank lines a text begins with are not its first.
         let lead = body.len() - body.trim_start().len();
         pieces.push(Piece { line: out.matches('\n').count() + 1, lines: words.matches('\n').count() + 1, section: section.map(|section| section.id.clone()), before: body[..lead].matches('\n').count() });
         out.push_str(words);
     };
-    if whole {
+    let keywords = |terms: &[String]| if terms.is_empty() { String::new() } else { format!("\n\\noindent\\textbf{{{}}}{}\n", if eastern { "关键词：" } else { "Keywords: " }, escape(&terms.join(if eastern { "；" } else { ", " }), eastern)) };
+    // The abstract goes where the document has its place: on the title page, or before the text begins (MDPI's class).
+    let mut filled_own: Option<Filled> = None;
+    if !page.trim().is_empty() {
+        let lead = page.len() - page.trim_start().len();
+        let above = manuscript.preamble[..manuscript.preamble.len() - manuscript.preamble.split_once("\\begin{document}").map_or(0, |(_, page)| page.len()) + lead].matches('\n').count();
+        let page = text.set(page.trim());
+        let place = tex::file::abstract_in(&page);
+        let said = summary.trim();
+        let filled = match (&place, tex::file::abstract_in(own)) {
+            (None, Some(place)) if !said.is_empty() => {
+                filled_own = Some(Filled::new(own, Some(place), said));
+                Filled::new(&page, None, "")
+            }
+            _ => Filled::new(&page, place.clone(), said),
+        };
+        let base = out.matches('\n').count();
+        for (line, lines, abstracts, before) in &filled.parts {
+            let (section, before) = match abstracted.filter(|_| *abstracts) {
+                Some(at) => { let body = &sections[at].body; (Some(sections[at].id.clone()), body[..body.len() - body.trim_start().len()].matches('\n').count()) }
+                None => (None, above + before),
+            };
+            pieces.push(Piece { line: base + line + 1, lines: *lines, section, before });
+        }
+        out.push_str(&filled.text);
+        out.push('\n');
+        if let Some(at) = abstracted.filter(|_| place.is_none() && filled_own.is_none() && !said.is_empty()) {
+            out.push_str("\n\\begin{abstract}\n");
+            put(&mut pieces, &mut out, Some(&sections[at]), said, &sections[at].body);
+            out.push_str("\n\\end{abstract}\n");
+        }
+        out.push_str(&keywords(&terms));
+    } else if whole {
         if !named.contains("\\title") { out.push_str(&format!("\\title{{{title}}}\n")) }
         if !named.contains("\\author") { out.push_str("\\author{}\n") }
         out.push_str("\\maketitle\n");
         if let Some(at) = abstracted {
             out.push_str("\n\\begin{abstract}\n");
-            put(&mut out, Some(&sections[at]), summary.trim(), &sections[at].body);
+            put(&mut pieces, &mut out, Some(&sections[at]), summary.trim(), &sections[at].body);
             out.push_str("\n\\end{abstract}\n");
-            if !terms.is_empty() { out.push_str(&format!("\n\\noindent\\textbf{{{}}}{}\n", if eastern { "关键词：" } else { "Keywords: " }, escape(&terms.join(if eastern { "；" } else { ", " }), eastern))) }
+            out.push_str(&keywords(&terms));
         }
     } else {
         let mut writer = bare_writer(index, style, manuscript, layout, eastern);
@@ -274,7 +312,7 @@ pub(super) fn project(manuscript: &Manuscript, index: &cite::Index, style: &Styl
         if named.contains("\\date{") { opening = opening.replacen("\\date{}\n", "", 1) }
         if let Some((at, start)) = abstracted.filter(|_| !summary.trim().is_empty()).and_then(|at| Some((at, opening.rfind(summary.trim())?))) {
             out.push_str(&opening[..start]);
-            put(&mut out, Some(&sections[at]), summary.trim(), &sections[at].body);
+            put(&mut pieces, &mut out, Some(&sections[at]), summary.trim(), &sections[at].body);
             out.push_str(&opening[start + summary.trim().len()..]);
         } else { out.push_str(&opening) }
     }
@@ -287,36 +325,67 @@ pub(super) fn project(manuscript: &Manuscript, index: &cite::Index, style: &Styl
         }
         let words = text.set(section.body.trim());
         if words.is_empty() { continue }
-        put(&mut out, Some(section), &words, &section.body);
+        put(&mut pieces, &mut out, Some(section), &words, &section.body);
         out.push('\n');
     }
 
     let papers: Vec<(&str, &Paper)> = text.cited.iter().filter_map(|id| Some((index.key(id)?, index.paper(id)?))).collect();
     let bib = if papers.is_empty() { String::new() } else { export::bibtex_typeset(&papers, &|text| escape(text, false)) };
-    let xelatex = manuscript.language == "zh" || tex::uncommented(&out).chars().chain(tex::uncommented(own).chars()).chain(bib.chars()).any(|c| unusual(c) && !matches!(c, '‘' | '’' | '“' | '”' | '—' | '–' | '…'));
+    let xelatex = manuscript.language == "zh" || (whole && ["fontspec", "xeCJK", "unicode-math"].iter().any(|package| has(own, package)) && !named.contains("\\ifdefined")) || tex::uncommented(&out).chars().chain(tex::uncommented(own).chars()).chain(bib.chars()).any(|c| unusual(c) && !matches!(c, '‘' | '’' | '“' | '”' | '—' | '–' | '…'));
     let cites = !bib.is_empty() || text.unknown > 0;
-    let texts: Vec<&str> = sections.iter().map(|section| section.body.as_str()).chain([own]).collect();
+    let texts: Vec<&str> = sections.iter().map(|section| section.body.as_str()).chain([own, page]).collect();
     let used = used(&texts);
-    // A style named in the text or the preamble is the person's own.
-    let styled = used.contains("\\bibliographystyle");
+    // A style named in the text or the preamble is the person's own; some classes name one themselves.
+    let styled = used.contains("\\bibliographystyle") || (whole && (["revtex", "aastex"].iter().any(|class| named.contains(&format!("{{{class}"))) || support.iter().any(|(_, bytes)| tex::uncommented(&String::from_utf8_lossy(bytes)).contains("\\bibliographystyle{"))));
+    // natbib is asked for by its commands: with `\\cite` alone a document does without.
+    let by_name = tex::used(&out).iter().any(|name| (name.starts_with("\\cite") || name.starts_with("\\Cite")) && name != "\\cite");
     let ours = if whole { vec![] } else { preamble(manuscript, &BTreeSet::new(), Form::of(style), xelatex, out.chars().chain(own.chars()).any(eastern_letter), if cites { "x" } else { "" }).lines().map(str::to_string).collect::<Vec<_>>() };
-    let (head, own_first, own_lines) = arranged(ours, own, &used, &texts, Wants { whole, cites, styled, biblatex, ieee, elsevier: class("elsarticle"), eastern, form: Form::of(style) });
+    let before = filled_own.as_ref().map_or(own, |filled| &filled.text);
+    let (head, own_first, own_lines) = arranged(ours, before, &used, &texts, Wants { whole, cites, by_name, styled, biblatex, ieee, elsevier: class("elsarticle"), eastern, form: Form::of(style) });
     let shift = head.matches('\n').count() + 1;
     let mut all = head;
     all.push_str("\\begin{document}\n");
     for piece in &mut pieces { piece.line += shift }
-    if own_lines > 0 { pieces.insert(0, Piece { line: own_first, lines: own_lines, section: None, before: 0 }) }
+    match &filled_own {
+        Some(filled) => for (line, lines, abstracts, before) in filled.parts.iter().rev() {
+            pieces.insert(0, Piece { line: own_first + line, lines: *lines, section: abstracted.filter(|_| *abstracts).map(|at| sections[at].id.clone()), before: *before })
+        },
+        None if own_lines > 0 => pieces.insert(0, Piece { line: own_first, lines: own_lines, section: None, before: 0 }),
+        None => {}
+    }
     all.push_str(&out);
     if !bib.is_empty() { all.push_str(&if biblatex { "\n\\printbibliography\n".to_string() } else { format!("\n\\bibliography{{{}}}\n", REFERENCES.trim_end_matches(".bib")) }) }
     all.push_str("\n\\end{document}\n");
     let left_out = text.pictures.iter().filter(|(_, picture)| picture.is_none()).map(|(address, _)| address.clone()).collect::<BTreeSet<_>>().into_iter().collect();
     let pictures = text.shown.iter().filter_map(|address| Some((placed(address, text.pictures.get(address)?.as_ref()?), text.pictures.get(address)?.as_ref()?.bytes.clone()))).collect();
-    Project { tex: all, bib, pictures, left_out, unknown: text.unknown, xelatex, pieces }
+    Project { tex: all, bib, pictures, left_out, unknown: text.unknown, xelatex, pieces, support }
+}
+
+/// A text of the preamble with the abstract in its place there (`tex::file::abstract_in`), and what its lines are: the
+/// first of each stretch (from 0 on), how many, whether they are the abstract's, and how many lines of the text itself
+/// stand before them.
+struct Filled {
+    text: String,
+    parts: Vec<(usize, usize, bool, usize)>,
+}
+
+impl Filled {
+    fn new(text: &str, place: Option<std::ops::Range<usize>>, said: &str) -> Filled {
+        let lines = |text: &str| text.matches('\n').count();
+        let Some(place) = place.filter(|_| !said.is_empty()) else { return Filled { text: text.to_string(), parts: vec![(0, lines(text) + 1, false, 0)] } };
+        let (head, tail) = (format!("{}\n", text[..place.start].trim_end_matches('\n')), format!("\n{}", text[place.end..].trim_start_matches('\n')));
+        let (first, long) = (lines(&head), lines(said) + 1);
+        // Where the line after the abstract stands in the text without it.
+        let after = lines(text) + 1 - lines(&tail);
+        Filled { parts: vec![(0, first, false, 0), (first, long, true, 0), (first + long, lines(&tail), false, after)], text: head + said + &tail }
+    }
 }
 
 struct Wants {
     whole: bool,
     cites: bool,
+    /// Citations are written by natbib's commands.
+    by_name: bool,
     styled: bool,
     biblatex: bool,
     ieee: bool,
@@ -337,11 +406,15 @@ fn arranged(ours: Vec<String>, own: &str, used: &BTreeSet<String>, texts: &[&str
     let numbered_by_hand = texts.is_empty();
     if !numbered_by_hand { lines.retain(|line| line != "\\setcounter{secnumdepth}{0}") }
     let mut more: Vec<String> = vec![];
+    let mut asked: HashMap<String, String> = HashMap::from([("\\usepackage{amsthm}".to_string(), "proof".to_string())]);
     for (line, names) in PACKAGES {
         if !names.iter().any(|name| used.contains(*name)) { continue }
         let package = loads(line).and_then(|names| names.first().copied()).unwrap_or("");
         let there = lines.iter().any(|line| loads(line).is_some_and(|names| names.contains(&package))) || more.iter().any(|line| loads(line).is_some_and(|names| names.contains(&package)));
-        if !there && !(wants.whole && has(own, package)) { more.push(line.to_string()) }
+        if there || (wants.whole && has(own, package)) { continue }
+        more.push(line.to_string());
+        // The class, or another package, may have what is asked for under the same name (`algorithm2e` its `algorithm`).
+        if wants.whole && let Some(name) = names.iter().find(|name| used.contains(**name)) { asked.insert(line.to_string(), name.trim_start_matches('\\').to_string()); }
     }
     if texts.iter().any(|text| text.contains("}[H]")) && !has(own, "float") { more.push("\\usepackage{float}".into()) }
     if texts.iter().any(|text| ["itemize", "enumerate", "description"].iter().any(|list| text.contains(&format!("\\begin{{{list}}}[")))) && !(wants.whole && has(own, "enumitem")) { more.push("\\usepackage{enumitem}".into()) }
@@ -354,7 +427,7 @@ fn arranged(ours: Vec<String>, own: &str, used: &BTreeSet<String>, texts: &[&str
     }
     if wants.whole {
         // All of it is the person's; only what is not there is added, before what they define.
-        if wants.cites && !(wants.biblatex || wants.ieee || wants.elsevier) && !["natbib", "gbt7714", "cite", "apacite", "chapterbib"].iter().any(|package| has(own, package)) && !used_natbib(own) { more.push(if wants.form == Form::Authors { "\\usepackage[authoryear,round]{natbib}".into() } else { "\\usepackage[numbers,sort&compress]{natbib}".into() }) }
+        if wants.cites && wants.by_name && !(wants.biblatex || wants.ieee || wants.elsevier) && !["natbib", "gbt7714", "cite", "apacite", "chapterbib"].iter().any(|package| has(own, package)) && !used_natbib(own) { more.push(if wants.form == Form::Authors { "\\usepackage[authoryear,round]{natbib}".into() } else { "\\usepackage[numbers,sort&compress]{natbib}".into() }) }
         if wants.cites && !wants.styled && !wants.biblatex && !has(own, "gbt7714") { more.push(format!("\\bibliographystyle{{{}}}", if wants.ieee { "IEEEtran" } else if wants.elsevier { "elsarticle-num" } else if wants.form == Form::Authors { "plainnat" } else { "unsrtnat" })) }
         if wants.biblatex && !own.contains("\\addbibresource") { more.push(format!("\\addbibresource{{{REFERENCES}}}")) }
     } else {
@@ -374,7 +447,16 @@ fn arranged(ours: Vec<String>, own: &str, used: &BTreeSet<String>, texts: &[&str
         let count = own_lines.len();
         let mut out = own_lines.join("\n");
         out.push('\n');
-        for line in before.iter().chain(&after) { out.push_str(line); out.push('\n') }
+        // Only what the class and its packages have not brought, which nothing but TeX can tell.
+        for line in before.iter().chain(&after) {
+            let unless = |test: &str, name: &str, line: &str, there: bool| if there { format!("\\csname @{test}\\endcsname{{{name}}}{{}}{{{line}}}") } else { format!("\\csname @{test}\\endcsname{{{name}}}{{{line}}}{{}}") };
+            let mut said = line.clone();
+            if let Some(name) = asked.get(line) { said = unless("ifundefined", name, &said, false) }
+            if let Some(package) = loads(line).and_then(|names| names.first().copied()) { said = unless("ifpackageloaded", package, &said, true) }
+            if let Some(name) = line.strip_prefix("\\newtheorem{").and_then(|rest| rest.split('}').next()) { said = unless("ifundefined", name, &said, false) }
+            out.push_str(&said);
+            out.push('\n');
+        }
         return (out, 1, count);
     }
     let at = lines.iter().position(|line| line.contains("{hyperref}")).unwrap_or(last.min(lines.len()));
@@ -437,7 +519,7 @@ mod tests {
         let papers = [crate::model::Paper { id: "a".into(), authors: "Zhang, Wei; Li, Qiang; Wang, Fang".into(), title: "Rice".into(), year: Some(2024), ..Default::default() }];
         let index = cite::Index::new(&papers, [], &Default::default());
         let png = Picture { kind: "png", bytes: vec![1], width: 8, height: 4 };
-        project(&manuscript, &index, &style, HashMap::from([("figures/G 1.png".to_string(), Some(png)), ("figures/gone.png".to_string(), None)]))
+        project(&manuscript, &index, &style, HashMap::from([("figures/G 1.png".to_string(), Some(png)), ("figures/gone.png".to_string(), None)]), vec![])
     }
 
     /// The line of `main.tex` some words stand on, and where that is in the text they were written in.

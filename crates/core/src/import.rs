@@ -233,6 +233,11 @@ pub fn parse_references(text: &str, source: &str) -> Result<Vec<Paper>, String> 
 
 /// Every entry with a title. `@comment`, `@string` and `@preamble` are skipped.
 pub fn parse_bibtex(text: &str) -> Vec<Paper> {
+    parse_bibtex_keyed(text).into_iter().map(|(_, paper)| paper).collect()
+}
+
+/// `parse_bibtex`, each entry with the key it is cited by.
+pub fn parse_bibtex_keyed(text: &str) -> Vec<(String, Paper)> {
     let chars: Vec<char> = text.chars().collect();
     let mut papers = vec![];
     let mut i = 0;
@@ -267,7 +272,7 @@ pub fn parse_bibtex(text: &str) -> Vec<Paper> {
         let body: String = chars[body_start..k.min(chars.len())].iter().collect();
         i = k + 1;
         if ["comment", "string", "preamble"].contains(&kind.as_str()) { continue }
-        if let Some(paper) = bib_entry(&kind, &body) { papers.push(paper) }
+        if let Some(paper) = bib_entry(&kind, &body) { papers.push((body.split(',').next().unwrap_or("").trim().to_string(), paper)) }
     }
     papers
 }

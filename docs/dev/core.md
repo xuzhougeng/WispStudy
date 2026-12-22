@@ -66,6 +66,18 @@ Checked by compiling every layout in English and Chinese, by numbers and by auth
 - `latex::written` makes the `Project` of one: the class and packages of the layout, the person's preamble (a package named there replaces the layout's), the sections as typed. `Project::pieces` keeps which lines of `main.tex` are whose, and `Project::place` answers a line of the log with a section and a line of it, from 0.
 - `texrun` knows the programs (`candidates`, `Engine`), reads a log into `Fault`s, and words them (`explained`); `prompt` is what TeX in 设置 › 写作 gives to copy. `wisp_net::tex` finds one that runs (`find`) and runs it (`compile`): shell escape off, in a folder of its own beside the settings, stopped when nobody waits for it.
 
+A `.tex` written elsewhere (`tex/file.rs`, `manuscript::from_tex`, `Draft::tex`) is a manuscript whose preamble is whole:
+
+- The preamble keeps all before `\begin{document}`, that line, and after it the title page as the class has it (`front_of`: up to the last of what title pages are made of, before the first heading). `latex::written::project` writes that page back instead of one of its own; with nothing after `\begin{document}` it makes one, as before. The abstract is a section: `abstract_in` finds its place on the page, or before the text for MDPI's class, and `Filled` puts it back, keeping which line is whose. Do not add `\title` or `\maketitle` to a document that has a page.
+- What the app adds to a whole preamble (`arranged`) is guarded in TeX (`\@ifpackageloaded`, `\@ifundefined`): a class loads packages nobody here can see, and loading one again with other options is an error. natbib is added only where its commands are used; a `.bst` is not named for a class that names its own.
+- Headings are cut to `MOST_LEVELS`. A `\section*` among numbered ones stays in the text, since cut it would get a number; where all are starred they are cut and `secnumdepth` is 0. `\chapter` is no level here and stays in the text, in its place.
+- `unwrapped` makes one line of a paragraph's lines, as the Markdown import does. What is set by its lines stays.
+- Works come from the `.bib`, the cited ones alone. A work new to the library keeps the file's key when it is free and one the app can write (`Store::work_keys`); a work held here is cited by its key here, and the text is rewritten (`rekeyed`).
+- The class and styles beside the file that it names are kept in `manuscripts/<id>-tex/` and go into the project (`Project::support`). They are not in a 稿件往返包.
+- `sorted` tells a document from what it is made of when files are dropped together: chapters, `.bib`, pictures and TeX's leavings are not imports.
+- Only the window draws a PDF figure (`wisp_net::pages::print`); `wisp` and the tool leave it and say so.
+- After a change here, set real documents again: `cargo test -p wisp_net -- --ignored tex_files` takes documents in six journal classes in and sets them with the TeX of the computer, and `WISP_TEX_FILE=/path/to/main.tex` before it does the same with a file of yours. The first run fetches packages for minutes.
+
 Compiled with Tectonic 0.17.0, every layout in English and Chinese (the ignored test `tex_sets_a_manuscript_in_every_layout` of `wisp_net`). Not compiled: pdfLaTeX, latexmk, and anything on Windows.
 
 ## Merged cells of a table (`markdown::Merge`, `tablepic.rs`)

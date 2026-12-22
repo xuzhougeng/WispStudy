@@ -842,9 +842,9 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "import_manuscript",
             "导入稿件",
-            "把一个在别处写好的稿件文件导入写作页，成为一份新稿件，等同于用户在写作页点「导入」：Word（.docx）、Markdown（.md）或纯文本（.txt）。原文件不改。正文按文件的标题分节（Word 文件没有用标题样式时，按看起来像标题的段落分节，结果的 guessedHeadings 列出它们，用户可以在写作页调整）；Word 文件里的批注一起带进来，正文里的图片收进图片库并在稿件里原来的位置显示，表格（连同其中的图片）留在文件的副本里，从写作页导出 Word 时都在原处。Markdown 文件里单独成行的图片（`![图注](figures/fig1.png)`，地址相对于这个文件）一起收进图片库，在稿件里还在原处；只收 PNG、JPEG 和 WebP，网上的图片、找不到的文件和别的格式留着原来那一行，结果的 figures.left 列出它们。Word 文件里 EndNote / Zotero / Mendeley 的引用域会成为稿件的引用（[@Key]），所引的文献随文件收进文献库（结果的 citations）；手打的引用（[1]、上标编号、作者-年份）保持文件里的写法，结果的 typedCitations 数出它们；要换成稿件的引用，先用 import_docx_references 把文件参考文献表里的文献收进文献库，再用 link_citations。同一个文件已经是稿件时不会再导入一份（already 为 true）。导入后用 read_manuscript 读它、comment_manuscript 留审阅意见、edit_section 改它。",
+            "把一个在别处写好的稿件文件导入写作页，成为一份新稿件，等同于用户在写作页点「导入」：Word（.docx）、Markdown（.md）、LaTeX（.tex）或纯文本（.txt）。原文件不改。正文按文件的标题分节（Word 文件没有用标题样式时，按看起来像标题的段落分节，结果的 guessedHeadings 列出它们，用户可以在写作页调整）；Word 文件里的批注一起带进来，正文里的图片收进图片库并在稿件里原来的位置显示，表格（连同其中的图片）留在文件的副本里，从写作页导出 Word 时都在原处。Markdown 文件里单独成行的图片（`![图注](figures/fig1.png)`，地址相对于这个文件）一起收进图片库，在稿件里还在原处；只收 PNG、JPEG 和 WebP，网上的图片、找不到的文件和别的格式留着原来那一行，结果的 figures.left 列出它们。Word 文件里 EndNote / Zotero / Mendeley 的引用域会成为稿件的引用（[@Key]），所引的文献随文件收进文献库（结果的 citations）；手打的引用（[1]、上标编号、作者-年份）保持文件里的写法，结果的 typedCitations 数出它们；要换成稿件的引用，先用 import_docx_references 把文件参考文献表里的文献收进文献库，再用 link_citations。LaTeX 文件成为用 LaTeX 写的稿件：\\input 的文件合并进来，导言区、文档类和标题页留着，旁边的 .bib 里被引用的文献收进文献库，notes 说没找到的引用键和文件。同一个文件已经是稿件时不会再导入一份（already 为 true）。导入后用 read_manuscript 读它、comment_manuscript 留审阅意见、edit_section 改它。",
             json!({
-                "path": {"type": "string", "description": "本机稿件文件的路径：.docx、.md、.markdown 或 .txt。也可以是一个文件夹（例如别的工具写稿和出图的项目文件夹）：里面或它的下一层只有一个 .docx / .md 时导入它，有几个时会列出来，请再指明其中一个。"}
+                "path": {"type": "string", "description": "本机稿件文件的路径：.docx、.md、.markdown、.tex 或 .txt。也可以是一个文件夹（例如别的工具写稿和出图的项目文件夹）：里面有 LaTeX 主文件时导入它，否则里面或它的下一层只有一个 .docx / .md 时导入它，有几个时会列出来，请再指明其中一个。"}
             }),
             &["path"],
         ),
@@ -1306,7 +1306,7 @@ pub const GROUPS: [Group; 11] = [
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
     Group { key: "citecheck", title: "核查引用", about: "逐条核查一篇文献或写作页的一份稿件里的引用是否合理：取出每一处引用和被引文献里最贴近的原文，把还不在文献库的被引文献收进来", tools: &["read_citations", "read_manuscript_citations", "record_citation_checks", "check_published_abstract", "inspect_citation_page", "import_cited_works"] },
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
-    Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
+    Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word、LaTeX 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "检索授权的 Obsidian 笔记，把文献笔记和问答保存到 Obsidian、Notion 或本地", tools: &["search_obsidian", "list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save"] },
     Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
     Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
@@ -6130,6 +6130,53 @@ pub(crate) mod tests {
         std::fs::write(root.join("x.pdf"), b"x").unwrap();
         assert!(call(&root, "import_manuscript", &json!({"path": root.join("x.pdf")})).unwrap_err().contains(".docx"));
         assert!(catalog().iter().any(|tool| tool.name == "import_manuscript" && tool.writes && tool.confirm) && !MANUSCRIPT.contains(&"import_manuscript"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_latex_project_becomes_a_manuscript_with_its_works_and_its_class() {
+        let (root, _) = sample();
+        let dir = crate::libraries::list(&root)[0].dir.clone();
+        let mut store = Store::open(&dir).unwrap();
+        store.add_paper(Paper { title: "Root hairs take up water".into(), authors: "Zhang, Wei".into(), doi: "10.1000/hairs".into(), year: Some(2021), ..Default::default() }).unwrap();
+        drop(store);
+        let project = root.join("paper");
+        std::fs::create_dir_all(project.join("figs")).unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+        png.extend([0, 0, 1, 44, 0, 0, 0, 100, 8, 2, 0, 0, 0]);
+        for (name, bytes) in [
+            ("main.tex", &b"\\documentclass{mine}\n\\graphicspath{{figs/}}\n\\title{Salt and\n  roots\\thanks{Paid}}\n\\author{Me}\n\\begin{document}\n\\maketitle\n\\begin{abstract}\nShort \\cite{old}.\n\\end{abstract}\n\\input{intro}\n\\section{Results}\n\\begin{figure}\\includegraphics{one}\\caption{Length}\\end{figure}\nSee \\cite{new2020,old,gone}.\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n"[..]),
+            ("intro.tex", b"\\section{Introduction}\nRoots grow\ndown.\n"),
+            ("refs.bib", b"@article{old, title={Root hairs take up water}, doi={10.1000/hairs}, year={2021}}\n@article{new2020, title={Salt}, author={Li, Na}, year={2020}}\n@article{unused, title={Other}, year={1999}}"),
+            ("mine.cls", b"\\ProvidesClass{mine}\\LoadClass{article}"),
+            ("figs/one.png", &png),
+        ] { std::fs::write(project.join(name), bytes).unwrap() }
+        let card = preview_call(&Store::open(&dir).unwrap(), "import_manuscript", &json!({"path": project})).unwrap();
+        assert!(card.iter().any(|line| line.contains("2 篇文献") && line.contains("1 篇从 .bib")) && card.iter().any(|line| line.contains("gone")), "{card:?}");
+        let done = call(&root, "import_manuscript", &json!({"path": project})).unwrap();
+        assert_eq!((done["file"].as_str(), done["manuscript"]["title"].as_str(), done["figures"]["added"].as_u64()), (Some("main.tex"), Some("Salt and roots"), Some(1)), "{done}");
+        let store = Store::open(&dir).unwrap();
+        let made = store.manuscript(done["manuscript"]["id"].as_str().unwrap()).unwrap().unwrap();
+        assert_eq!((made.format, made.sections.iter().map(|section| section.name.as_str()).collect::<Vec<_>>()), (crate::manuscript::Format::Tex, vec!["Abstract", "Introduction", "Results"]));
+        // The paper the library had is cited by its key there, the one that came by the file's.
+        let known = store.papers_with_inbox().unwrap().into_iter().find(|paper| paper.doi == "10.1000/hairs").unwrap();
+        let papers = store.papers_with_inbox().unwrap();
+        let keys = store.cite_keys().unwrap();
+        let index = crate::cite::Index::new(&papers, [], &keys);
+        let key = index.key(&known.id).unwrap();
+        assert!(papers.iter().any(|paper| paper.title == "Salt") && papers.iter().all(|paper| paper.title != "Other"));
+        assert_eq!((made.sections[0].body.as_str(), made.sections[1].body.as_str()), (format!("Short \\cite{{{key}}}.").as_str(), "Roots grow down."));
+        assert!(made.sections[2].body.contains(&format!("\\cite{{new2020,{key},gone}}")) && made.sections[2].body.contains("\\includegraphics{figures/G"), "{}", made.sections[2].body);
+        // Set again it is the document it was, its class beside it, the abstract back in its place.
+        let project_out = store.manuscript_latex(&made, &crate::cite::Style::Numeric).unwrap();
+        let tex = &project_out.tex;
+        assert_eq!(project_out.support.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["mine.cls"]);
+        assert!(tex.starts_with("\\documentclass{mine}") && tex.contains(&format!("\\maketitle\n\\begin{{abstract}}\nShort \\cite{{{key}}}.\n\\end{{abstract}}")) && tex.contains("\\section{Introduction}") && tex.contains("\\bibliographystyle{plain}") && tex.contains("\\bibliography{references}"), "{tex}");
+        for once in ["\\maketitle", "\\begin{abstract}", "\\title{", "\\begin{document}"] { assert_eq!(tex.matches(once).count(), 1, "{once}\n{tex}") }
+        assert!(!tex.contains("natbib"));
+        let line = |words: &str| project_out.place(tex[..tex.find(words).unwrap()].matches('\n').count() + 1).map(|(section, line)| (section.map(str::to_string), line));
+        assert_eq!((line("Short"), line("\\author"), line("\\maketitle"), line("Roots grow")), (Some((Some(made.sections[0].id.clone()), 0)), Some((None, 4)), Some((None, 7)), Some((Some(made.sections[1].id.clone()), 0))));
+        assert_eq!(call(&root, "import_manuscript", &json!({"path": project})).unwrap()["already"], true);
         std::fs::remove_dir_all(root).ok();
     }
 

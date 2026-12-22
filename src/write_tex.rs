@@ -458,7 +458,7 @@ impl Workspace {
             ui::dialog(620.)
                 .child(ui::dialog_title(t("导言区")))
                 .child(div().flex().flex_col().gap(px(10.)).px(px(20.)).pb(px(6.))
-                    .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("写在 \\begin{document} 之前的宏包和自定义命令，整份稿件都用。文档类和常用宏包由版式给出，不用写；这里写了同名的宏包，以这里的为准。")))
+                    .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(if input.read(cx).text().contains("\\documentclass") { t("这份稿件用自己的文档类：\\begin{document} 之前是导言区，之后是标题页（题目、作者、单位）。摘要写在稿件的摘要一节，排版时放回标题页。") } else { t("写在 \\begin{document} 之前的宏包和自定义命令，整份稿件都用。文档类和常用宏包由版式给出，不用写；这里写了同名的宏包，以这里的为准。") }))
                     .child(div().font_family(crate::theme::MONO_FONT).text_size(text_px(12.5)).child(ui::field(input, window, cx)))
                     .when(!self.modal_error.is_empty(), |d| d.child(ui::error_line(&self.modal_error))))
                 .child(div().flex().flex_none().justify_end().gap(px(8.)).px(px(20.)).py(px(14.))
