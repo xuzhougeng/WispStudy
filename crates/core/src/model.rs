@@ -187,14 +187,19 @@ pub fn valid_doi(value: &str) -> bool {
     (4..=9).contains(&registrant.len()) && registrant.bytes().all(|b| b.is_ascii_digit()) && !suffix.is_empty() && !suffix.contains(char::is_whitespace)
 }
 
-/// The bare PMID from a label or a PubMed link.
+/// The bare PMID from a label or a PubMed link, whose query and fragment (`?dopt=Abstract`, `#abstract`) are no part
+/// of it. With a space after them more than a link was given, and it stays whole: a pasted line is then read word by
+/// word (`lookup::parse_identifiers`), and what follows the link is not lost.
 pub fn normalize_pmid(value: &str) -> String {
     let lower = value.trim().to_lowercase();
     let mut rest = lower.as_str();
     let after_scheme = rest.strip_prefix("https://").or_else(|| rest.strip_prefix("http://")).unwrap_or(rest);
     let after_www = after_scheme.strip_prefix("www.").unwrap_or(after_scheme);
     if let Some(bare) = after_www.strip_prefix("pubmed.ncbi.nlm.nih.gov/").or_else(|| after_www.strip_prefix("ncbi.nlm.nih.gov/pubmed/")) {
-        rest = bare;
+        rest = match bare.split_once(['?', '#']) {
+            Some((path, after)) if !after.contains(char::is_whitespace) => path,
+            _ => bare,
+        };
     } else if let Some(labelled) = rest.strip_prefix("pmid") && labelled.starts_with(label_break) {
         rest = labelled.trim_start_matches(label_break);
     }
