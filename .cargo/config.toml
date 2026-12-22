@@ -1,0 +1,5 @@
+# SQLite as its makers advise it be built (https://sqlite.org/compile.html, SQLITE_DEFAULT_MEMSTATUS): without a count
+# of the memory in use, which nothing here reads and which every allocation of every connection takes one lock for. The
+# tests, which write a thousand libraries side by side, spent most of their time waiting for it.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"

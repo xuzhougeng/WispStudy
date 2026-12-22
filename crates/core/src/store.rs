@@ -821,6 +821,10 @@ impl Store {
         db.pragma_update(None, "foreign_keys", "ON")?;
         // WAL keeps a crash from losing the library; ignored for in-memory databases.
         let _ = db.pragma_update(None, "journal_mode", "WAL");
+        // The tests' libraries are thrown away: none has to be safe on the disk before the next write. What is written
+        // is the same.
+        #[cfg(test)]
+        db.pragma_update(None, "synchronous", "OFF")?;
         // A library is written by several connections at once (the window's, those its background work opens, `wisp`).
         // A transaction that reads before it writes and finds another's commit in between fails at once, whatever the
         // busy timeout; one that takes the write lock as it begins waits its turn instead.

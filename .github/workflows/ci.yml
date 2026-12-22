@@ -14,6 +14,10 @@ name: CI
 #   with what merged before it, and a merge of docs alone builds nothing. Runs
 #   on main are never cancelled: a later push tests only its own parts, so a
 #   cancelled run would leave the earlier push's parts untested.
+#   One exception: a merge that changes the dependencies or how they are built
+#   is tested again, passed or not. The old Rust caches are of no use from then
+#   on (rust-cache empties one whose key differs), and only a run on main writes
+#   new ones: without it every pull request built every dependency.
 # - A manual run, the weekly run, a new branch, or a diff that cannot be read:
 #   everything. The weekly run is also what keeps main's Rust caches fresh now
 #   that a merge seldom builds: only runs on main write them (a pull request's
@@ -33,6 +37,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # No debug information: nobody debugs what is built here, and writing and
+  # linking it is much of a build. A panic still says its file and line.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   # The whole workspace, window included, on every system a package is built for.
@@ -58,10 +65,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The system's own folder for them is on a slow disk there, and the tests
+      # write some thousand libraries.
+      - name: Temporary files beside the checkout (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # `--tests` is everything `cargo test` runs but the documentation's tests,
+      # which are the last line, without building the examples it never runs
+      # (Clippy has checked that those compile). Once all is built the cache is
+      # whole, and rust-cache may write it though a test fails (it reads this
+      # variable): a cache not written has the next runs build every dependency.
+      - name: Build the tests
+        run: |
+          cargo test --tests --no-run
+          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+        shell: bash
+      # `--no-fail-fast`: one crate's failure does not hide the next one's. The
+      # second line names no crate: with `-p` the features come out otherwise, and
+      # half the dependencies are built once more for no test at all.
       - name: Tests
-        run: cargo test
+        run: |
+          cargo test --tests --no-fail-fast
+          cargo test --doc
+        shell: bash
       - name: Obsidian commands
         if: runner.os == 'macOS'
         run: node --test plugins/obsidian/test.cjs
@@ -129,6 +158,13 @@ jobs:
             passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=$head" --jq .total_count) || passed=0
             if (( passed > 0 )); then
               echo "#$pr: CI passed on its head $head, which is what main now holds"
+              # What the key of the Rust caches is made of. Version lines are left
+              # out, as rust-cache does: a release alone brings no new cache.
+              moved=$(git diff -U0 "$BEFORE" HEAD -- Cargo.lock '*Cargo.toml' rust-toolchain.toml .cargo .github/workflows/ci.yml | grep -E '^[+-][^+-]' | grep -vE '^[+-]version = "[^"]*"$') || true
+              if [[ -n "$moved" ]]; then
+                echo "It changes what the dependencies are built from: tested here again, for main's caches"
+                exit 0
+              fi
               echo "pr=$pr" >> "$GITHUB_OUTPUT"
               exit 0
             fi
