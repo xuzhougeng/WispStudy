@@ -25,7 +25,7 @@ use gpui::*;
 use std::path::Path;
 use wisp_core::glance;
 use wisp_core::libraries;
-use wisp_core::lookup::{self, Identifier};
+use wisp_core::lookup;
 
 /// A tab taken off its paper, to be put on the paper where it is now (`shelve.rs`): which paper it was of, how large
 /// and where it was read.
@@ -135,11 +135,12 @@ impl Workspace {
     }
 
     /// A file held nowhere: a conversation of its own, the file its paper, read in a tab. The conversation is kept
-    /// off screen for the tab and goes with it when nothing was done (`glance`). The DOI on the file's first pages is
+    /// off screen for the tab and goes with it when nothing was done (`glance`). The DOIs on the file's first pages are
     /// looked up afterwards, and what is found fills the record and names the conversation and the tab.
     pub(crate) fn tab_new(&mut self, path: &Path, pages: Result<Vec<String>, String>, window: &mut Window, cx: &mut Context<Self>) {
         let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
-        let doi = pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
+        let front: Vec<String> = pages.iter().flatten().take(2).cloned().collect();
+        let has_doi = lookup::find_doi(&front.join("\n")).is_some();
         let info = match libraries::create_draft(&self.root, &stem) {
             Ok(info) => info,
             Err(err) => return self.fail(format!("{err:#}"), cx),
@@ -147,7 +148,7 @@ impl Workspace {
         self.libraries = libraries::list(&self.root);
         if !self.load_aside(&info.id, window, cx) { return }
         let place = self.reading_opening(window, cx);
-        let naming = doi.is_some();
+        let naming = has_doi;
         let paper = self.in_library(&info.id, cx, |this, cx| {
             this.add_pdf(path, &[], pages, None, cx);
             let paper = this.lib.as_ref().and_then(|lib| lib.store.paper_holding(path).ok().flatten())?;
@@ -164,8 +165,8 @@ impl Workspace {
             let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
             return self.fail(tf!("「{name}」没能打开。", "Could not open “{name}”."), cx);
         };
-        let Some(doi) = doi else { return };
-        let work = cx.background_executor().spawn(async move { wisp_net::lookup_paper(&Identifier::Doi(doi)).ok() });
+        if !has_doi { return }
+        let work = cx.background_executor().spawn(async move { wisp_net::recognise_paper(&front) });
         let library = info.id.clone();
         cx.spawn_in(window, async move |this, cx| {
             let found = work.await;

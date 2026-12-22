@@ -407,10 +407,10 @@ impl Workspace {
         let file = path.clone();
         let work = cx.background_executor().spawn(async move {
             let pages = wisp_core::fulltext::file_pages(&file);
-            let doi = pages.as_ref().ok().and_then(|pages| wisp_core::lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
+            let front: Vec<String> = pages.iter().flatten().take(2).cloned().collect();
             // What a database has of the paper is worth a moment, not the whole of a slow network's: the tables wait for it.
             let (said, heard) = std::sync::mpsc::channel();
-            if let Some(doi) = doi { std::thread::spawn(move || { let _ = said.send(wisp_net::lookup_paper(&wisp_core::lookup::Identifier::Doi(doi)).ok()); }); }
+            std::thread::spawn(move || { let _ = said.send(wisp_net::recognise_paper(&front)); });
             (pages, heard.recv_timeout(LOOKED_UP).ok().flatten())
         });
         cx.spawn(async move |this, cx| {

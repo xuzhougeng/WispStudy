@@ -20,7 +20,7 @@ use crate::i18n::t;
 use std::path::{Path, PathBuf};
 use wisp_core::glance;
 use wisp_core::libraries;
-use wisp_core::lookup::{self, Identifier};
+use wisp_core::lookup;
 use wisp_core::openlink;
 use wisp_core::store::Store;
 
@@ -209,11 +209,12 @@ impl Workspace {
         if self.lib.as_ref().is_some_and(|lib| lib.info.id == library && lib.paper(paper).is_some()) { self.show_reading(paper, window, cx) }
     }
 
-    /// A file held nowhere: a conversation of its own, the file its paper. The DOI on its first pages is
+    /// A file held nowhere: a conversation of its own, the file its paper. The DOIs on its first pages are
     /// looked up afterwards, and what is found fills the record and names the conversation.
     fn read_new(&mut self, path: &Path, pages: Result<Vec<String>, String>, window: &mut Window, cx: &mut Context<Self>) {
         let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
-        let doi = pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
+        let front: Vec<String> = pages.iter().flatten().take(2).cloned().collect();
+        let has_doi = lookup::find_doi(&front.join("\n")).is_some();
         let info = match libraries::create_draft(&self.root, &stem) {
             Ok(info) => info,
             Err(err) => return self.fail(format!("{err:#}"), cx),
@@ -229,12 +230,12 @@ impl Workspace {
         // Made of this file, and nothing done so far. One that cannot say so stays like any other.
         if let Some(lib) = self.lib.as_mut() {
             let _ = glance::mark(&mut lib.info, &lib.store, path);
-            (lib.handed, lib.naming) = (true, doi.is_some());
+            (lib.handed, lib.naming) = (true, has_doi);
         }
         self.libraries = libraries::list(&self.root);
         self.show_reading(&paper, window, cx);
-        let Some(doi) = doi else { return };
-        let work = cx.background_executor().spawn(async move { wisp_net::lookup_paper(&Identifier::Doi(doi)).ok() });
+        if !has_doi { return }
+        let work = cx.background_executor().spawn(async move { wisp_net::recognise_paper(&front) });
         let library = info.id.clone();
         cx.spawn_in(window, async move |this, cx| {
             let found = work.await;

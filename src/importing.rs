@@ -614,7 +614,7 @@ impl Workspace {
                             true
                         });
                         if !matches!(known, Ok(true)) { return }
-                        // Read the text, look for a DOI on the first pages, and ask Crossref about it. A file whose
+                        // Read the text, look for the DOIs on the first pages, and ask Crossref whose they are. A file whose
                         // paper is known is only read: nothing is asked of anyone.
                         let (file, owned) = (path.clone(), owner.is_some());
                         let (pages, found) = cx
@@ -622,8 +622,7 @@ impl Workspace {
                             .spawn(async move {
                                 let pages = fulltext::file_pages(&file);
                                 if owned { return (pages, None) }
-                                let doi = pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
-                                let found = doi.and_then(|doi| wisp_net::lookup_paper(&Identifier::Doi(doi)).ok());
+                                let found = pages.as_ref().ok().and_then(|pages| wisp_net::recognise_paper(pages));
                                 (pages, found)
                             })
                             .await;

@@ -611,8 +611,7 @@ impl Workspace {
         let file = path.clone();
         let work = cx.background_executor().spawn(async move {
             let pages = wisp_core::fulltext::file_pages(&file);
-            let doi = pages.as_ref().ok().and_then(|pages| wisp_core::lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
-            let found = doi.and_then(|doi| wisp_net::lookup_paper(&wisp_core::lookup::Identifier::Doi(doi)).ok());
+            let found = pages.as_ref().ok().and_then(|pages| wisp_net::recognise_paper(pages));
             (pages, found)
         });
         cx.spawn(async move |this, cx| {

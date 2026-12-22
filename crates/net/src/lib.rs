@@ -277,6 +277,11 @@ pub fn lookup_paper(id: &Identifier) -> Result<Paper, String> {
     lookup::find(id, &get_text)
 }
 
+/// The paper whose PDF has these pages (`lookup::recognise`); `None` when no record is borne out by them.
+pub fn recognise_paper(pages: &[String]) -> Option<Paper> {
+    lookup::recognise(pages, &get_text).paper
+}
+
 /// The newest published release, read off the redirect `url` answers with
 /// (`update::latest_url()`); `None` when nothing has been published. Only
 /// the redirect is read: no page or package is fetched.
