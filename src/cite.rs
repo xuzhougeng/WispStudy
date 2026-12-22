@@ -359,10 +359,18 @@ impl Workspace {
         if cited_here.is_none() {
             // A sentence just closed (`…。|`): its citation goes before the mark, the caret stays after it.
             let before_mark = lib.writing.editor.read(cx).selection().is_empty().then(|| wisp_core::citeplace::place_for(&text, caret, &written)).flatten();
+            // A citation already stands where this one goes: the paper joins its group (`[@A; @B]`), as a second paper
+            // cited at the same place is meant. LaTeX's commands are left as they are written.
+            let markdown = matches!(lib.writing.current().map(|m| m.format).unwrap_or_default(), wisp_core::manuscript::Format::Markdown);
+            let joins = (markdown && lib.writing.editor.read(cx).selection().is_empty()).then(|| cite::joins(&text, before_mark.unwrap_or(caret), &key)).flatten();
             lib.writing.editor.update(cx, |input, cx| {
                 // After a word a space; after Chinese, an opening bracket or a space, none.
                 let space = |before: Option<char>| if before.is_some_and(|c| c.is_ascii() && !c.is_whitespace() && !"([（".contains(c)) { " " } else { "" };
-                if let Some(at) = before_mark {
+                if let Some((at, cited)) = joins {
+                    let put = if cited { String::new() } else { format!("; @{key}") };
+                    ends = Some(at + put.len() + 1);
+                    if !cited { input.replace_apart(at..at, &put, cx) }
+                } else if let Some(at) = before_mark {
                     let put = format!("{}{written}", space(text[..at].chars().last()));
                     ends = Some(at + put.len());
                     input.replace_apart(at..at, &put, cx);

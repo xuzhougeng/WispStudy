@@ -633,7 +633,33 @@ fn page_range(first: &str, last: &str) -> String {
 fn finished(mut paper: Paper) -> Option<Paper> {
     if paper.title.is_empty() { return None }
     if paper.doi.is_empty() && let Some(doi) = crate::webpage::doi_in_address(&paper.url) { paper.doi = doi }
+    paper.notes = own_notes(&paper.notes, &paper.authors);
     Some(paper)
+}
+
+/// A record's notes without what a database wrote there. EndNote fills the Notes of a record it took from PubMed
+/// with PubMed's own fields, a line each: the authors' full names, the language (`eng`), grants, publication types,
+/// the country, and last the source (`Cell. 2018 Oct 4;175(2):327-345. doi: …`). None of it is a note of the
+/// person's, and a library built by searching PubMed from EndNote has it in nearly every record, which then all
+/// come in as papers with notes. It is known by its shape, three parts in this order: lines that name authors of
+/// the record, the language's line, and a source line with a year. What stands before or after it is the
+/// person's and stays.
+fn own_notes(notes: &str, authors: &str) -> String {
+    let lines: Vec<&str> = notes.lines().collect();
+    let families: Vec<String> = crate::model::author_names(authors).into_iter().map(|(family, _)| family.to_lowercase()).collect();
+    let names_author = |line: &str| line.split_once(',').is_some_and(|(family, _)| families.contains(&family.trim().to_lowercase()));
+    let language = |line: &str| line.len() == 3 && line.bytes().all(|b| b.is_ascii_lowercase());
+    // `Journal. 2018 …`: a full stop, a blank, and a year that is no part of a longer number.
+    let source = |line: &str| line.match_indices(". ").any(|(at, _)| {
+        let rest = &line.as_bytes()[at + 2..];
+        rest.len() >= 4 && rest[..4].iter().all(u8::is_ascii_digit) && matches!(&rest[..2], b"18" | b"19" | b"20") && rest.get(4).is_none_or(|next| !next.is_ascii_digit())
+    });
+    let Some(at) = lines.iter().position(|line| language(line.trim())) else { return notes.to_string() };
+    let from = lines[..at].iter().rposition(|line| !names_author(line.trim())).map_or(0, |other| other + 1);
+    // Grants, kinds and the country stand between the language and the source: a dozen lines, rarely more.
+    let Some(to) = lines[at + 1..].iter().take(60).position(|line| source(line.trim())).map(|after| at + 1 + after) else { return notes.to_string() };
+    if from == at { return notes.to_string() }
+    lines[..from].iter().chain(&lines[to + 1..]).copied().collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 /// EndNote's tagged text, a record from each `%0`: what EndNote exports as "Refer", and what Google Scholar
@@ -786,6 +812,8 @@ pub fn parse_endnote_xml(text: &str) -> Vec<Paper> {
 /// a Word file (`restyle`), where the values stand without `<style>` runs.
 pub(crate) fn endnote_record(record: &str) -> Option<Paper> {
     let one = |name: &str| inside_all(record, name).first().map(|inside| xml_text(inside)).unwrap_or_default();
+    // A value of several lines, each kept: EndNote writes the end of a line as `&#xD;`.
+    let lines = |name: &str| inside_all(record, name).first().map(|inside| inside.replace("&#xD;", "\n").replace("&#xd;", "\n").replace("&#13;", "\n").replace('\r', "\n").split('\n').map(xml_text).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
     // `<ref-type name="Journal Article">17</ref-type>`: the name says it, the number is EndNote's own.
     let kind = record.split_once("<ref-type").and_then(|(_, rest)| rest.split_once('>')).and_then(|(tag, _)| tag.split_once("name=\"")).and_then(|(_, rest)| rest.split_once('"')).map(|(name, _)| name).unwrap_or_default();
     // The authors, not the editors beside them (`<secondary-authors>`).
@@ -807,7 +835,7 @@ pub(crate) fn endnote_record(record: &str) -> Option<Paper> {
         pmid,
         url: [link, page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
         abstract_text: one("abstract"),
-        notes: [one("notes"), one("research-notes")].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n\n"),
+        notes: [lines("notes"), lines("research-notes")].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n\n"),
         publication_status: status_of(kind).into(),
         ..Default::default()
     })
@@ -1120,6 +1148,24 @@ PT J\nAU Li, N\nTI An article with a number for its pages\nSO PLOS ONE\nPY 2019\
         let p = &papers[0];
         assert_eq!((papers.len(), p.title.as_str(), p.authors.as_str(), p.journal.as_str(), p.year, p.pages.as_str(), p.doi.as_str()), (1, "拟南芥根尖干细胞的维持", "张伟; 李娜", "植物学报", Some(2023), "345-356", "10.11983/cbb22000"));
         assert_eq!(p.tags, vec!["根尖".to_string(), "干细胞".to_string()]);
+    }
+
+    #[test]
+    fn what_pubmed_wrote_into_the_notes_is_no_note() {
+        let authors = "Bely, A. E.; Nyberg, K. G.";
+        let block = "Bely, Alexandra E\nNyberg, Kevin G\neng\nR01 GM080639/GM/NIGMS NIH HHS/\nResearch Support, U.S. Gov't, Non-P.H.S.\nReview\nEngland\nTrends Ecol Evol. 2010 Mar;25(3):161-70. doi: 10.1016/j.tree.2009.08.005. Epub 2009 Sep 30.";
+        assert_eq!(own_notes(block, authors), "");
+        // What the person wrote beside it stays, before it and after it.
+        assert_eq!(own_notes(&format!("先读图 3\n{block}\n\n和 2018 年那篇对着看。"), authors), "先读图 3\n\n和 2018 年那篇对着看。");
+        // A note of the person's own is nothing of the kind: no language line, no authors before it, or no source after it.
+        for own in ["Key paper for the introduction.\nSee Fig. 2019 version", "eng\nCell. 2018 Oct 4;175(2):327-345.", "Bely, Alexandra E\neng\nread again", "Smith, John\neng\nCell. 2018 Oct 4;175(2):327-345."] {
+            assert_eq!(own_notes(own, authors), own);
+        }
+        // Through a reader: a record of EndNote's XML with such notes comes in with none, and research notes stay.
+        let xml = "<xml><records><record><ref-type name=\"Journal Article\">17</ref-type><contributors><authors><author>Reddien, P. W.</author></authors></contributors><titles><title>The Cellular and Molecular Basis for Planarian Regeneration</title><secondary-title>Cell</secondary-title></titles><dates><year>2018</year></dates><notes>Reddien, Peter W&#xD;eng&#xD;HHMI/Howard Hughes Medical Institute/&#xD;Review&#xD;Cell. 2018 Oct 4;175(2):327-345. doi: 10.1016/j.cell.2018.09.021.</notes><research-notes>neoblasts: see section 3</research-notes></record></records></xml>";
+        let papers = parse_endnote_xml(xml);
+        assert_eq!(papers.len(), 1);
+        assert_eq!(papers[0].notes, "neoblasts: see section 3");
     }
 
     #[test]
