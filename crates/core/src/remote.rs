@@ -1751,6 +1751,7 @@ mod tests {
         assert_eq!(adding("https://doi.org/10.1038/S41586-020-2649-2"), doi("10.1038/s41586-020-2649-2"));
         assert_eq!(adding("PMID: 32939066"), Some(Adding::Id(Identifier::Pmid("32939066".into()))));
         assert_eq!(adding("https://pubmed.ncbi.nlm.nih.gov/32939066/"), Some(Adding::Id(Identifier::Pmid("32939066".into()))));
+        assert_eq!(adding("A title https://pubmed.ncbi.nlm.nih.gov/32939066/?utm_source=x#abstract"), Some(Adding::Id(Identifier::Pmid("32939066".into()))));
         // A page shared from a browser comes with its title; the address is taken, its full stop left.
         assert_eq!(adding("Array programming with NumPy | Nature https://www.nature.com/articles/s41586-020-2649-2."), page("https://www.nature.com/articles/s41586-020-2649-2"));
         assert_eq!(adding("arXiv:2401.01234v2"), page("https://arxiv.org/abs/2401.01234v2"));

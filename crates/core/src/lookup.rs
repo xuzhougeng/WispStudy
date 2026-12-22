@@ -430,6 +430,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pubmed_link_is_read_without_its_query_or_fragment() {
+        let (found, unknown) = parse_identifiers("https://pubmed.ncbi.nlm.nih.gov/32939066/?dopt=Abstract 12345\nhttps://www.ncbi.nlm.nih.gov/pubmed/67890#abstract");
+        assert_eq!(found, vec![Identifier::Pmid("32939066".into()), Identifier::Pmid("12345".into()), Identifier::Pmid("67890".into())]);
+        assert!(unknown.is_empty(), "{unknown:?}");
+        // A search page names no paper, and only a link has a query.
+        assert_eq!(parse_identifier("https://pubmed.ncbi.nlm.nih.gov/?term=32939066"), None);
+        assert_eq!(parse_identifier("32939066?text"), None);
+    }
+
+    #[test]
     fn identifiers() {
         assert_eq!(parse_identifier(" https://doi.org/10.1038/S41586-020-2649-2 "), Some(Identifier::Doi("10.1038/s41586-020-2649-2".into())));
         assert_eq!(parse_identifier("PMID: 32939066"), Some(Identifier::Pmid("32939066".into())));
