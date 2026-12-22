@@ -142,11 +142,11 @@ impl ImportRun {
         self.tags = clean_strings(self.tags.iter().chain(tags));
     }
 
-    /// The job's name, as what it imports: PDFs, identifiers, or both.
+    /// The job's name, as what it imports: files, identifiers, or both.
     pub fn title(&self) -> &'static str {
         match (self.ids, self.running()) {
-            (0, true) => t("导入 PDF"),
-            (0, false) => t("PDF 导入完成"),
+            (0, true) => t("导入文件"),
+            (0, false) => t("导入完成"),
             (ids, true) if ids == self.total && self.urls == 0 => t("按 DOI / PMID 导入"),
             (ids, false) if ids == self.total && self.urls == 0 => t("DOI / PMID 导入完成"),
             (_, true) if self.urls == self.total => t("按网址导入"),
@@ -378,7 +378,7 @@ impl Workspace {
     }
 
     pub(crate) fn pick_files(&mut self, prompt: &'static str, pdfs: bool, cx: &mut Context<Self>) {
-        let extensions: Vec<SharedString> = if pdfs { vec!["pdf".into()] } else { import::EXTENSIONS.iter().map(|&extension| extension.into()).collect() };
+        let extensions: Vec<SharedString> = if pdfs { vec!["pdf".into(), wisp_core::epub::EXTENSION.into()] } else { import::EXTENSIONS.iter().map(|&extension| extension.into()).collect() };
         let picked = self.pick_paths(if pdfs { Pick::Pdfs } else { Pick::References }, Choose::Files, prompt, Some(extensions), cx);
         self.import_picked(picked, cx);
     }
@@ -397,15 +397,15 @@ impl Workspace {
         .detach();
     }
 
-    /// Folders picked: every PDF under them, tagged with the folders it lies in.
+    /// Folders picked: every PDF and EPUB under them, tagged with the folders it lies in.
     pub(crate) fn pick_folders(&mut self, cx: &mut Context<Self>) {
         let picked = self.pick_paths(Pick::PdfFolders, Choose::Folders, t("导入"), None, cx);
         self.import_picked(picked, cx);
     }
 
-    /// Files picked or dropped: PDFs become papers, reference files are
-    /// imported, and a folder gives every PDF under it, tagged with the
-    /// folders between it and the file (`import::folder_pdfs`).
+    /// Files picked or dropped: PDFs and EPUBs become papers, reference files are
+    /// imported, and a folder gives every PDF and EPUB under it, tagged with the
+    /// folders between it and the file (`import::scan_paper_folder`).
     pub fn import_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         // A library from another Wisp Study becomes a library of its own, wherever it is dropped.
         let (archives, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && archive::is_archive_name(path));
@@ -455,8 +455,11 @@ impl Workspace {
         let mut others = vec![];
         let mut empty_folders = vec![];
         for path in paths {
-            if path.is_dir() {
-                let found = import::folder_pdfs(&path);
+            if wisp_core::epub::is_epub(&path) {
+                // Before the folders: Apple Books keeps a book as one.
+                pdfs.push(Coming { path, tags: vec![], owner: None });
+            } else if path.is_dir() {
+                let found = import::scan_paper_folder(&path).files;
                 if found.is_empty() { empty_folders.push(path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()) }
                 pdfs.extend(found.into_iter().map(|(path, tags)| Coming { path, tags, owner: None }));
             } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
@@ -466,7 +469,7 @@ impl Workspace {
             }
         }
         if !empty_folders.is_empty() && pdfs.is_empty() && others.is_empty() {
-            return self.fail(tf!("文件夹「{}」里没有 PDF。", "No PDFs in folder “{}”.", empty_folders.join("」「")), cx);
+            return self.fail(tf!("文件夹「{}」里没有 PDF 或 EPUB。", "No PDFs or EPUBs in folder “{}”.", empty_folders.join("」「")), cx);
         }
         for pdf in &mut pdfs { pdf.tags.extend(chosen.iter().cloned()) }
         // A reference file is told by what it holds, whatever its name ends in (`import::parse_reference_file`), and
@@ -620,10 +623,8 @@ impl Workspace {
                         let (pages, found) = cx
                             .background_executor()
                             .spawn(async move {
-                                let pages = fulltext::file_pages(&file);
-                                if owned { return (pages, None) }
-                                let found = pages.as_ref().ok().and_then(|pages| wisp_net::recognise_paper(pages));
-                                (pages, found)
+                                if owned { return (fulltext::file_pages(&file), None) }
+                                wisp_net::read_paper_file(&file)
                             })
                             .await;
                         let done = this.update(cx, |this, cx| {
@@ -678,7 +679,8 @@ impl Workspace {
         let stem = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| t("未命名文献").into());
         let recognised = found.is_some();
         let mut paper = found.unwrap_or_else(|| Paper { title: stem.clone(), ..Default::default() });
-        paper.source = t("PDF 导入").into();
+        let book = wisp_core::epub::is_epub(path);
+        paper.source = if book { t("EPUB 导入") } else { t("PDF 导入") }.into();
         paper.tags = clean_strings(paper.tags.iter().chain(tags));
         let mut row = ImportRow { name: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| stem.clone()), outcome: Imported::Added, paper_id: None, unrecognised: false, textless: String::new(), no_pdf: String::new() };
         let stored = (|| -> anyhow::Result<()> {
@@ -725,9 +727,11 @@ impl Workspace {
         // One file says the tags it was taken in under after its sentence, which then ends in a full stop.
         let under = if matches!(row.outcome, Imported::Added | Imported::Attached) { under_tags(tags, 1) } else { String::new() };
         let said = match &row.outcome {
+            Imported::Added if row.unrecognised && book => tf!("已添加「{stem}」。书里没有写明题目，用的是文件名。", "Added “{stem}”. The book does not state its title, so the file name is used."),
             Imported::Added if row.unrecognised => tf!("已添加「{stem}」。没有识别出 DOI：可以在文献详情里「按题目补全」。", "Added “{stem}”. DOI not detected; use “Look up by title” in paper details."),
             Imported::Added if !under.is_empty() && row.textless.is_empty() => tf!("已添加「{title}」。", "Added “{title}”."),
             Imported::Added => tf!("已添加：{title}", "Added: {title}"),
+            Imported::Attached | Imported::Brought if book => tf!("「{stem}」已在文献库中，EPUB 已附到原条目。", "“{stem}” is already in this library. EPUB attached to existing record."),
             Imported::Attached | Imported::Brought => tf!("「{stem}」已在文献库中，PDF 已附到原条目。", "“{stem}” is already in this library. PDF attached to existing record."),
             Imported::InTrash => tf!("「{stem}」对应的文献在回收站中，未导入。", "“{stem}” is in trash and was not imported."),
             Imported::Held => tf!("「{stem}」已在文献库中。", "“{stem}” is already in this library."),

@@ -179,7 +179,7 @@ impl Library {
 impl Workspace {
     /// Reading mode holds the pages alone: the PDF of one paper, its conversation not asked to stand beside it.
     pub fn immersed(&self) -> bool {
-        self.lib.as_ref().is_some_and(|lib| lib.reading && !lib.bars && lib.tab == Tab::Pdf && lib.selected.is_some() && lib.pins.is_empty() && lib.pdf.is_some())
+        self.lib.as_ref().is_some_and(|lib| lib.reading && !lib.bars && lib.tab == Tab::Pdf && lib.selected.is_some() && lib.pins.is_empty() && lib.pdf.is_some() && !lib.book_shown())
     }
 
     /// The paper is the one read a moment ago, in another library now (shelve.rs): reading goes on, it does not start.

@@ -14,6 +14,7 @@
 //! - `extract`  提取: a model's proposals for the custom fields of a paper, each with a sentence of the source
 //! - `figure`   图片库: pieces of PDF pages kept as pictures, and the caption a page gives each
 //! - `glance`   a PDF only looked at: whether nothing was done in the conversation made for it, and taking that away
+//! - `epub`     a book in EPUB: its record, contents, words and pictures, and the pages it is counted by
 //! - `elsewhere` the PDFs other libraries hold of papers this one has without, and one brought here on the same bytes
 //! - `excerpt`  方法库 and 导言库: methods and introductions kept in a paper's own words, leading back to their page
 //! - `journals` 期刊分区与影响因子: the JCR, 中科院 and 新锐 tables the app carries, and finding a paper's journal in them
@@ -107,6 +108,7 @@ pub mod explore;
 pub mod explore_check;
 pub mod explore_shelf;
 pub mod export;
+pub mod epub;
 pub mod excerpt;
 pub mod extension;
 pub mod extract;

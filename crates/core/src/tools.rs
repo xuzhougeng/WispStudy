@@ -180,7 +180,7 @@ pub fn catalog() -> Vec<ToolDef> {
             "path": {"type": "string", "description": "用户指定的 .wispstudy 文件路径；已有文件不会覆盖。"},
             "attachments": {"type": "boolean", "description": "是否包含全文 PDF 和其他附件，默认 true。为 false 时文件小得多，但对方的文献没有全文，PDF 上的标注和读出的全文也不带过去。"},
         }), &["path"]),
-        scoped("import_pdf", "导入本地 PDF", "复制本地 PDF 到文献库；path 也可以是文件夹，递归导入其中的 PDF，子文件夹名称转为标签。离线读取前两页中的 DOI，未补全的题目使用文件名；不联网查询元数据。已有文献保留原记录并补附件，回收站条目跳过。返回逐项结果；failed 表示存在导入问题的项数，textless 表示已保存但没有读出全文的项数。", json!({
+        scoped("import_pdf", "导入本地 PDF", "复制本地 PDF 或 EPUB 到文献库；path 也可以是文件夹，递归导入其中的 PDF 和 EPUB，子文件夹名称转为标签。离线读取 PDF 前两页中的 DOI，未补全的题目使用文件名，EPUB 用书里自带的书目信息；不联网查询元数据。已有文献保留原记录并补附件，回收站条目跳过。返回逐项结果；failed 表示存在导入问题的项数，textless 表示已保存但没有读出全文的项数。", json!({
             "path": {"type": "string", "description": "本机 PDF 或文件夹路径，建议使用绝对路径。"},
             "paperId": {"type": "string", "description": "把单个 PDF 附到这篇已有文献；不能与文件夹一起使用。"},
         }), &["path"]),

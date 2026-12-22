@@ -445,7 +445,7 @@ impl Workspace {
             MenuKind::ExploreGround(_) | MenuKind::ExploreIdea(_) => (items, breaks) = self.explore_menu(&kind),
             MenuKind::Add => {
                 items.push(item(t("通过 DOI / PMID / 网址添加…"), Cmd::AddById));
-                items.push(item(t("导入 PDF 文件…"), Cmd::ImportPdfs));
+                items.push(item(t("导入 PDF 或 EPUB…"), Cmd::ImportPdfs));
                 items.push(item(t("导入文件夹…"), Cmd::ImportFolder));
                 items.push(item(t("导入题录文件…"), Cmd::ImportReferences));
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));
@@ -583,7 +583,7 @@ impl Workspace {
                 // The paper's main text and each PDF attachment, the one read ticked.
                 let Some(lib) = &self.lib else { return };
                 let Some(paper) = lib.selected.clone() else { return };
-                let shown = lib.pdf_file(&paper).map(|f| f.id.clone());
+                let shown = lib.book_file(&paper).or(lib.pdf_file(&paper)).map(|f| f.id.clone());
                 // The file in the other half is said so: chosen, it is the half worked in.
                 let other = lib.beside.as_ref().map(|beside| beside.view.read(cx).resource_id().to_string());
                 for (id, label) in lib.pdf_choices(&paper) {

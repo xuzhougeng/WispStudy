@@ -140,11 +140,12 @@ pub(super) fn zotero_libraries(args: &Value) -> Result<Value> {
 pub(super) fn import_pdf(store: &mut Store, args: &Value) -> Result<Value> {
     let path = input_path(args)?;
     let paper_id = text(args, "paperId")?;
-    if path.is_dir() && !paper_id.is_empty() { bail!("paperId 只能用于单个 PDF，不能用于文件夹。") }
+    let folder = path.is_dir() && !crate::epub::is_epub(&path);
+    if folder && !paper_id.is_empty() { bail!("paperId 只能用于单个 PDF 或 EPUB，不能用于文件夹。") }
     // Validate an explicit destination before starting any work.
     let target = if paper_id.is_empty() { None } else { Some(store.get_paper(paper_id)?) };
-    let scanned = if path.is_dir() { import::scan_pdf_folder(&path) } else { import::PdfFolder { files: vec![(path.clone(), vec![])], errors: vec![] } };
-    if scanned.files.is_empty() && scanned.errors.is_empty() { bail!("文件夹 {} 中没有 PDF。", path.display()) }
+    let scanned = if folder { import::scan_paper_folder(&path) } else { import::PdfFolder { files: vec![(path.clone(), vec![])], errors: vec![] } };
+    if scanned.files.is_empty() && scanned.errors.is_empty() { bail!("文件夹 {} 中没有 PDF 或 EPUB。", path.display()) }
     let mut rows: Vec<Row> = scanned.errors.into_iter().map(|(path, error)| Row { path: Some(path), record: zotero::Row { problems: vec![error], ..Default::default() }, ..Default::default() }).collect();
     for (file, tags) in scanned.files {
         let mut row = Row { path: Some(file.clone()), ..Default::default() };
@@ -155,22 +156,28 @@ pub(super) fn import_pdf(store: &mut Store, args: &Value) -> Result<Value> {
 }
 
 fn import_one_pdf(store: &mut Store, path: &Path, tags: &[String], target: Option<&Paper>, row: &mut Row) -> Result<()> {
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { bail!("请选择 PDF 文件：{}", path.display()) }
+    let book = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(crate::epub::EXTENSION));
+    if !book && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { bail!("请选择 PDF 或 EPUB 文件：{}", path.display()) }
     // Reject a missing file or a disguised HTML download before adding a
     // paper. A genuine PDF without readable text is still worth collecting.
-    let mut header = vec![];
-    std::fs::File::open(path)?.take(1024).read_to_end(&mut header)?;
-    if !crate::openaccess::is_pdf(&header) { bail!("文件没有 PDF 标识：{}", path.display()) }
-    let pages = fulltext::file_pages(path);
+    if !path.is_dir() {
+        let mut header = vec![];
+        std::fs::File::open(path)?.take(1024).read_to_end(&mut header)?;
+        if !book && !crate::openaccess::is_pdf(&header) { bail!("文件没有 PDF 标识：{}", path.display()) }
+        if book && !header.starts_with(b"PK") { bail!("文件不是 EPUB：{}", path.display()) }
+    }
+    // A book has a record of its own; a PDF has the DOI on its first pages.
+    let (own, pages) = if book { crate::epub::taken(path) } else { (None, fulltext::file_pages(path)) };
     // The same file under another name is the paper that holds it, whether or not it names a DOI.
     let held = match target {
         Some(_) => None,
         None => store.paper_holding(path)?.map(|id| store.get_paper(&id)).transpose()?,
     };
-    let paper = target.cloned().or(held).unwrap_or_else(|| Paper {
+    let own = own.map(|own| Paper { source: "EPUB 导入".into(), tags: tags.to_vec(), ..own });
+    let paper = target.cloned().or(held).or(own).unwrap_or_else(|| Paper {
         title: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
         doi: pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n"))).unwrap_or_default(),
-        source: "PDF 导入".into(),
+        source: if book { "EPUB 导入" } else { "PDF 导入" }.into(),
         tags: tags.to_vec(),
         ..Default::default()
     });
@@ -908,6 +915,33 @@ mod tests {
         std::fs::create_dir(&empty).unwrap();
         assert!(fixture.call("import_pdf", json!({"path": empty})).unwrap_err().contains("没有 PDF"));
         assert!(!import::scan_pdf_folder(&fixture.root.join("missing")).errors.is_empty());
+    }
+
+    #[test]
+    fn an_epub_comes_in_under_its_own_record() {
+        let fixture = Fixture::new();
+        let folder = fixture.root.join("in");
+        std::fs::create_dir_all(folder.join("植物")).unwrap();
+        let bytes = crate::epub::tests::book(&[]);
+        std::fs::write(folder.join("植物/下载.epub"), &bytes).unwrap();
+        std::fs::write(folder.join("page.epub"), "<html>log in</html>").unwrap();
+        let taken = fixture.call("import_pdf", json!({"path": folder})).unwrap();
+        assert_eq!((taken["total"].as_u64(), taken["added"].as_u64(), taken["failed"].as_u64()), (Some(2), Some(1), Some(1)));
+        let id = taken["results"].as_array().unwrap().iter().find_map(|row| row["paperId"].as_str()).unwrap().to_string();
+        let paper = fixture.store().get_paper(&id).unwrap();
+        assert_eq!((paper.title.as_str(), paper.year, paper.source.as_str(), paper.fulltext.as_str()), ("Roots & Water", Some(2021), "EPUB 导入", "stored"));
+        assert_eq!(paper.tags, ["植物"]);
+        let read = fixture.call("read_fulltext", json!({"paperId": id})).unwrap();
+        assert!(read["pages"][0]["text"].as_str().unwrap().contains("Roots grow toward water"));
+        // The same book as Apple Books keeps it, a folder: that paper again, and one file.
+        let kept = fixture.root.join("Roots.epub");
+        crate::epub::tests::unpack(&bytes, &kept);
+        let first = fixture.call("import_pdf", json!({"path": kept})).unwrap();
+        assert_eq!((first["added"].as_u64(), first["results"][0]["paperId"].as_str()), (Some(0), Some(id.as_str())));
+        let again = fixture.call("import_pdf", json!({"path": kept, "paperId": id})).unwrap();
+        assert_eq!((again["filesAdded"].as_u64(), again["filesExisting"].as_u64()), (Some(0), Some(1)));
+        let store = fixture.store();
+        for file in store.paper_files(&id).unwrap() { assert!(store.file_path(&file).is_file() && crate::epub::Book::open(&store.file_path(&file)).is_ok()) }
     }
 
     #[test]

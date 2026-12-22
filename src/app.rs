@@ -472,6 +472,8 @@ pub struct Library {
     pub retractions: crate::retractions::Known,
     /// The viewer of the file worked in: the toolbar, the keys and a citation followed speak of it.
     pub pdf: Option<Entity<PdfView>>,
+    /// The EPUB read where the PDF would be (`book.rs`).
+    pub book: Option<crate::book::Reading>,
     /// 朗读: the file on show read aloud, and how it stood when last drawn. It belongs to the viewer:
     /// another file on show, or the library closed, stops it (dropping it stops the sound).
     pub aloud: Option<crate::read_aloud::Reading>,
@@ -1659,6 +1661,7 @@ impl Workspace {
             notes,
             notes_typed: 0,
             pdf: None,
+            book: None,
             aloud: None,
             aloud_shown: None,
             seek_bar: (0., 0.),

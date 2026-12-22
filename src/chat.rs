@@ -239,7 +239,7 @@ const COLUMN_SHARE: f32 = 0.75;
 
 /// The reading width of 设置 › 外观 (the manuscript's) at the interface's text size: a larger text keeps as many
 /// characters to a line instead of fewer.
-fn reading_width() -> f32 {
+pub(crate) fn reading_width() -> f32 {
     f32::from(theme::manuscript_width()) * f32::from(text_px(1.))
 }
 
@@ -991,7 +991,7 @@ impl Workspace {
             Some(ai::Quoted::Elsewhere(at) | ai::Quoted::Begins(at, _)) => Some(*at),
             _ => row.page,
         };
-        let has_pdf = self.lib.as_ref().is_some_and(|lib| lib.pdf_file(&row.paper_id).is_some());
+        let has_pdf = self.lib.as_ref().is_some_and(|lib| lib.readable(&row.paper_id));
         let basis = match row.source { wisp_core::review::EvidenceSource::Unknown | wisp_core::review::EvidenceSource::FullText => String::new(), other => tf!(" · 依据{}", " · Based on {}", t(evidence_source_name(&other))) };
         let source = format!("{}{}{basis}", row.paper_title, row.page.map(|page| format!(" · p.{page}")).unwrap_or_default());
         let warning = if !row.source_available { Some(t("来源已不在文献库里（或在回收站），恢复后才能判断。").to_string()) }
@@ -1155,7 +1155,7 @@ impl Workspace {
             None if several > 1 => tf!("将提供并排的这 {several} 篇文献的记录和全文", "Will provide the records and full texts of the {several} papers side by side"),
             None if talk == Talk::Paper => {
                 let id = lib.selected.clone().unwrap_or_default();
-                let line = match lib.main_pdf(&id).map(|f| lib.store.fulltext_pages(&f.id)) {
+                let line = match lib.main_file(&id).map(|f| lib.store.fulltext_pages(&f.id)) {
                     Some(Ok(Some(Ok(pages)))) => tf!("将提供这篇文献的记录和 {} 页全文", "Will provide this paper's record and {} full-text pages", pages.len()),
                     Some(Ok(Some(Err(error)))) => tf!("全文无法读取（{error}），将只提供记录和摘要", "Cannot read full text ({error}); only record and abstract will be provided"),
                     Some(_) => t("全文的文字还在提取，现在提问只会用到记录和摘要").to_string(),

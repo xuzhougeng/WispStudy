@@ -361,7 +361,7 @@ impl Workspace {
         let cursor = titles.cursor.as_ref().filter(|_| !titles.put_away).and_then(|id| rows.iter().find(|p| p.id == *id)).map(|paper| {
             let beside = lib.selected.as_deref() == Some(paper.id.as_str());
             let close = ui::ghost_button("titles-cursor-close", Some("x"), None).h(text_px(24.)).min_w(px(24.)).tooltip(ui::tip(t("收起详情"))).on_click(self.on(Cmd::Titles(Do::Close), cx));
-            let open = ui::ghost_button("titles-beside", Some("file-text"), Some(if beside { t("收起").into() } else if lib.pdf_file(&paper.id).is_some() { t("对照 PDF").into() } else { t("完整记录").into() })).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::ScreenBeside, cx));
+            let open = ui::ghost_button("titles-beside", Some("file-text"), Some(if beside { t("收起").into() } else if lib.readable(&paper.id) { t("对照 PDF").into() } else { t("完整记录").into() })).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::ScreenBeside, cx));
             let mut about: Vec<String> = vec![crate::i18n::short_authors(paper), paper.journal.clone(), paper.year.map(|y| y.to_string()).unwrap_or_default()];
             about.retain(|part| !part.is_empty());
             let summary = if paper.abstract_text.trim().is_empty() { div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("没有摘要。")) } else { self.selectable(format!("titles-abstract-{}", paper.id), paper.abstract_text.clone(), cx).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()) };

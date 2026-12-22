@@ -315,7 +315,7 @@ impl Workspace {
         let id = hit.paper_id.clone();
         // The file is a PDF of the paper's; the main text is named by none, as a citation names it.
         let pdf = lib.paper_files(&id).into_iter().any(|f| f.id == hit.file && f.format == "pdf");
-        let file = (lib.main_pdf(&id).map(|f| f.id.as_str()) != Some(hit.file.as_str())).then(|| hit.file.clone());
+        let file = (lib.main_file(&id).map(|f| f.id.as_str()) != Some(hit.file.as_str())).then(|| hit.file.clone());
         match hit.place {
             Place::Text if pdf => self.run(Cmd::GotoFile(id, file, Some(hit.page), hit.passage.clone()), window, cx),
             Place::Mark if pdf => {

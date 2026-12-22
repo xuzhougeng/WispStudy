@@ -603,7 +603,7 @@ impl Workspace {
     /// them (`S1`, as `Store::attachment_pages` and the answers count them).
     fn figure_files(&self, paper: &str) -> Vec<(String, PathBuf, Option<usize>)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
-        let main = lib.main_pdf(paper);
+        let main = lib.main_file(paper);
         let mut files: Vec<(String, PathBuf, Option<usize>)> = main.iter().map(|file| (file.id.clone(), lib.store.file_path(file), None)).collect();
         for (n, file) in lib.attachments(paper).into_iter().enumerate() {
             if main.is_some_and(|main| main.id == file.id) { continue }
@@ -812,7 +812,7 @@ impl Workspace {
     /// citation's page is gone to: beside the conversation where there is room.
     fn goto_figure(&mut self, paper: String, figure: FigureOffer, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
-        let file = (lib.main_pdf(&paper).map(|f| f.id.as_str()) != Some(figure.file.as_str())).then(|| figure.file.clone());
+        let file = (lib.main_file(&paper).map(|f| f.id.as_str()) != Some(figure.file.as_str())).then(|| figure.file.clone());
         let mut beside = lib.tab == Tab::Ask && lib.talk_papers().contains(&paper);
         self.show_file(&paper, file, cx);
         self.select(Some(paper), window, cx);

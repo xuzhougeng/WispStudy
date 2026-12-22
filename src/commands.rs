@@ -151,6 +151,8 @@ pub enum Cmd {
     Groups(crate::groups::Do),
     /// 延伸出新库: a library made out of another one, and its dialog (`derive.rs`).
     Derive(crate::derive::Do),
+    /// An EPUB read in the window (`book.rs`).
+    Book(crate::book::Do),
     /// 笔记: a library's notes as one list, the notebook on the home page that lists every library's, and the way
     /// from a paper to its notes (`notebook.rs`).
     Notebook(crate::notebook::Do),
@@ -1895,7 +1897,7 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.selected.is_some()) {
                     (lib.reading, lib.bars) = (!lib.reading, false);
                     // Reading starts at the paper itself: the PDF, when there is one and the record was on show.
-                    if lib.reading && lib.tab == Tab::Info && lib.selected.clone().is_some_and(|id| lib.pdf_file(&id).is_some()) { lib.tab = Tab::Pdf }
+                    if lib.reading && lib.tab == Tab::Info && lib.selected.clone().is_some_and(|id| lib.readable(&id)) { lib.tab = Tab::Pdf }
                 }
                 self.ensure_pdf(cx);
             }
@@ -2000,7 +2002,7 @@ impl Workspace {
                 let Some(lib) = self.lib.as_mut() else { return };
                 // Read where there is room: beside the paper's conversation when it is open, else on the PDF tab.
                 if !(lib.tab == Tab::Ask && lib.split) { lib.tab = Tab::Pdf }
-                let main = lib.main_pdf(&paper).map(|f| f.id.clone());
+                let main = lib.main_file(&paper).map(|f| f.id.clone());
                 self.show_file(&paper, (main.as_deref() != Some(file.as_str())).then_some(file), cx);
                 cx.notify();
             }
@@ -2083,12 +2085,15 @@ impl Workspace {
             Cmd::PdfOverview => {
                 if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.toggle_overview(cx)) }
             }
+            Cmd::PdfFind(on) if self.lib.as_ref().is_some_and(|lib| lib.book_shown()) => self.book_do(crate::book::Do::Find(on), window, cx),
+            Cmd::Book(what) => self.book_do(what, window, cx),
             Cmd::PdfFind(on) => {
                 if let Some(pdf) = self.lib.as_ref().filter(|lib| lib.selected.is_some() && lib.pdf_on_show()).and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.show_finder(on, window, cx)) }
             }
             Cmd::AskPdfPage => {
-                let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) else { return };
-                let (page, count) = { let view = pdf.read(cx); (view.current_page(), view.page_count()) };
+                let book = self.lib.as_ref().filter(|lib| lib.book_shown()).and_then(|lib| lib.book.as_ref()).and_then(|book| book.pages());
+                let pdf = || self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map(|pdf| { let view = pdf.read(cx); (view.current_page(), view.page_count()) });
+                let Some((page, count)) = book.or_else(pdf) else { return };
                 if count == 0 { return }
                 self.modal_subscriptions.clear();
                 self.modal_error.clear();
@@ -2694,7 +2699,7 @@ impl Workspace {
                 if page.is_some() { self.show_file(&id, file, cx) }
                 // Cited from the paper's own conversation: the PDF opens to its right, where the window has room.
                 // (Among several papers side by side, the one cited is worked in where it is.)
-                let mut beside = self.lib.as_ref().is_some_and(|lib| lib.tab == Tab::Ask && lib.talk_papers().contains(&id) && lib.pdf_file(&id).is_some()) && page.is_some();
+                let mut beside = self.lib.as_ref().is_some_and(|lib| lib.tab == Tab::Ask && lib.talk_papers().contains(&id) && lib.readable(&id)) && page.is_some();
                 self.select(Some(id), window, cx);
                 if beside {
                     self.run(Cmd::BesidePdf(true), window, cx);
@@ -2704,6 +2709,7 @@ impl Workspace {
                 if let Some(page) = page && let Some(lib) = self.lib.as_mut() {
                     if !beside { lib.tab = Tab::Pdf }
                     self.ensure_pdf(cx);
+                    if self.book_to(page, &quote, cx) { return }
                     if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) {
                         pdf.update(cx, |pdf, cx| pdf.find(page, &quote, cx));
                     }
@@ -3079,7 +3085,8 @@ impl Workspace {
         let in_settings = self.settings_view.is_some();
         // ⌘+ / ⌘- / ⌘0 are the PDF's size while one is on show. Anywhere else, the home page and the settings
         // included, they are the size of the interface's text (设置 › 外观's 字号), as in a browser.
-        let pdf_shown = !in_settings && self.lib.as_ref().is_some_and(|lib| lib.selected.is_some() && lib.pdf.is_some() && (lib.tab == Tab::Pdf || lib.split));
+        // (An EPUB is set in the interface's own letters: there they are the size of its text.)
+        let pdf_shown = !in_settings && self.lib.as_ref().is_some_and(|lib| lib.selected.is_some() && lib.pdf.is_some() && !lib.book_shown() && (lib.tab == Tab::Pdf || lib.split));
         let cmd = match id {
             "zoom-in" | "zoom-out" | "zoom-fit" if !pdf_shown && self.picture_zoom_key(id, window, cx) => return,
             "zoom-in" | "zoom-out" | "zoom-fit" if !pdf_shown => return self.step_text_size(match id { "zoom-in" => Some(1.), "zoom-out" => Some(-1.), _ => None }, window, cx),
@@ -3118,7 +3125,7 @@ impl Workspace {
             // about) or stands beside a page that is not the list of papers is that: its PDF is searched wherever the
             // keyboard is, not only once a page was clicked. Beside the full list the key stays the list's, and beside
             // a manuscript the manuscript's; a PDF with the keyboard looks in itself in any layout (pdf.rs).
-            "search" if self.lib.as_ref().is_some_and(|l| l.selected.is_some() && l.pdf.is_some() && l.pdf_on_show() && (l.reading || !matches!(l.page, Page::Papers | Page::Write))) || (pdf_shown && self.asking(window)) => Cmd::PdfFind(true),
+            "search" if self.lib.as_ref().is_some_and(|l| l.selected.is_some() && (l.pdf.is_some() || l.book.is_some()) && l.pdf_on_show() && (l.reading || !matches!(l.page, Page::Papers | Page::Write))) || (pdf_shown && self.asking(window)) => Cmd::PdfFind(true),
             // Over the pages of reading mode: the paper's conversation and the way through it, under the keys of the assistant and the sidebar.
             "ask" if self.immersed() => Cmd::Immersed(crate::immersed::Do::Toggle(crate::immersed::Panel::Talk)),
             "sidebar" if self.immersed() => Cmd::Immersed(crate::immersed::Do::Toggle(crate::immersed::Panel::Nav)),

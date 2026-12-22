@@ -249,7 +249,7 @@ impl Workspace {
                 ("notebook-text", "笔记", "", Cmd::SetPage(Page::Notes)),
                 ("bin", "回收站", "", Cmd::SetPage(Page::Trash)),
                 ("plus", "通过 DOI / PMID / 网址添加…", "add", Cmd::AddById),
-                ("plus", "导入 PDF 文件…", "import-pdf", Cmd::ImportPdfs),
+                ("plus", "导入 PDF 或 EPUB…", "import-pdf", Cmd::ImportPdfs),
                 ("plus", "导入文件夹…", "", Cmd::ImportFolder),
                 ("plus", "导入题录文件…", "", Cmd::ImportReferences),
                 ("plus", "从 Zotero 导入…", "", Cmd::ImportZotero),
@@ -270,7 +270,7 @@ impl Workspace {
                 fixed.push(if self.settings.agent_writing { ("pen-line", "换到「自己写」", "write-mode", Cmd::Agent(Do::Mode(false))) } else { ("sparkle", "换到「助手写」", "write-mode", Cmd::Agent(Do::Mode(true))) });
             }
             // The PDF on show is searched; no key beside it, since beside the full list the search key is the list's.
-            if lib.selected.is_some() && lib.pdf.is_some() && lib.pdf_on_show() { fixed.push(("search", "在 PDF 里查找", "", Cmd::PdfFind(true))) }
+            if lib.selected.is_some() && lib.book_shown() { fixed.push(("search", "在书里查找", "", Cmd::PdfFind(true))) } else if lib.selected.is_some() && lib.pdf.is_some() && lib.pdf_on_show() { fixed.push(("search", "在 PDF 里查找", "", Cmd::PdfFind(true))) }
             // A paper asked about with its PDF beside: the two change places.
             if lib.selected.is_some() && lib.tab == crate::app::Tab::Ask && lib.split && !self.settings.floating.on { fixed.push(("arrow-left-right", "交换 PDF 与提问的位置", "", Cmd::SwapPanes)) }
             fixed.push(("arrow-left", "回到所有文献库", "home", Cmd::GoHome));

@@ -240,7 +240,7 @@ impl Workspace {
         let cursor = confirm.cursor.as_ref().filter(|_| !confirm.put_away).and_then(|id| rows.iter().find(|(p, _)| p.id == *id)).map(|(paper, _)| {
             let beside = lib.selected.as_deref() == Some(paper.id.as_str());
             let close = ui::ghost_button("confirm-cursor-close", Some("x"), None).h(text_px(24.)).min_w(px(24.)).tooltip(ui::tip(t("收起详情"))).on_click(self.on(Cmd::ConfirmClose, cx));
-            let open = ui::ghost_button("confirm-beside", Some("file-text"), Some(if beside { t("收起").into() } else if lib.pdf_file(&paper.id).is_some() { t("对照 PDF").into() } else { t("完整记录").into() })).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::ScreenBeside, cx));
+            let open = ui::ghost_button("confirm-beside", Some("file-text"), Some(if beside { t("收起").into() } else if lib.readable(&paper.id) { t("对照 PDF").into() } else { t("完整记录").into() })).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::ScreenBeside, cx));
             div()
                 .id("confirm-cursor")
                 .flex()

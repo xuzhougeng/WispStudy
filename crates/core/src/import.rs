@@ -979,7 +979,16 @@ pub struct PdfFolder {
 /// Like the window's folder picker, with traversal failures retained for a
 /// batch caller instead of silently reporting an unreadable folder as empty.
 pub fn scan_pdf_folder(root: &std::path::Path) -> PdfFolder {
-    fn walk(dir: &std::path::Path, tags: &[String], out: &mut PdfFolder) {
+    scan_folder(root, false)
+}
+
+/// The PDFs and the EPUBs under a folder, as `scan_pdf_folder` has the PDFs: what a person's folder is taken in by.
+pub fn scan_paper_folder(root: &std::path::Path) -> PdfFolder {
+    scan_folder(root, true)
+}
+
+fn scan_folder(root: &std::path::Path, books: bool) -> PdfFolder {
+    fn walk(dir: &std::path::Path, tags: &[String], books: bool, out: &mut PdfFolder) {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(error) => { out.errors.push((dir.to_path_buf(), error.to_string())); return }
@@ -997,17 +1006,20 @@ pub fn scan_pdf_folder(root: &std::path::Path) -> PdfFolder {
                 Ok(kind) => kind,
                 Err(error) => { out.errors.push((path, error.to_string())); continue }
             };
-            if kind.is_dir() {
+            if books && crate::epub::is_epub(&path) {
+                // Also one that is a folder, as Apple Books keeps them.
+                out.files.push((path, tags.to_vec()));
+            } else if kind.is_dir() {
                 let mut inner = tags.to_vec();
                 inner.push(name);
-                walk(&path, &clean_strings(inner), out);
+                walk(&path, &clean_strings(inner), books, out);
             } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) && (kind.is_file() || path.is_file()) {
                 out.files.push((path, tags.to_vec()));
             }
         }
     }
     let mut out = PdfFolder::default();
-    walk(root, &[], &mut out);
+    walk(root, &[], books, &mut out);
     out
 }
 

@@ -282,6 +282,19 @@ pub fn recognise_paper(pages: &[String]) -> Option<Paper> {
     lookup::recognise(pages, &get_text).paper
 }
 
+/// The text of a file about to join a library, and the paper it is, asked of the databases by the DOI it prints: a PDF
+/// (`recognise_paper`), or an EPUB, which has a record of its own (`lookup::recognise_book`).
+pub fn read_paper_file(path: &std::path::Path) -> (Result<Vec<String>, String>, Option<Paper>) {
+    if wisp_core::epub::is_epub(path) {
+        let (own, pages) = wisp_core::epub::taken(path);
+        let found = lookup::recognise_book(own, pages.as_deref().unwrap_or_default(), &get_text);
+        return (pages, found);
+    }
+    let pages = wisp_core::fulltext::file_pages(path);
+    let found = pages.as_ref().ok().and_then(|pages| recognise_paper(pages));
+    (pages, found)
+}
+
 /// The newest published release, read off the redirect `url` answers with
 /// (`update::latest_url()`); `None` when nothing has been published. Only
 /// the redirect is read: no page or package is fetched.

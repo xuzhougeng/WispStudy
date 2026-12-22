@@ -73,7 +73,7 @@ impl Over {
 impl Workspace {
     /// The paper's conversation beside its PDF: the panel is asking, there is a PDF, and room for both.
     pub fn paper_beside(&self, window: &Window) -> bool {
-        self.lib.as_ref().is_some_and(|lib| lib.split && lib.tab == Tab::Ask && lib.selected.as_deref().is_some_and(|id| lib.pdf_file(id).is_some())) && self.detail_width(window) >= crate::detail::SPLIT_MIN
+        self.lib.as_ref().is_some_and(|lib| lib.split && lib.tab == Tab::Ask && lib.selected.as_deref().is_some_and(|id| lib.readable(id))) && self.detail_width(window) >= crate::detail::SPLIT_MIN
     }
 
     /// Whether the header of the conversation beside the PDF has the button that lets it float instead (`render_chat`).
