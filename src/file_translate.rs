@@ -6,6 +6,10 @@
 //! What was translated is kept with the file while it is on the list, by language and model: after a stop, a failure or
 //! another look (只要译文, 双语对照) only what is missing is asked for. So there is one button for all of it: 开始翻译 brings
 //! every file of the list to what the options say.
+//!
+//! The files are of one table of terms: it is settled over all that wait before the first is translated, and one that
+//! comes later is asked about with what is settled, so that a word is said one way in the proposal, the slides and
+//! the protocol.
 
 use crate::app::{Cmd, MenuKind, Workspace};
 use crate::i18n::t;
@@ -15,16 +19,16 @@ use crate::settings::segmented;
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wisp_core::ai::Profile;
-use wisp_core::inplace::{Document, EXTENSIONS, Kind};
+use wisp_core::inplace::{Document, EXTENSIONS, Kind, terms_language};
 use wisp_core::settings::Task;
 use wisp_core::{epub, manuscript, pdfpages};
-use wisp_net::inplace::{Grounds, Job, Progress};
+use wisp_net::inplace::{Grounds, Job, Progress, Terms};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
@@ -46,8 +50,12 @@ pub enum Do {
     SaveAs(u64),
 }
 
-/// What a translation was made with: the language and the model.
-type Made = (String, String);
+/// What a translation was made with: the language, the model and what the person asks of translations.
+type Made = (String, String, String);
+
+/// The terms settled for the files of the list, for a language beside Chinese, a model and what the person asks.
+#[derive(Clone, Default)]
+struct Table { pairs: Vec<(String, String)>, read: HashSet<u64> }
 
 /// A result: what it was made with, and what the person should know of it.
 struct Done {
@@ -96,6 +104,7 @@ pub struct FileTranslate {
     model: Option<String>,
     /// The file that is being gone through, and what ends that.
     run: Option<(u64, Arc<AtomicBool>)>,
+    terms: HashMap<Made, Table>,
     scroll: ScrollHandle,
 }
 
@@ -116,10 +125,10 @@ fn language_label(code: &str) -> &'static str {
 
 impl Entry {
     /// Whether the options ask for something the file has not got yet.
-    fn behind(&self, chosen: &str, both: bool, model: &str) -> bool {
+    fn behind(&self, chosen: &str, both: bool, model: &str, usual: &str) -> bool {
         if matches!(self.state, State::Reading | State::Waiting | State::Running | State::Writing) || self.file.is_none() || self.wanted.1 == 0 { return false }
         let to = target(chosen, self.from);
-        !self.done.as_ref().is_some_and(|done| done.made == (to, model.to_string()) && done.both == both && done.missing == 0)
+        !self.done.as_ref().is_some_and(|done| done.made == (to, model.to_string(), usual.to_string()) && done.both == both && done.missing == 0)
     }
 
     fn count(&mut self, chosen: &str) {
@@ -172,9 +181,9 @@ impl Workspace {
                 if let Some(missing) = profile.missing() {
                     return self.say_with(tf!("翻译用的模型{}。", "The model for translating is not set up yet: {}.", t(missing)), t("去设置"), Cmd::OpenSettings(crate::settings::SettingsPage::Ai), cx);
                 }
-                let (to, both) = (self.settings.file_language.clone(), self.settings.file_both);
+                let (to, both, usual) = (self.settings.file_language.clone(), self.settings.file_both, self.settings.translation_prompt.clone());
                 for file in &mut self.file_translate.files {
-                    if file.behind(&to, both, &profile.id) { file.state = State::Waiting }
+                    if file.behind(&to, both, &profile.id, &usual) { file.state = State::Waiting }
                 }
                 self.file_translate_next(cx);
             }
@@ -261,8 +270,8 @@ impl Workspace {
         let (usual, workers) = (self.settings.translation_prompt.clone(), self.settings.translate_workers);
         let Some(entry) = self.file_translate.files.iter_mut().find(|file| matches!(file.state, State::Waiting)) else { return };
         let Some(file) = entry.file.clone() else { return };
-        let (id, path, to) = (entry.id, entry.path.clone(), target(&chosen, entry.from));
-        let made: Made = (to.clone(), profile.id.clone());
+        let (id, path, entry_from, to) = (entry.id, entry.path.clone(), entry.from, target(&chosen, entry.from));
+        let made: Made = (to.clone(), profile.id.clone(), usual.clone());
         let known = entry.said.take().filter(|(with, _)| *with == made).map(|(_, said)| said).unwrap_or_default();
         entry.count(&chosen);
         (entry.state, entry.progress) = (State::Running, Progress { total: entry.wanted.1, ..Progress::default() });
@@ -270,10 +279,30 @@ impl Workspace {
         let stop = Arc::new(AtomicBool::new(false));
         self.file_translate.run = Some((id, stop.clone()));
         cx.notify();
-        let job = Job::new(&file, &to, profile, &usual, workers);
+        // The terms of every file that is to be translated and was not read for them, this one among them; none where
+        // this one has all its paragraphs and is only written anew.
+        let other = terms_language(entry_from, &to).map(str::to_string);
+        let of: Made = (other.clone().unwrap_or_default(), profile.id.clone(), usual.clone());
+        let mut table = self.file_translate.terms.get(&of).cloned().unwrap_or_default();
+        let whole = file.wanted(&to).iter().all(|at| known.contains_key(&file.units[*at].text));
+        let unread: Vec<(u64, Arc<Document>)> = self.file_translate.files.iter()
+            .filter(|entry| !whole && !table.read.contains(&entry.id) && (entry.id == id || matches!(entry.state, State::Waiting)))
+            .filter(|entry| other.is_some() && terms_language(entry.from, &target(&chosen, entry.from)) == other.as_deref())
+            .filter_map(|entry| Some((entry.id, entry.file.clone()?))).collect();
+        let mut job = Job::new(&file, &to, profile.clone(), &usual, workers);
         let run = cx.background_executor().spawn({
-            let (progress, stop) = (progress.clone(), stop.clone());
-            async move { job.run(known, &stop, &|now| *progress.lock().unwrap() = now) }
+            let (progress, stop, chosen) = (progress.clone(), stop.clone(), chosen.clone());
+            async move {
+                if let Some(other) = other && !unread.is_empty() {
+                    progress.lock().unwrap().terms = true;
+                    let files: Vec<&Document> = unread.iter().map(|(_, file)| file.as_ref()).collect();
+                    let settled = Terms::new(&files, &other, |file| target(&chosen, file.language()), profile, &usual).settle(&mut table.pairs, &stop);
+                    if settled { table.read.extend(unread.iter().map(|(id, _)| *id)) }
+                    job.refused = !settled;
+                }
+                job.terms.clone_from(&table.pairs);
+                (job.run(known, &stop, &|now| *progress.lock().unwrap() = now), table)
+            }
         });
         cx.spawn(async move |this, cx| {
             // How far it is, a few times a second: the threads that ask do not draw.
@@ -295,12 +324,13 @@ impl Workspace {
                 }
             })
             .detach();
-            let outcome = run.await;
+            let (outcome, table) = run.await;
             ended.store(true, Ordering::Relaxed);
             let stopped = stop.load(Ordering::Relaxed);
             let missing = file.wanted(&to).iter().filter(|at| !outcome.said.contains_key(&file.units[**at].text)).count();
             let write = !outcome.said.is_empty() && !(stopped && missing > 0);
             this.update(cx, |this, cx| {
+                this.file_translate.terms.insert(of, table);
                 if let Some(entry) = this.file_translate.entry(id) {
                     entry.said = Some((made.clone(), outcome.said.clone()));
                     if write { entry.state = State::Writing }
@@ -371,7 +401,7 @@ impl Workspace {
     fn file_translate_options(&self, cx: &mut Context<Self>) -> AnyElement {
         let profile = self.file_translate_profile();
         let (chosen, both) = (self.settings.file_language.as_str(), self.settings.file_both);
-        let ready = self.file_translate.files.iter().any(|file| file.behind(chosen, both, &profile.id));
+        let ready = self.file_translate.files.iter().any(|file| file.behind(chosen, both, &profile.id, &self.settings.translation_prompt));
         let language = if chosen.is_empty() { t("自动（中英互译）") } else { t(language_label(chosen)) };
         let model = if profile.missing().is_some() { t("未配置模型").to_string() } else { profile.model.trim().to_string() };
         let to = option("file-translate-to", t("译成"), language, self.on_menu(MenuKind::FileLanguage, cx));
@@ -558,6 +588,8 @@ impl Workspace {
             "to" => Do::To(rest.into()),
             "both" | "one" => Do::Both(what == "both"),
             "model" => Do::Model(rest.into()),
+            // What is typed into 设置 › AI › 任务 › 翻译 › 提示词, `\n` for a new line.
+            "prompt" => { self.settings.translation_prompt = rest.replace("\\n", "\n"); return self.save_settings(cx) }
             "start" => Do::Start,
             "stop" => { let Some(file) = nth else { return }; Do::Stop(file.id) }
             "remove" => { let Some(file) = nth else { return }; Do::Remove(file.id) }

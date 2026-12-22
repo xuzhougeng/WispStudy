@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/files.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/files.html">
+<title>把文件译成另一种语言，版面不变 · Wisp Study 教程</title>
+<meta name="description" content="在首页「工具 › 翻译文档」里一次放进 PDF、Word、PPT、EPUB 和 Markdown，按原来的版面译成中文或英文；几个文件共用一张术语表，可以只要译文，也可以双语对照。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/files.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>阅读</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 09　·　阅读</p>
+    <h1>把文件译成另一种语言，版面不变</h1>
+    <p class="lead">一篇英文论文想看中文，一份中文开题报告要给外导看英文，组会的 PPT 也得有英文版。复制到翻译网站，译回来的只有字，图、表格和格式都要重新弄。首页「工具」里的「翻译文档」直接在原来的位置换字：放进 PDF、Word、PPT、EPUB 或 Markdown，出来的是同样版面的新文件；一起放进去的几个文件，术语也是统一的。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>和国外的合作导师开会前，把开题报告、组会 PPT 和实验流程译成英文，顺便把两篇英文论文译成中文读。</dd></div>
+      <div><dt>需要</dt><dd>要翻译的文件，一个模型服务。不需要文献库。v0.41.0 之后的版本。</dd></div>
+      <div><dt>用时</dt><dd>约 10 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">放进文件，先看有多少段</a></li>
+        <li><a href="#s2">开始翻译：先定术语，再逐个译</a></li>
+        <li><a href="#s3">读译好的 PDF</a></li>
+        <li><a href="#s4">换成双语对照，不用重译</a></li>
+        <li><a href="#s5">看 Word 和 PPT</a></li>
+        <li><a href="#s6">看 EPUB 和 Markdown</a></li>
+        <li><a href="#s7">自己定一个词的译法</a></li>
+        <li><a href="#s8">哪些不能译，哪些会发出去</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>放进文件，先看有多少段</h2>
+        <p>首页右上角有一排图标，铅笔右边的工具箱是「工具」。点它，再点「翻译文档」那张卡片；文件也可以直接拖到卡片上。</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-01-home.jpg" width="1372" height="870" loading="lazy" alt="首页：右上角一排图标，依次是搜索、书本（教程）、星形（收藏）、笔记、铅笔（写作）、工具箱（工具）、卡片和列表两种排法、导入文献库、数据目录、设置；下面是两个文献库的卡片「大语言模型」和「植物根尖单细胞」，旁边是新建文献库的虚线卡片。">
+          <figcaption><b>图 1</b>　首页右上角，铅笔右边的工具箱是「工具」。</figcaption>
+        </figure>
+
+        <figure class="shot">
+          <img src="../img/t/files-02-tools.jpg" width="1372" height="870" loading="lazy" alt="「工具」页的两张卡片：「PDF」，把几个 PDF 合成一个、拆开、翻页、旋转、签名、压缩；「翻译文档」，在原来的位置换成译文，版面、图片、表格、公式和引用都不动，支持 PDF、Word、PowerPoint、EPUB、Markdown 文件。下面一行灰字说明原文件不会被改动。">
+          <figcaption><b>图 2</b>　「工具」里有两张卡片，这一篇用右边的「翻译文档」；左边的「PDF」见<a href="pages.html">整理手头的 PDF</a>。</figcaption>
+        </figure>
+
+        <p>把五个文件一起拖进去，或者点「添加文件」来选。每个文件马上读出一行：有多少段要译，译成什么语言。</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-03-list.jpg" width="1372" height="870" loading="lazy" alt="「翻译文档」页：左上角「← 返回」，右上角「添加文件」；一排选项「译成 自动（中英互译）」「只要译文 | 双语对照」「模型 deepseek/deepseek-flash」，右端是蓝色的「开始翻译」。下面五行：Shang 2026 callus regeneration.pdf 157 段，译成中文；开题报告.docx 23 段，译成英文；组会汇报.pptx 23 段，译成英文；Araki 2026 cicada life cycles.epub 167 段，译成中文；细胞核提取流程.md 10 段，译成英文。">
+          <figcaption><b>图 3</b>　五个文件，两个译成中文，三个译成英文。这时什么都还没有发出去。</figcaption>
+        </figure>
+
+        <p>「译成」默认是「自动（中英互译）」：中文的译成英文，其他语言的译成中文，所以两个方向的文件可以放在一起。也可以指定中、英、德、法、西、日中的一种。段数能看出要用多少：这篇 25 页的论文有 157 段，参考文献不算在里面，它们会保留原文。</p>
+        <aside class="note"><b>提示</b>「模型」默认是「设置 › AI › 任务」里翻译用的那个，在这一页可以临时换一个。</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>开始翻译：先定术语，再逐个译</h2>
+        <p>点「开始翻译」。第一步是「正在统一术语…」：把这一次要译的文件一起过一遍，定出一张中英术语表，后面每一段都照它译。</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-04-terms.jpg" width="1372" height="870" loading="lazy" alt="点了「开始翻译」：第一个文件的行里写着「正在统一术语…」和一条空的进度条，右边是「停止」；其余四个写着「排队中」，右边是「取消」。">
+          <figcaption><b>图 4</b>　翻译之前先定术语，这五个文件用同一张表。</figcaption>
+        </figure>
+
+        <p>接着逐个文件译，写着「27 / 157 段」这样的进度。可以离开这一页去做别的，译好会提示；点「停止」之后再点「开始翻译」，只译剩下的。</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-05-done.jpg" width="1372" height="870" loading="lazy" alt="五个文件都译好了，每一行下面是绿色的勾和蓝色的结果文件名：Shang 2026 callus regeneration（译文）.pdf、开题报告（译文）.docx、组会汇报（译文）.pptx、Araki 2026 cicada life cycles（译文）.epub、细胞核提取流程（译文）.md，后面各有一个文件夹图标。">
+          <figcaption><b>图 5</b>　译好了。点文件名打开，点文件夹图标在访达里找到它。</figcaption>
+        </figure>
+
+        <p>本例五个文件一共 380 段，从点按钮到全部译好用了 1 分 32 秒，其中 PDF 占 55 秒；用别的模型，快慢会不一样。译文是原文件旁边的新文件，叫「原名（译文）」；原文件不动，已有的同名文件也不会被覆盖。</p>
+        <p>术语表管用不管用，看「叶枕」就知道。这个词在开题报告、PPT 和实验流程里都有，英文有 lamina joint、pulvinus、leaf cushion 几种说法。译好的三个文件里它一共出现 18 次，全部是 lamina joint。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>读译好的 PDF</h2>
+        <p>点开译好的 PDF，它在阅读模式里打开。原来的英文从页面上去掉了，中文排在同一个位置：</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-06-pdf.jpg" width="1372" height="870" loading="lazy" alt="阅读模式里的第 2 页：左右两栏正文都是中文，页眉的 Article、左边的竖线、页脚的刊名和页码在原处；小标题「结果」和「空间转录组学揭示的隐藏细胞异质性」是粗体；基因名 PLT3、WOX5 和物种名 A. thaliana 仍是斜体英文，文献编号仍是上标。">
+          <figcaption><b>图 6</b>　第 2 页。分栏、标题、页眉页脚都在原处，基因名和文献编号没有动。</figcaption>
+        </figure>
+
+        <p>译文是真的文字，可以选中、可以搜索。中文比英文短，所以有的段落下面会空出一点。图里的字、参考文献列表保留原文，方便按编号去查。</p>
+        <aside class="note"><b>提示</b>如果某几页的原文取不出来，那一行会写明「几页是盖住后写上译文的」；有段落没译出来、字号缩小了，也会写在那里。什么都没写，就是都处理好了。</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>换成双语对照，不用重译</h2>
+        <p>想对着原文核对，就在上面换成「双语对照」，再点一次「开始翻译」。译文已经有了，不会重新请求模型，五个文件一两秒就写好，名字是「原名（双语）」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-07-bilingual.jpg" width="1372" height="870" loading="lazy" alt="双语对照的第 3 页：一张双倍宽的页面，左半是英文原页，右半是同一页的中文；两边都有图 1 的细胞图谱，图是一样的，图注左边是英文，右边是中文。">
+          <figcaption><b>图 7</b>　双语对照的 PDF：每页变宽一倍，左边原文，右边译文，图各有一份。</figcaption>
+        </figure>
+
+        <p>别的格式没有左右两栏的地方，是每段原文后面跟一段译文。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>看 Word 和 PPT</h2>
+        <p>Word 的标题、列表、表格、图片和脚注都在原处；粗体、斜体、上下标跟着对应的词走。下面是开题报告的第一页，左边原文，右边译文：</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-08-word.jpg" width="1372" height="870" loading="lazy" alt="两页并排：左边中文《水稻叶枕发育的单细胞核转录组研究》，右边英文 Single-nucleus transcriptome study of lamina joint development in rice；两边都是蓝色的小标题、编号列表、表头带底色的表格，引用编号 [1][2] 和斜体的 OsLG1 都在。">
+          <figcaption><b>图 8</b>　开题报告的第一页，译文沿用原来的样式，三处 Zotero 引用还在。</figcaption>
+        </figure>
+
+        <p>Zotero 和 EndNote 在 Word 里插入的引用，译完还是活的引用，可以接着更新；这份报告里的三处 Zotero 引用都留着。文件里没处理的修订，按已接受来译。</p>
+        <p>PPT 连同表格、SmartArt 和演讲者备注一起译。英文比中文长，放不下时，在 PowerPoint 里会自动缩小。</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-09-slides.jpg" width="1372" height="870" loading="lazy" alt="四张幻灯片，左边两张是中文，右边两张是对应的英文：Why look at single nuclei，正文里 leaf angle 是粗体，avoids enzymatic digestion of cell walls 是红色粗体；Pilot experiment: the lamina joint elongates rapidly after P3，柱状图没有变。">
+          <figcaption><b>图 9</b>　左边原文，右边译文。加粗和标红跟着词走；图片里的字不译。</figcaption>
+        </figure>
+
+        <aside class="note warn"><b>注意</b>要交出去的 Word 和 PPT，用 Office 打开翻一遍：换了语言，行数会变，分页和换行跟原来不一样。</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>看 EPUB 和 Markdown</h2>
+        <p>EPUB 的正文、书名和目录都译，插图、公式、注释的链接和书的样式不动。本例是 PNAS 网站上下载的一篇论文，167 段，103 条参考文献保留原文。译好的 EPUB 用平时的阅读软件打开就行；拖进文献库，也能在 Wisp Study 里读：</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-10-epub.jpg" width="1372" height="870" loading="lazy" alt="在文献库里打开双语的 EPUB，占满窗口：标签「信息、EPUB、图库、参考文献、提问」，右上角 2 / 53 页；Significance 下面是「意义」，一段英文后面跟着一段中文，物种名 Magicicada 是斜体；再下面是 Abstract 和「摘要」。">
+          <figcaption><b>图 10</b>　双语的 EPUB：每段原文后面跟一段译文。</figcaption>
+        </figure>
+
+        <p>Markdown 里要紧的是记号。本例的实验流程有文件头、链接、公式、表格和一段命令，译好以后它们都在原处，只有字换了：</p>
+
+        <figure class="code">
+          <figcaption>细胞核提取流程（译文）.md（节选）</figcaption>
+          <pre><code>1. Take 30 lamina joints and chop them with a razor blade in a pre-chilled petri dish for about 3 minutes.
+2. Filter through a `40 μm` mesh filter, then centrifuge at 500 g for 5 minutes.
+3. Resuspend, stain and count; calculate the concentration using the formula below:
+
+$$c = \frac{N}{V} \times 10^4$$
+
+| Step | Time | Temperature |
+|---|---:|---:|
+| Chopping | 3 min | 4 °C |</code></pre>
+        </figure>
+
+        <p>代码块整个不动，里面的中文注释也不译；文件头（<code>title</code>、<code>date</code>）同样保留，要改就自己改一下。</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>自己定一个词的译法</h2>
+        <p>术语表让几个文件说法一致，但用哪个词是模型选的。假如你们组的文章一直写 pulvinus，就把它定下来：打开「设置 › AI › 任务」，在「翻译」下面的「提示词」里写。</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-11-prompt.jpg" width="1372" height="870" loading="lazy" alt="「设置 › AI」的「任务」页，「翻译」一栏：模型同助手，「同时翻译的篇数」选着 4；下面的「提示词」框里有两行：译成简体中文，保留基因名、物种学名和数字原样，只输出译文。译成英文时，「叶枕」一律写作 pulvinus。右上角是「恢复默认」。">
+          <figcaption><b>图 11</b>　在「提示词」里定下一个词的译法。</figcaption>
+        </figure>
+
+        <p>框里写了东西，就代替默认的要求，所以第一行把默认要求里要紧的几句也写上：</p>
+        <blockquote><cite>提示词</cite><p>译成简体中文，保留基因名、物种学名和数字原样，只输出译文。<br>译成英文时，「叶枕」一律写作 pulvinus。</p></blockquote>
+        <p>回到「翻译文档」，「开始翻译」又亮了：要求变了，已经译好的文件可以按新的要求重译。本例只留下三个中文文件：</p>
+
+        <figure class="shot">
+          <img src="../img/t/files-12-again.jpg" width="1372" height="870" loading="lazy" alt="回到「翻译文档」页：列表里是开题报告.docx、组会汇报.pptx、细胞核提取流程.md，各有之前做好的双语文件；选着「只要译文」，右上角的「开始翻译」是蓝色的，可以点。">
+          <figcaption><b>图 12</b>　改了提示词，按钮又亮了，可以重译。</figcaption>
+        </figure>
+
+        <p>9 秒之后得到三个新文件，名字后面多了一个 2，之前的还在。18 处「叶枕」全都成了 pulvinus（其中一处是复数 pulvini）。你在提示词里定的词，总是排在模型拟的术语表前面。</p>
+        <aside class="note"><b>提示</b>这条提示词对所有翻译都算数，包括文献库里的题目、摘要和对照译文。只为这一次写的要求，用完点「恢复默认」。</aside>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>哪些不能译，哪些会发出去</h2>
+        <p>有几种文件译不了，放进来时那一行会写明原因：</p>
+        <ul>
+          <li>扫描的 PDF，页面上只有图片没有文字。</li>
+          <li>带密码的文件，带版权保护（DRM）或固定版面的 EPUB。</li>
+          <li>旧格式的 <code>.doc</code> 和 <code>.ppt</code>，先在 Office 里另存为 <code>.docx</code> 和 <code>.pptx</code>。</li>
+        </ul>
+        <p>文件的文字会发给你选的模型，图片不发。没发表的稿件、合同、带个人信息的材料，先想好能不能交给这个服务，或者选一个在本机运行的模型。</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>首页「工具 › 翻译文档」：放进文件，先看段数和目标语言，点「开始翻译」才发送。</li>
+          <li>一起译的文件先统一术语，同一个词在每个文件里是同一个译法；自己要定的词，写在「设置 › AI › 任务」翻译的「提示词」里。</li>
+          <li>「只要译文」和「双语对照」随时可以换，不会重新请求模型。改了提示词，再点「开始翻译」就会重译。</li>
+          <li>图、公式、代码、参考文献列表保留原样；Zotero 和 EndNote 的引用译完还能更新。</li>
+          <li>结果总是新文件，原文件不动。</li>
+          <li>下一步：在文献库里一边看原文一边看译文，见<a href="read.html">精读一篇文献</a>；写作时把自己的稿件译成英文，见<a href="translate.html">写作里的翻译</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="pages.html"><small>上一篇 · 08</small><strong>整理手头的 PDF</strong></a>
+    <a class="next" href="read.html"><small>下一篇 · 10</small><strong>精读一篇文献</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#翻译文档pdfwordpptepubmarkdown">功能详解：翻译文档</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 22 日在 macOS 上的一次实际操作，用的是 v0.41.0 之后的开发版，模型是 deepseek-flash。两篇论文是真实的开放获取文章，都以 CC BY 4.0 发布：Shang 等，Vita 2026，<a href="https://doi.org/10.15302/vita.2026.10.0086">doi:10.15302/vita.2026.10.0086</a>；Araki 等，PNAS 2026，<a href="https://doi.org/10.1073/pnas.2622116123">doi:10.1073/pnas.2622116123</a>。开题报告、PPT 和实验流程是为演示写的，里面的数据是编的，Zotero 引用也是脚本写进去的，没有在装了 Zotero 的 Word 里刷新过。这次操作由脚本完成，放文件时没有经过系统的选文件窗口，提示词是直接填进设置的。图 8 和图 9 是用 LibreOffice 画出来再并排的，没有在 Microsoft Office 里核对。</p>
+      <p><b>译文要自己看一遍</b>　模型会译错。要交出去的文件，对照双语版核对数字、专有名词和结论。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>

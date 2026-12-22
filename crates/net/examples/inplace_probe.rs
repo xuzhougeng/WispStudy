@@ -1,14 +1,14 @@
 //! A file translated where it stands, as 工具 › 翻译 does it, without the window: the file with its words exchanged is
 //! written into a folder, and what it came to is printed.
 //!
-//!     cargo run -p wisp_net --example inplace_probe -- --to zh --out <folder> [--both] <file>…
+//!     cargo run -p wisp_net --example inplace_probe -- --to zh|auto --out <folder> [--both] <file>…
 //!         [--base <address> --model <model>] [--protocol openai|anthropic|responses]
-//!         [--key …] [--effort off] [--workers 6] [--pages] [--show]
+//!         [--key …] [--effort off] [--workers 6] [--usual <what 设置 › 任务 asks of translations>] [--pages] [--show] [--terms]
 //!
 //! Without `--model` nothing is sent: every paragraph is "translated" into a text of about the length a translation
 //! has, which is enough to look at the layout. `--show` prints the paragraphs with their signs, and what came back of
-//! each; `--pages` writes the first pages of a PDF made as PNGs beside it. A translation is kept in `<out>/said.json`,
-//! so the same file can be written again after a change to the layout without asking again.
+//! each and where a term is not as the table has it; `--terms` stops once the files' terms are settled;
+//! `--pages` writes the first pages of a PDF made as PNGs beside it. A translation is kept in `<out>/said.json`, so the same file can be written again after a change to the layout without asking again.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,13 +16,14 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 use wisp_core::ai::{Profile, Protocol};
 use wisp_core::inplace::{Document, Kind};
-use wisp_net::inplace::{Grounds, Job, Outcome};
+use wisp_net::inplace::{Grounds, Job, Outcome, Terms};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut files, mut to, mut out, mut both, mut show, mut pages, mut workers) = (vec![], "zh".to_string(), PathBuf::from("."), false, false, false, 6);
     // No address and no model until they are named: a default profile has both, and a file that was only to be laid out
     // would be sent.
     let mut profile = Profile { base_url: String::new(), protocol: Protocol::OpenAI, api_key: String::new(), model: String::new(), ..Profile::default() };
+    let (mut usual, mut only_terms) = (String::new(), false);
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
         let mut value = || words.next().unwrap_or_default();
@@ -32,26 +33,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--both" => both = true,
             "--show" => show = true,
             "--pages" => pages = true,
+            "--terms" => only_terms = true,
             "--workers" => workers = value().parse()?,
             "--base" => profile.base_url = value(),
             "--model" => profile.model = value(),
             "--key" => profile.api_key = value(),
             "--effort" => profile.effort = value(),
+            "--usual" => usual = value(),
             "--protocol" => profile.protocol = match value().as_str() { "anthropic" => Protocol::Anthropic, "responses" => Protocol::Responses, _ => Protocol::OpenAI },
             file => files.push(PathBuf::from(file)),
         }
     }
+    let auto = to == "auto";
     if !profile.model.is_empty() && profile.base_url.is_empty() { return Err("--model needs --base: nothing is sent to an address that was not named".into()) }
     std::fs::create_dir_all(&out)?;
     let kept = out.join("said.json");
     let mut known: HashMap<String, HashMap<String, String>> = std::fs::read(&kept).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    // The files' terms first, as the window settles them for all it is given at once.
+    let (mut terms, mut answered) = (vec![], true);
+    if !profile.model.is_empty() {
+        let started = Instant::now();
+        let read: Vec<Document> = files.iter().filter_map(|path| {
+            let kind = Kind::of(path)?;
+            Document::read(kind, if kind == Kind::Epub { wisp_core::epub::bytes(path).ok()? } else { std::fs::read(path).ok()? }).ok()
+        }).collect();
+        // `--to auto`: Chinese into English and the rest into Chinese.
+        let other = if auto { "en".to_string() } else { read.iter().find_map(|file| wisp_core::inplace::terms_language(file.language(), &to)).unwrap_or_default().to_string() };
+        if !other.is_empty() {
+            let asked = Terms::new(&read.iter().collect::<Vec<_>>(), &other, |file| into(file, &to, auto), profile.clone(), &usual);
+            answered = asked.settle(&mut terms, &AtomicBool::new(false));
+            println!("{} terms from {} texts in {:.1?}", terms.len(), asked.texts.len(), started.elapsed());
+            if show { for (zh, other) in &terms { println!("  {zh} | {other}") } }
+        }
+    }
+    if only_terms { return Ok(()) }
     for path in files {
         let started = Instant::now();
         let kind = Kind::of(&path).ok_or("not a file of a kind that is read")?;
         let data = if kind == Kind::Epub { wisp_core::epub::bytes(&path)? } else { std::fs::read(&path)? };
         let file = match Document::read(kind, data.clone()) { Ok(file) => file, Err(error) => { println!("{}: {error:#}", path.display()); continue } };
-        let job = Job::new(&file, &to, profile.clone(), "", workers);
+        let to = into(&file, &to, auto);
+        let mut job = Job::new(&file, &to, profile.clone(), &usual, workers);
         println!("{}: {} paragraphs, {} to translate, written in {}, read in {:.1?}{}", path.display(), file.units.len(), job.wanted.len(), job.from, started.elapsed(), if file.revised() { ", with revisions" } else { "" });
+        (job.terms, job.refused) = (terms.clone(), !answered);
         let started = Instant::now();
         let own = known.entry(format!("{to} {}", profile.model)).or_default();
         let outcome = if profile.model.is_empty() {
@@ -61,6 +85,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         if !profile.model.is_empty() { own.extend(outcome.said.clone()) }
         println!("  {} of {} translated in {:.1?}{}", job.wanted.iter().filter(|at| outcome.said.contains_key(&file.units[**at].text)).count(), job.wanted.len(), started.elapsed(), outcome.error.as_ref().map(|error| format!(", {error}")).unwrap_or_default());
+        let table = wisp_core::inplace::directed(&terms, job.from, &to);
+        let lacking: Vec<(&str, String, &String)> = job.wanted.iter().filter_map(|at| {
+            let (source, said) = (&file.units[*at].text, outcome.said.get(&file.units[*at].text)?);
+            let lacks: Vec<String> = table.iter().filter(|term| wisp_core::glossary::lacks_term(source, said, std::slice::from_ref(term))).map(|(a, b)| format!("{a} → {b}")).collect();
+            (!lacks.is_empty()).then(|| (source.as_str(), lacks.join(", "), said))
+        }).collect();
+        if !table.is_empty() { println!("  {} paragraphs do not have a term as the table has it", lacking.len()) }
+        for (source, lacks, said) in lacking.iter().filter(|_| show) { println!("  LACKS {lacks}\n      {source}\n      → {said}") }
         if show {
             for (at, unit) in file.units.iter().enumerate() {
                 println!("  [{at}{}{}] {}", if unit.heading { " heading" } else { "" }, if unit.skip { " left" } else { "" }, unit.text);
@@ -81,6 +113,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(&kept, serde_json::to_vec_pretty(&known)?)?;
     }
     Ok(())
+}
+
+/// The language a file goes into.
+fn into(file: &Document, to: &str, auto: bool) -> String {
+    if auto { if file.language() == "zh" { "en" } else { "zh" }.into() } else { to.into() }
 }
 
 /// A text of the language and about the length a translation would have, with the signs of what it stands for.

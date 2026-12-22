@@ -210,8 +210,44 @@ impl Looks {
     }
 
     fn wrap(tags: &[String], inner: &str) -> String {
-        let names = tags.iter().rev().map(|tag| format!("</{}>", tag[1..].split(|c: char| c.is_whitespace() || matches!(c, '>' | '/')).next().unwrap_or_default()));
-        format!("{}{inner}{}", tags.concat(), names.collect::<String>())
+        format!("{}{inner}{}", tags.concat(), Looks::closed(tags))
+    }
+
+    fn closed(tags: &[String]) -> String {
+        tags.iter().rev().map(|tag| format!("</{}>", tag[1..].split(|c: char| c.is_whitespace() || matches!(c, '>' | '/')).next().unwrap_or_default())).collect()
+    }
+
+    /// The words of a run with its number, for `sewn`. No XML has these letters in it.
+    fn loose(look: usize, text: &str) -> String { format!("\u{0}{look}\u{1}{}\u{2}", escape(&text.replace(['\u{0}', '\u{1}', '\u{2}'], ""))) }
+
+    /// `loose` runs in their tags, a tag that is round one and the next being written once: the box round
+    /// `<span>12 (<b>3</b>)</span>` is one box, not three. A space between two runs has no look of its own (`Line`
+    /// sends it outside the signs): it stands in what is round both.
+    fn sewn(&self, body: &str) -> String {
+        let tags = |look: &str| look.parse().ok().and_then(|look: usize| self.0.get(look)).map_or(&[][..], Vec::as_slice);
+        let shared = |one: &[String], other: &[String]| one.iter().zip(other).take_while(|(one, other)| one == other).count();
+        // What no run is, and each run with its tags, in their order.
+        let mut pieces: Vec<(Option<&[String]>, &str)> = vec![];
+        for (n, part) in body.split('\u{0}').enumerate() {
+            let run = part.split_once('\u{2}').and_then(|(run, after)| Some((run.split_once('\u{1}')?, after))).filter(|_| n > 0);
+            let raw = match run { Some(((look, text), after)) => { pieces.push((Some(tags(look)), text)); after } None => part };
+            if !raw.is_empty() { pieces.push((None, raw)) }
+        }
+        let (mut out, mut open): (String, &[String]) = (String::with_capacity(body.len() * 2), &[]);
+        for (n, (set, text)) in pieces.iter().enumerate() {
+            let mut set = set.unwrap_or_default();
+            if text.trim().is_empty() && let (Some((Some(before), _)), Some((Some(after), _))) = (n.checked_sub(1).and_then(|n| pieces.get(n)), pieces.get(n + 1)) {
+                let both = shared(before, after);
+                if both > 0 { set = &before[..both] }
+            }
+            let kept = shared(open, set);
+            out.push_str(&Looks::closed(&open[kept..]));
+            out.push_str(&set[kept..].concat());
+            out.push_str(text);
+            open = set;
+        }
+        out.push_str(&Looks::closed(open));
+        out
     }
 
     fn run(&self, look: usize, text: &str) -> String {
@@ -472,14 +508,13 @@ impl File {
                 n += 1;
                 let Some(text) = said(n - 1) else { continue };
                 if both && part.name == self.opf { continue }
-                let run = |look: usize, text: &str| spot.looks.run(look, text);
                 if !both || spot.beside == Beside::Not {
                     put(&mut out, spot.at.start, &mut at);
-                    out.push_str(&spot.line.written(&text, false, &run));
+                    out.push_str(&spot.looks.sewn(&spot.line.written(&text, false, &Looks::loose)));
                     at = spot.at.end;
                     continue;
                 }
-                let twin = again(&spot.line.written(&text, true, &run));
+                let twin = again(&spot.looks.sewn(&spot.line.written(&text, true, &Looks::loose)));
                 match &spot.beside {
                     Beside::After(end, tag) => {
                         put(&mut out, *end, &mut at);
@@ -571,6 +606,17 @@ mod tests {
     fn what_is_in_a_line_is_a_sign_or_goes_with_its_words() {
         assert_eq!(sent("<p><span class=\"drop\">T</span>he root<sup><a href=\"#n1\" id=\"r1\">1</a></sup> of <span id=\"p2\"></span><a href=\"http://a.b\">this plant</a> &amp; <math><mi>x</mi></math></p>"), ["The root<x1/> of <x2/><g3>this plant</g3> &"]);
         assert_eq!(sent("<p><span class=\"koboSpan\" id=\"k.1\">One.</span> <span class=\"koboSpan\" id=\"k.2\">Two.</span></p><p>根系\n生长<ruby>根<rt>gen</rt></ruby></p>"), ["One. Two.", "根系生长根"]);
+    }
+
+    #[test]
+    fn a_box_round_words_set_in_several_ways_stays_one() {
+        // The line of volume and issue as PNAS has it, each class drawn with a rule beside it.
+        let line = "<div><span class=\"n\"><span class=\"v\"><b>123</b></span> (<span class=\"i\"><b>50</b></span>) <u>e26</u></span><span class=\"d\">pages 3 to 9</span></div>";
+        assert_eq!(made(line, false, &|text| text.replace("pages 3 to 9", "第 3 至 9 页")), line.replace("pages 3 to 9", "第 3 至 9 页"));
+        // A thing between two runs: each side whole, and nothing left open at the end.
+        let line = "<p>as <i>one <b>two</b><img src=\"a.png\"/> <b>three</b></i></p>";
+        let out = made(line, false, &|text| text.replace("three", "三"));
+        assert!(out.matches("<i>").count() == out.matches("</i>").count() && out.matches("<b>").count() == out.matches("</b>").count() && out.ends_with("三</b></i></p>"), "{out}");
     }
 
     #[test]

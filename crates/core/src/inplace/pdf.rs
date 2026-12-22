@@ -186,6 +186,13 @@ fn script(c: char) -> Option<(char, f32)> {
     RAISED.iter().find(|(_, small)| *small == c).map(|(c, _)| (*c, 1.)).or_else(|| LOWERED.iter().find(|(_, small)| *small == c).map(|(c, _)| (*c, -1.)))
 }
 
+/// `text` in small letters, raised or lowered: none where there is no such letter for one of its own. Commas and
+/// spaces between numbers stay.
+pub(super) fn small(text: &str, raised: bool) -> Option<String> {
+    let table: &[(char, char)] = if raised { &RAISED } else { &LOWERED };
+    text.chars().map(|c| if matches!(c, ',' | ' ') { Some(c) } else { table.iter().find(|(large, _)| *large == c).map(|(_, small)| *small) }).collect()
+}
+
 pub(super) fn read(data: Vec<u8>) -> Result<File> {
     const LOCKED: &str = "这个 PDF 带有密码或权限保护，译文另存一份会去掉它的保护。";
     let pdf = std::panic::catch_unwind(|| Pdf::new(data.clone())).unwrap_or(Err(LoadPdfError::Invalid)).map_err(|err| match err {
@@ -287,20 +294,51 @@ fn passages(pages: &[Page]) -> Vec<Passage> {
         let text = one.paragraph.text.trim();
         let short = one.paragraph.lines <= 2 && text.chars().count() <= 120;
         let heading = short && (one.paragraph.bold || one.paragraph.size > body * 1.12);
-        if short && let Some(opens) = reference_heading(text, heading && one.paragraph.size >= body - 0.3) {
+        let furniture = seen[&shape(one)].len() >= 3;
+        let [x0, y0, x1, y1] = one.paragraph.rect;
+        let (x, y) = ((x0 + x1) / 2., (y0 + y1) / 2.);
+        let within = figures[one.page].iter().any(|[a, b, c, d]| x > *a && x < *c && y > *b && y < *d);
+        // A running head is large too, and is no end of a list that goes on over the page; and a figure may have a
+        // label 「Reference」 in it.
+        if short && !within && let Some(opens) = reference_heading(text, heading && one.paragraph.size >= body - 0.3).filter(|opens| *opens || !furniture) {
             listing = opens;
             // The heading of the list is a heading like the others.
             if opens { out.push(passage(pages, one, true, false)); continue }
         }
-        let furniture = seen[&shape(one)].len() >= 3;
         if furniture || !says(text) || (!typed && even(one)) { continue }
-        let [x0, y0, x1, y1] = one.paragraph.rect;
-        let (x, y) = ((x0 + x1) / 2., (y0 + y1) / 2.);
-        let within = figures[one.page].iter().any(|[a, b, c, d]| x > *a && x < *c && y > *b && y < *d);
         if within && !(one.paragraph.lines >= 2 && translation::wordy(text)) { continue }
         out.push(passage(pages, one, heading, listing));
     }
+    unheaded(&mut out);
     joined(pages, out)
+}
+
+/// The lists of references that have no heading, as Nature and PNAS set them: passages one after another most of which
+/// close an entry, 「303–309 (2017)」. In a sentence the year in brackets follows a name, not a page.
+fn unheaded(passages: &mut [Passage]) {
+    const NEAR: usize = 5;
+    let texts: Vec<String> = passages.iter().map(|passage| tags::plain(&passage.line.sent)).collect();
+    let entry: Vec<bool> = texts.iter().zip(&*passages).map(|(text, passage)| !passage.heading && closes_entry(text)).collect();
+    let mut listed = vec![false; passages.len()];
+    for at in 0..passages.len().saturating_sub(NEAR - 1) {
+        let near = at..at + NEAR;
+        if passages[near.clone()].iter().any(|passage| passage.heading) || entry[near.clone()].iter().filter(|entry| **entry).count() < 3 { continue }
+        let (Some(first), Some(last)) = (near.clone().find(|at| entry[*at]), near.rev().find(|at| entry[*at])) else { continue };
+        listed[first..=last].fill(true);
+    }
+    // The first entry's own first lines, when it is in two passages.
+    for at in 1..listed.len() {
+        if listed[at] && !listed[at - 1] && !passages[at - 1].heading && texts[at - 1].split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit())) { listed[at - 1] = true }
+    }
+    for (passage, listed) in passages.iter_mut().zip(listed) { passage.skip |= listed }
+}
+
+/// Whether an entry of a list of references closes in a text: a year in brackets behind a number.
+fn closes_entry(text: &str) -> bool {
+    text.match_indices('(').any(|(at, _)| {
+        let year = text.as_bytes().get(at + 1..at + 6).is_some_and(|year| matches!(year, [b'1', b'9', ..] | [b'2', b'0', ..]) && year[2..4].iter().all(u8::is_ascii_digit) && year[4] == b')');
+        year && text[..at].trim_end().ends_with(|c: char| c.is_ascii_digit())
+    })
 }
 
 /// A title set in the first line of its paragraph, in letters of another size: the line is one with those under it,
@@ -993,6 +1031,36 @@ mod tests {
     fn paragraphs_are_read_whole_and_formulas_are_none() {
         let file = read(page(&LINES, "", 0)).unwrap();
         assert_eq!(file.units().iter().map(|unit| unit.text.clone()).collect::<Vec<_>>(), ["Methods", "Roots of the plants were grown in soil for ten days and measured by hand, as others did before us in the field."]);
+    }
+
+    #[test]
+    fn an_entry_of_a_list_closes_with_a_year_behind_a_page() {
+        for text in ["Nat. Genet. 49, 303–309 (2017).", "Curr. Biol. 26, 1126 (2016). 41. Miao, J. et al. Targeted"] { assert!(closes_entry(text), "{text}") }
+        for text in ["as Miao et al. (2013) found", "in 14 plants (2 lines)", "in 14 plants (20", "49, 303 (2017a)", "表 3（2017）"] { assert!(!closes_entry(text), "{text}") }
+    }
+
+    #[test]
+    fn a_running_head_does_not_end_the_list() {
+        let sheet = |lines: &[(f32, f32, f32, &str)]| page(&[&[(40., 380., 14., "Article")], lines].concat(), "", 0);
+        let files = vec![
+            sheet(&[(40., 340., 10., "Roots of the plants were grown in soil for ten days."), (40., 300., 14., "References"), (40., 270., 10., "Miao J. Targeted mutagenesis. Cell Res. 2013.")]),
+            sheet(&[(40., 340., 10., "Ryu K. Single cells of the root. Plant Physiol. 2019.")]),
+            sheet(&[(40., 340., 10., "Zhai N. The middle layer of callus. Nat. Plants. 2021."), (40., 300., 14., "Methods"), (40., 270., 10., "Seeds were sown in the dark and grown for a week.")]),
+        ];
+        let picks: Vec<crate::pdfpages::Pick> = (0..3).map(|source| crate::pdfpages::Pick { source, page: 0, turn: 0, sign: None }).collect();
+        let units = read(crate::pdfpages::Sources::read(files).unwrap().assemble(&picks).unwrap()).unwrap().units();
+        let left: Vec<&str> = units.iter().filter(|unit| unit.skip).map(|unit| &unit.text[..4]).collect();
+        assert_eq!(left, ["Miao", "Ryu ", "Zhai"], "{:?}", units.iter().map(|unit| &unit.text).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_list_without_a_heading_is_left_as_it_is() {
+        let entry = |n: usize| format!("{n}. Miao, J. et al. Targeted mutagenesis in rice, number {n}. Cell Res. 23, {n}233 \\(2013\\).");
+        let entries: Vec<String> = (1..=6).map(entry).collect();
+        let mut lines = vec![(40., 370., 10., "Miao et al. \\(2013\\) grew the plants in soil for ten days.")];
+        lines.extend(entries.iter().enumerate().map(|(n, text)| (40., 330. - 30. * n as f32, 6., text.as_str())));
+        let units = read(page(&lines, "", 0)).unwrap().units();
+        assert_eq!(units.iter().map(|unit| unit.skip).collect::<Vec<_>>(), [false, true, true, true, true, true, true], "{:?}", units.iter().map(|unit| &unit.text).collect::<Vec<_>>());
     }
 
     #[test]
