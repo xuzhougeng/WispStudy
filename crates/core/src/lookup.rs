@@ -93,8 +93,9 @@ pub fn crossref_paper(body: &Value) -> Option<Paper> {
     crossref_work(body.get("message")?)
 }
 
-/// One Crossref work record.
+/// One Crossref work record. A journal has a DOI and a record of its own (`10.1073/pnas`), which is no paper.
 pub fn crossref_work(work: &Value) -> Option<Paper> {
+    if work["type"] == "journal" { return None }
     let title = strip_markup(&first(&work["title"]));
     if title.is_empty() { return None }
     let authors: Vec<String> = work["author"]
@@ -256,18 +257,38 @@ fn doi_run(text: &str) -> &str {
 /// What `find` says when the databases answered and know no paper by the number; any other error is one of asking them.
 pub const NOT_FOUND: &str = "没有找到这个编号对应的文献，请检查后重试，或改用手动录入。";
 
+/// The DOI in a run of it, without what an address puts after it for the article's supplement
+/// (`doi:10.1073/pnas.2622116123/-/DCSupplemental`, PNAS and the journals HighWire hosted).
+fn doi_of_run(run: &str) -> Option<String> {
+    let mut doi = normalize_doi(run);
+    if let Some(at) = doi.find("/-/dc") { doi.truncate(at) }
+    // Something must follow the slash, and a registrant number precede it.
+    (valid_doi(&doi) && doi.split_once('/').is_some_and(|(_, suffix)| suffix.len() >= 3)).then_some(doi)
+}
+
+/// The DOI that begins at `start` of a text in lower case, and where it ends there. One a line break cut in two
+/// (`10.1073/pnas.⏎2622116123`) is read whole: its first half may be a DOI too, the journal's own.
+fn doi_at(lower: &str, start: usize) -> Option<(String, usize)> {
+    let run = doi_run(&lower[start..]);
+    let end = start + run.len();
+    let cut = doi_of_run(run).map(|doi| (doi, end));
+    if !run.ends_with(['.', '/', '-', '_']) { return cut }
+    let Some(next) = lower[end..].trim_start_matches([' ', '\t', '\r']).strip_prefix('\n').map(|line| line.trim_start_matches([' ', '\t'])) else { return cut };
+    let more = doi_run(next);
+    if !more.starts_with(|c: char| c.is_ascii_alphanumeric()) || !more.contains(|c: char| c.is_ascii_digit()) { return cut }
+    let Some(whole) = doi_of_run(&format!("{run}{more}")) else { return cut };
+    // A full stop may as well end a sentence: then the DOI goes on where what stands before the stop has no number
+    // of an article in it, or where the text has the whole of it in one piece somewhere.
+    let goes_on = !run.ends_with('.')
+        || run.split_once('/').is_some_and(|(_, suffix)| !suffix.contains(|c: char| c.is_ascii_digit()))
+        || lower.match_indices(&whole).any(|(at, _)| doi_of_run(doi_run(&lower[at..])).as_ref() == Some(&whole));
+    if goes_on { Some((whole, lower.len() - next.len() + more.len())) } else { cut }
+}
+
 /// The first DOI printed in a text (the first page of a PDF, usually).
 pub fn find_doi(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
-    let mut from = 0;
-    while let Some(at) = lower[from..].find("10.") {
-        let start = from + at;
-        let doi = normalize_doi(doi_run(&lower[start..]));
-        // Something must follow the slash, and a registrant number precede it.
-        if valid_doi(&doi) && doi.split_once('/').is_some_and(|(_, suffix)| suffix.len() >= 3) { return Some(doi) }
-        from = start + 3;
-    }
-    None
+    lower.match_indices("10.").find_map(|(start, _)| doi_at(&lower, start)).map(|(doi, _)| doi)
 }
 
 /// Every DOI in `text`, each once, in the order they first come (`find_doi` gives the first).
@@ -277,16 +298,98 @@ pub fn find_dois(text: &str) -> Vec<String> {
     let mut from = 0;
     while let Some(at) = lower[from..].find("10.") {
         let start = from + at;
-        let run = doi_run(&lower[start..]);
-        let doi = normalize_doi(run);
-        if valid_doi(&doi) && doi.split_once('/').is_some_and(|(_, suffix)| suffix.len() >= 3) {
+        from = start + 3;
+        if let Some((doi, end)) = doi_at(&lower, start) {
             if !found.contains(&doi) { found.push(doi) }
-            from = start + run.len().max(3);
-        } else {
-            from = start + 3;
+            from = end;
         }
     }
     found
+}
+
+/// How many of the DOIs a PDF prints are asked about before it is left unrecognised.
+const DOIS_ASKED: usize = 3;
+
+/// The share of a record's title that has to stand together on the pages for the record to be theirs. Measured with
+/// `pdf_probe` (`docs/dev/debugging.md`).
+const TITLE_SHOWN: f32 = 0.75;
+
+/// A title of fewer letters is there whole or not at all: most words of "The dawn of spatial omics" are in any paper on omics.
+const SHORT_TITLE: usize = 30;
+
+/// What the first pages of a PDF say it is (`recognise`).
+#[derive(Clone, Debug, Default)]
+pub struct Recognised {
+    /// The database's record of the paper, which the pages bear out (`is_of`).
+    pub paper: Option<Paper>,
+    /// Without a record: the first DOI printed that no answer spoke against (no database knows it, or none was reached).
+    pub doi: Option<String>,
+}
+
+/// The letters and digits of a text in lower case, nothing between them: a line break or a hyphen in a title is no difference.
+fn letters(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// How much of `title` stands together somewhere in `text`: 1 when all of it does, letter for letter; else the share
+/// of its words (by their letters) found in the one stretch, somewhat longer than the title, that has most of them.
+/// A word lost to a symbol or an index set apart takes its own share only; words of up to three letters count for
+/// nothing, as they are found inside others.
+pub fn title_shown(title: &str, text: &str) -> f32 {
+    let title = strip_markup(title);
+    let (whole, page) = (letters(&title), letters(text));
+    if whole.is_empty() { return 0. }
+    if page.contains(&whole) { return 1. }
+    if whole.chars().count() < SHORT_TITLE && whole.is_ascii() { return 0. }
+    // Chinese has no spaces between words: there, two characters are a word.
+    let mut words: Vec<String> = vec![];
+    for word in title.split(|c: char| !c.is_alphanumeric()).map(letters).filter(|word| !word.is_empty()) {
+        let chars: Vec<char> = word.chars().collect();
+        if word.is_ascii() || chars.iter().all(|c| (*c as u32) < 0x2e80) { if chars.len() > 3 { words.push(word) } } else { words.extend(chars.chunks(2).map(|pair| pair.iter().collect::<String>())) }
+    }
+    let all: usize = words.iter().map(String::len).sum();
+    if all == 0 { return 0. }
+    let reach = whole.len() * 3 / 2 + 20;
+    // Every place a word of the title stands at, in the order of the page; a stretch begins at one of them.
+    let mut places: Vec<(usize, usize)> = words.iter().enumerate().flat_map(|(n, word)| page.match_indices(word.as_str()).map(move |(at, _)| (at, n))).collect();
+    places.sort_unstable();
+    let mut best = 0;
+    for (from, &(start, _)) in places.iter().enumerate() {
+        let mut seen = vec![false; words.len()];
+        for &(at, n) in places[from..].iter().take_while(|(at, _)| *at < start + reach) {
+            if at + words[n].len() <= start + reach { seen[n] = true }
+        }
+        best = best.max(seen.iter().zip(&words).filter(|(seen, _)| **seen).map(|(_, word)| word.len()).sum());
+    }
+    best as f32 / all as f32
+}
+
+/// Whether a database's record is of the paper whose first pages these are, by its title. Not by its authors: a group
+/// cites its own papers, whose authors are these again.
+pub fn is_of(paper: &Paper, text: &str) -> bool {
+    // What a publisher puts before the title of a paper taken back is not on the pages as they were printed.
+    let title = paper.title.trim_start_matches("RETRACTED ARTICLE:").trim_start_matches("RETRACTED:");
+    title_shown(title, text) >= TITLE_SHOWN
+}
+
+/// The paper a PDF is, by the DOIs its first two pages print, each asked about in turn (`DOIS_ASKED` at the most)
+/// until a record is of these pages (`is_of`): a DOI there may be another work's (one cited, the journal's own, one
+/// read wrong), and its record would go into the library as this paper's.
+pub fn recognise(pages: &[String], fetch: crate::sources::Fetch) -> Recognised {
+    let text = pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n");
+    let mut left = None;
+    for doi in find_dois(&text).into_iter().take(DOIS_ASKED) {
+        match find(&Identifier::Doi(doi.clone()), fetch) {
+            Ok(paper) if is_of(&paper, &text) => return Recognised { paper: Some(paper), doi: None },
+            Ok(_) => {}
+            Err(why) => {
+                left.get_or_insert(doi);
+                // Nobody was reached: the next DOI would wait as long for the same.
+                if why != NOT_FOUND { break }
+            }
+        }
+    }
+    Recognised { paper: None, doi: left }
 }
 
 #[cfg(test)]
@@ -340,6 +443,8 @@ mod tests {
         let numbered = crossref_paper(&json!({"message": {"title": ["T"], "volume": 12, "article-number": "e1234"}})).unwrap();
         assert_eq!((numbered.volume.as_str(), numbered.issue.as_str(), numbered.pages.as_str()), ("12", "", "e1234"));
         assert!(crossref_paper(&json!({"message": {}})).is_none());
+        // What Crossref has under 10.1073/pnas: the journal.
+        assert!(crossref_paper(&json!({"message": {"title": ["Proceedings of the National Academy of Sciences"], "DOI": "10.1073/pnas", "type": "journal"}})).is_none());
     }
 
     #[test]
@@ -383,5 +488,62 @@ mod tests {
         // Brackets that close are the DOI's own (old Elsevier ones); the text's are not.
         assert_eq!(find_doi("Cell 100, 57 (doi:10.1016/S0092-8674(00)81683-9) 2000"), Some("10.1016/s0092-8674(00)81683-9".into()));
         assert_eq!(find_doi("see 10.1038/s41586-020-2649-2(Fig. 1"), Some("10.1038/s41586-020-2649-2".into()));
+    }
+
+    #[test]
+    fn doi_of_a_supplement_address_and_over_a_line_break() {
+        let whole = Some("10.1073/pnas.2622116123".to_string());
+        // As the first page of a PNAS paper has it: the supplement's address, before the DOI at the foot.
+        let page = "supporting information online at\nhttps://www.pnas.org/lookup/suppl/doi:10.1073/pnas.\n2622116123/-/DCSupplemental.\nPublished December 7, 2026.";
+        assert_eq!(find_doi(page), whole);
+        assert_eq!(find_doi(&page.replace("pnas.\n", "pnas.")), whole);
+        assert_eq!(find_doi(&page.replace('\n', " \r\n ")), whole);
+        assert_eq!(find_dois(&format!("{page}\nhttps://doi.org/10.1073/pnas.2622116123 1 of 12")), vec!["10.1073/pnas.2622116123"]);
+        assert_eq!(find_dois("Zenodo. https://doi.org/10.5281/\nzenodo.18828033. Deposited; 10.1038/s41586-\n020-2649-2"), vec!["10.5281/zenodo.18828033", "10.1038/s41586-020-2649-2"]);
+        // A full stop that ends the sentence is not the DOI's, unless the whole DOI stands elsewhere.
+        assert_eq!(find_doi("doi:10.1126/science.abc1234.\n2020 The Authors"), Some("10.1126/science.abc1234".into()));
+        assert_eq!(find_doi("doi:10.1016/j.cell.2020.\n01.001\nhttps://doi.org/10.1016/j.cell.2020.01.001"), Some("10.1016/j.cell.2020.01.001".into()));
+        assert_eq!(find_doi("doi:10.1126/science.abc1234\n2020 The Authors"), Some("10.1126/science.abc1234".into()));
+    }
+
+    #[test]
+    fn a_title_is_found_on_its_pages_and_not_on_anothers() {
+        let page = "EVOLUTION OPEN ACCESS\nRepeated divergence of 13- and 17-year cicada life cy-\ncles\nthrough nonidentical genomic changes\nYoshifumi Arakia,b";
+        assert_eq!(title_shown("Repeated divergence of 13- and 17-year cicada life cycles through <i>nonidentical</i> genomic changes", page), 1.);
+        // A symbol the page's text lost costs its own word only.
+        assert!(title_shown("Repeated divergence of β-type and 17-year cicada life cycles through nonidentical genomic changes", page) >= TITLE_SHOWN);
+        assert!(title_shown("Independent divergence of 13- and 17-yr periodical cicadas through three parallel changes", page) < TITLE_SHOWN);
+        // A short title is there whole or not at all.
+        assert_eq!(title_shown("The dawn of spatial omics", "the spatial transcriptomics of the day"), 0.);
+        assert!(title_shown("水稻根系单细胞转录组图谱的构建与分析", "植物学报\n水稻根系单细胞转录\n组图谱的构建和分析") >= TITLE_SHOWN);
+        assert_eq!(title_shown("水稻根系单细胞转录组图谱的构建", "小麦抗病基因的克隆"), 0.);
+        let taken_back = Paper { title: "RETRACTED ARTICLE: Cicada life cycles".into(), ..Default::default() };
+        assert!(is_of(&taken_back, "Cicada life\ncycles"));
+    }
+
+    #[test]
+    fn a_pdf_is_the_paper_whose_title_it_shows() {
+        let asked = std::cell::RefCell::new(vec![]);
+        let fetch = |url: &str| -> Result<String, String> {
+            if !url.contains("crossref") { return Err("404".into()) }
+            asked.borrow_mut().push(url.rsplit("works/").next().unwrap_or("").to_string());
+            let title = if url.contains("cited") { "Another work that this one cites at its beginning" } else if url.contains("own") { "Repeated divergence of cicada life cycles" } else { return Err("404".into()) };
+            Ok(json!({"message": {"title": [title], "type": "journal-article"}}).to_string())
+        };
+        let pages = |dois: &str| vec![format!("Repeated divergence of\ncicada life cycles\n{dois}")];
+        // The first DOI printed is of a work it cites: the next is asked about.
+        let found = recognise(&pages("10.1000/cited.1 10.1000/own.1"), &fetch);
+        assert_eq!(found.paper.unwrap().title, "Repeated divergence of cicada life cycles");
+        assert_eq!(*asked.borrow(), ["10.1000/cited.1", "10.1000/own.1"]);
+        // Another work's record is not taken, nor its DOI; one no database knows is kept as printed.
+        let found = recognise(&pages("10.1000/cited.1"), &fetch);
+        assert!(found.paper.is_none() && found.doi.is_none());
+        let found = recognise(&pages("10.1000/cited.1 10.3969/j.issn.1"), &fetch);
+        assert_eq!((found.paper.is_none(), found.doi.as_deref()), (true, Some("10.3969/j.issn.1")));
+        // Without a network one DOI is asked about, not all.
+        asked.borrow_mut().clear();
+        let tries = std::cell::Cell::new(0);
+        let found = recognise(&pages("10.1000/own.1 10.1000/own.2"), &|_: &str| { tries.set(tries.get() + 1); Err("连不上".to_string()) });
+        assert_eq!((found.doi.as_deref(), tries.get()), (Some("10.1000/own.1"), 2));
     }
 }

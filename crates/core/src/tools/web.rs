@@ -248,8 +248,7 @@ pub fn list_references(store: &mut Store, args: &Value, fetch: Fetch) -> Result<
 /// under another name known by its bytes, a paper already held given the file, one in the trash left alone.
 fn take_pdf(store: &mut Store, origin: &str, bytes: &[u8], fetch: Fetch, mut row: Value) -> Result<Value> {
     let pages = fulltext::pdf_pages(bytes);
-    let doi = pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
-    let found = doi.as_ref().and_then(|doi| lookup::find(&Identifier::Doi(doi.clone()), fetch).ok());
+    let lookup::Recognised { paper: found, doi } = pages.as_ref().map(|pages| lookup::recognise(pages, fetch)).unwrap_or_default();
     let recognised = found.is_some();
     // `origin` is an address, or the name of a file sent from a phone (`take_sent_pdf`).
     let address = webpage::is_address(origin);
@@ -606,7 +605,7 @@ mod tests {
     #[test]
     fn a_pdf_address_is_taken_in_as_a_dropped_file() {
         let (root, _) = sample();
-        let pdf = crate::fulltext::text_pdf(&["Root hairs\ndoi:10.1186/s12870-021-09999-9\nAbstract\nRoots.", "Introduction\nText."]);
+        let pdf = crate::fulltext::text_pdf(&["Paper 10.1186/s12870-021-09999-9\ndoi:10.1186/s12870-021-09999-9\nAbstract\nRoots.", "Introduction\nText."]);
         let files = |_: &str| -> Result<Vec<u8>, String> { Ok(pdf.clone()) };
         let added = import(&root, "https://journal.example/content/pdf/root.pdf", &index(""), &files);
         assert_eq!((added["outcome"].as_str(), added["pdf"].as_str(), added["unrecognised"].as_bool()), (Some("added"), Some("saved"), Some(false)));
