@@ -2418,7 +2418,7 @@ impl Workspace {
                 let documents = paper == Talk::Library;
                 let draft = documents && self.in_draft();
                 let extensions: Vec<SharedString> = crate::picture::KINDS.into_iter().chain(if documents { ["docx", "pptx", "potx"].as_slice() } else { [].as_slice() }.iter().copied()).chain(draft.then_some("pdf")).map(SharedString::from).collect();
-                let picked = self.pick_paths(Pick::ChatFile, Choose::Files, if draft { t("添加图片、Word、PowerPoint 文件或 PDF") } else if documents { t("添加图片、Word 或 PowerPoint 文件") } else { t("添加图片") }, Some(extensions), cx);
+                let picked = self.pick_paths(Pick::ChatFile, Choose::Files, if draft { t("添加图片、Word、LaTeX、PowerPoint 文件或 PDF") } else if documents { t("添加图片、Word 或 PowerPoint 文件") } else { t("添加图片") }, Some(extensions), cx);
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = picked.await {
                         this.update(cx, |this, cx| {

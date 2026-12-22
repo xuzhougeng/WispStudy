@@ -222,3 +222,46 @@ fn a_figure_put_in_has_a_label_a_person_can_type() {
     assert_eq!(label("各群的细胞数 A B C", "figures/G-1-0232771e0f0811be.jpg"), "fig:0811be");
     assert_eq!(label("", "figures/a.png"), "fig:a");
 }
+
+#[test]
+fn a_file_is_taken_apart_as_its_class_has_it() {
+    use super::file::{Cut, take};
+    let none = std::path::Path::new("/nowhere");
+    let taken = |text: &str| take(text.as_bytes(), none);
+    let shape = |text: &str| taken(text).text.into_iter().map(|piece| match piece { Cut::Heading { level, name } => format!("{level} {name}"), Cut::Text(text) => text }).filter(|text| !text.is_empty()).collect::<Vec<_>>();
+    // Elsevier's front matter, Springer's command, MDPI's abstract before the text.
+    let elsevier = taken("\\documentclass{elsarticle}\n\\begin{document}\n\\begin{frontmatter}\n\\title{T}\n\\author[a]{A}\n\\begin{abstract}\nOne\ntwo.\n\\end{abstract}\n\\begin{keyword}x\\end{keyword}\n\\end{frontmatter}\n\\linenumbers\n\\section{Intro}\nText.\n\\end{document}\nleft");
+    assert_eq!((elsevier.title.as_str(), elsevier.summary.as_deref()), ("T", Some("One two.")));
+    assert!(elsevier.file.preamble.ends_with("\\begin{abstract}\n\\end{abstract}\n\\begin{keyword}x\\end{keyword}\n\\end{frontmatter}\n\\linenumbers"), "{}", elsevier.file.preamble);
+    let springer = taken("\\documentclass[sn-nature]{sn-jnl}\n\\begin{document}\n\\title[Short]{Long \\textit{Oryza}}\n\\author*[1]{\\fnm{A}}\\email{a@b.c}\n\\affil*[1]{\\orgname{X}}\n\\abstract{\\textbf{Aim:} it.}\n\\keywords{a, b}\n\\maketitle\nNo heading here.\n\\section{Results}\nx\n\\end{document}");
+    assert_eq!((springer.title.as_str(), springer.summary.as_deref()), ("Long Oryza", Some("\\textbf{Aim:} it.")));
+    assert!(springer.file.preamble.contains("\\abstract{}") && springer.file.preamble.ends_with("\\maketitle"));
+    assert_eq!(shape("\\begin{document}\\maketitle\nNo heading here.\n\\section{Results}\nx\n\\end{document}"), ["No heading here.", "1 Results", "x"]);
+    let mdpi = taken("\\documentclass{mdpi}\n\\renewcommand{\\abstract}{x}\n\\Title{M}\n\\abstract{Said.}\n\\begin{document}\n\\section{A}\nx\n\\end{document}");
+    assert_eq!((mdpi.title.as_str(), mdpi.summary.as_deref()), ("M", Some("Said.")));
+    // Headings of a comment or a listing are none; a starred one among numbered ones stays where it is, and all starred are cut.
+    assert_eq!(shape("% \\section{Old}\n\\section{A \\& B}\nx\n\\begin{verbatim}\n\\section{no}\n\\end{verbatim}\n\\section*{Aside}\ny\n\\subsection{C $\\alpha$}\nz\n\\section*{Acknowledgements}\nThanks."), ["1 A & B", "% \\section{Old}\nx\n\\begin{verbatim}\n\\section{no}\n\\end{verbatim}\n\\section*{Aside}\ny", "2 C $\\alpha$", "z", "1 Acknowledgements", "Thanks."]);
+    let bare = taken("\\documentclass{article}\\begin{document}\\section*{A}x\\section*{B}y\\end{document}");
+    assert!(bare.file.preamble.contains("\\setcounter{secnumdepth}{0}") && bare.text.iter().filter(|piece| matches!(piece, Cut::Heading { .. })).count() == 2);
+    // A piece of a document has no preamble of its own; what it puts in and is not there is said.
+    let piece = taken("\\section{A}\n\\input{gone}\n\\cite{x}");
+    assert_eq!((piece.file.preamble.as_str(), piece.file.missing, piece.file.unknown), ("", vec!["gone".to_string()], vec!["x".to_string()]));
+    // biblatex reads the library's list; an old Chinese file is read as what it is.
+    let latex = taken("\\documentclass{article}\\usepackage[style=authoryear]{biblatex}\\addbibresource{a.bib}\\begin{document}\\section{A}x\\printbibliography[title=R]\\end{document}");
+    assert!(latex.file.preamble.contains("\\addbibresource{references.bib}") && !latex.file.preamble.contains("{a.bib}") && latex.file.authors);
+    let (gbk, ..) = encoding_rs::GBK.encode("\\section{引言}根向下生长，\n吸收水分。");
+    let old = take(&gbk, none);
+    assert!(matches!(&old.text[1..], [Cut::Heading { name, .. }, Cut::Text(text)] if name == "引言" && text == "根向下生长，吸收水分。"));
+    assert!(matches!(&take(b"Caf\xe9 M\xfcller", none).text[..], [Cut::Text(text)] if text == "Caf\u{e9} M\u{fc}ller"));
+}
+
+#[test]
+fn lines_of_a_paragraph_are_one_and_what_is_set_by_lines_stays() {
+    use super::file::unwrapped;
+    assert_eq!(unwrapped("One\n  goes on\n\n\n\nNew % note\nnot joined\n\\label{a}\nafter \\emph{it}\n\\textbf{too}."), "One goes on\n\nNew % note\nnot joined\n\\label{a}\nafter \\emph{it} \\textbf{too}.");
+    assert_eq!(unwrapped("根向下，\n吸水。\n“深”根\nWOX5\n물을\n찾는다"), "根向下，吸水。“深”根 WOX5 물을 찾는다");
+    assert_eq!(unwrapped("He said “no”\n“yes”"), "He said “no” “yes”");
+    let set = "Here\n\\begin{align}\n  a &= b \\\\\n  c &= d\n\\end{align}\nthen\n\\[\n  x\n\\]\n$$\ny\n$$\nend";
+    assert_eq!(unwrapped(set), set);
+    assert_eq!(unwrapped("\\begin{itemize}\n\\tightlist\n\\item\n  One thing\n  or two\n\\item Next\n\\end{itemize}"), "\\begin{itemize}\n\\tightlist\n\\item One thing or two\n\\item Next\n\\end{itemize}");
+}

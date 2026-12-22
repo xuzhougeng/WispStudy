@@ -25,6 +25,7 @@ use std::collections::{BTreeSet, HashMap};
 mod written;
 pub(crate) use written::numbers;
 pub use written::{Piece, from_markdown};
+pub(crate) use written::has as loaded;
 
 /// The files' names in the zip.
 pub const MAIN: &str = "main.tex";
@@ -46,6 +47,8 @@ pub struct Project {
     pub xelatex: bool,
     /// Where the lines of a manuscript written in LaTeX went (`Project::place`).
     pub pieces: Vec<Piece>,
+    /// The class and the styles that came with the `.tex` file it was made of, by their paths in the project.
+    pub support: Vec<(String, Vec<u8>)>,
 }
 
 impl Project {
@@ -53,7 +56,7 @@ impl Project {
     pub fn zip(&self) -> Vec<u8> {
         let mut files: Vec<(&str, &[u8])> = vec![(MAIN, self.tex.as_bytes())];
         if !self.bib.is_empty() { files.push((REFERENCES, self.bib.as_bytes())) }
-        files.extend(self.pictures.iter().map(|(path, bytes)| (path.as_str(), bytes.as_slice())));
+        files.extend(self.pictures.iter().chain(&self.support).map(|(path, bytes)| (path.as_str(), bytes.as_slice())));
         manuscript::stored_zip(&files)
     }
 }
@@ -69,7 +72,7 @@ impl Store {
             (address, read)
         }).collect();
         Ok(match manuscript.format {
-            manuscript::Format::Tex => written::project(manuscript, &index, style, pictures),
+            manuscript::Format::Tex => written::project(manuscript, &index, style, pictures, self.tex_support(&manuscript.id)),
             manuscript::Format::Markdown => project(manuscript, &index, style, pictures),
         })
     }
@@ -141,7 +144,7 @@ fn project(manuscript: &Manuscript, index: &cite::Index, style: &Style, pictures
     let tex = format!("{}\n\\begin{{document}}\n{body}{}\n\\end{{document}}\n", preamble(&manuscript, &writer.needs, Form::of(style), xelatex, body.chars().chain(bib.chars()).any(eastern_letter), &bib), if bib.is_empty() { String::new() } else { format!("\n\\bibliography{{{}}}\n", REFERENCES.trim_end_matches(".bib")) });
     let left_out = writer.pictures.iter().filter(|(_, picture)| picture.is_none()).map(|(address, _)| address.clone()).collect::<BTreeSet<_>>().into_iter().collect();
     let pictures = writer.shown.iter().filter_map(|address| Some((placed(address, writer.pictures.get(address)?.as_ref()?), writer.pictures.get(address)?.as_ref()?.bytes.clone()))).collect();
-    Project { tex, bib, pictures, left_out, unknown: writer.unknown, xelatex, pieces: vec![] }
+    Project { tex, bib, pictures, left_out, unknown: writer.unknown, xelatex, pieces: vec![], support: vec![] }
 }
 
 /// Where a picture stands in the project: under its name in the library, with the ending its bytes are of.
@@ -232,7 +235,7 @@ fn typed_number(name: &str) -> bool {
 }
 
 /// Whether a section stands unnumbered also in a class that numbers the rest: what follows the paper itself.
-fn beside_the_paper(name: &str) -> bool {
+pub(crate) fn beside_the_paper(name: &str) -> bool {
     let name = name.trim().to_lowercase();
     ["acknowledg", "funding", "data availab", "code availab", "availability", "conflict", "competing", "declaration", "author contrib", "credit author", "ethic", "supplement", "abbreviation", "致谢", "基金", "数据可用", "利益冲突", "作者贡献", "伦理"].iter().any(|start| name.starts_with(start)) || manuscript::reference_list(&name)
 }

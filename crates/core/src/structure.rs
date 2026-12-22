@@ -140,7 +140,7 @@ fn leading_citation(line: &str) -> usize {
 }
 
 /// A letter of a script written without spaces between its words: Chinese, Japanese.
-fn unspaced(c: char) -> bool {
+pub(crate) fn unspaced(c: char) -> bool {
     matches!(c, '\u{4e00}'..='\u{9fff}' | '\u{3400}'..='\u{4dbf}' | '\u{f900}'..='\u{faff}' | '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '々' | '〇')
 }
 

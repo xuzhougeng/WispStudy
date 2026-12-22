@@ -1075,7 +1075,7 @@ impl Workspace {
                 }
                 // Beside a draft's conversation an empty manuscript would not be shown: there a manuscript is handed in or saved from an answer.
                 if !self.in_draft() { items.push(item(t("新建稿件").into(), false, Cmd::NewManuscript)) }
-                items.push(item(t("导入 Word / Markdown 文件…").into(), false, Cmd::Comment(crate::comments::Do::Import)));
+                items.push(item(t("导入 Word / Markdown / LaTeX 文件…").into(), false, Cmd::Comment(crate::comments::Do::Import)));
                 // A co-author's package: a manuscript new here, or their changes to one held.
                 items.push(item(t("收回稿件往返包…").into(), false, Cmd::PackageIn));
                 // What the assistant wrote as a review can be gone on with here.

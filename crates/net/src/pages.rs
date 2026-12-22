@@ -82,6 +82,20 @@ pub fn png(drawn: Drawn) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
+/// The first page of a PDF as a figure to be printed: 300 dots to the inch, fewer where it would be a picture of more
+/// than `FIGURE_MOST` pixels a side, with its size said in the file, so what sets it by its own size sets the PDF's.
+pub fn print(data: Vec<u8>) -> Result<Vec<u8>, String> {
+    let mut made = None;
+    draw(data, |page| page == 0, 1, |w, h| (300_f32 / 72.).min(FIGURE_MOST / w.max(h).max(1.)), &mut |_, drawn| {
+        let scale = drawn.width as f32 / drawn.size.0.max(1.);
+        made = Some(wisp_core::figure::png_sized(&png(drawn)?, (scale * 72. / 0.0254).round() as u32));
+        Ok(())
+    })?;
+    made.ok_or_else(|| "这个 PDF 没有页面。".into())
+}
+
+const FIGURE_MOST: f32 = 4000.;
+
 /// The pages of a PDF from `skip` on, at most `limit` of them, as PNG
 /// pictures for a model to read a file that gives no text of its own, and
 /// how many pages the file has. One and a half pixels per point: enough

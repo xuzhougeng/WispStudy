@@ -292,11 +292,13 @@ fn manuscript_in(folder: &Path) -> Result<PathBuf> {
     let drafts = |paths: &[PathBuf]| -> Vec<PathBuf> {
         paths.iter().filter(|path| path.is_file() && path.extension().is_some_and(|e| ["docx", "md", "markdown"].iter().any(|known| e.eq_ignore_ascii_case(known))) && !path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case("readme"))).cloned().collect()
     };
+    // A LaTeX project is its main file.
+    if let Some(main) = crate::tex::file::main_in(folder) { return Ok(main) }
     let here = listed(folder);
     let mut found = drafts(&here);
     if found.is_empty() { found = here.iter().filter(|path| path.is_dir()).flat_map(|under| drafts(&listed(under))).collect() }
     match found.len() {
-        0 => bail!("文件夹 {} 里没有稿件文件（.docx、.md）。", folder.display()),
+        0 => bail!("文件夹 {} 里没有稿件文件（.docx、.md，或有 \\begin{{document}} 的 .tex）。", folder.display()),
         1 => Ok(found.remove(0)),
         n => bail!("文件夹 {} 里有 {n} 个可以作稿件的文件，请用 path 指明是哪一个：{}{}", folder.display(), found.iter().take(12).map(|path| path.strip_prefix(folder).unwrap_or(path).display().to_string()).collect::<Vec<_>>().join("、"), if n > 12 { "…" } else { "" }),
     }
@@ -308,9 +310,9 @@ fn manuscript_file(args: &Value) -> Result<ManuscriptFile> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
     let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match extension.as_str() {
-        "docx" | "md" | "markdown" | "txt" => {}
+        "docx" | "md" | "markdown" | "tex" | "ltx" | "txt" => {}
         "doc" => bail!("旧的 .doc 文件读不了：请先在 Word 里另存为 .docx。"),
-        _ => bail!("稿件可以从 Word（.docx）、Markdown（.md）或纯文本（.txt）文件导入：{}", path.display()),
+        _ => bail!("稿件可以从 Word（.docx）、Markdown（.md）、LaTeX（.tex）或纯文本（.txt）文件导入：{}", path.display()),
     }
     let bytes = std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
     if extension == "docx" {
@@ -318,6 +320,12 @@ fn manuscript_file(args: &Value) -> Result<ManuscriptFile> {
         let draft = crate::manuscript::from_word_file(&bytes, &read, &name, None);
         let pictures = crate::manuscript::read_word_pictures(&bytes, &read, &draft, &|_| None);
         return Ok(ManuscriptFile { draft, name, kind: "docx", bytes: Some(bytes), pictures });
+    }
+    if crate::tex::file::is_tex(&path) {
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let draft = crate::manuscript::from_tex(&bytes, &name, folder);
+        let pictures = crate::manuscript::read_pictures(&draft, folder, &|_| None);
+        return Ok(ManuscriptFile { draft, name, kind: "latex", bytes: None, pictures });
     }
     let draft = crate::manuscript::from_markdown(&String::from_utf8_lossy(&bytes), &name);
     // No picture is written anew here: a kind that is not kept stays a line of the file's.
@@ -361,6 +369,13 @@ impl ManuscriptFile {
             let beside = cites.others.iter().filter(|other| other.follows()).count();
             if beside > 0 { lines.push(format!("表格和脚注里的 {beside} 处引用留在 Word 文件里，导出时和正文一起编号、重排。")) }
         }
+        if let Some(tex) = &draft.tex {
+            let listed = |names: &[String]| format!("{}{}", names.iter().take(8).cloned().collect::<Vec<_>>().join("、"), if names.len() > 8 { "…" } else { "" });
+            let coming = store.tex_works_new(tex);
+            if !tex.works.is_empty() { lines.push(format!("文件引用的 {} 篇文献会关联到文献库{}。", tex.works.len(), if coming > 0 { format!("，其中 {coming} 篇从 .bib 新收进来") } else { String::new() })) }
+            if !tex.unknown.is_empty() { lines.push(format!("{} 个引用键在文件旁边的 .bib 里没有找到，留着原样：{}", tex.unknown.len(), listed(&tex.unknown))) }
+            if !tex.missing.is_empty() { lines.push(format!("{} 个文件不在原来的位置，没有读进来：{}", tex.missing.len(), listed(&tex.missing))) }
+        }
         if let Some(typed) = &draft.typed { lines.push(typed_said(typed)) }
         if !draft.headings.is_empty() { lines.push("这个 Word 文件没有用标题样式：按看起来像标题的段落分节，导入后可以在写作页大纲里一节的菜单中调整：把一段设为标题，或并入上一节。".to_string()) }
         lines
@@ -372,7 +387,7 @@ impl ManuscriptFile {
         // What a text says, line by line. Its pictures are shown from the figure library since: the addresses are not
         // compared. Nor is which lines stand right under each other: a build before `manuscript::kept_together`
         // read a table's rows, a list's items and the lines of code as paragraphs apart.
-        let said = |text: &str| crate::manuscript::paragraphs(&crate::manuscript::without_addresses(text)).map(str::to_string).collect::<Vec<_>>();
+        let said = |text: &str| crate::manuscript::paragraphs(&if self.draft.tex.is_some() { crate::tex::file::unnamed(text) } else { crate::manuscript::without_addresses(text) }).map(str::to_string).collect::<Vec<_>>();
         for manuscript in store.manuscripts()? {
             let Some(source) = store.manuscript_source(&manuscript.id)? else { continue };
             let same = match &self.bytes {

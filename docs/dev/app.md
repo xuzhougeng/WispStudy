@@ -233,6 +233,8 @@ The page is 写作's own; what differs hangs on `Workspace::writes`. The editor 
 - 对照译稿 is refused for these (`Cmd::WriteFacing`, `Cmd::Translate`), and the colours are not offered.
 - `Workspace::tex_found` is the TeX of this computer, looked for the first time something asks (`find_tex`): 设置 › 写作, LaTeX chosen in 新建稿件, or the first PDF. TeX is a group of 设置 › 写作 under the templates and the format of a new manuscript (`tex_group`), not a page: the program that was found, and the prompt of `texrun::prompt` to copy, read only when asked for, since most who open the page write no LaTeX. 去设置 TeX goes to its row as the search of 设置 does (`settings_find::row_named`, `seek_setting`).
 
+- A `.tex` file is taken in where a Word file is (`comments::take_file`, `importing::import_paths`), on every page of a library, and with it on the home page it is a manuscript to talk about (`comments::is_written`). A folder is looked into for a LaTeX project only on 写作's page: elsewhere a folder is one of papers. What became of its citations and what was not found stands in the note over the manuscript (`cite_note::Tex`).
+
 Found on the way, and true of Markdown too: a formula in the preview was drawn small or not at all beside some paragraphs. The preview's column has its width in pixels now (`render_manuscript_reading`), and a formula's picture stands out of the flow in its frame (`formula::picture`).
 
 ## 写作模板 (`templates.rs`)

@@ -4,7 +4,7 @@
 
 | 内容 | 位置 |
 |---|---|
-| 文献库 | `文档/WispStudy/<文献库 ID>/`，内含 `library.json`（名称、主题、颜色，侧栏标签的顺序、置顶和颜色，由另一个文献库延伸而来时记着是哪个库、哪一天等）、`wisp-paper.sqlite`、`papers/`，用到时还有 `figures/`（图片库）和 `manuscripts/`（导入的 Word 稿件） |
+| 文献库 | `文档/WispStudy/<文献库 ID>/`，内含 `library.json`（名称、主题、颜色，侧栏标签的顺序、置顶和颜色，由另一个文献库延伸而来时记着是哪个库、哪一天等）、`wisp-paper.sqlite`、`papers/`，用到时还有 `figures/`（图片库）和 `manuscripts/`（导入的 Word 稿件，和导入的 LaTeX 稿件带来的文档类与样式文件） |
 | 文献的书目信息（题目、作者、期刊、卷、期、页码、年份、DOI、PMID、摘要）、标签、笔记和各项状态 | 文献库的 `wisp-paper.sqlite` 中 `papers` 表；卷、期、页码是后来加的列，旧版本打开这个库时不读也不改它们 |
 | 历史对话（问题、回答、随问题发出的图片） | 各文献库的 `wisp-paper.sqlite` 里，随文献库文件夹一起走；在「历史」里删除一条对话是真的删除 |
 | Obsidian | 本机 settings.json 保存每个文献库的仓库路径、模板与授权。文献库数据库的 obsidian_notes 表保存目录指纹、文件名、题录属性、标题、内容指纹与已保存问题标识。Markdown 和图片保存在选定的仓库目录 |

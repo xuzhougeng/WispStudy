@@ -32,6 +32,7 @@ use crate::typeset::{Layout, Look};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -72,7 +73,7 @@ CREATE INDEX IF NOT EXISTS idx_section_snapshots ON section_snapshots(section_id
 -- The file a manuscript was started from.
 CREATE TABLE IF NOT EXISTS manuscript_sources (
     manuscript_id TEXT PRIMARY KEY NOT NULL REFERENCES manuscripts(id) ON DELETE CASCADE,
-    -- docx or markdown.
+    -- docx, markdown or latex.
     kind TEXT NOT NULL,
     -- The file's name as it was taken in.
     name TEXT NOT NULL,
@@ -86,6 +87,9 @@ CREATE TABLE IF NOT EXISTS manuscript_sources (
 
 /// The folder of the library that holds the Word files manuscripts were started from.
 pub const FOLDER: &str = "manuscripts";
+
+/// What the folder there is called, after the manuscript's id, of the class and the styles a `.tex` file came with.
+const TEX_SUPPORT: &str = "-tex";
 
 /// The languages a manuscript can be written in: (code, name).
 pub const LANGUAGES: [(&str, &str); 6] = [("en", "英文"), ("zh", "中文"), ("de", "德文"), ("fr", "法文"), ("es", "西班牙文"), ("ja", "日文")];
@@ -1620,6 +1624,8 @@ pub struct Draft {
     /// What the words of a Word file without such fields look to cite by (`word_typed`): counted, for the person
     /// to be told and asked, and left as the file wrote it.
     pub typed: Option<TypedCites>,
+    /// The file was LaTeX, and so is the manuscript: what it has besides its sections (`from_tex`).
+    pub tex: Option<crate::tex::file::File>,
 }
 
 /// A picture of the Word file a manuscript was made of, and where the manuscript shows it from.
@@ -2328,6 +2334,45 @@ pub fn from_markdown(text: &str, file_name: &str) -> Draft {
     draft
 }
 
+/// The manuscript a `.tex` file in `folder` makes, written in LaTeX as the file is (`tex::file`): its abstract and its
+/// headings are the sections, the words under them as typed, and what stands before the text its preamble.
+pub fn from_tex(bytes: &[u8], file_name: &str, folder: &Path) -> Draft {
+    let taken = crate::tex::file::take(bytes, folder);
+    let words = |text: &str| crate::tex::aside(text).md;
+    let body = |text: String| Line { text: words(&text), kept: text, block: true, ..Default::default() };
+    let mut lines = vec![];
+    if !taken.title.is_empty() { lines.push(Line { text: taken.title, title: true, ..Default::default() }) }
+    if let Some(summary) = taken.summary {
+        let chinese = manuscript_language(&words(&summary)) == "zh";
+        lines.push(Line { text: default_name("abstract", if chinese { "zh" } else { "en" }), level: Some(1), ..Default::default() });
+        lines.push(body(summary));
+    }
+    let mut pieces = taken.text.into_iter().peekable();
+    while let Some(piece) = pieces.next() {
+        match piece {
+            crate::tex::file::Cut::Text(text) if !text.is_empty() => {
+                // What stands under no heading is not the abstract's.
+                if lines.last().is_some_and(|line| line.block) { lines.push(Line { level: Some(1), ..Default::default() }) }
+                lines.push(body(text));
+            }
+            crate::tex::file::Cut::Text(_) => {}
+            crate::tex::file::Cut::Heading { level, name } => {
+                // The list of references, taken out, leaves its heading behind.
+                let empty = matches!(pieces.peek(), Some(crate::tex::file::Cut::Text(text)) if text.is_empty());
+                if empty && structure::canonical(&words(&name)) == Some("references") { continue }
+                lines.push(Line { text: name, level: Some(level), ..Default::default() });
+            }
+        }
+    }
+    let (mut draft, _) = outline(lines, file_name, false);
+    draft.titled = false;
+    // The stretch under no heading, opened for it above.
+    let unnamed = if draft.language == "zh" { "开头" } else { "Front matter" };
+    for section in draft.sections.iter_mut().filter(|section| section.name.is_empty()) { (section.name, section.kind, section.bare) = (unnamed.to_string(), "other".to_string(), true) }
+    draft.tex = Some(taken.file);
+    draft
+}
+
 // ---- the pictures a file shows from files of its own
 
 /// Why a picture a file shows did not come along with it.
@@ -2380,8 +2425,13 @@ fn file_beside(address: &str, folder: &Path) -> Result<PathBuf, Left> {
 /// not beside the draft) is found there by `Store::bring_pictures`.
 pub fn pictures_beside(draft: &Draft, folder: &Path) -> Vec<Beside> {
     let mut found: Vec<Beside> = vec![];
-    for picture in draft.sections.iter().flat_map(|section| &section.paragraphs).flat_map(|paragraph| picture_lines(paragraph)) {
+    for picture in draft.sections.iter().flat_map(|section| &section.paragraphs).flat_map(|paragraph| draft.pictures_of(paragraph)) {
         if found.iter().any(|known| known.address == picture.address) { continue }
+        if let Some(tex) = &draft.tex {
+            let file = crate::tex::file::picture_file(&picture.address, folder, &tex.graphics).ok_or(Left::Missing);
+            found.push(Beside { file, caption: crate::tex::plain(&picture.caption).trim().to_string(), address: picture.address });
+            continue;
+        }
         found.push(Beside { file: file_beside(&picture.address, folder), caption: markdown::plain(&picture.caption).trim().to_string(), address: picture.address });
     }
     found
@@ -2475,6 +2525,11 @@ impl Draft {
         self.pictures + pictures.iter().filter(|picture| picture.bytes.is_err() && self.drawn.iter().any(|one| one.address == picture.address)).count()
     }
 
+    /// The pictures of a text of it, as what it is written in shows them.
+    fn pictures_of(&self, text: &str) -> Vec<PictureLine> {
+        if self.tex.is_some() { crate::tex::pictures(text) } else { picture_lines(text) }
+    }
+
     /// The texts of the draft that are written into sections.
     fn texts(&mut self) -> impl Iterator<Item = &mut String> {
         self.sections.iter_mut().flat_map(|section| &mut section.paragraphs).chain(self.inserted.iter_mut().map(|(_, text, _)| text))
@@ -2483,8 +2538,9 @@ impl Draft {
     /// Write the addresses (first what the draft has, then what it is to have) of the pictures its lines show.
     fn readdress(&mut self, now: &[(String, String)]) {
         let held = |address: &str| now.iter().find(|(was, _)| was == address).map(|(_, now)| now.as_str());
+        let shown = if self.tex.is_some() { crate::tex::pictures } else { picture_lines };
         for text in self.texts() {
-            for line in picture_lines(text).into_iter().rev() {
+            for line in shown(text).into_iter().rev() {
                 if let Some(now) = held(&line.address) { text.replace_range(line.place, now) }
             }
         }
@@ -2537,7 +2593,7 @@ pub fn without_addresses(body: &str) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
-    /// `docx` or `markdown`.
+    /// `docx`, `markdown` or `latex`.
     pub kind: String,
     pub name: String,
     /// The copy of a Word file, relative to the library folder.
@@ -2924,6 +2980,10 @@ impl Store {
                 (keyed, others, endnote) = self.take_word_cites(draft, file_name)?;
                 &keyed
             }
+            None if draft.tex.is_some() => {
+                keyed = self.take_tex_works(draft, file_name)?;
+                &keyed
+            }
             None => draft,
         };
         let cited = match &draft.cites {
@@ -2939,9 +2999,10 @@ impl Store {
         let style = match (&draft.cites, &draft.typed) {
             (Some(cites), _) => if cites.numeric { "numeric" } else { "author-year" },
             (None, Some(typed)) if typed.citations() > 0 => if typed.named > typed.bracketed + typed.raised { "author-year" } else { "numeric" },
-            _ => "",
+            _ => match &draft.tex { Some(tex) if tex.authors => "author-year", Some(tex) if !tex.preamble.is_empty() => "numeric", _ => "" },
         };
-        tx.execute("INSERT INTO manuscripts(id, title, language, cite_style, created_at, updated_at) VALUES (?1, ?2, ?3, ?5, ?4, ?4)", params![id, draft.title.trim(), draft.language, now, style])?;
+        let (format, preamble) = draft.tex.as_ref().map_or((Format::Markdown, ""), |tex| (Format::Tex, tex.preamble.as_str()));
+        tx.execute("INSERT INTO manuscripts(id, title, language, cite_style, created_at, updated_at, format, preamble) VALUES (?1, ?2, ?3, ?5, ?4, ?4, ?6, ?7)", params![id, draft.title.trim(), draft.language, now, style, format.key(), preamble])?;
         let mut sections = vec![];
         for (position, section) in draft.sections.iter().enumerate() {
             let section_id = new_id("S");
@@ -2958,8 +3019,15 @@ impl Store {
             std::fs::create_dir_all(&folder).with_context(|| format!("无法创建稿件文件夹 {}", folder.display()))?;
             std::fs::write(&file, bytes).with_context(|| format!("无法保存 {}", file.display()))?;
         }
+        let set_with = folder.join(format!("{id}{TEX_SUPPORT}"));
+        for (place, bytes) in draft.tex.iter().flat_map(|tex| &tex.support) {
+            let kept = set_with.join(place.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if let Some(under) = kept.parent() { std::fs::create_dir_all(under).with_context(|| format!("无法创建稿件文件夹 {}", under.display()))? }
+            std::fs::write(&kept, bytes).with_context(|| format!("无法保存 {}", kept.display()))?;
+        }
         if let Err(err) = tx.commit() {
             if bytes.is_some() { let _ = std::fs::remove_file(&file); }
+            let _ = std::fs::remove_dir_all(&set_with);
             return Err(err.into());
         }
         // What another inserted as a tracked change is theirs, under their name (署名, `changes`).
@@ -2977,24 +3045,70 @@ impl Store {
     /// second value; a work the file carries twice comes once). The keys are the ones the library gives with
     /// those papers in it (`cite::Index`); nothing is written. `name` gives the n-th paper to come its id.
     fn word_cite_keys(&self, cites: &WordCites, file_name: &str, name: &dyn Fn(usize) -> String) -> Result<(Vec<(String, String)>, Vec<Paper>)> {
-        let (held, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
+        self.work_keys(&cites.works.iter().map(|work| (&work.paper, "")).collect::<Vec<_>>(), file_name, name)
+    }
+
+    /// `word_cite_keys` for works by themselves, each with the key its file cites it by: one that comes into the
+    /// library keeps it where no other paper has it and it can be written as the library writes keys.
+    fn work_keys(&self, works: &[(&Paper, &str)], file_name: &str, name: &dyn Fn(usize) -> String) -> Result<(Vec<(String, String)>, Vec<Paper>)> {
+        let (held, trash, mut kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
         let same = |a: &Paper, b: &Paper| (!a.doi.is_empty() && a.doi == b.doi) || (!a.pmid.is_empty() && a.pmid == b.pmid) || ((a.doi.is_empty() || b.doi.is_empty()) && crate::model::title_key(&a.title) == crate::model::title_key(&b.title));
         let mut coming: Vec<Paper> = vec![];
         let mut ids: Vec<String> = vec![];
-        for work in &cites.works {
-            let id = match (self.existing_paper(&work.paper)?, coming.iter().find(|paper| same(paper, &work.paper))) {
+        let mut wished: Vec<(String, String)> = vec![];
+        for (work, key) in works {
+            let id = match (self.existing_paper(work)?, coming.iter().find(|paper| same(paper, work))) {
                 (Some(id), _) => id,
                 (None, Some(paper)) => paper.id.clone(),
                 (None, None) => {
-                    coming.push(Paper { id: name(coming.len()), source: format!("导入 · {file_name}"), added_at: now_iso(), ..work.paper.clone() });
+                    coming.push(Paper { id: name(coming.len()), source: format!("导入 · {file_name}"), added_at: now_iso(), ..(*work).clone() });
+                    if !key.is_empty() { wished.push((key.to_string(), coming[coming.len() - 1].id.clone())) }
                     coming[coming.len() - 1].id.clone()
                 }
             };
             ids.push(id);
         }
+        if !wished.is_empty() {
+            let index = cite::Index::new(held.iter(), trash.iter().map(|entry| &entry.paper), &kept);
+            wished.retain(|(key, _)| { let written = format!("[@{key}]"); index.holder(key).is_none() && cite::keys_in(&written).iter().eq(std::iter::once(&(2..written.len() - 1))) });
+            kept.extend(wished);
+        }
         let index = cite::Index::new(held.iter().chain(coming.iter()), trash.iter().map(|entry| &entry.paper), &kept);
         let keys = ids.into_iter().map(|id| { let key = index.key(&id).unwrap_or_default().to_string(); (id, key) }).collect();
         Ok((keys, coming))
+    }
+
+    /// How many of the works a `.tex` file cites from its `.bib` the library does not hold yet.
+    pub fn tex_works_new(&self, tex: &crate::tex::file::File) -> usize {
+        self.work_keys(&tex.works.iter().map(|(key, paper)| (paper, key.as_str())).collect::<Vec<_>>(), "", &|_| new_id("P")).map_or(0, |(_, coming)| coming.len())
+    }
+
+    /// A draft of a `.tex` file with its citations written as the library's keys, and the works they name made papers of
+    /// the library. A paper that comes with the file keeps the key it has there, so its text is mostly as it was.
+    fn take_tex_works(&mut self, draft: &Draft, file_name: &str) -> Result<Draft> {
+        let mut keyed = draft.clone();
+        let Some(tex) = &mut keyed.tex else { return Ok(keyed) };
+        if tex.works.is_empty() { return Ok(keyed) }
+        let (keys, coming) = self.work_keys(&tex.works.iter().map(|(key, paper)| (paper, key.as_str())).collect::<Vec<_>>(), file_name, &|_| new_id("P"))?;
+        self.import_papers(tex.works.iter().zip(&keys).map(|((_, work), (id, _))| coming.iter().find(|paper| paper.id == *id).unwrap_or(work).clone()).collect())?;
+        for (id, key) in &keys { if !key.is_empty() { self.keep_cite_key(id, key)? } }
+        let now: HashMap<String, String> = tex.works.iter().zip(&keys).filter(|(_, (_, key))| !key.is_empty()).map(|((was, _), (_, key))| (was.clone(), key.clone())).collect();
+        tex.preamble = crate::tex::file::rekeyed(&tex.preamble, &now);
+        for text in keyed.sections.iter_mut().flat_map(|section| &mut section.paragraphs) { *text = crate::tex::file::rekeyed(text, &now) }
+        Ok(keyed)
+    }
+
+    /// The class and the styles a manuscript's `.tex` file came with, by the paths they have beside `main.tex`.
+    pub(crate) fn tex_support(&self, manuscript: &str) -> Vec<(String, Vec<u8>)> {
+        let root = self.root().join(FOLDER).join(format!("{manuscript}{TEX_SUPPORT}"));
+        let (mut out, mut folders) = (vec![], vec![root.clone()]);
+        while let Some(folder) = folders.pop() {
+            for path in std::fs::read_dir(folder).map(|all| all.flatten().map(|entry| entry.path()).collect::<Vec<_>>()).unwrap_or_default() {
+                if path.is_dir() { folders.push(path) } else if let (Ok(bytes), Ok(place)) = (std::fs::read(&path), path.strip_prefix(&root)) { out.push((place.to_string_lossy().replace('\\', "/"), bytes)) }
+            }
+        }
+        out.sort();
+        out
     }
 
     /// How many of the works a file's citations name the library does not hold yet: they come into it with the manuscript.

@@ -40,9 +40,10 @@ pub fn compile(engine: &Engine, project: &Project, folder: &Path, stop: &dyn Fn(
     let failed = |err: std::io::Error| format!("无法写入编译用的文件夹：{err}");
     std::fs::create_dir_all(folder.join("figures")).map_err(failed)?;
     let mut files: Vec<(&str, &[u8])> = vec![(MAIN, project.tex.as_bytes()), (REFERENCES, project.bib.as_bytes())];
-    files.extend(project.pictures.iter().map(|(path, bytes)| (path.as_str(), bytes.as_slice())));
+    files.extend(project.pictures.iter().chain(&project.support).map(|(path, bytes)| (path.as_str(), bytes.as_slice())));
     for (name, bytes) in files {
         let path = folder.join(name);
+        if let Some(under) = path.parent() { std::fs::create_dir_all(under).map_err(failed)? }
         // One that is there already is left: a picture is read again by its date.
         if std::fs::read(&path).is_ok_and(|there| there == bytes) { continue }
         std::fs::write(&path, bytes).map_err(failed)?;
@@ -146,5 +147,60 @@ mod tests {
             println!("{version} {language} {layout}: {:?} {:?}", set.pdf, set.faults);
             assert!(set.pdf.is_some() && set.faults.is_empty(), "{language} {layout}\n{}\n{:?}\n{}", set.said, set.faults, project.tex);
         } }
+    }
+
+    /// A `.tex` file as the window takes one in, set again.
+    fn set_again(engine: &Engine, file: &Path, folder: &Path) -> (Project, Set) {
+        let mut store = wisp_core::store::Store::in_memory(&folder.join("library")).unwrap();
+        let beside = file.parent().unwrap();
+        let mut draft = wisp_core::manuscript::from_tex(&std::fs::read(file).unwrap(), "main.tex", beside);
+        let pictures = wisp_core::manuscript::read_pictures(&draft, beside, &|bytes| crate::pages::print(bytes.to_vec()).ok());
+        store.bring_pictures(&mut draft, pictures).unwrap();
+        let made = store.import_manuscript(&draft, "latex", "main.tex", None).unwrap();
+        println!("{}: {:?}", file.display(), made.sections.iter().map(|section| (section.level, section.name.as_str())).collect::<Vec<_>>());
+        let project = store.manuscript_latex(&made, &wisp_core::cite::Style::Numeric).unwrap();
+        let set = compile(engine, &project, &folder.join("set"), &|| false).unwrap();
+        println!("  {:?} {:?}", set.pdf, set.faults);
+        (project, set)
+    }
+
+    /// Documents in the classes of journals, taken in and set by the TeX of this computer, each by itself:
+    /// `cargo test -p wisp_net -- --ignored tex_files`. `WISP_TEX_FILE=/path/to/main.tex` sets that one instead.
+    #[test]
+    #[ignore]
+    fn tex_files_are_set_as_they_were() {
+        let (engine, _) = find(&Setup::default()).unwrap();
+        let dir = std::env::temp_dir().join(format!("wisp-tex-{}", wisp_core::model::new_id("T")));
+        if let Some(file) = std::env::var_os("WISP_TEX_FILE") {
+            let (project, set) = set_again(&engine, Path::new(&file), &dir);
+            assert!(set.pdf.is_some() && set.faults.iter().all(|fault| fault.warning), "{}\n{:?}", set.said, set.faults);
+            return println!("{} pictures, {} left out", project.pictures.len(), project.left_out.len());
+        }
+        let text = "\\section{Introduction}\\label{sec:i}\nRoots \\cite{Zhang2024}, see Section~\\ref{sec:i}.\n\\begin{equation}\\label{eq:a}E=mc^2\\end{equation}\n\\section{Results}\nMore of Eq.~\\eqref{eq:a}.\n";
+        let list = "\\bibliography{refs}\n";
+        let whole = |class: &str, front: &str, text: &str, end: &str| format!("\\documentclass{class}\n\\begin{{document}}\n{front}\n{text}{end}\\end{{document}}\n");
+        let cases = [
+            ("plain", whole("{article}\n\\usepackage{amsmath}\n\\title{T}\\author{A}", "\\maketitle\n\\begin{abstract}Short.\\end{abstract}", text, &format!("\\bibliographystyle{{plain}}{list}"))),
+            ("elsevier", whole("[preprint]{elsarticle}\n\\usepackage{amsmath}", "\\begin{frontmatter}\n\\title{T}\n\\author[a]{A}\n\\affiliation[a]{organization={X}}\n\\begin{abstract}\nShort.\n\\end{abstract}\n\\begin{keyword}rice\\end{keyword}\n\\end{frontmatter}", text, &format!("\\bibliographystyle{{elsarticle-num}}{list}"))),
+            ("revtex", whole("[aps,prl,reprint]{revtex4-2}\n\\usepackage{amsmath}", "\\title{T}\n\\author{A}\n\\affiliation{X}\n\\begin{abstract}\nShort.\n\\end{abstract}\n\\maketitle", text, list)),
+            ("ieee", whole("[journal]{IEEEtran}\n\\usepackage{amsmath,cite}\n\\title{T}\\author{A}", "\\maketitle\n\\begin{abstract}\nShort.\n\\end{abstract}\n\\begin{IEEEkeywords}rice\\end{IEEEkeywords}", text, &format!("\\bibliographystyle{{IEEEtran}}{list}"))),
+            ("chinese", whole("{ctexart}\n\\title{水稻}\\author{张}", "\\maketitle\n\\begin{abstract}\n摘要。\n\\end{abstract}", "\\section{引言}\n根向下\n生长 \\cite{Zhang2024}。\n", &format!("\\bibliographystyle{{unsrt}}{list}"))),
+            ("algorithm", whole("{article}\n\\usepackage[ruled]{algorithm2e}\n\\usepackage[authoryear]{natbib}\n\\usepackage{styles/own}", "\\title{T}\\maketitle", "\\section{A}\n\\own{x} \\citet{Zhang2024}\n\\begin{algorithm}\n\\KwData{x}\n\\caption{C}\n\\end{algorithm}\n", &format!("\\bibliographystyle{{plainnat}}{list}"))),
+        ];
+        let failed: Vec<String> = std::thread::scope(|scope| {
+            let runs: Vec<_> = cases.iter().map(|(name, tex)| {
+                let (engine, folder) = (&engine, dir.join(name));
+                scope.spawn(move || {
+                    std::fs::create_dir_all(folder.join("styles")).unwrap();
+                    std::fs::write(folder.join("styles/own.sty"), "\\ProvidesPackage{styles/own}\\newcommand{\\own}[1]{#1}").unwrap();
+                    std::fs::write(folder.join("refs.bib"), "@article{Zhang2024, title={Ethylene}, author={Zhang, Wei and Li, Na}, journal={Science}, year={2024}}").unwrap();
+                    std::fs::write(folder.join("main.tex"), tex).unwrap();
+                    let (project, set) = set_again(engine, &folder.join("main.tex"), &folder);
+                    (set.pdf.is_none() || set.faults.iter().any(|fault| !fault.warning || fault.near.contains("undefined"))).then(|| format!("{name}\n{}\n{:?}\n{}", set.said, set.faults, project.tex))
+                })
+            }).collect();
+            runs.into_iter().filter_map(|run| run.join().unwrap()).collect()
+        });
+        assert!(failed.is_empty(), "{}", failed.join("\n====\n"));
     }
 }

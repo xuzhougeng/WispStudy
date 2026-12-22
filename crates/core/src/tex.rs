@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 mod draw;
+pub mod file;
 mod scan;
 mod signs;
 pub use draw::lines;

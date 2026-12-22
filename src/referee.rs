@@ -264,7 +264,7 @@ impl Workspace {
         lib.refereeing = Some(reviewing);
         // The file is taken in as any first question's is; its end comes to `draft_file_done`, which starts the review.
         self.home.waiting = Some((info.id.clone(), 1));
-        if crate::comments::is_word(&file) { self.import_manuscript_files(vec![file], cx) } else { self.draft_take_pdf(info.id.clone(), file, cx) }
+        if crate::comments::is_written(&file) { self.import_manuscript_files(vec![file], cx) } else { self.draft_take_pdf(info.id.clone(), file, cx) }
         cx.notify();
     }
 
@@ -273,7 +273,7 @@ impl Workspace {
     pub(crate) fn referee_start(&mut self, library: &str, cx: &mut Context<Self>) -> bool {
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == library) else { return false };
         let Some(plan) = lib.refereeing.as_mut().and_then(|rv| rv.pending.take()) else { return false };
-        // What was taken in: the conversation's manuscript when the file was a Word file, else its paper.
+        // What was taken in: the conversation's manuscript when the file was a Word file or LaTeX, else its paper.
         let manuscript = lib.writing.current().filter(|m| m.sections.iter().any(|section| !section.body.trim().is_empty())).map(|m| (m.id.clone(), m.title.clone()));
         let paper = lib.papers.iter().max_by(|a, b| a.added_at.cmp(&b.added_at)).map(|paper| (paper.id.clone(), paper.title.clone()));
         let mut run = Refereeing { plan: plan.clone(), ..Default::default() };

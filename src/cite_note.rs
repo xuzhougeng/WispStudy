@@ -37,6 +37,17 @@ pub struct Taken {
     pub broken: usize,
 }
 
+/// What a `.tex` file's citations and the files it is made of came to (`wisp_core::tex::file`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tex {
+    /// The works of its `.bib` it cites, and how many of those came into the library with the file.
+    pub works: usize,
+    pub new: usize,
+    /// The keys no `.bib` has, and the files that were not beside it.
+    pub unknown: Vec<String>,
+    pub missing: Vec<String>,
+}
+
 /// What the note's linking of the typed citations did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Linked {
@@ -74,6 +85,7 @@ pub struct CiteNote {
     pub taken: Option<Taken>,
     pub health: wisp_core::endnote::Health,
     pub typed: Option<TypedCites>,
+    pub tex: Option<Tex>,
     pub linking: Linking,
 }
 
@@ -93,17 +105,35 @@ pub enum Do {
     Assist,
 }
 
+impl Tex {
+    fn said(&self) -> String {
+        let (stop, comma) = if crate::i18n::is_english() { (". ", ", ") } else { ("。", "、") };
+        let listed = |names: &[String]| format!("{}{}", names.iter().take(6).cloned().collect::<Vec<_>>().join(comma), if names.len() > 6 { "…" } else { "" });
+        let mut parts = vec![];
+        if self.works > 0 {
+            let mut said = tf!("文件引用的 {} 篇文献已关联到文献库", "The {} works the file cites are tied to papers of the library", self.works);
+            if self.new > 0 { said.push_str(&tf!("（其中 {} 篇从 .bib 新收进来）", " ({} of them came in from its .bib)", self.new)) }
+            parts.push(said);
+        }
+        if !self.unknown.is_empty() { parts.push(tf!("{} 个引用键在文件旁边的 .bib 里没有找到，留着原样：{}", "{} citation keys are in no .bib beside the file and stay as they are: {}", self.unknown.len(), listed(&self.unknown))) }
+        if !self.missing.is_empty() { parts.push(tf!("{} 个文件不在原来的位置，没有读进来：{}", "{} files were not where the document has them and were not read: {}", self.missing.len(), listed(&self.missing))) }
+        format!("{}{}", parts.join(stop), stop.trim_end())
+    }
+}
+
 impl CiteNote {
     /// The note of a draft about to be a manuscript; `new` of the papers its fields name are not in the library yet.
     /// None for a file that cites nothing a note is about.
     pub fn of(draft: &Draft, new: usize) -> Option<CiteNote> {
         let taken = draft.cites.as_ref().map(|cites| Taken { manager: cites.manager.clone(), cites: cites.cites.len(), papers: cites.works.len(), new, beside: cites.others.iter().filter(|other| other.follows()).count(), left: cites.left, broken: cites.broken });
         let health = draft.endnote_health.clone();
-        (taken.is_some() || draft.typed.is_some() || health != Default::default()).then_some(CiteNote { taken, health, typed: draft.typed, linking: Linking::Offered })
+        let tex = draft.tex.as_ref().map(|tex| Tex { works: tex.works.len(), new, unknown: tex.unknown.clone(), missing: tex.missing.clone() }).filter(|tex| tex.works > 0 || !tex.unknown.is_empty() || !tex.missing.is_empty());
+        (tex.is_some() || taken.is_some() || draft.typed.is_some() || health != Default::default()).then_some(CiteNote { taken, health, typed: draft.typed, tex, linking: Linking::Offered })
     }
 
     /// What it says, in one paragraph.
     pub fn said(&self) -> String {
+        if let Some(tex) = &self.tex { return tex.said() }
         let mut said = String::new();
         if self.health != Default::default() {
             said.push_str(&tf!("原稿副本已保留。", "A copy of the original is saved. "));
