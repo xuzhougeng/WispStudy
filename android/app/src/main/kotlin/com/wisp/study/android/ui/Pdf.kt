@@ -137,8 +137,9 @@ import com.wisp.study.remote.PdfPlaces
 import com.wisp.study.remote.PdfTranslation
 import com.wisp.study.remote.PeerError
 import com.wisp.study.remote.at
+import com.wisp.study.remote.isEpub
 import com.wisp.study.remote.jsonOf
-import com.wisp.study.remote.list
+import com.wisp.study.remote.mainFile
 import com.wisp.study.remote.text
 import com.wisp.study.remote.wordSpan
 import kotlinx.coroutines.CancellationException
@@ -170,11 +171,14 @@ private val readsText = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE
  */
 @Composable
 fun PdfScreen(s: Screen, target: PdfTarget) {
+    /** The file when it is an EPUB, which is read in a screen of its own. */
+    val book = s.keep("epub") { Held(if (target.epub) target.file else "") }
+    if (book.value.isNotEmpty()) { BookScreen(s, target, book.value); return }
     val fetch = s.keep("fetch") { Held<Fetch>(Fetch.Starting) }
     val retry = s.keep("retry") { Held(0) }
     val current = s.keep("page") { Held(0) }
     val count = s.keep("count") { Held(0) }
-    /** The file shown: a citation without one is given the paper's first PDF. */
+    /** The file shown: a citation without one is given the paper's main text. */
     val file = s.keep("file") { Held(target.file) }
     val reader = s.keep("reader") { PdfReader() }
     val asking = s.keep("asking") { PdfAsk() }
@@ -193,9 +197,11 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
         fetch.value = Fetch.Starting
         fetch.value = try {
             if (file.value.isEmpty()) {
-                // A citation without a file: the paper's first PDF.
+                // A citation without a file: the paper's main text.
                 val record = s.peer.call("get_paper", jsonOf("library" to target.library, "paperId" to target.paper)).json
-                file.value = record.at("files").list.firstOrNull { it.at("format").text == "pdf" }?.at("id")?.text ?: throw PeerError(PeerError.Code.NOT_FOUND, noPdf)
+                val main = mainFile(record) ?: throw PeerError(PeerError.Code.NOT_FOUND, noPdf)
+                if (main.isEpub) { book.value = main.at("id").text; return@LaunchedEffect }
+                file.value = main.at("id").text
             }
             fetch.value = Fetch.Taking(0, 0)
             Fetch.Ready(s.state.cache.fetch(file.value, target.library, target.paper, s.peer) { held, total -> fetch.value = Fetch.Taking(held, total) })
@@ -325,13 +331,7 @@ data class Follow(val index: Int, val offset: Int)
 private fun ReaderMenu(reader: PdfReader, share: () -> Unit, spread: (Boolean) -> Unit, choose: (PageTint) -> Unit) {
     DropdownMenu(expanded = reader.menuShown, onDismissRequest = { reader.menuShown = false }) {
         DropdownMenuItem(text = { Text(stringResource(R.string.share_pdf)) }, onClick = { reader.menuShown = false; share() })
-        Text(stringResource(R.string.pdf_tint), style = MaterialTheme.typography.labelMedium, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        for (tint in PageTint.entries) DropdownMenuItem(
-            text = { Text(stringResource(tint.label)) },
-            leadingIcon = { RadioButton(selected = reader.tint == tint, onClick = null) },
-            onClick = { choose(tint); reader.menuShown = false },
-            modifier = Modifier.testTag("tint-${tint.key}"),
-        )
+        TintItems(reader.tint) { choose(it); reader.menuShown = false }
         // 并排下一页, where the pages have the room: the page and the next beside it.
         if (reader.roomy) {
             val on = Spread.on(reader.spread, reader.folds)
@@ -356,6 +356,18 @@ private fun ReaderMenu(reader: PdfReader, share: () -> Unit, spread: (Boolean) -
             )
         }
     }
+}
+
+/** The page's colour in a reader's menu. */
+@Composable
+internal fun TintItems(chosen: PageTint, choose: (PageTint) -> Unit) {
+    Text(stringResource(R.string.pdf_tint), style = MaterialTheme.typography.labelMedium, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+    for (tint in PageTint.entries) DropdownMenuItem(
+        text = { Text(stringResource(tint.label)) },
+        leadingIcon = { RadioButton(selected = chosen == tint, onClick = null) },
+        onClick = { choose(tint) },
+        modifier = Modifier.testTag("tint-${tint.key}"),
+    )
 }
 
 private val PageTint.label get() = when (this) { PageTint.OFF -> R.string.tint_off; PageTint.SEPIA -> R.string.tint_sepia; PageTint.DARK -> R.string.tint_dark }
@@ -535,8 +547,8 @@ private val QuoteColor = Color(0x73FFD60A)
 private val MatchColor = Color(0x59FFD60A)
 private val CurrentColor = Color(0xB3FF7A00)
 
-/** The pages PDFs were left at, in the app's preferences. */
-private fun pdfPlaces(context: Context): PdfPlaces {
+/** The pages PDFs (and the places books) were left at, in the app's preferences. */
+internal fun pdfPlaces(context: Context): PdfPlaces {
     val prefs = context.getSharedPreferences("reading", Context.MODE_PRIVATE)
     return PdfPlaces({ prefs.getString("places", null) }, { prefs.edit().putString("places", it).apply() })
 }
@@ -794,7 +806,8 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                 }
                 null -> {}
             }
-            if (reader.outlineShown) OutlineSheet(reader.outline, PdfOutline.current(reader.outline, (visible ?: 1) - 1), close = { reader.outlineShown = false }) { entry ->
+            if (reader.outlineShown) OutlineSheet(reader.outline, PdfOutline.current(reader.outline, (visible ?: 1) - 1), close = { reader.outlineShown = false }) { at ->
+                val entry = reader.outline[at]
                 reader.outlineShown = false
                 reader.following = null
                 scope.launch {
@@ -834,7 +847,10 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                 }
             }
         }
-        if (reader.searching) PdfSearchBar(reader)
+        if (reader.searching) FindBar(
+            reader.query, { reader.query = it }, stringResource(R.string.pdf_find),
+            if (reader.found == reader.query.trim()) (reader.finds.index ?: 0) to reader.finds.pages.size else null, step = reader::step, end = reader::end,
+        )
     }
 
 }
@@ -1013,36 +1029,35 @@ private fun FigureCard(document: Document, figure: LayoutFigure, tint: PageTint,
     }
 }
 
-/** The search over a PDF, under it as the iPhone's is: the words, which match of how many, the previous and next, done. */
+/**
+ * The search over a PDF or a book, under it as the iPhone's is: the words, which match (from 0) of how many ([found],
+ * null while they are looked for), the previous and next, done.
+ */
 @Composable
-private fun PdfSearchBar(reader: PdfReader) {
+internal fun FindBar(query: String, change: (String) -> Unit, hint: String, found: Pair<Int, Int>?, step: (Int) -> Unit, end: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(Modifier.background(wisp.ground)) {
         HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            SearchField(reader.query, { reader.query = it }, stringResource(R.string.pdf_find), Modifier.weight(1f).focusRequester(focus), onSubmit = { reader.step(1) })
-            val query = reader.query.trim()
-            if (query.isNotEmpty() && reader.found == query) {
-                val index = reader.finds.index
-                Text(
-                    if (index != null) "${index + 1} / ${reader.finds.pages.size}" else stringResource(R.string.pdf_find_none),
-                    style = MaterialTheme.typography.bodySmall, color = wisp.muted, maxLines = 1,
-                    modifier = Modifier.padding(start = 8.dp).testTag("pdf-search-count"),
-                )
-            }
-            val more = reader.finds.pages.size > 1
-            IconButton(onClick = { reader.step(-1) }, enabled = more) { Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = stringResource(R.string.pdf_find_previous)) }
-            IconButton(onClick = { reader.step(1) }, enabled = more) { Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = stringResource(R.string.pdf_find_next)) }
-            TextButton(onClick = reader::end, modifier = Modifier.testTag("pdf-search-done")) { Text(stringResource(R.string.pdf_find_done)) }
+            SearchField(query, change, hint, Modifier.weight(1f).focusRequester(focus), onSubmit = { step(1) })
+            if (query.isNotBlank() && found != null) Text(
+                if (found.second > 0) "${found.first + 1} / ${found.second}" else stringResource(R.string.pdf_find_none),
+                style = MaterialTheme.typography.bodySmall, color = wisp.muted, maxLines = 1,
+                modifier = Modifier.padding(start = 8.dp).testTag("pdf-search-count"),
+            )
+            val more = (found?.second ?: 0) > 1
+            IconButton(onClick = { step(-1) }, enabled = more) { Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = stringResource(R.string.pdf_find_previous)) }
+            IconButton(onClick = { step(1) }, enabled = more) { Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = stringResource(R.string.pdf_find_next)) }
+            TextButton(onClick = end, modifier = Modifier.testTag("pdf-search-done")) { Text(stringResource(R.string.pdf_find_done)) }
         }
     }
 }
 
-/** The PDF's outline: its headings, indented by level, each with its page; the one being read stands out. */
+/** A PDF's outline or a book's contents: its headings, indented by level, each with its page; the one being read stands out. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OutlineSheet(outline: List<OutlineEntry>, current: Int?, close: () -> Unit, go: (OutlineEntry) -> Unit) {
+internal fun OutlineSheet(outline: List<OutlineEntry>, current: Int?, close: () -> Unit, go: (Int) -> Unit) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = ((current ?: 0) - 3).coerceAtLeast(0))
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(), containerColor = wisp.ground) {
         Text(
@@ -1053,7 +1068,7 @@ private fun OutlineSheet(outline: List<OutlineEntry>, current: Int?, close: () -
             itemsIndexed(outline) { i, entry ->
                 val here = i == current
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { go(entry) }
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { go(i) }
                         .padding(start = 20.dp + 16.dp * minOf(entry.depth, 4), end = 20.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

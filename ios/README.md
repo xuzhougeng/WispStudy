@@ -49,7 +49,7 @@ booted simulator and hands it the pairing link. A relay over plain `http` is tak
 | `WispStudy/Peer` | `Peer`, what every screen talks to; `RelayPeer` and its HTTP (`RelayClient`), the keys and sealing (`Seal`), the Keychain, links |
 | `WispStudy/Demo` | `DemoPeer`: answers from `Demo/fixtures`, and the scripted assistant (`DemoScript`) |
 | `WispStudy/Screens` | The screens, SwiftUI |
-| `WispStudy/Web` | The page an answer is drawn in: markdown-it, KaTeX and Mermaid, vendored (`Web/VENDOR.md`) |
+| `WispStudy/Web` | The page an answer is drawn in: markdown-it, KaTeX and Mermaid, vendored (`Web/VENDOR.md`); and the page an EPUB is read in (`book.html`). Android takes both from here |
 | `Demo/` | `make.sh`, which makes `Demo/fixtures` from the `seed` example through the real `wisp` tools; the sample article and the record of it (`Demo/LICENSES.md`) |
 | `scripts/strings.py` | After a build, lists the texts the String Catalog has no English for |
 | `scripts/archive.sh` | The unit tests, then Release archived and exported for App Store Connect (`WISP_IOS_TEAM`, `--upload`, `--unsigned`, `--skip-tests`) |

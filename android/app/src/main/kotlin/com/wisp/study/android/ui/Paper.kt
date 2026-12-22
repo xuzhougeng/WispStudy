@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -66,10 +67,12 @@ import com.wisp.study.remote.bool
 import com.wisp.study.remote.double
 import com.wisp.study.remote.fields
 import com.wisp.study.remote.int
+import com.wisp.study.remote.isEpub
 import com.wisp.study.remote.isNull
 import com.wisp.study.remote.jsonOf
 import com.wisp.study.remote.list
 import com.wisp.study.remote.long
+import com.wisp.study.remote.mainFile
 import com.wisp.study.remote.text
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -127,7 +130,7 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
             val record = sheet.record
             val title = record.at("title").text
             val files = record.at("files").list
-            val pdf = files.firstOrNull { it.at("format").text == "pdf" }
+            val main = mainFile(record)
             LazyColumn(Modifier.fillMaxSize().testTag("paper"), state = list, contentPadding = PaddingValues(bottom = ASK_ROOM)) {
                 item {
                     SelectionContainer {
@@ -142,8 +145,8 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                     }
                 }
                 item {
-                    if (pdf != null) Action(Icons.Outlined.PictureAsPdf, stringResource(R.string.read_pdf), "read-pdf") {
-                        s.open(Route.Pdf(PdfTarget(route.library, route.paper, pdf.at("id").text, title)))
+                    if (main != null) Action(fileIcon(main), stringResource(if (main.isEpub) R.string.read_epub else R.string.read_pdf), if (main.isEpub) "read-epub" else "read-pdf") {
+                        s.open(Route.Pdf(PdfTarget(route.library, route.paper, main.at("id").text, title, epub = main.isEpub)))
                     }
                 }
                 val podcast = sheet.podcast
@@ -186,11 +189,11 @@ fun PaperScreen(s: Screen, route: Route.Paper) {
                         }
                     }
                 }
-                val others = files.filter { it != pdf }
+                val others = files.filter { it != main }
                 if (others.isNotEmpty()) {
                     item { SectionHead(stringResource(R.string.attachments)) }
                     items(others) { file ->
-                        val open = if (file.at("format").text == "pdf") ({ s.open(Route.Pdf(PdfTarget(route.library, route.paper, file.at("id").text, file.at("title").text))) }) else null
+                        val open = if (file.at("format").text == "pdf" || file.isEpub) ({ s.open(Route.Pdf(PdfTarget(route.library, route.paper, file.at("id").text, file.at("title").text, epub = file.isEpub))) }) else null
                         FileRow(file, open)
                     }
                 }
@@ -355,11 +358,17 @@ fun ConversationRow(conversation: JsonElement, open: () -> Unit) {
     HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
 }
 
+private fun fileIcon(file: JsonElement): ImageVector = when {
+    file.at("format").text == "pdf" -> Icons.Outlined.PictureAsPdf
+    file.isEpub -> Icons.AutoMirrored.Outlined.MenuBook
+    else -> Icons.AutoMirrored.Outlined.InsertDriveFile
+}
+
 @Composable
 private fun FileRow(file: JsonElement, open: (() -> Unit)?) {
     val modifier = if (open != null) Modifier.clickable(onClick = open) else Modifier
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (file.at("format").text == "pdf") Icons.Outlined.PictureAsPdf else Icons.AutoMirrored.Outlined.InsertDriveFile, contentDescription = null, tint = wisp.muted, modifier = Modifier.size(20.dp))
+        Icon(fileIcon(file), contentDescription = null, tint = wisp.muted, modifier = Modifier.size(20.dp))
         Spacer(Modifier.size(12.dp))
         Text(file.at("title").text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         file.at("sizeBytes").long?.let { Text(shownBytes(it), style = MaterialTheme.typography.bodySmall, color = wisp.muted, modifier = Modifier.padding(start = 8.dp)) }

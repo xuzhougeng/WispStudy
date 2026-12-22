@@ -94,3 +94,22 @@ pub(super) fn read_layout(store: &mut Store, args: &Value) -> Result<Value> {
     out["resourceId"] = json!(file.id);
     Ok(out)
 }
+
+/// `read_book`: an EPUB as a phone draws it (`epub::Book::json`), the file asked for, else the paper's first full text
+/// that is one.
+pub(super) fn read_book(store: &mut Store, args: &Value) -> Result<Value> {
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let (files, resource) = (store.paper_files(&paper.id)?, text(args, "resourceId")?.trim());
+    let is_book = |file: &&PaperFile| file.format.eq_ignore_ascii_case(crate::epub::EXTENSION);
+    let file = if resource.is_empty() {
+        files.iter().find(|f| f.kind == "fulltext" && is_book(f)).or_else(|| files.iter().find(is_book)).ok_or_else(|| anyhow!("这篇文献没有 EPUB。"))?
+    } else {
+        let file = files.iter().find(|f| f.id == resource).ok_or_else(|| anyhow!("这篇文献没有 {resource} 这个附件。"))?;
+        if !is_book(&file) { bail!("附件「{}」不是 EPUB。", file.title) }
+        file
+    };
+    let mut out = crate::epub::Book::open(&store.file_path(file))?.json();
+    out["paperId"] = json!(paper.id);
+    out["resourceId"] = json!(file.id);
+    Ok(out)
+}

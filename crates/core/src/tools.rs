@@ -253,6 +253,16 @@ pub fn catalog() -> Vec<ToolDef> {
             &["paperId"],
         ),
         scoped(
+            "read_book",
+            "EPUB 的正文",
+            "一篇文献的 EPUB 读成一段一段的正文，给手机读书用：title 是书里写的书名；pieces 按阅读顺序，每段有 kind（text 正文，heading 标题带 level，item 列表项带前面的符号 mark，code 代码，table 表格带 rows 和表头行数 head，picture 插图带书里的路径 file、说明 alt 和像素 width、height，math 单独成行的公式带 tex，rule 分隔线），text 是文字，一截一项 [文字, 记号, 链接]，记号是 b 粗 i 斜 s 删除线 u 下划线 c 代码 m 公式 ^ 上标 _ 下标，链接以 # 开头的是书里的第几段；indent 是缩进层数，quote 表示引文。pages 是每一页从第几段开始（EPUB 没有固定的页，按字数划，和引用里的页码一致），contents 是目录（depth、title、piece）。这里的段和页都从 0 数。只读。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "resourceId": {"type": "string", "description": "哪个 EPUB 附件；省略时是正文。"},
+            }),
+            &["paperId"],
+        ),
+        scoped(
             "list_podcasts",
             "播客",
             "一个文献库里已经做好的播客，最近做的在前：每篇文献最新的一档（电脑上 PDF 工具栏的「播客」生成，存为这篇文献的附件）。每条有文献 paperId、题目 title、作者 authors、期刊 journal 和年份 year；sound 是声音附件（file 是附件 ID，可按附件取文件；bytes 字节数；seconds 时长；at 做好的时间），script 是对话稿附件的 ID（没有时为 null）。声音是 WAV：16 位单声道 PCM，24000 Hz，文件头 44 字节。total 是这个库一共有几档。",
@@ -1240,10 +1250,10 @@ pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 /// phone decides on), 笔记 (`list_notes`) and 播客
 /// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows, a PDF's
 /// translation as the reader lays it over the page (`read_pdf_translation`), and the columns, figures and citations of a
-/// PDF its reader follows (`read_layout`). An assistant reads the same through `get_paper`,
+/// PDF its reader follows (`read_layout`), and an EPUB piece by piece (`read_book`). An assistant reads the same through `get_paper`,
 /// `list_pdf_annotations` and `view_figure`, so neither assistant of the
 /// window is given them and its requests stay as they were.
-pub const PAGES: [&str; 6] = ["screening_queue", "list_notes", "list_podcasts", "read_podcast", "read_pdf_translation", "read_layout"];
+pub const PAGES: [&str; 7] = ["screening_queue", "list_notes", "list_podcasts", "read_podcast", "read_pdf_translation", "read_layout", "read_book"];
 
 /// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
 /// outside draws. MCP does not list them (`mcp::handle`).
@@ -1973,6 +1983,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "view_figure" => look::view_figure(store, info, args),
         "view_page" | "inspect_citation_page" => look::view_page(store, info, args, None),
         "read_layout" => look::read_layout(store, args),
+        "read_book" => look::read_book(store, args),
         "find_citations" => find_citations(store, args),
         "find_passages" => find_passages(store, args),
         "find_sentences" => find_sentences(store, args),
@@ -4083,6 +4094,26 @@ pub(crate) mod tests {
         // A page for a front end: it reads, and neither assistant of the window is given it.
         assert!(catalog().iter().any(|t| t.name == "read_pdf_translation" && !t.writes && !t.confirm));
         assert!(!library_catalog().iter().any(|t| t.name == "read_pdf_translation") && !draft_catalog().iter().any(|t| t.name == "read_pdf_translation"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_paper_s_epub_is_read_for_a_phone() {
+        let (root, paper) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        assert!(call(&root, "read_book", &json!({"paperId": paper})).unwrap_err().contains("没有 EPUB"));
+        let (pdf, book) = (root.join("a.pdf"), root.join("a.epub"));
+        std::fs::write(&pdf, crate::fulltext::text_pdf(&["Roots."])).unwrap();
+        std::fs::write(&book, crate::epub::tests::book(&[])).unwrap();
+        let pdf = store.import_file(&paper, &pdf, "fulltext").unwrap();
+        let book = store.import_file(&paper, &book, "supplement").unwrap();
+        let read = call(&root, "read_book", &json!({"paperId": paper})).unwrap();
+        assert_eq!((&read["resourceId"], &read["title"], &read["pieces"][0]["kind"]), (&json!(book.id), &json!("Roots & Water"), &json!("heading")));
+        assert_eq!(call(&root, "read_book", &json!({"paperId": paper, "resourceId": book.id})).unwrap(), read);
+        assert!(call(&root, "read_book", &json!({"paperId": paper, "resourceId": pdf.id})).unwrap_err().contains("不是 EPUB"));
+        assert!(catalog().iter().any(|t| t.name == "read_book" && !t.writes && !t.confirm));
+        assert!(!library_catalog().iter().any(|t| t.name == "read_book") && !draft_catalog().iter().any(|t| t.name == "read_book"));
         std::fs::remove_dir_all(root).ok();
     }
 

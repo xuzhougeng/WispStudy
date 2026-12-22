@@ -461,7 +461,7 @@ struct ScreeningView: View {
                 Button {
                     router.push(.paper(library: library, paper: paper["id"].text, title: paper["title"].text), fromList: inList)
                 } label: {
-                    Label(paper["fulltext"].text == "stored" ? "打开文献和 PDF" : "打开这篇文献", systemImage: "arrow.up.right.square")
+                    Label(paper["fulltext"].text == "stored" ? "打开文献和全文" : "打开这篇文献", systemImage: "arrow.up.right.square")
                         .font(.footnote)
                 }
                 .accessibilityIdentifier("screen-open")

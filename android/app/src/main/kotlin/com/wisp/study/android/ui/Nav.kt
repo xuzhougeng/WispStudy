@@ -48,8 +48,11 @@ sealed class Route {
     val halves: Boolean get() = this is Podcast || this is Screening
 }
 
-/** A PDF to open: a file of a paper, at a page, with a quotation to find on it. */
-data class PdfTarget(val library: String, val paper: String, val file: String, val title: String = "", val page: Int = 0, val quote: String = "")
+/**
+ * A PDF or an EPUB to open: a file of a paper, at a page, with a quotation to find on it. [epub] says the file is an
+ * EPUB; where [file] is empty the screen finds out which it is.
+ */
+data class PdfTarget(val library: String, val paper: String, val file: String, val title: String = "", val page: Int = 0, val quote: String = "", val epub: Boolean = false)
 
 /**
  * One screen on the stack and what it has loaded, kept while it is on the stack so that going back shows it as it

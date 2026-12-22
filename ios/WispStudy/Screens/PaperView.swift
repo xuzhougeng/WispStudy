@@ -22,7 +22,7 @@ struct PaperView: View {
     var body: some View {
         Loaded(load: load, retry: reload) { sheet in
             let record = sheet.record
-            let pdf = record["files"].array.first { $0["format"].text == "pdf" }
+            let main = mainFile(record)
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
@@ -42,11 +42,11 @@ struct PaperView: View {
                     }
                     .padding(.vertical, 4)
                     .textSelection(.enabled)
-                    if let pdf {
-                        NavigationLink(value: Route.pdf(PDFTarget(library: library, paper: paper, file: pdf["id"].text, title: record["title"].text))) {
-                            Label { Text("读 PDF") } icon: { Image(systemName: "doc.richtext") }
+                    if let main {
+                        NavigationLink(value: Route.pdf(PDFTarget(library: library, paper: paper, file: main["id"].text, title: record["title"].text, epub: isEPUB(main)))) {
+                            Label { isEPUB(main) ? Text("读 EPUB") : Text("读 PDF") } icon: { Image(systemName: isEPUB(main) ? "book" : "doc.richtext") }
                         }
-                        .accessibilityIdentifier("read-pdf")
+                        .accessibilityIdentifier(isEPUB(main) ? "read-epub" : "read-pdf")
                     }
                     if let podcast = sheet.podcast {
                         NavigationLink(value: Route.podcast(podcast)) {
@@ -113,12 +113,12 @@ struct PaperView: View {
                         Text("对话")
                     }
                 }
-                let others = record["files"].array.filter { $0 != pdf }
+                let others = record["files"].array.filter { $0 != main }
                 if !others.isEmpty {
                     Section("附件") {
                         ForEach(others, id: \.self) { file in
-                            if file["format"].text == "pdf" {
-                                NavigationLink(value: Route.pdf(PDFTarget(library: library, paper: paper, file: file["id"].text, title: file["title"].text))) { FileRow(file: file) }
+                            if file["format"].text == "pdf" || isEPUB(file) {
+                                NavigationLink(value: Route.pdf(PDFTarget(library: library, paper: paper, file: file["id"].text, title: file["title"].text, epub: isEPUB(file)))) { FileRow(file: file) }
                             } else {
                                 FileRow(file: file)
                             }
@@ -335,7 +335,7 @@ struct FileRow: View {
 
     var body: some View {
         HStack {
-            Image(systemName: file["format"].text == "pdf" ? "doc.richtext" : "doc")
+            Image(systemName: file["format"].text == "pdf" ? "doc.richtext" : isEPUB(file) ? "book" : "doc")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             Text(verbatim: file["title"].text)

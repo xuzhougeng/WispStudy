@@ -1,0 +1,103 @@
+/* An EPUB as the phones draw it (book.js): the book's words in the app's own letters, its style sheets unread, as in
+   the window. The size is the reader's (`--size`) over the system's text size; the colours are the page's colour. */
+:root {
+  --size: 1;
+  --ground: #ffffff;
+  --ink: #1f1d1a;
+  --muted: #6b665f;
+  --line: rgba(60, 50, 40, 0.18);
+  --soft: rgba(60, 50, 40, 0.06);
+  --link: #5b4bc4;
+  --cited: rgba(255, 204, 0, 0.45);
+  color-scheme: light;
+}
+html.sepia { --ground: #f4ecd8; --ink: #3a3226; --muted: #7a6d58; --link: #6a4a9c; }
+html.dark {
+  --ground: #1c1b19;
+  --ink: #e6e1d9;
+  --muted: #a39d94;
+  --line: rgba(236, 232, 225, 0.2);
+  --soft: rgba(236, 232, 225, 0.08);
+  --link: #b9a5fb;
+  --cited: rgba(255, 204, 0, 0.32);
+  color-scheme: dark;
+}
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--ground); }
+body {
+  margin: 0;
+  font: 17px sans-serif;
+  font: -apple-system-body;
+  color: var(--ink);
+  background: var(--ground);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-tap-highlight-color: transparent;
+}
+main { font-size: calc(1em * var(--size)); line-height: 1.65; max-width: 38em; margin: 0 auto; padding: 1.2em 20px 5em; }
+/* Where a page begins: its number, in the quiet way of a margin. It is no text of the book: not found, not selected. */
+section + section::before {
+  content: attr(data-page);
+  display: block;
+  margin: 1.8em 0 0.4em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.7em;
+  text-align: right;
+  line-height: 1.2;
+}
+.p { margin: 0 0 0.85em; white-space: pre-line; padding-left: calc(var(--in, 0) * 1.4em); position: relative; }
+h1, h2, h3, h4, h5, h6 { font-weight: 600; line-height: 1.35; margin: 1.3em 0 0.6em; white-space: pre-line; }
+h1 { font-size: 1.5em; }
+h2 { font-size: 1.27em; }
+h3 { font-size: 1.12em; }
+h4, h5, h6 { font-size: 1em; }
+section:first-child > :first-child { margin-top: 0; }
+.item { margin-bottom: 0.45em; }
+.item[data-mark]::before {
+  content: attr(data-mark);
+  position: absolute;
+  left: calc(var(--in, 1) * 1.4em - 2.9em);
+  width: 2.5em;
+  text-align: right;
+  color: var(--muted);
+}
+.quote { border-left: 3px solid var(--line); color: var(--muted); margin-left: calc(var(--in, 0) * 1.4em); padding-left: 0.9em; }
+pre { font: 0.82em/1.5 ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 8px; padding: 0.8em 1em; margin: 0 0 1em; overflow-x: auto; }
+code { font: 0.9em ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 4px; padding: 0.05em 0.25em; }
+sup, sub { font-size: 0.72em; line-height: 0; }
+a { color: var(--link); text-decoration: none; }
+/* A note's number is a small thing to touch. */
+sup a, a sup { padding: 0.5em 0.3em; margin: -0.5em -0.3em; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 1.6em 20%; }
+.table, .math { overflow-x: auto; margin: 0 0 1em; }
+.math { padding: 0.2em 0; }
+.math .katex-display { margin: 0.3em 0; }
+table { border-collapse: collapse; font-size: 0.85em; line-height: 1.45; }
+td, th { border: 1px solid var(--line); padding: 0.4em 0.6em; text-align: left; vertical-align: top; min-width: 3em; white-space: pre-line; font-weight: 400; overflow-wrap: normal; }
+th { background: var(--soft); font-weight: 600; }
+figure { margin: 0 0 1em; text-align: center; }
+img { max-width: 100%; max-height: 90vh; width: auto; height: auto; object-fit: contain; }
+/* A drawing with a clear ground is made for paper. */
+html.dark img { background: #fff; }
+.gone { color: var(--muted); font-size: 0.85em; }
+::highlight(cited) { background-color: var(--cited); }
+.cited { background: var(--cited); }
+#back {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.6em 1.1em;
+  font: inherit;
+  font-size: 15px;
+  color: var(--link);
+  background: var(--ground);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+  -webkit-user-select: none;
+  user-select: none;
+}
+#back[hidden] { display: none; }

@@ -200,14 +200,14 @@ class OfflineShelfTest {
     }
 
     /** A computer with one paper, its PDF and its podcast, counting what it was asked. */
-    private class Desk(val pdf: ByteArray, val sound: ByteArray) : Peer {
+    private class Desk(val pdf: ByteArray, val sound: ByteArray, val format: String = "pdf") : Peer {
         override val isDemo = false
         val asked = mutableListOf<String>()
         override suspend fun hello() = Hello.of(jsonOf("name" to "Mac"))
         override suspend fun call(tool: String, args: JsonObject): CallAnswer {
             asked += tool
             return CallAnswer(when (tool) {
-                "get_paper" -> jsonOf("id" to "P-1", "files" to listOf(mapOf("id" to "R-txt", "format" to "txt"), mapOf("id" to "R-pdf", "format" to "pdf")))
+                "get_paper" -> jsonOf("id" to "P-1", "files" to listOf(mapOf("id" to "R-txt", "format" to "txt"), mapOf("id" to "R-pdf", "format" to format)))
                 "list_podcasts" -> jsonOf("podcasts" to listOf(mapOf("paperId" to "P-1", "title" to "根尖", "sound" to mapOf("file" to "R-wav", "bytes" to sound.size, "seconds" to 1.0), "at" to "2026-12-09")))
                 else -> jsonOf()
             })
@@ -221,6 +221,15 @@ class OfflineShelfTest {
         override suspend fun stop(ask: String) {}
         override fun presence(): Flow<Presence> = emptyFlow()
         override suspend fun unpair() {}
+    }
+
+    @Test
+    fun aPaperOfAnEpubKeptForOfflineHasItsWordsAndItsFile() = test {
+        val desk = Desk(ByteArray(3000) { 1 }, ByteArray(5000) { 2 }, format = "epub")
+        val pdfs = PdfCache(File(root, "pdf"))
+        assertEquals(listOf("R-pdf", "sound:R-wav"), keepPaperOffline("L-1", "P-1", desk, pdfs, PodcastCache(File(root, "podcast"))))
+        assertTrue(desk.asked.containsAll(listOf("read_book", "file R-pdf")))
+        assertNotNull(pdfs.cached("R-pdf", ""))
     }
 
     @Test
