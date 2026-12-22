@@ -221,6 +221,7 @@ pub mod structure;
 pub mod time;
 pub mod tint;
 pub mod tracking;
+pub mod trim;
 pub mod transfer;
 pub mod tools;
 pub mod tour;

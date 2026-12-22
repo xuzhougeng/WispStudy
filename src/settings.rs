@@ -250,8 +250,8 @@ struct Trial {
 /// What came of asking one model.
 enum Tried {
     Asking,
-    /// It answered, after this long, and said this (cut to a line).
-    Answered(Duration, String),
+    /// It answered: after how long, what it said, and what else it can do.
+    Answered(wisp_net::Tested),
     Failed(String),
 }
 
@@ -285,15 +285,36 @@ fn failure(err: &str) -> String {
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// What a model's connection test shows beside its name, and why it failed (for the line under its row).
-fn trial_mark(id: SharedString, tried: &Tried) -> (AnyElement, Option<String>) {
+/// What a model's connection test shows beside its name, and the line under its row: why it failed, or what it cannot do.
+fn trial_mark(id: SharedString, tried: &Tried) -> (AnyElement, Option<(String, Hsla)>) {
     let (icon, text, color, tip, reason) = match tried {
         Tried::Asking => return (div().flex().flex_none().items_center().child(ui::spinner(id, 13., Theme::text_tertiary())).into_any_element(), None),
-        Tried::Answered(took, said) => ("check", tf!("{:.1} 秒", "{:.1} s", took.as_secs_f32()), Theme::success(), if said.is_empty() { t("模型有回应，没有说话。").to_string() } else { tf!("模型回复：{said}", "The model said: {said}") }, None),
-        Tried::Failed(err) => ("x", t("失败").to_string(), Theme::danger(), wisp_core::mention::cut(&failure(err), 600), Some(wisp_core::mention::cut(&failure(err), BRIEF))),
+        Tried::Answered(tested) => {
+            let said = &tested.said;
+            let said = if said.is_empty() { t("模型有回应，没有说话。").to_string() } else { tf!("模型回复：{said}", "The model said: {said}") };
+            ("check", tf!("{:.1} 秒", "{:.1} s", tested.took.as_secs_f32()), Theme::success(), std::iter::once(said).chain(abilities(tested)).collect::<Vec<_>>().join("\n"), lacking(tested).map(|said| (said, Theme::text_secondary())))
+        }
+        Tried::Failed(err) => ("x", t("失败").to_string(), Theme::danger(), wisp_core::mention::cut(&failure(err), 600), Some((wisp_core::mention::cut(&failure(err), BRIEF), Theme::danger()))),
     };
     let mark = div().id(id).flex().flex_none().items_center().gap(px(3.)).text_size(text_px(12.)).text_color(color).child(ui::icon(icon, 13., color)).child(text).tooltip(ui::tip(tip)).into_any_element();
     (mark, reason)
+}
+
+/// What the test found the model can and cannot do, a line each with the service's words: under the pointer on its mark.
+fn abilities(tested: &wisp_net::Tested) -> Vec<String> {
+    use wisp_net::Can;
+    let line = |can: &Can, yes: &'static str, no: &'static str, unknown: &'static str| {
+        let (said, why) = match can { Can::Yes => (t(yes), ""), Can::No(why) => (t(no), why.as_str()), Can::Unknown(why) => (t(unknown), why.as_str()) };
+        if why.is_empty() { said.to_string() } else { format!("{said} {}", wisp_core::mention::cut(&failure(why), BRIEF)) }
+    };
+    tested.tools.iter().map(|can| line(can, "能调用工具。", "不能调用工具。", "能不能调用工具没有测出来。")).chain(tested.sight.iter().map(|can| line(can, "能看图。", "不能看图。", "能不能看图没有测出来。"))).collect()
+}
+
+/// What the model cannot do and what of the app that takes away, for the line under its row. A test that did not find out is no news.
+fn lacking(tested: &wisp_net::Tested) -> Option<String> {
+    let lacks = |can: &Option<wisp_net::Can>| matches!(can, Some(wisp_net::Can::No(_)));
+    let said: Vec<&str> = [(lacks(&tested.tools), "这个模型不能调用工具：助手用它查不了文献库，也改不了稿件。"), (lacks(&tested.sight), "这个模型不能看图：截图和图片不要交给它。")].into_iter().filter(|(lacks, _)| *lacks).map(|(_, said)| t(said)).collect();
+    (!said.is_empty()).then(|| said.join(if crate::i18n::is_english() { " " } else { "" }))
 }
 
 /// What is known of an account's balance.
@@ -1571,7 +1592,7 @@ impl Workspace {
                 // Another test for this model was begun since, or the settings are closed.
                 let Some(trial) = this.settings_view.as_mut().and_then(|view| view.trials.iter_mut().find(|trial| trial.run == run)) else { return };
                 trial.tried = match reply {
-                    Ok((said, took)) => Tried::Answered(took, said),
+                    Ok(tested) => Tried::Answered(tested),
                     Err(err) => Tried::Failed(err),
                 };
                 cx.notify();
@@ -2190,7 +2211,7 @@ impl Workspace {
                     })
                     .child(ui::ghost_button(("model-remove", i), Some("x"), None).tooltip(|_, cx| cx.new(|_| crate::write_assist::Tip(t("删除这个模型").to_string())).into()).on_click(self.on(Cmd::RemoveModel(i), cx)));
                 match reason {
-                    Some(reason) => div().flex().flex_col().w_full().child(line).child(div().px(px(16.)).pb(px(6.)).text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::danger()).child(reason)).into_any_element(),
+                    Some((reason, color)) => div().flex().flex_col().w_full().child(line).child(div().px(px(16.)).pb(px(6.)).text_size(text_px(12.)).line_height(text_px(17.)).text_color(color).child(reason)).into_any_element(),
                     None => line.into_any_element(),
                 }
             })
@@ -2245,7 +2266,7 @@ impl Workspace {
             )
             .child(action);
         let add = match new_reason {
-            Some(reason) => div().flex().flex_col().w_full().child(add_line).child(div().px(px(16.)).pb(px(6.)).text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::danger()).child(reason)).into_any_element(),
+            Some((reason, color)) => div().flex().flex_col().w_full().child(add_line).child(div().px(px(16.)).pb(px(6.)).text_size(text_px(12.)).line_height(text_px(17.)).text_color(color).child(reason)).into_any_element(),
             None => add_line.into_any_element(),
         };
         let caption = |text: &'static str| div().px(px(16.)).pt(px(18.)).pb(px(6.)).text_size(text_px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_secondary()).child(text);
@@ -2934,6 +2955,10 @@ mod settings_trial_tests {
         Provider { id: "p1".into(), name: "DeepSeek".into(), preset: "deepseek".into(), protocol: Protocol::OpenAI, base_url: "https://api.deepseek.com".into(), api_key: "sk-1".into(), proxy: String::new(), models: vec![Model { id: "m1".into(), model: "deepseek-flash".into(), ..Default::default() }, Model { id: "m2".into(), model: "deepseek-v4-pro".into(), ..Default::default() }] }
     }
 
+    fn tested(millis: u64) -> wisp_net::Tested {
+        wisp_net::Tested { said: "ready".into(), took: Duration::from_millis(millis), tools: Some(wisp_net::Can::Yes), sight: None }
+    }
+
     #[test]
     fn per_model_trials_stand_independently_and_invalidate_on_change() {
         let provider = sample_provider();
@@ -2941,8 +2966,8 @@ mod settings_trial_tests {
         let m2 = provider.models[1].clone();
         let candidate = Model { model: "deepseek-reasoner".into(), ..Default::default() };
         let mut trials = [
-            Trial { run: 1, target: "m1".into(), asked: provider.clone(), proxy: String::new(), model: m1.clone(), tried: Tried::Answered(Duration::from_millis(400), "ready".into()) },
-            Trial { run: 2, target: String::new(), asked: provider.clone(), proxy: String::new(), model: candidate.clone(), tried: Tried::Answered(Duration::from_millis(600), "ready".into()) },
+            Trial { run: 1, target: "m1".into(), asked: provider.clone(), proxy: String::new(), model: m1.clone(), tried: Tried::Answered(tested(400)) },
+            Trial { run: 2, target: String::new(), asked: provider.clone(), proxy: String::new(), model: candidate.clone(), tried: Tried::Answered(tested(600)) },
         ];
         // m1 and the candidate both stand, while m2 has not been tested yet.
         assert!(trials[0].matches(&provider, "", "m1", &m1));

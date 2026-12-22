@@ -10,6 +10,7 @@
 
 use crate::app::{Cmd, Library, Tab, Talk, Workspace};
 use crate::i18n::t;
+use crate::pdf::PdfView;
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
@@ -382,21 +383,32 @@ impl Workspace {
 
     /// The file on show is read for its headings in the background, once while the library is open.
     fn immersed_headings(&mut self, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_mut() else { return };
-        let Some((file, path)) = lib.pdf.as_ref().map(|pdf| { let pdf = pdf.read(cx); (pdf.resource_id().to_string(), pdf.path().to_path_buf()) }) else { return };
-        if lib.immersed.headings.contains_key(&file) { return }
+        if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { self.headings_of(&pdf, cx); }
+    }
+
+    /// The headings of the file a viewer shows; none while they are being read, which the first asking begins. What waits
+    /// for them (`viewers::MapWait`) goes on when they are there.
+    pub(crate) fn headings_of(&mut self, view: &Entity<PdfView>, cx: &mut Context<Self>) -> Option<Arc<Vec<Heading>>> {
+        let lib = self.lib.as_mut()?;
+        let (file, path) = { let pdf = view.read(cx); (pdf.resource_id().to_string(), pdf.path().to_path_buf()) };
+        if let Some(known) = lib.immersed.headings.get(&file) { return known.clone() }
         lib.immersed.headings.insert(file.clone(), None);
         let library = lib.info.id.clone();
         let read = cx.background_executor().spawn(async move { std::fs::read(path).map(|data| pdfnav::of_file(data, HEADING_PAGES)).unwrap_or_default() });
         cx.spawn(async move |this, cx| {
             let headings = read.await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
-                lib.immersed.headings.insert(file, Some(Arc::new(headings)));
-                this.immersed_nav_shown(cx);
-                cx.notify();
+                // A library kept off screen for the reading window has its headings too.
+                this.in_library(&library, cx, |this, cx| {
+                    let Some(lib) = this.lib.as_mut() else { return };
+                    lib.immersed.headings.insert(file.clone(), Some(Arc::new(headings)));
+                    this.immersed_nav_shown(cx);
+                    this.map_waiting(&file, cx);
+                    cx.notify();
+                });
             }).ok();
         }).detach();
+        None
     }
 
     /// The way through the paper on show at the left: as last chosen, and the pages where a paper has no headings to go by.

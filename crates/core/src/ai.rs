@@ -985,6 +985,54 @@ pub struct HttpRequest {
     pub proxy: String,
 }
 
+impl HttpRequest {
+    /// The keys it carries: in its headers, or in its address as some services want it.
+    fn keys(&self) -> Vec<&str> {
+        let headers = self.headers.iter().filter(|(name, _)| ["authorization", "x-api-key", "api-key", "x-goog-api-key"].contains(&name.to_lowercase().as_str())).map(|(_, value)| value.trim_start_matches("Bearer ").trim());
+        let address = self.url.split_once('?').into_iter().flat_map(|(_, query)| query.split('&')).filter_map(|pair| pair.strip_prefix("key=").or_else(|| pair.strip_prefix("api_key=")));
+        headers.chain(address).collect()
+    }
+
+    /// What a service said to this request, to be shown: some repeat the key they were sent, and a message is read by
+    /// others over a shoulder, in a screenshot, in a report.
+    pub fn clean(&self, said: &str) -> String {
+        // A key of a letter or two (a local service takes any) is no secret, and would be found in every word.
+        let mut said = said.to_string();
+        for key in self.keys().into_iter().filter(|key| key.len() >= 8) { said = said.replace(key, HIDDEN_KEY) }
+        without_keys(&said)
+    }
+
+    /// `error_message` of an answer to this request.
+    pub fn refused(&self, status: u16, body: &str) -> String {
+        error_message(status, &self.clean(body))
+    }
+}
+
+/// What stands in a message where a key was.
+const HIDDEN_KEY: &str = "***";
+
+/// A text without what looks like a key of a service, whoever's it is: by how keys begin, or for coming after `Bearer`.
+pub fn without_keys(text: &str) -> String {
+    const BEGINNINGS: [&str; 9] = ["sk-", "sk_", "AIza", "gsk_", "xai-", "hf_", "ghp_", "eyJ", "ark-"];
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '*');
+    let (mut out, mut rest) = (String::with_capacity(text.len()), text);
+    while let Some(start) = rest.find(part) {
+        let token = &rest[start..];
+        let token = &token[..token.find(|c: char| !part(c)).unwrap_or(token.len())];
+        out.push_str(&rest[..start]);
+        let carried = out.trim_end().to_lowercase().ends_with("bearer") && token.len() >= 8;
+        // The full stop after it is the sentence's.
+        let bare = token.trim_end_matches('.');
+        if carried || (bare.len() >= 12 && BEGINNINGS.iter().any(|beginning| bare.starts_with(beginning))) {
+            out.push_str(HIDDEN_KEY);
+            out.push_str(&token[bare.len()..]);
+        } else { out.push_str(token) }
+        rest = &rest[start + token.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Models whose safety classifiers can decline a request, and for which the
 /// API can then rerun it on another model inside the same call.
 const FALLBACK_MODELS: [&str; 5] = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
@@ -2231,7 +2279,12 @@ pub fn plain_request(profile: &Profile, system: &str, prompt: &str) -> Result<Ht
 /// person's words and the model's by turns, the first and the last the person's (讨论本句, `discuss`).
 pub fn talk_request(profile: &Profile, system: &str, turns: &[&str]) -> Result<HttpRequest, String> {
     let wire: Vec<Value> = turns.iter().enumerate().map(|(n, said)| if n % 2 == 0 { user_message(said) } else { assistant_message(said) }).collect();
-    let mut request = chat_request(profile, &Context { instructions: system.into(), ..Default::default() }, &wire, &[])?;
+    bare_request(profile, system, &wire, &[])
+}
+
+/// A request with its own instructions, and no documents after them.
+fn bare_request(profile: &Profile, system: &str, wire: &[Value], tools: &[ToolDef]) -> Result<HttpRequest, String> {
+    let mut request = chat_request(profile, &Context { instructions: system.into(), ..Default::default() }, wire, tools)?;
     match profile.protocol {
         // No documents to cache, and an empty text block would be refused.
         Protocol::Anthropic => {
@@ -2251,6 +2304,31 @@ pub const TEST_QUESTION: &str = "Reply with the single word: ready";
 /// it, thinking and all, since a setting the service refuses is one of the things the test is there to find.
 pub fn test_request(profile: &Profile) -> Result<HttpRequest, String> {
     plain_request(profile, "This is a connection test.", TEST_QUESTION)
+}
+
+/// What 连接测试 has a model that answered do next, since the assistant is nothing without it: call a tool, and go on from
+/// what the tool gave back. The number is in the tool's answer alone, so a model that says it has read that.
+pub const TEST_TOOL: &str = "look_up_word";
+pub const TEST_TOOL_RESULT: &str = "4817";
+const TEST_TOOL_QUESTION: &str = "Call the tool look_up_word with the word \"maple\". When you have its result, reply with that number and nothing else.";
+
+/// The request that asks for the call, and with `before` (the model's turn and the tool's answer on the wire) the one that goes on from it.
+pub fn test_tool_request(profile: &Profile, before: &[Value]) -> Result<HttpRequest, String> {
+    let tool = ToolDef { title: "", name: TEST_TOOL, description: "Look up the number kept for a word.", input_schema: json!({"type": "object", "properties": {"word": {"type": "string", "description": "The word to look up"}}, "required": ["word"]}), writes: false, confirm: false };
+    let wire: Vec<Value> = std::iter::once(user_message(TEST_TOOL_QUESTION)).chain(before.iter().cloned()).collect();
+    bare_request(profile, "This is a connection test.", &wire, &[tool])
+}
+
+/// The request that shows a model a picture, yellow on the left and blue on the right (`wisp_net` draws it).
+pub fn test_sight_request(profile: &Profile, picture: ImageData) -> Result<HttpRequest, String> {
+    picture_request(profile, "This is a connection test.", "The picture has two halves of one colour each. Reply with the colour of the left half and then that of the right half, two English words and nothing else.", picture)
+}
+
+/// Whether a model saw that picture: a service that drops it without a word leaves the model to guess.
+pub fn test_seen(reply: &str) -> bool {
+    let reply = reply.to_lowercase();
+    let at = |names: [&str; 2]| names.iter().filter_map(|name| reply.rfind(name)).max();
+    matches!((at(["yellow", "黄"]), at(["blue", "蓝"])), (Some(left), Some(right)) if left < right)
 }
 
 /// What a model said to 连接测试, cut to its first line: enough to show that it answered.
@@ -2745,7 +2823,8 @@ pub fn stop_note(reason: &str) -> Option<&'static str> {
 /// The message inside an error response body; the body itself when it is not JSON.
 pub fn error_message(status: u16, body: &str) -> String {
     // `error.message` is what most services say; `detail` (a sentence, or a list of what is wrong with which field) is TypeSafe's.
-    let detail = serde_json::from_str::<Value>(body).ok().and_then(|v| v["error"]["message"].as_str().or(v["message"].as_str()).or(v["detail"].as_str()).or(v["detail"][0]["msg"].as_str()).map(String::from)).unwrap_or_else(|| body.chars().take(300).collect());
+    let detail = serde_json::from_str::<Value>(body).ok().and_then(|v| v["error"]["message"].as_str().or(v["message"].as_str()).or(v["detail"].as_str()).or(v["detail"][0]["msg"].as_str()).map(String::from)).unwrap_or_else(|| without_keys(body).chars().take(300).collect());
+    let detail = without_keys(&detail);
     let hint = match status {
         401 | 403 => "API Key 无效或没有权限",
         // DeepSeek's word for an account with nothing left on it.
@@ -2780,6 +2859,31 @@ mod tests {
         assert!(resolve_copied(&mut json!({"from": "CNS", "papers": ["P1"]}), &sources).unwrap_err().contains("已经是这个文献库的文献"));
         assert!(resolve_copied(&mut json!({"from": "CNS", "papers": ["P7", "P9"]}), &sources).unwrap_err().contains("不止一个文献库"));
         assert!(resolve_copied(&mut json!({"from": "植物", "papers": ["P7"]}), &sources).unwrap_err().contains("from 填「CNS」"));
+    }
+
+    #[test]
+    fn a_key_is_not_repeated_in_what_a_service_says() {
+        let request = HttpRequest { url: "https://x/v1?key=addressed-key-1".into(), headers: vec![("Authorization".into(), "Bearer my.own/key+with=signs".into())], body: Value::Null, proxy: String::new() };
+        let body = r#"{"error":{"message":"无效的令牌 my.own/key+with=signs, or addressed-key-1"}}"#;
+        assert_eq!(request.refused(401, body), "API Key 无效或没有权限（HTTP 401）：无效的令牌 ***, or ***");
+        // One nobody told us of, by its looks; the rest of the sentence stays, ids of a request among it.
+        assert_eq!(error_message(401, r#"{"error":{"message":"Incorrect API key provided: sk-abcd1234efgh****wxyz. Request req_011CabcDEF1234567"}}"#), "API Key 无效或没有权限（HTTP 401）：Incorrect API key provided: ***. Request req_011CabcDEF1234567");
+        assert_eq!(without_keys("header Bearer abcdefgh12 was bad; sk-learn is a package"), "header Bearer *** was bad; sk-learn is a package");
+        // A key of one letter is no secret.
+        let local = HttpRequest { headers: vec![("Authorization".into(), "Bearer k".into())], url: "http://127.0.0.1".into(), ..request };
+        assert_eq!(local.clean("a key is wanted"), "a key is wanted");
+    }
+
+    #[test]
+    fn what_a_model_can_do_is_asked_in_every_protocol() {
+        for protocol in [Protocol::Anthropic, Protocol::OpenAI, Protocol::Responses] {
+            let profile = Profile { protocol, base_url: "https://x/v1".into(), api_key: "k".into(), model: "m".into(), ..Default::default() };
+            let asked = test_tool_request(&profile, &tool_results(protocol, &[("c1".into(), TEST_TOOL_RESULT.into(), false)])).unwrap().body.to_string();
+            assert!(asked.contains(TEST_TOOL) && asked.contains("maple") && asked.contains(TEST_TOOL_RESULT), "{asked}");
+            let shown = test_sight_request(&profile, ImageData { media_type: "image/png".into(), data: "QUJD".into() }).unwrap().body.to_string();
+            assert!(shown.contains("QUJD") && shown.contains("two halves"), "{shown}");
+        }
+        assert!(test_seen("Yellow, blue") && test_seen("左黄右蓝") && !test_seen("blue yellow") && !test_seen("I cannot see a picture"));
     }
 
     #[test]

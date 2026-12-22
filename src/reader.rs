@@ -413,7 +413,7 @@ impl Render for Reader {
         leaf.sat.note(Instant::now(), in_front);
         let (view, loose) = (leaf.view.clone(), leaf.loose);
         view.update(cx, |pdf, _| pdf.set_width(width));
-        let (page, count, percent, zoom, overview, finding, turned) = { let view = view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.overview_open(), view.finding(), view.page_turned()) };
+        let (page, count, percent, zoom, overview, finding, turned, trimmed) = { let view = view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.overview_open(), view.finding(), view.page_turned(), view.trimmed()) };
         let find_tip = if finding { t("收起查找").to_string() } else { tf!("在 PDF 里查找 {}", "Find in PDF {}", crate::shortcuts::shown("search", cx)).trim_end().to_string() };
         let many = self.tabbed && self.leaves.len() > 1;
         // The paper, or the tabs once there are two.
@@ -445,6 +445,7 @@ impl Render for Reader {
                     .child(ui::ghost_button("reader-zoom", None, Some(format!("{}%", percent.round()).into())).h(text_px(24.)).px(px(6.)).text_size(text_px(12.)).occlude().tooltip(ui::tip(t("适应宽度"))).on_click(on(ZoomTo::Set(Zoom::FitWidth))))
                     .child(tool("reader-zoom-in", "plus").on_click(on(ZoomTo::In)))
                     .child(ui::ghost_button("reader-zoom-page", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("scan", 16., if zoom == Zoom::FitPage { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("适应整页"))).on_click(on(ZoomTo::Set(Zoom::FitPage))))
+                    .child(ui::ghost_button("reader-trim", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("crop", 16., if trimmed { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("裁去白边：不显示页面四周的空白，正文更大"))).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| { let _ = this.workspace.update(cx, |workspace, cx| workspace.set_trim(!trimmed, cx)); })))
                     .child(ui::ghost_button("reader-turn", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("rotate-cw-square", 16., if turned { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if turned { t("本页已旋转：再点继续顺时针旋转，转满一圈复原") } else { t("顺时针旋转本页") })).on_click(pdf(|view, _, cx| view.turn_page(None, cx))))
             })
             // Where the file lies, a PDF that cannot be read among them.

@@ -1701,6 +1701,8 @@ impl Workspace {
         let draft = talk == Talk::Library && self.in_draft();
         // An answer can be added to a manuscript once there is one.
         let has_manuscript = self.lib.as_ref().is_some_and(|lib| !lib.writing.manuscripts.is_empty());
+        // The paper's mind map stands beside its PDF: a paper without one has none.
+        let mapped = talk == Talk::Paper && self.lib.as_ref().is_some_and(|lib| lib.selected.as_ref().is_some_and(|id| lib.pdf_file(id).is_some()));
         // A citation clicked where it stands in the text; the one the pointer rests on has a card under it (`cite_card`).
         let workspace = cx.entity().downgrade();
         let hovering = workspace.clone();
@@ -2109,6 +2111,7 @@ impl Workspace {
                                 .gap(px(2.))
                                 .child(ui::ghost_button(SharedString::from(format!("picked-quote-{side}-{i}")), Some("message-square"), Some(t("引用追问").into())).h(text_px(24.)).text_size(text_px(12.)).text_color(Theme::accent()).on_click(self.on(Cmd::QuotePicked(talk), cx)))
                                 .child(ui::ghost_button(SharedString::from(format!("picked-copy-{side}-{i}")), Some("copy"), Some(t("复制").into())).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::CopyPicked(talk), cx)))
+                                .when(mapped, |d| d.child(ui::ghost_button(SharedString::from(format!("picked-map-{side}-{i}")), Some("plus"), Some(t("加到导图").into())).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::PickedToMap(talk), cx))))
                                 .when(talk == Talk::Library && review.is_none() && has_manuscript, |d| d.child(ui::ghost_button(SharedString::from(format!("picked-insert-{side}-{i}")), Some("plus"), Some(t("所选插入稿件").into())).h(text_px(24.)).text_size(text_px(12.)).text_color(Theme::accent()).on_click(self.on_menu(MenuKind::InsertInto(None), cx))))
                                 // In a review's conversation, the part selected can be kept in place of the whole answer.
                                 .when_some(review, |d, review| {
@@ -2148,7 +2151,8 @@ impl Workspace {
                                     }
                                 })
                                 // An answer about one paper can join that paper's notes; one about the library names many.
-                                .when(talk == Talk::Paper, |d| d.child(ui::ghost_button(SharedString::from(format!("note-{side}-{i}")), Some("pen-line"), Some(t("存为笔记").into())).h(text_px(24.)).text_size(text_px(12.)).opacity(0.7).on_click(self.on(Cmd::AnswerToNote(question, whole), cx)))),
+                                .when(talk == Talk::Paper, |d| d.child(ui::ghost_button(SharedString::from(format!("note-{side}-{i}")), Some("pen-line"), Some(t("存为笔记").into())).h(text_px(24.)).text_size(text_px(12.)).opacity(0.7).on_click(self.on(Cmd::AnswerToNote(question.clone(), whole.clone()), cx))))
+                                .when(mapped && !whole.trim().is_empty(), |d| d.child(ui::ghost_button(SharedString::from(format!("map-{side}-{i}")), Some("plus"), Some(t("加到导图").into())).h(text_px(24.)).text_size(text_px(12.)).opacity(0.7).on_click(self.on(Cmd::AnswerToMap(question, whole), cx)))),
                         )
                     })
                     .into_any_element(),

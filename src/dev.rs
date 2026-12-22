@@ -2388,6 +2388,13 @@ impl Workspace {
                 "pdfoverview" => Some(Cmd::PdfOverview),
                 // `pdfturn`: the page read in the PDF on show a quarter turn clockwise, as the bar's button turns it.
                 "pdfturn" => Some(Cmd::PdfTurn),
+                // `pdftrim`: 裁白边 on or off.
+                "pdftrim" => Some(Cmd::PdfTrim),
+                // `answertomap:<question>;<answer>`: 加到导图 of an answer in the conversation of the paper on show (`\n` a new line).
+                "answertomap" => {
+                    let (question, answer) = arg.split_once(';').unwrap_or(("", arg));
+                    Some(Cmd::AnswerToMap(question.into(), answer.replace("\\n", "\n")))
+                }
                 // `pdfpage`: the dialog that goes to a page typed. `pdfpage:12` goes there.
                 "pdfpage" => match arg.parse::<usize>() {
                     Ok(page) => {

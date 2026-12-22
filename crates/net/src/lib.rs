@@ -435,7 +435,7 @@ fn read_turn(agent: &ureq::Agent, request: &HttpRequest, body: &str, protocol: P
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         let body = response.body_mut().read_to_string().unwrap_or_default();
-        send(ChatEvent::Error(ai::error_message(status, &body)));
+        send(ChatEvent::Error(request.refused(status, &body)));
         return None;
     }
     let mut reader = TurnReader::new(protocol);
@@ -453,7 +453,7 @@ fn read_turn(agent: &ureq::Agent, request: &HttpRequest, body: &str, protocol: P
             }
             Ok(None) => {}
             Err(error) => {
-                send(ChatEvent::Error(error));
+                send(ChatEvent::Error(request.clean(&error)));
                 return None;
             }
         }
@@ -472,7 +472,7 @@ pub fn balance(request: &HttpRequest) -> Result<String, String> {
     let mut response = call.call().map_err(network_error)?;
     let status = response.status().as_u16();
     let body = response.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| format!("无法读取余额接口的返回内容：{e}"))?;
-    if !(200..300).contains(&status) { return Err(ai::error_message(status, &body)) }
+    if !(200..300).contains(&status) { return Err(request.refused(status, &body)) }
     Ok(body)
 }
 
@@ -508,45 +508,135 @@ const TEST_WAIT: Duration = Duration::from_secs(60);
 /// What 连接测试 says of a model that did not answer within `TEST_WAIT`.
 pub const TEST_TIMED_OUT: &str = "一分钟内没有答完，没有再等。";
 
+/// What 连接测试 found of one thing a model may be able to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Can {
+    Yes,
+    /// It cannot: the service refused, or the model answered as one that does not know how. In the service's words when it had any.
+    No(String),
+    /// The service was too busy to say, or was not reached.
+    Unknown(String),
+}
+
+/// What came of 连接测试: what the model said, cut to a line, how long that took, and for a model that answers in words
+/// whether it calls tools and goes on from what they give back, and whether it sees a picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tested {
+    pub said: String,
+    pub took: Duration,
+    pub tools: Option<Can>,
+    pub sight: Option<Can>,
+}
+
+/// Why 连接测试 had no answer: the HTTP status, where one came, and what to say.
+struct Unanswered {
+    status: Option<u16>,
+    why: String,
+}
+
+impl Unanswered {
+    /// Of a request for one thing more than words, sent to a model that answers: refused for good it cannot do that, else nobody knows.
+    fn can(self) -> Can {
+        match self.status { Some(400 | 404 | 415 | 422 | 501) => Can::No(self.why), _ => Can::Unknown(self.why) }
+    }
+}
+
 /// 设置 › AI › 模型's 连接测试: ask a model its one question (`ai::test_request`, or `judge::test_request` for a
-/// model that judges) the way its requests go, through its service's proxy, and wait for the whole answer. What it
-/// said, cut to a line, and how long that took. A service too busy to answer is not asked again, and none is waited
-/// for past a minute: what is asked is how things stand now.
-pub fn test_model(profile: &ai::Profile) -> Result<(String, Duration), String> {
-    let request = if profile.judges() { wisp_core::judge::test_request(profile)? } else { ai::test_request(profile)? };
+/// model that judges) the way its requests go, through its service's proxy, and wait for the whole answer. One that
+/// answers in words is then asked, both at once, to call a tool and to look at a picture: what the assistant does all
+/// the time, and what a model or a service between may not know how to do. A service too busy to answer is not asked
+/// again, and none is waited for past a minute: what is asked is how things stand now.
+pub fn test_model(profile: &ai::Profile) -> Result<Tested, String> {
+    if profile.judges() {
+        let (started, request) = (std::time::Instant::now(), wisp_core::judge::test_request(profile)?);
+        let mut response = ask_once(&request, started).map_err(|none| none.why)?;
+        let reply = response.body_mut().with_config().limit(1 << 20).read_json::<Value>().map_err(|e| timed_out(started, format!("无法解析模型服务的返回内容：{e}")))?;
+        return Ok(Tested { said: wisp_core::judge::read_test(&reply)?, took: started.elapsed(), tools: None, sight: None });
+    }
     let started = std::time::Instant::now();
-    let timed_out = |err: String| if started.elapsed() >= TEST_WAIT { TEST_TIMED_OUT.to_string() } else { err };
-    let mut call = agent(Some(TEST_WAIT), &request.proxy)?.post(&request.url);
+    let (text, _) = say_once(&ai::test_request(profile)?, profile.protocol).map_err(|none| none.why)?;
+    let took = started.elapsed();
+    let (tools, sight) = std::thread::scope(|scope| {
+        let sight = scope.spawn(|| test_sight(profile));
+        (test_tools(profile), sight.join().unwrap_or_else(|_| Can::Unknown(String::new())))
+    });
+    Ok(Tested { said: ai::test_reply(&text), took, tools: Some(tools), sight: Some(sight) })
+}
+
+fn timed_out(started: std::time::Instant, err: String) -> String {
+    if started.elapsed() >= TEST_WAIT { TEST_TIMED_OUT.to_string() } else { err }
+}
+
+/// Send a request of 连接测试 once, and return a response that succeeded.
+fn ask_once(request: &HttpRequest, started: std::time::Instant) -> Result<ureq::http::Response<ureq::Body>, Unanswered> {
+    let none = |why: String| Unanswered { status: None, why };
+    let mut call = agent(Some(TEST_WAIT), &request.proxy).map_err(none)?.post(&request.url);
     for (name, value) in &request.headers {
         call = call.header(name, value);
     }
     // A service never reached did not take a minute over its answer: that is said as what it is.
-    let mut response = call.send(request.body.to_string().as_str()).map_err(|err| if matches!(err, ureq::Error::Timeout(_)) && !unreached(&err) { TEST_TIMED_OUT.to_string() } else { network_error(err) })?;
+    let mut response = call.send(request.body.to_string().as_str()).map_err(|err| none(if matches!(err, ureq::Error::Timeout(_)) && !unreached(&err) { TEST_TIMED_OUT.to_string() } else { network_error(err) }))?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         let body = response.body_mut().read_to_string().unwrap_or_default();
-        return Err(ai::error_message(status, &body));
+        return Err(Unanswered { status: Some(status), why: timed_out(started, request.refused(status, &body)) });
     }
-    if profile.judges() {
-        let reply = response.body_mut().with_config().limit(1 << 20).read_json::<Value>().map_err(|e| timed_out(format!("无法解析模型服务的返回内容：{e}")))?;
-        return Ok((wisp_core::judge::read_test(&reply)?, started.elapsed()));
-    }
-    let mut reader = TurnReader::new(profile.protocol);
+    Ok(response)
+}
+
+/// The whole turn a model answers a request of 连接测试 with, and its words.
+fn say_once(request: &HttpRequest, protocol: Protocol) -> Result<(String, ai::Turn), Unanswered> {
+    let none = |why: String| Unanswered { status: None, why };
+    let started = std::time::Instant::now();
+    let mut response = ask_once(request, started)?;
+    let mut reader = TurnReader::new(protocol);
     let (mut text, mut stray) = (String::new(), String::new());
     for line in BufReader::new(response.body_mut().as_reader()).lines() {
-        let line = line.map_err(|err| timed_out(format!("连接中断：{err}")))?;
+        let line = line.map_err(|err| none(timed_out(started, format!("连接中断：{err}"))))?;
         // What is no line of a stream is kept, to show what came instead of an answer.
         if !line.trim().is_empty() && !line.starts_with("data:") && !line.starts_with("event:") && !line.starts_with(':') && stray.len() < 300 { stray.push_str(line.trim()) }
-        if let Some(more) = reader.line(&line)? { text.push_str(&more) }
+        if let Some(more) = reader.line(&line).map_err(|err| none(request.clean(&err)))? { text.push_str(&more) }
     }
     // A model that thought and said nothing still answered, saying why it stopped; one that refused did not.
     let turn = reader.finish();
-    if text.trim().is_empty() {
-        if let Some(note) = ai::stop_note(&turn.stop) { return Err(note.to_string()) }
+    if text.trim().is_empty() && turn.calls.is_empty() {
+        if let Some(note) = ai::stop_note(&turn.stop) { return Err(none(note.to_string())) }
         // Not a word and no end of an answer: something else answered at that address.
-        if turn.stop == "end" { return Err(if stray.is_empty() { NOT_A_MODEL.to_string() } else { format!("{NOT_A_MODEL}收到的是：{}", stray.chars().take(200).collect::<String>()) }) }
+        if turn.stop == "end" { return Err(none(if stray.is_empty() { NOT_A_MODEL.to_string() } else { format!("{NOT_A_MODEL}收到的是：{}", request.clean(&stray).chars().take(200).collect::<String>()) })) }
     }
-    Ok((ai::test_reply(&text), started.elapsed()))
+    Ok((text, turn))
+}
+
+/// Whether a model calls the tool it is given and goes on from its answer.
+fn test_tools(profile: &ai::Profile) -> Can {
+    let ask = |before: &[Value]| match ai::test_tool_request(profile, before) {
+        Ok(request) => say_once(&request, profile.protocol).map_err(Unanswered::can),
+        Err(why) => Err(Can::Unknown(why)),
+    };
+    let turn = match ask(&[]) { Ok((_, turn)) => turn, Err(can) => return can };
+    if turn.calls.is_empty() { return Can::No(String::new()) }
+    let results: Vec<(String, String, bool)> = turn.calls.iter().map(|call| (call.id.clone(), ai::TEST_TOOL_RESULT.to_string(), false)).collect();
+    let before: Vec<Value> = turn.wire().into_iter().chain(ai::tool_results(profile.protocol, &results)).collect();
+    match ask(&before) {
+        Ok((text, _)) if text.contains(ai::TEST_TOOL_RESULT) => Can::Yes,
+        Ok(_) => Can::No(String::new()),
+        Err(can) => can,
+    }
+}
+
+/// Whether a model sees the picture it is shown.
+fn test_sight(profile: &ai::Profile) -> Can {
+    let picture = image::RgbImage::from_fn(256, 128, |x, _| if x < 128 { image::Rgb([255, 221, 0]) } else { image::Rgb([0, 64, 221]) });
+    let mut png = std::io::Cursor::new(vec![]);
+    if let Err(err) = picture.write_to(&mut png, image::ImageFormat::Png) { return Can::Unknown(err.to_string()) }
+    let request = match ai::test_sight_request(profile, ai::ImageData { media_type: "image/png".into(), data: ai::base64(&png.into_inner()) }) { Ok(request) => request, Err(why) => return Can::Unknown(why) };
+    match say_once(&request, profile.protocol) {
+        Ok((text, _)) if ai::test_seen(&text) => Can::Yes,
+        Ok(_) => Can::No(String::new()),
+        // Said in words of its own whatever the status: some answer 500 to a picture they cannot take.
+        Err(none) if ai::image_unsupported(&none.why) => Can::No(none.why),
+        Err(none) => none.can(),
+    }
 }
 
 /// What 连接测试 says when the service answered with no stream of a model's answer: a wrong address or interface.
@@ -629,7 +719,7 @@ fn post_retrying(request: &HttpRequest, answer: Duration) -> Result<ureq::http::
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         let body = response.body_mut().read_to_string().unwrap_or_default();
-        return Err(ai::error_message(status, &body));
+        return Err(request.refused(status, &body));
     }
     Ok(response)
 }
@@ -765,8 +855,10 @@ data: {\"choices\":[{\"delta\":{\"content\":\"rea\"}}]}\n\n\
 data: {\"choices\":[{\"delta\":{\"content\":\"dy\"},\"finish_reason\":\"stop\"}]}\n\n\
 data: [DONE]\n\n");
         let profile = Profile { protocol: Protocol::OpenAI, base_url: format!("{base}/v1"), api_key: "k".into(), model: "m".into(), effort: "high".into(), proxy: "direct".into(), ..Default::default() };
-        let (reply, _) = test_model(&profile).unwrap();
-        assert_eq!(reply, "ready");
+        // Nobody answers what is asked next: that says nothing of the model.
+        let tested = test_model(&profile).unwrap();
+        assert_eq!(tested.said, "ready");
+        assert!(matches!((&tested.tools, &tested.sight), (Some(Can::Unknown(_)), Some(Can::Unknown(_)))), "{tested:?}");
         let asked = server.join().unwrap();
         assert!(asked.starts_with("POST /v1/chat/completions ") && asked.contains(ai::TEST_QUESTION) && asked.contains("\"reasoning_effort\":\"high\""), "{asked}");
         // A refusal in the service's words, with what it most often means.
@@ -781,10 +873,43 @@ data: [DONE]\n\n");
         assert_eq!(stranger, format!("{NOT_A_MODEL}收到的是：<html>Welcome</html>"));
         // A model that judges is asked a question with two answers.
         let (base, server) = serve("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"answers\": {\"test\": {\"type\": \"choice\", \"choice\": \"true\", \"confidence\": 0.98}}}");
-        let (choice, _) = test_model(&Profile { base_url: format!("{base}/v1"), kind: wisp_core::judge::KIND.into(), ..profile }).unwrap();
+        let judged = test_model(&Profile { base_url: format!("{base}/v1"), kind: wisp_core::judge::KIND.into(), ..profile }).unwrap();
         let asked = server.join().unwrap();
         assert!(asked.starts_with("POST /v1/systemone ") && asked.contains("\"questions\""), "{asked}");
-        assert_eq!(choice, "true");
+        assert_eq!((judged.said.as_str(), judged.tools, judged.sight), ("true", None, None));
+    }
+
+    #[test]
+    fn what_a_model_can_do_tested() {
+        const HEAD: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        let said = |text: &str| -> &'static str { format!("{HEAD}data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n").leak() };
+        let called: &'static str = format!("{HEAD}data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"c1\",\"function\":{{\"name\":\"look_up_word\",\"arguments\":\"{{\\\"word\\\":\\\"maple\\\"}}\"}}}}]}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n").leak();
+        let of = |base: &str| Profile { protocol: Protocol::OpenAI, base_url: format!("{base}/v1"), api_key: "secret-of-mine".into(), model: "m".into(), proxy: "direct".into(), ..Default::default() };
+        // The tool called, and its answer read; words instead of a call; the call made and the answer not read.
+        let (base, server) = serve_in_turn(vec![called, said("4817")]);
+        assert_eq!(test_tools(&of(&base)), Can::Yes);
+        let asked = server.join().unwrap();
+        assert!(asked.contains("\"tool_call_id\":\"c1\"") && asked.contains("4817"), "{asked}");
+        let (base, server) = serve_in_turn(vec![said("I would call look_up_word.")]);
+        assert_eq!(test_tools(&of(&base)), Can::No(String::new()));
+        server.join().unwrap();
+        let (base, server) = serve_in_turn(vec![called, said("done")]);
+        assert_eq!(test_tools(&of(&base)), Can::No(String::new()));
+        server.join().unwrap();
+        // A picture seen, dropped on the way, refused; and a key the service repeats is not shown.
+        let (base, server) = serve_in_turn(vec![said("yellow blue")]);
+        assert_eq!(test_sight(&of(&base)), Can::Yes);
+        assert!(server.join().unwrap().contains("data:image/png;base64,"));
+        let (base, server) = serve_in_turn(vec![said("red green")]);
+        assert_eq!(test_sight(&of(&base)), Can::No(String::new()));
+        server.join().unwrap();
+        let (base, server) = serve_in_turn(vec!["HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n{\"error\": {\"message\": \"secret-of-mine: this model does not support image input\"}}"]);
+        assert_eq!(test_sight(&of(&base)), Can::No("请求被拒绝（HTTP 400）：***: this model does not support image input".into()));
+        server.join().unwrap();
+        // Too busy now: nobody knows.
+        let (base, server) = serve_in_turn(vec!["HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\n{}"]);
+        assert!(matches!(test_sight(&of(&base)), Can::Unknown(_)));
+        server.join().unwrap();
     }
 
     #[test]

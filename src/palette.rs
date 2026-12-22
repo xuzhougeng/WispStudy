@@ -24,6 +24,8 @@ use wisp_core::{filter, libraries};
 
 /// The most papers listed: more than the eye takes in, and one more word narrows them.
 const PAPERS: usize = 50;
+/// The most settings listed: they stand among the commands, before the papers.
+const SETTINGS: usize = 6;
 
 pub struct Row {
     pub icon: &'static str,
@@ -197,7 +199,7 @@ impl Workspace {
         let Some(row) = self.palette.take().and_then(|palette| palette.rows.into_iter().nth(at)) else { return };
         window.focus(&self.focus);
         // Whatever is not a page or a choice of the settings is done in the library under them.
-        if self.settings_view.is_some() && !matches!(row.cmd, Cmd::OpenSettings(_) | Cmd::SetAppearance(_)) { self.close_settings(window, cx) }
+        if self.settings_view.is_some() && !matches!(row.cmd, Cmd::OpenSettings(_) | Cmd::SeekSetting(_) | Cmd::SetAppearance(_)) { self.close_settings(window, cx) }
         self.run(row.cmd, window, cx);
     }
 
@@ -330,8 +332,10 @@ impl Workspace {
         for (label, also, value) in [("跟随系统", "system", ""), ("浅色", "light", "light"), ("深色", "dark", "dark")] { made("palette", tf!("外观：{}", "Appearance: {}", t(label)), &format!("外观 主题 {label} appearance theme {also}"), "", Cmd::SetAppearance(value.into())) }
         made("compass", t("新手引导").to_string(), "新手引导 教程 上手 tour getting started onboarding", "", Cmd::Tour(crate::tour::Do::Begin));
         for page in SettingsPage::shown() { made(page.icon(), tf!("设置 › {}", "Settings › {}", page.title()), "设置 settings", if page == SettingsPage::General { "settings" } else { "" }, Cmd::OpenSettings(page)) }
+        // A setting itself, by its name or a word it is known by (`settings_find.rs`): its page opens with the row marked.
+        rows.extend(crate::settings_find::named(query, SETTINGS).into_iter().map(|entry| Row { icon: entry.page.icon(), label: entry.shown().into(), note: tf!("设置 › {}", "Settings › {}", entry.place()).into(), place: None, cmd: Cmd::SeekSetting(entry) }));
         // The words looked for through the whole library: full texts, marks, notes (`library_find.rs`).
-        if !query.trim().is_empty() && self.lib.as_ref().is_some_and(|lib| !lib.info.draft) { made("file-text", tf!("在全文和标注里找「{}」", "Find “{}” in full texts and marks", query.trim()), "全文 标注 查找 find full text marks", "", Cmd::LibraryFind(crate::library_find::Do::Query(query.trim().to_string()))) }
+        if !query.trim().is_empty() && self.lib.as_ref().is_some_and(|lib| !lib.info.draft) { rows.push(Row { icon: "file-text", label: tf!("在全文和标注里找「{}」", "Find “{}” in full texts and marks", query.trim()).into(), note: SharedString::default(), place: None, cmd: Cmd::LibraryFind(crate::library_find::Do::Query(query.trim().to_string())) }) }
         // Writing, the outline comes first: a section or a heading of the manuscript by its words or its number
         // (`3.2`), however long the outline is.
         if !query.trim().is_empty() && let Some(lib) = self.lib.as_ref().filter(|lib| lib.page == Page::Write) && let Some(manuscript) = lib.writing.current() {

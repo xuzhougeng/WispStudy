@@ -8,10 +8,14 @@
 use crate::ai::{self, HttpRequest, Profile};
 use crate::excerpt::{PassageMatch, matching_passage};
 use crate::model::Paper;
+use crate::pdfnav::Heading;
 use serde::{Deserialize, Serialize};
 
 /// How much of a paper's text a model is given to draft a map from, in characters.
 const SOURCE: usize = 120_000;
+
+/// The longest a node made of an answer's words is, in characters.
+const ANSWER_NODE: usize = 160;
 
 /// What the model is told. `{language}` is the language the nodes are written in.
 pub const PROMPT: &str = "你是帮研究者读论文的助手。把用户给的论文整理成一张思维导图的大纲，让人一眼看出这篇论文问了什么、怎么做的、发现了什么、意味着什么。\n\
@@ -213,10 +217,62 @@ impl MindMap {
 
     /// A new node right after `id` under the same parent; after the root there is no such place, so it is the root's child.
     pub fn add_after(&mut self, id: u64, text: &str) -> Option<u64> {
-        let Some((parent, at)) = self.root.holder(id).map(|(parent, at)| (parent.id, at)) else { return self.add_child(self.root.id, text, None) };
+        self.add_passage_after(id, text, None)
+    }
+
+    /// The same with the passage it points at: one sent from the pages right after the one sent before it.
+    pub fn add_passage_after(&mut self, id: u64, text: &str, anchor: Option<Anchor>) -> Option<u64> {
+        let Some((parent, at)) = self.root.holder(id).map(|(parent, at)| (parent.id, at)) else { return self.add_child(self.root.id, text, anchor) };
         let new = self.fresh();
-        self.root.find_mut(parent)?.children.insert(at + 1, Node { id: new, text: text.trim().to_string(), ..Node::default() });
+        self.root.find_mut(parent)?.children.insert(at + 1, Node { id: new, text: text.trim().to_string(), anchor, ..Node::default() });
         Some(new)
+    }
+
+    /// The node of the section `at` of a file's headings: under the root, or under the node of the highest section it
+    /// stands in (two levels, no more). One that is not there is made, among the sections in the order of the paper,
+    /// pointing at its heading. It is known by its words, or by that heading once the reader has renamed it.
+    pub fn section(&mut self, file: &str, headings: &[Heading], at: usize) -> Option<u64> {
+        let heading = headings.get(at)?;
+        // The highest heading it stands under, when it is not one itself.
+        let over = headings[..at].iter().rposition(|h| h.level < heading.level).map(|mut over| {
+            while let Some(higher) = headings[..over].iter().rposition(|h| h.level < headings[over].level) { over = higher }
+            over
+        });
+        let mut parent = self.root.id;
+        for at in over.into_iter().chain([at]) { parent = self.section_under(parent, file, headings, at)? }
+        Some(parent)
+    }
+
+    fn section_under(&mut self, parent: u64, file: &str, headings: &[Heading], at: usize) -> Option<u64> {
+        let same = |a: &str, b: &str| { let clean = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase(); clean(a) == clean(b) };
+        let points = |node: &Node, heading: &Heading| node.anchor.as_ref().is_some_and(|a| a.file == file && a.page == heading.page && same(&a.quote, &heading.title));
+        let held = &self.root.find(parent)?.children;
+        let heading = &headings[at];
+        if let Some(node) = held.iter().find(|node| points(node, heading)).or_else(|| held.iter().find(|node| node.anchor.is_none() && same(&node.text, &heading.title))) { return Some(node.id) }
+        // Before the first section that comes after it in the paper; what is no section stays where it is.
+        let place = held.iter().position(|node| headings[at + 1..].iter().any(|later| points(node, later))).unwrap_or(held.len());
+        let id = self.fresh();
+        let anchor = Some(Anchor { file: file.to_string(), page: heading.page, quote: heading.title.clone() });
+        let parent = self.root.find_mut(parent)?;
+        parent.folded = false;
+        parent.children.insert(place, Node { id, text: heading.title.trim().to_string(), anchor, ..Node::default() });
+        Some(id)
+    }
+
+    /// Hang another map on a node, right after it with `after` and under it otherwise: its root with all that hangs on it, or where
+    /// that has no words, what hangs on it alone. The ids are this map's own. The first node that came.
+    pub fn graft(&mut self, on: u64, after: bool, branch: &MindMap) -> Option<u64> {
+        self.root.find(on)?;
+        let mut whole = branch.root.clone();
+        whole.each(&mut |node| node.id = self.fresh());
+        let nodes = if whole.text.trim().is_empty() { whole.children } else { vec![whole] };
+        let first = nodes.first()?.id;
+        let (parent, at) = match self.root.holder(on).filter(|_| after) { Some((parent, at)) => (parent.id, at + 1), None => (on, usize::MAX) };
+        let parent = self.root.find_mut(parent)?;
+        parent.folded = false;
+        let at = at.min(parent.children.len());
+        parent.children.splice(at..at, nodes);
+        Some(first)
     }
 
     /// Take a node and all under it out. The root stays. The node to choose next: the one before it, else the one
@@ -346,6 +402,49 @@ impl MindMap {
     /// deeper by its indentation; further headings are levels too. A passage named after a node's words
     /// (`[p.5 "…"]`) is taken as it is said: nothing is known yet of whether it is in the paper (`keep_found`).
     pub fn from_outline(text: &str, title: &str) -> MindMap {
+        MindMap::read_lines(text, title, &cited)
+    }
+
+    /// An answer as a branch: its headings and lists are levels, and a section with no list has a node for each of
+    /// its paragraphs. `title` (the question) is its root, unless the answer has a title. What a node's words cite
+    /// is taken out of them, and the first of it that `place` finds in the paper is where the node points.
+    pub fn from_answer(answer: &str, title: &str, place: &dyn Fn(&ai::Citation) -> Option<Anchor>) -> MindMap {
+        let is_heading = |line: &str| { let hashes = line.chars().take_while(|c| *c == '#').count(); hashes > 0 && line[hashes..].starts_with(' ') };
+        // Tables, code, rules and formulas on lines of their own are not words of a node.
+        let (mut sections, mut code): (Vec<Vec<&str>>, bool) = (vec![vec![]], false);
+        for line in answer.lines() {
+            let words = line.trim();
+            if words.starts_with("```") { code = !code; continue }
+            if code || words.is_empty() || words.starts_with('|') || words.starts_with("$$") || words.chars().all(|c| matches!(c, '-' | '*' | '_' | '=')) { continue }
+            if is_heading(words) { sections.push(vec![]) }
+            if let Some(section) = sections.last_mut() { section.push(line) }
+        }
+        let mut outline = String::new();
+        for section in &sections {
+            let listed = section.iter().any(|line| item(line.trim()).is_some());
+            for line in section {
+                if !listed && !is_heading(line.trim()) { outline.push_str("- ") }
+                outline.push_str(if listed || is_heading(line.trim()) { line } else { line.trim().trim_start_matches('>').trim() });
+                outline.push('\n');
+            }
+        }
+        let words = |text: &str| {
+            let (mut said, mut end, mut anchor) = (String::new(), 0, None);
+            for (range, cites) in ai::citation_spans(text) {
+                said.push_str(text[end..range.start].trim_end());
+                end = range.end;
+                anchor = anchor.or_else(|| cites.iter().find_map(place));
+            }
+            said.push_str(&text[end..]);
+            // Its emphasis goes, and what only led to the passage: "…受限——[P1 p.8]".
+            let said = crate::markdown::plain(said.trim());
+            let said = said.trim().trim_end_matches(['：', ':', '—', '–']).trim_end();
+            (crate::mention::cut(said, ANSWER_NODE), anchor)
+        };
+        MindMap::read_lines(&outline, title, &words)
+    }
+
+    fn read_lines(text: &str, title: &str, cited: &dyn Fn(&str) -> (String, Option<Anchor>)) -> MindMap {
         let mut map = MindMap::new(title);
         // The nodes a new line may hang on: how deep each is, and for a list item how far it is indented.
         let mut open: Vec<(u64, usize)> = vec![];
@@ -555,6 +654,54 @@ mod tests {
         assert!(![1, a, b, c, a1, a2].contains(&d));
         let mut bare: MindMap = serde_json::from_str(r#"{"root":{"id":7,"text":"t","children":[{"id":9,"text":"x"}]}}"#).unwrap();
         assert_eq!(bare.add_child(7, "y", None), Some(10));
+    }
+
+    #[test]
+    fn a_passage_goes_to_the_node_of_its_section() {
+        let heading = |title: &str, level, page| Heading { title: title.into(), level, page, top: 100. };
+        let headings = [heading("Introduction", 1, 1), heading("Results", 1, 2), heading("Cells are lost", 2, 2), heading("In the tip", 3, 3), heading("Discussion", 1, 5)];
+        let mut map = MindMap::new("A paper");
+        let mine = map.add_child(1, "我的想法", None).unwrap();
+        let discussion = map.section("r1", &headings, 4).unwrap();
+        // A section two levels down stands under the highest one it is of, and that one before what comes later.
+        let tip = map.section("r1", &headings, 3).unwrap();
+        let results = map.parent(tip).unwrap();
+        assert_eq!((map.node(results).unwrap().text.as_str(), map.parent(results)), ("Results", Some(1)));
+        assert_eq!(map.root.children.iter().map(|n| n.id).collect::<Vec<_>>(), vec![mine, results, discussion]);
+        // The same again, renamed too; a node of the reader's with the heading's words is the section's.
+        map.set_text(results, "结果");
+        assert_eq!((map.section("r1", &headings, 1), map.section("r1", &headings, 3)), (Some(results), Some(tip)));
+        let intro = map.add_child(1, "introduction", None).unwrap();
+        assert_eq!((map.section("r1", &headings, 0), map.section("r1", &headings, 9)), (Some(intro), None));
+        // One passage after another, on one level.
+        let a = map.add_child(tip, "a", None).unwrap();
+        let b = map.add_passage_after(a, "b", Some(Anchor { file: "r1".into(), page: 3, quote: "b".into() })).unwrap();
+        assert_eq!((map.parent(b), map.node(b).unwrap().anchor.as_ref().map(|a| a.page)), (Some(tip), Some(3)));
+    }
+
+    #[test]
+    fn an_answer_is_a_branch() {
+        let place = |c: &ai::Citation| if c.label == "P1" { Some(Anchor { file: "r1".into(), page: c.page?, quote: c.quote.clone() }) } else { None };
+        let answer = "先说结论。\n\n## 方法\n1. **测序**：一万个核 [P1 p.3 \"we sequenced\"]。\n   - 聚类 [P2 p.4]\n\n## 局限\n只看了幼苗。\n\n| a | b |\n|---|---|\n```\n- code\n```\n---\n";
+        let branch = MindMap::from_answer(answer, "怎么做的？", &place);
+        assert_eq!(branch.outline(), "# 怎么做的？\n\n- 先说结论。\n- 方法\n  - 测序：一万个核。 [p.3 \"we sequenced\"]\n    - 聚类\n- 局限\n  - 只看了幼苗。\n");
+        // Hung on a node, with ids of the map's own, and after another on its level.
+        let (mut map, [a, b, ..]) = sample();
+        let first = map.graft(b, false, &branch).unwrap();
+        let second = map.graft(first, true, &branch).unwrap();
+        assert_eq!((map.parent(first), map.parent(second), map.count()), (Some(b), Some(b), 5 + 2 * branch.count()));
+        let mut ids = vec![];
+        map.root.clone().each(&mut |node| ids.push(node.id));
+        ids.sort_unstable();
+        let all = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), all);
+        let led = MindMap::from_answer("- 13 年的 *M. tredecula* 2 * 3 次——[P1 p.8 \"we found\"]", "", &place);
+        assert_eq!(led.root.children[0].text, "13 年的 M. tredecula 2 * 3 次");
+        // A sentence picked out of an answer is a node by itself.
+        let said = map.graft(a, false, &MindMap::from_answer("只看了**幼苗** [P1 p.9]", "", &place)).unwrap();
+        assert_eq!((map.node(said).unwrap().text.as_str(), map.node(said).unwrap().anchor.as_ref().unwrap().page), ("只看了幼苗", 9));
+        assert_eq!(map.graft(a, false, &MindMap::from_answer("", "", &place)), None);
     }
 
     #[test]

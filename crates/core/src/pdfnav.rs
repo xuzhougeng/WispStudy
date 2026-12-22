@@ -27,6 +27,8 @@ const FEWEST: usize = 3;
 /// The most entries taken, and how deep they nest: a file's bookmarks are its own word, and may go in circles.
 const MOST: usize = 1500;
 const DEEPEST: u8 = 6;
+/// What stands ahead of a paper's text or in a box beside it, as `fulltext::bare` writes it.
+const AHEAD: [&str; 12] = ["abstract", "summary", "significance", "significancestatement", "highlights", "keywords", "graphicalabstract", "inbrief", "editorssummary", "摘要", "关键词", "要点"];
 
 /// The headings of a file: its bookmarks, else what its first `most` pages show. None when it cannot be read or shows none.
 pub fn of_file(data: Vec<u8>, most: usize) -> Vec<Heading> {
@@ -46,6 +48,26 @@ pub fn of_file(data: Vec<u8>, most: usize) -> Vec<Heading> {
 /// The heading a place in the file stands under: the last one at or above it, else the first of its page. `headings` are in reading order.
 pub fn at(headings: &[Heading], page: usize, down: f32) -> Option<usize> {
     headings.iter().rposition(|h| (h.page, h.top) <= (page, down)).or_else(|| headings.iter().position(|h| h.page == page))
+}
+
+/// The heading a passage stands under in the order a page is read, for a page of columns too, where what is lower down may come
+/// first: `paragraphs` are the page's (`pdftext::page_paragraphs`), `spot` a point of the passage's first line. None before the first heading.
+pub fn over(headings: &[Heading], page: usize, paragraphs: &[Paragraph], spot: (f32, f32)) -> Option<usize> {
+    let far = |[x0, y0, x1, y1]: [f32; 4]| (x0 - spot.0).max(spot.0 - x1).max(0.) + (y0 - spot.1).max(spot.1 - y1).max(0.);
+    let here = paragraphs.iter().enumerate().min_by(|a, b| far(a.1.rect).total_cmp(&far(b.1.rect))).map(|(at, _)| at);
+    let above = |heading: &Heading| {
+        let wanted: String = crate::fulltext::bare(&heading.title).chars().take(40).collect();
+        // Its own line, the nearest to where it says it is; else the first line under that place.
+        let near = |at: &usize| (paragraphs[*at].rect[1] - heading.top).abs();
+        let titled = (0..paragraphs.len()).filter(|at| !wanted.is_empty() && crate::fulltext::bare(&paragraphs[*at].text).starts_with(&wanted)).min_by(|a, b| near(a).total_cmp(&near(b)));
+        let line = titled.or_else(|| (0..paragraphs.len()).filter(|at| paragraphs[*at].rect[3] >= heading.top).min_by(|a, b| near(a).total_cmp(&near(b))));
+        match (line, here) { (Some(line), Some(here)) => line <= here, _ => heading.top <= spot.1 }
+    };
+    // A summary or a box beside the text ends with its page, and holds nothing to the left of itself: the introduction that
+    // follows often has no heading of its own, and is no part of "Significance".
+    let left = |heading: &Heading| paragraphs.iter().filter(|p| crate::fulltext::bare(&p.text).starts_with(&crate::fulltext::bare(&heading.title))).map(|p| p.rect[0]).fold(f32::MAX, f32::min);
+    let holds = |heading: &Heading| !(heading.page <= 2 && AHEAD.contains(&crate::fulltext::bare(&heading.title).as_str())) || (heading.page == page && (left(heading) == f32::MAX || spot.0 >= left(heading) - 20.));
+    headings.iter().rposition(|h| holds(h) && (h.page < page || (h.page == page && above(h))))
 }
 
 /// Bookmarks with their places known: one that says only its page (Elsevier's) stands where the page shows its words, else at its top.
@@ -319,6 +341,22 @@ mod tests {
         let third = format!("BT /F2 12 Tf 72 720 Td (Discussion) Tj {TEXT} 0 -40 Td /F2 10 Tf (Figure 3 Cells that were lost) Tj ET");
         let headings = of_file(file(&[&first, &second, &third], |_| vec![]), 10);
         assert_eq!(headings.iter().map(|h| (h.title.as_str(), h.level, h.page)).collect::<Vec<_>>(), [("Introduction", 1, 1), ("Results", 1, 2), ("Cells of the endodermis are lost first", 2, 2), ("Discussion", 1, 3)]);
+    }
+
+    #[test]
+    fn a_passage_of_two_columns_stands_under_the_heading_read_before_it() {
+        let paragraph = |text: &str, x: f32, y: f32| Paragraph { text: text.into(), rect: [x, y, x + 200., y + 40.], size: 10., bold: false, lines: 3 };
+        // The left column to its foot, then the right one, whose heading stands higher up than what was read before it.
+        let page = [paragraph("Abstract of the work", 50., 50.), paragraph("Methods", 50., 200.), paragraph("Our results show that plants", 50., 600.), paragraph("Results", 320., 100.), paragraph("Cells were lost", 320., 160.)];
+        let heading = |title: &str, page, top| Heading { title: title.into(), level: 1, page, top };
+        let headings = [heading("Methods", 2, 198.), heading("Results", 2, 98.), heading("Discussion", 4, 50.)];
+        let of = |spot| over(&headings, 2, &page, spot);
+        assert_eq!((of((60., 60.)), of((60., 610.)), of((330., 170.))), (None, Some(0), Some(1)));
+        assert_eq!((over(&headings, 3, &[], (0., 0.)), over(&headings, 1, &[], (0., 700.))), (Some(1), None));
+        // A box beside the text holds what stands in it, not the introduction to its left or on the next page.
+        let boxed = [heading("Significance", 1, 90.), heading("Results", 3, 200.)];
+        let first = [paragraph("Significance", 400., 90.), paragraph("Why it matters", 400., 120.), paragraph("Repeated evolution", 50., 500.)];
+        assert_eq!([over(&boxed, 1, &first, (410., 122.)), over(&boxed, 1, &first, (55., 502.)), over(&boxed, 2, &first, (55., 100.)), over(&boxed, 4, &[], (55., 100.))], [Some(0), None, None, Some(1)]);
     }
 
     #[test]

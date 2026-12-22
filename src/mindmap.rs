@@ -17,6 +17,7 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 use wisp_core::mindmap::{self, Anchor, Layout, MindMap, Node, Place, Step};
+use wisp_core::pdfnav::Heading;
 
 /// The widest a node's words run before they wrap, and the room around them in a node.
 const NODE_WIDE: f32 = 220.;
@@ -62,9 +63,29 @@ pub enum MapEvent {
     Draft,
 }
 
+/// Where the next passage sent to the map goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Landing {
+    /// The node of the section it is in, under the root where the file has no headings.
+    Section,
+    /// Right after a node, on its level: the passage sent before it.
+    After(u64),
+    /// Under the node the reader chose.
+    Under(u64),
+}
+
+/// The last thing sent to the map, which is chosen because it came and not by the reader: the next one goes beside it.
+struct Placed {
+    id: u64,
+    landing: Landing,
+    /// Gone once the reader clicked it: chosen by hand it takes the next one under it.
+    stands: bool,
+}
+
 pub struct MindMapView {
     map: MindMap,
     chosen: Option<u64>,
+    placed: Option<Placed>,
     /// The node being written in.
     editing: Option<u64>,
     input: Entity<TextInput>,
@@ -113,7 +134,7 @@ impl MindMapView {
             _ => {}
         }).detach();
         let chosen = Some(map.root.id);
-        MindMapView { map, chosen, editing: None, input, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), drawn: Layout::default(), grab: None, fit: false, reveal: false, refocus: false, drafting: false, failed: None, asking: false, undone: vec![], redone: vec![], blur: None }
+        MindMapView { map, chosen, placed: None, editing: None, input, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), drawn: Layout::default(), grab: None, fit: false, reveal: false, refocus: false, drafting: false, failed: None, asking: false, undone: vec![], redone: vec![], blur: None }
     }
 
     pub fn map(&self) -> &MindMap {
@@ -155,25 +176,54 @@ impl MindMapView {
         cx.notify();
     }
 
-    /// Remember the parent at the time of the selection, even if the reader chooses another node later.
-    pub fn passage_parent(&self) -> u64 {
-        self.chosen.filter(|id| self.map.node(*id).is_some()).unwrap_or(self.map.root.id)
+    /// Where a passage sent now goes: one after another they stand on one level, and only a node the reader chose
+    /// takes them under it.
+    pub fn landing(&self) -> Landing {
+        let Some(chosen) = self.chosen.filter(|id| *id != self.map.root.id && self.map.node(*id).is_some()) else { return Landing::Section };
+        match &self.placed {
+            Some(placed) if placed.stands && placed.id == chosen => if placed.landing == Landing::Section { Landing::Section } else { Landing::After(chosen) },
+            _ => Landing::Under(chosen),
+        }
     }
 
-    /// A node is a few words; the passage it points at stays whole.
-    pub fn add_passage(&mut self, under: u64, anchor: Anchor, cx: &mut Context<Self>) -> bool {
+    /// A node is a few words; the passage it points at stays whole. `section` is the heading it stands under, for `Landing::Section`.
+    pub fn add_passage(&mut self, landing: Landing, section: Option<(&[Heading], usize)>, anchor: Anchor, cx: &mut Context<Self>) -> bool {
         let mut words: String = anchor.quote.chars().take(60).collect();
         if words.is_empty() { return false }
         if words.len() < anchor.quote.len() { words.push('…') }
-        self.change(cx, |this| {
-            let id = this.map.add_child(under, &words, Some(anchor))?;
-            this.map.unfold_to(under);
-            Some(id)
+        self.place(landing, cx, |map| match landing {
+            Landing::Section => {
+                let under = section.and_then(|(headings, at)| map.section(&anchor.file, headings, at)).unwrap_or(map.root.id);
+                map.add_child(under, &words, Some(anchor))
+            }
+            Landing::After(node) => map.node(node).is_some().then(|| map.add_passage_after(node, &words, Some(anchor))).flatten(),
+            Landing::Under(node) => map.add_child(node, &words, Some(anchor)),
         })
     }
 
+    /// A branch made elsewhere (an answer of the conversation) is hung where a passage would go; no section is its own.
+    pub fn add_branch(&mut self, branch: &MindMap, cx: &mut Context<Self>) -> bool {
+        let landing = self.landing();
+        self.place(landing, cx, |map| match landing {
+            Landing::Section => map.graft(map.root.id, false, branch),
+            Landing::After(node) => map.graft(node, true, branch),
+            Landing::Under(node) => map.graft(node, false, branch),
+        })
+    }
+
+    fn place(&mut self, landing: Landing, cx: &mut Context<Self>, put: impl FnOnce(&mut MindMap) -> Option<u64>) -> bool {
+        let placed = self.change(cx, |this| {
+            let id = put(&mut this.map)?;
+            this.map.unfold_to(id);
+            Some(id)
+        });
+        if placed && let Some(id) = self.chosen { self.placed = Some(Placed { id, landing, stands: true }) }
+        placed
+    }
+
+    /// Show a passage's node. The reader looked for it and did not choose it: what is sent next goes by its section.
     pub fn reveal_passage(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.change(cx, |this| this.map.unfold_to(id).then_some(id));
+        if self.change(cx, |this| this.map.unfold_to(id).then_some(id)) { self.placed = Some(Placed { id, landing: Landing::Section, stands: true }) }
     }
 
     /// A step of the keyboard without the keyboard, for a scripted window (`pdfmap:` of `WISP_STUDY_DEV`):
@@ -218,7 +268,7 @@ impl MindMapView {
     fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Self) -> Option<u64>) -> bool {
         let before = self.map.clone();
         let Some(chosen) = change(self) else { return false };
-        (self.chosen, self.reveal) = (Some(chosen), true);
+        (self.chosen, self.placed, self.reveal) = (Some(chosen), None, true);
         if self.map != before {
             self.undone.push(before);
             if self.undone.len() > UNDO { self.undone.remove(0); }
@@ -233,7 +283,7 @@ impl MindMapView {
         let (from, to) = if back { (&mut self.undone, &mut self.redone) } else { (&mut self.redone, &mut self.undone) };
         let Some(map) = from.pop() else { return };
         to.push(std::mem::replace(&mut self.map, map));
-        self.editing = None;
+        (self.editing, self.placed) = (None, None);
         if self.chosen.is_some_and(|id| self.map.node(id).is_none()) { self.chosen = Some(self.map.root.id) }
         cx.emit(MapEvent::Changed);
         cx.notify();
@@ -241,6 +291,7 @@ impl MindMapView {
 
     fn choose(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.is_some_and(|editing| editing != id) { self.finish(true, cx) }
+        self.placed = self.placed.take().filter(|placed| placed.id == id).map(|placed| Placed { stands: false, ..placed });
         (self.chosen, self.reveal, self.asking) = (Some(id), true, false);
         if self.editing.is_none() { window.focus(&self.focus) }
         cx.notify();
@@ -251,6 +302,8 @@ impl MindMapView {
     fn edit(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.map.node(id).map(|node| node.text.clone()) else { return };
         (self.chosen, self.editing, self.reveal) = (Some(id), Some(id), true);
+        // The click that opened its words was not a choice of where the next one goes.
+        if let Some(placed) = self.placed.as_mut().filter(|placed| placed.id == id) { placed.stands = true }
         self.input.update(cx, |input, cx| {
             input.set_text(&text, cx);
             input.select_range(0..text.len(), cx);
@@ -304,7 +357,7 @@ impl MindMapView {
             return;
         }
         if let Some(to) = self.map.step(from, step) {
-            (self.chosen, self.reveal) = (Some(to), true);
+            (self.chosen, self.placed, self.reveal) = (Some(to), None, true);
             cx.notify();
         }
     }
@@ -642,7 +695,7 @@ impl Render for MindMapView {
             let root = &drawn.nodes[0];
             div().absolute().left(px(root.x)).top(px(root.y + root.h + 14.)).w(px(300.)).flex().flex_col().gap(px(3.)).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text_tertiary())
                 .child(t("Tab 加一个分支，Enter 加同级，空格改字，Delete 删除。"))
-                .child(t("在 PDF 里选一段，点「加到导图」，它就挂在选中的节点下面，点页码回到原文。"))
+                .child(t("在 PDF 里选一段，点「加到导图」，它就挂到所在的小节下面；先选中一个节点，就挂在那个节点下面。点页码回到原文。"))
                 .child(t("也可以点上面的 ✦ 让模型先起草，再自己改。"))
                 .child(t("拖动空白处移动导图，⌘ 或 Ctrl 加滚轮缩放；把节点拖到另一个节点上，它就挂到那里。"))
         });

@@ -196,7 +196,7 @@ fn said(text: &str) -> String {
 /// Find the picture in a service's answer.
 pub fn read(interface: Interface, reply: &Value) -> Result<Made, String> {
     // Some services say what went wrong in a 200.
-    if let Some(error) = reply["error"]["message"].as_str().or(reply["error"].as_str()) { return Err(format!("模型服务报错：{error}")) }
+    if let Some(error) = reply["error"]["message"].as_str().or(reply["error"].as_str()) { return Err(format!("模型服务报错：{}", crate::ai::without_keys(error))) }
     match interface {
         Interface::Images => {
             let first = &reply["data"][0];

@@ -19,6 +19,7 @@ use wisp_core::figref;
 use wisp_core::handles::{self, Grab, Sizing};
 use wisp_core::pdflink::{self, Goes, Link, Verdict, Warning};
 use wisp_core::pdftext::{self, Mark};
+use wisp_core::trim::{self, Ink};
 
 mod cites;
 mod gallery;
@@ -44,7 +45,7 @@ pub enum PdfEvent {
     /// a file split on itself into two viewers again, as it does when 译文 is put away.
     MapGone,
     /// A passage selected on a 1-based page (where it begins) is to be a node of the paper's mind map.
-    MapPassage(usize, String),
+    MapPassage { page: usize, text: String, spot: (f32, f32) },
     /// The pointer went down or turned the wheel in the viewer: beside a viewer of another file of the paper, this is the one worked in from now on.
     Worked,
     /// The pointer went down in the viewer: among the panes of several papers, this paper is the one worked in from now on.
@@ -981,6 +982,85 @@ fn turned_rect(turn: u8, size: (f32, f32), [x0, y0, x1, y1]: [f32; 4]) -> [f32; 
     [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
 }
 
+/// How a page is drawn: turned, and with 裁白边 only the part of it `crop` holds (in the page's own points; the whole
+/// of it otherwise). Everything that stands on a page is placed through this and read back through it.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    turn: u8,
+    size: (f32, f32),
+    crop: [f32; 4],
+}
+
+impl Frame {
+    /// The part drawn, on the page turned whole.
+    fn part(self) -> [f32; 4] {
+        turned_rect(self.turn, self.size, self.crop)
+    }
+
+    /// The size of what is drawn, in points.
+    fn shown(self) -> (f32, f32) {
+        let [x0, y0, x1, y1] = self.part();
+        (x1 - x0, y1 - y0)
+    }
+
+    /// A box of the page where it stands on what is drawn.
+    fn rect(self, rect: [f32; 4]) -> [f32; 4] {
+        let ([left, top, ..], [x0, y0, x1, y1]) = (self.part(), turned_rect(self.turn, self.size, rect));
+        [x0 - left, y0 - top, x1 - left, y1 - top]
+    }
+
+    fn point(self, spot: (f32, f32)) -> (f32, f32) {
+        let ([left, top, ..], (x, y)) = (self.part(), turned_point(self.turn, self.size, spot));
+        (x - left, y - top)
+    }
+
+    /// A point of what is drawn in the page's own points: what `point` undoes.
+    fn back(self, (x, y): (f32, f32)) -> (f32, f32) {
+        let [left, top, ..] = self.part();
+        unturned_point(self.turn, self.size, (x + left, y + top))
+    }
+}
+
+/// The size of every page of a file and where its ink stands (`wisp_core::trim`), read off small pictures of them. Nothing
+/// when the file cannot be read, or nobody waits for it any more (`wanted`).
+fn page_inks(path: &Path, wanted: &std::sync::Weak<()>) -> Option<Vec<PageInk>> {
+    use hayro::hayro_interpret::InterpreterSettings;
+    use hayro::hayro_syntax::Pdf;
+    use hayro::vello_cpu::color::palette::css::WHITE;
+    use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+    let pdf = Pdf::new(std::fs::read(path).ok()?).ok()?;
+    let mut inks = vec![];
+    for page in pdf.pages().iter() {
+        wanted.upgrade()?;
+        let size = page.render_dimensions();
+        let (cache, interpreter, settings) = (RenderCache::new(), InterpreterSettings::default(), RenderSettings::default());
+        // A page that cannot be drawn says nothing: all of it is taken for ink, and it is shown whole.
+        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render(page, &cache, &interpreter, &settings, &PixmapSettings { x_scale: INK_SCALE, y_scale: INK_SCALE, bg_color: WHITE }))).ok();
+        inks.push((size, drawn.map_or(Some(Ink::whole()), |pixmap| trim::ink(pixmap.width() as u32, pixmap.height() as u32, pixmap.data_as_u8_slice(), INK_SCALE))));
+    }
+    Some(inks)
+}
+
+/// A page's size in points and its ink.
+type PageInk = ((f32, f32), Option<Ink>);
+/// The pixels to the point of the pictures the ink is found on.
+const INK_SCALE: f32 = 0.5;
+
+/// The ink of the files read for it lately, by path, as `FILE_FIGURES` keeps their figures.
+static FILE_INKS: std::sync::Mutex<Vec<(PathBuf, Arc<Vec<PageInk>>)>> = std::sync::Mutex::new(Vec::new());
+
+fn known_inks(path: &Path) -> Option<Arc<Vec<PageInk>>> {
+    FILE_INKS.lock().ok()?.iter().find(|(of, _)| of == path).map(|(_, inks)| inks.clone())
+}
+
+fn keep_inks(path: &Path, inks: Arc<Vec<PageInk>>) {
+    if let Ok(mut kept) = FILE_INKS.lock() {
+        kept.retain(|(of, _)| of != path);
+        kept.push((path.to_path_buf(), inks));
+        if kept.len() > KEEP_FILE_FIGURES { kept.remove(0); }
+    }
+}
+
 /// A page's pixels (four bytes each, rows from the top) turned by quarter turns clockwise: its width, height and bytes as turned.
 pub(crate) fn turn_pixels(turn: u8, width: u32, height: u32, bytes: Vec<u8>) -> (u32, u32, Vec<u8>) {
     let turn = turn % 4;
@@ -1596,6 +1676,11 @@ pub struct PdfView {
     /// is not changed: what is marked on a page stays in the page's own points, and is drawn where the turn takes
     /// it (`shown_rect`); a point of the page as drawn is the page's own again in `point_on`. The owner keeps it.
     turns: HashMap<usize, u8>,
+    /// 裁白边: asked for; the box drawn of each page, in its own points (empty while the pages are whole); and held while
+    /// the file is being read for its ink, which stops when it is let go of.
+    trim: bool,
+    crops: Vec<[f32; 4]>,
+    inking: Option<Arc<()>>,
     /// The rendered pages: the picture, the scale it was rendered at, the bytes it takes.
     images: HashMap<usize, (Arc<RenderImage>, f32, usize)>,
     /// Pages that failed to render.
@@ -1798,6 +1883,8 @@ pub struct PdfView {
     cite_card: Option<CiteCard>,
     /// Whether the selection it names cites something (`selection_cites`), with how much was read of the file then.
     cites_picked: std::cell::Cell<Option<((Selection, usize, usize), bool)>>,
+    /// The same of whether the passage selected is in the map, by the selection and how many nodes the map had.
+    map_picked: std::cell::Cell<Option<(Selection, usize, bool)>>,
     /// Each page's links to addresses, with what a reader is told of each: kept as `marks` is.
     links: HashMap<usize, Arc<Vec<(Link, Verdict)>>>,
     /// The link the pointer went down on, and where in the window: a release close by is a click on it.
@@ -1886,6 +1973,9 @@ impl PdfView {
         PdfView {
             sizes: vec![],
             turns: HashMap::new(),
+            trim: false,
+            crops: vec![],
+            inking: None,
             images: HashMap::new(),
             broken: HashSet::new(),
             recent: VecDeque::new(),
@@ -2001,6 +2091,7 @@ impl PdfView {
             pressed_cite: None,
             cite_card: None,
             cites_picked: Default::default(),
+            map_picked: Default::default(),
             returns: vec![],
             label: String::new(),
             main: true,
@@ -2328,6 +2419,8 @@ impl PdfView {
     /// selection or draft intact, so the user can retry without losing text.
     pub fn annotations_saved(&mut self, annotations: Vec<Annotation>, cx: &mut Context<Self>) {
         self.annotations = annotations;
+        // One put on a margin cut away brings that much of it back.
+        if self.trim { self.retrim(cx) }
         self.selection = None;
         self.annotation_edit = None;
         self.mark_menu = None;
@@ -2447,26 +2540,120 @@ impl PdfView {
         self.turns.get(&index).copied().unwrap_or(0)
     }
 
-    /// A page's size in points as it is drawn: turned sideways, its sides change places.
+    /// How a 0-based page is drawn.
+    fn frame_of(&self, index: usize) -> Frame {
+        let size = self.page_size(index);
+        Frame { turn: self.turn_of(index), size, crop: self.crops.get(index).copied().unwrap_or([0., 0., size.0, size.1]) }
+    }
+
+    /// The size in points of what is drawn of a page: turned sideways, its sides change places.
     fn shown_size(&self, index: usize) -> (f32, f32) {
+        self.frame_of(index).shown()
+    }
+
+    /// The whole of a page as turned: what its picture holds, trimmed or not.
+    fn whole_size(&self, index: usize) -> (f32, f32) {
         turned_size(self.turn_of(index), self.page_size(index))
+    }
+
+    /// Whether 裁白边 is on.
+    pub fn trimmed(&self) -> bool {
+        self.trim
+    }
+
+    /// 裁白边 on or off: the pages without their empty margins, so what is printed on them is larger in the same width.
+    /// The place read stays where it is. A file not read for its ink yet is, in the background.
+    pub fn set_trim(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.trim == on { return }
+        self.trim = on;
+        self.retrim(cx);
+        cx.notify();
+    }
+
+    /// The boxes drawn of the pages, worked out anew: from the ink of the file and what the reader put on its margins.
+    fn retrim(&mut self, cx: &mut Context<Self>) {
+        if !self.trim || self.sizes.is_empty() || self.gone {
+            self.inking = None;
+            return self.set_crops(vec![]);
+        }
+        let Some(inks) = known_inks(&self.path).filter(|inks| inks.len() == self.sizes.len()) else { return self.read_inks(cx) };
+        let mut crops = trim::boxes(&inks);
+        for a in &self.annotations {
+            let Some(page) = a.page.checked_sub(1).filter(|page| *page < crops.len()) else { continue };
+            let (w, h) = self.page_size(page);
+            for [x0, y0, x1, y1] in a.boxes.iter().copied() {
+                // A note is a spot: its icon stands to the right of it and down.
+                let (x1, y1) = if a.kind == Kind::Note { (x0 + NOTE_ICON, y0 + NOTE_ICON) } else { (x1, y1) };
+                crops[page] = trim::around(crops[page], [x0.max(0.), y0.max(0.), x1.min(w), y1.min(h)]);
+            }
+        }
+        self.set_crops(crops);
+    }
+
+    fn read_inks(&mut self, cx: &mut Context<Self>) {
+        if self.inking.is_some() { return }
+        let held = Arc::new(());
+        let (path, wanted) = (self.path.clone(), Arc::downgrade(&held));
+        self.inking = Some(held);
+        let read = cx.background_executor().spawn({ let wanted = wanted.clone(); async move { page_inks(&path, &wanted) } });
+        cx.spawn(async move |this, cx| {
+            let inks = read.await;
+            let _ = this.update(cx, |this, cx| {
+                // Turned off meanwhile, and perhaps on again by another run.
+                if this.inking.as_ref().is_none_or(|held| !std::ptr::eq(Arc::as_ptr(held), wanted.as_ptr())) { return }
+                this.inking = None;
+                // A file that could not be read keeps its pages whole.
+                let Some(inks) = inks.filter(|inks| inks.len() == this.sizes.len()) else { return };
+                keep_inks(&this.path, Arc::new(inks));
+                this.retrim(cx);
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    /// The pages drawn by other boxes: each view stays at the place of the page it shows.
+    fn set_crops(&mut self, crops: Vec<[f32; 4]>) {
+        if self.crops == crops { return }
+        let places = [0, 1, 2].map(|pane| self.place_in(pane));
+        self.resize((self.pane_size().0 / 2., 0.), |this| this.crops = crops);
+        for (pane, place) in places.into_iter().enumerate() {
+            self.panes[pane].list.reset(self.sizes.len());
+            self.panes[pane].list.scroll_to(self.offset_of(place));
+        }
+    }
+
+    /// Where a view stands: its 0-based page and how far down that is on the whole page as turned, in points, so that a
+    /// place kept is the same place with 裁白边 on and off.
+    fn place_in(&self, pane: usize) -> (usize, f32) {
+        let top = self.panes[pane].list.logical_scroll_top();
+        (top.item_ix, f32::from(top.offset_in_item) / self.scale_of(top.item_ix).max(0.01) + self.frame_of(top.item_ix).part()[1])
+    }
+
+    /// That place in a view's list.
+    fn offset_of(&self, (index, down): (usize, f32)) -> ListOffset {
+        ListOffset { item_ix: index, offset_in_item: px(((down - self.frame_of(index).part()[1]) * self.scale_of(index)).max(0.)) }
     }
 
     /// A box of a page, in the page's own points, where it stands on the page as drawn.
     fn shown_rect(&self, index: usize, rect: [f32; 4]) -> [f32; 4] {
-        turned_rect(self.turn_of(index), self.page_size(index), rect)
+        self.frame_of(index).rect(rect)
     }
 
     /// A point of a page, in its own points, where it stands on the page as drawn.
     fn shown_spot(&self, index: usize, spot: (f32, f32)) -> (f32, f32) {
-        turned_point(self.turn_of(index), self.page_size(index), spot)
+        self.frame_of(index).point(spot)
     }
 
     /// How far down the page as drawn what stands `top` points down the page itself is: of a page turned
     /// sideways, where along a line is not known, and its top is said.
     fn shown_top(&self, index: usize, top: f32) -> f32 {
-        let width = self.page_size(index).0;
-        self.shown_rect(index, [0., top, width, top])[1]
+        (self.whole_top(index, top) - self.frame_of(index).part()[1]).max(0.)
+    }
+
+    /// The same on the whole page: a place for `resume`.
+    fn whole_top(&self, index: usize, top: f32) -> f32 {
+        let size = self.page_size(index);
+        turned_rect(self.turn_of(index), size, [0., top, size.0, top])[1]
     }
 
     /// Whether the page at the top of the half worked in is turned (旋转 lit on the bar).
@@ -2808,7 +2995,7 @@ impl PdfView {
     /// Every view of the paper at one place.
     fn resume_all(&mut self, (index, down): (usize, f32)) {
         let Some(last) = self.sizes.len().checked_sub(1) else { return };
-        let at = ListOffset { item_ix: index.min(last), offset_in_item: px(down * self.scale_of(index.min(last))) };
+        let at = self.offset_of((index.min(last), down));
         for pane in 0..self.split.views() { if !self.shows[pane].sheet() { self.panes[pane].list.scroll_to(at) } }
     }
 
@@ -3342,15 +3529,14 @@ impl PdfView {
     pub fn place(&self) -> (usize, f32) {
         // Not open yet: where it is to open, not the top it shows meanwhile.
         if self.sizes.is_empty() && let Some(place) = self.resume { return place }
-        let top = self.list().logical_scroll_top();
-        (top.item_ix, f32::from(top.offset_in_item) / self.scale_of(top.item_ix).max(0.01))
+        self.place_in(self.active)
     }
 
     /// Come back to a place `place` gave, now or once the file has opened.
     pub fn resume(&mut self, (index, down): (usize, f32), cx: &mut Context<Self>) {
         if self.sizes.is_empty() { return self.resume = Some((index, down)) }
         let index = index.min(self.sizes.len() - 1);
-        self.list().scroll_to(ListOffset { item_ix: index, offset_in_item: px(down * self.scale_of(index)) });
+        self.list().scroll_to(self.offset_of((index, down)));
         cx.notify();
     }
 
@@ -3392,6 +3578,7 @@ impl PdfView {
         match reply {
             Reply::Opened(sizes) => {
                 self.sizes = sizes;
+                self.retrim(cx);
                 for pane in &self.panes { pane.list.reset(self.sizes.len()) }
                 self.resize((0., 0.), |_| {});
                 if let Some(page) = self.goto.take() { self.scroll_to_page(page, cx) }
@@ -3618,7 +3805,7 @@ impl PdfView {
     /// The height every small page has room for: that of the tallest page of the file at `THUMB_W`, within reason,
     /// so the rows are of one height and a page of another shape stands in the middle of its place.
     fn thumb_height(&self) -> f32 {
-        (0..self.sizes.len()).map(|index| self.shown_size(index)).map(|(w, h)| THUMB_W * h / w.max(1.)).fold(0., f32::max).clamp(THUMB_W * 0.5, THUMB_W * 1.6)
+        (0..self.sizes.len()).map(|index| self.whole_size(index)).map(|(w, h)| THUMB_W * h / w.max(1.)).fold(0., f32::max).clamp(THUMB_W * 0.5, THUMB_W * 1.6)
     }
 
     /// The rows `range` of 页面总览, `columns` small pages each: a press on one goes to that page and puts the
@@ -3627,7 +3814,7 @@ impl PdfView {
         let (room, current) = (self.thumb_height(), self.current_page());
         range.map(|row| {
             let cells = (row * columns..((row + 1) * columns).min(self.sizes.len())).map(|index| {
-                let (w, h) = self.shown_size(index);
+                let (w, h) = self.whole_size(index);
                 // As wide as its place, or as tall: whichever its shape reaches first.
                 let scale = (THUMB_W / w.max(1.)).min(room / h.max(1.));
                 let (width, height) = (w * scale, h * scale);
@@ -3689,20 +3876,22 @@ impl PdfView {
     /// A page as one of the views draws it. The two share its picture and what is marked on it.
     fn page(&mut self, pane: usize, index: usize, cx: &mut Context<Self>) -> AnyElement {
         // What is marked on the page is in its own points: `on` says where it stands on the page as drawn (旋转).
-        let (turn, size) = (self.turn_of(index), self.page_size(index));
-        let on = move |rect: [f32; 4]| turned_rect(turn, size, rect);
-        let (w, h) = turned_size(turn, size);
+        let frame = self.frame_of(index);
+        let on = move |rect: [f32; 4]| frame.rect(rect);
+        // Its picture is of the whole page: with 裁白边 on, what lies outside the sheet is cut off by it.
+        let (turn, whole, [left, top, ..]) = (frame.turn, self.whole_size(index), frame.part());
+        let (w, h) = frame.shown();
         let scale = self.scale_of(index);
         let (width, height) = (w * scale, h * scale);
         // The picture this size wants. One made for another size is shown, stretched, until its own arrives. One
         // made smaller than the page is shown (past `MAX_PAGE_PIXELS`) is stretched over it too, and the part in
         // view drawn sharp over that (`sharp`).
         let shown_at = scale * self.device_scale;
-        let wanted = render_scale((w, h), shown_at);
+        let wanted = render_scale(whole, shown_at);
         let image = self.images.get(&index).map(|(image, at, _)| (image.clone(), *at));
         let stale = image.as_ref().is_none_or(|(_, at)| !picture_serves(*at, wanted));
         let exact = image.as_ref().is_some_and(|(_, at)| picture_serves(*at, shown_at));
-        let sharp = self.sharp(index, (w, h), shown_at, turn, cx);
+        let sharp = self.sharp(index, whole, shown_at, turn, cx);
         if image.is_some() { self.touch(index) }
         if stale && !self.broken.contains(&index) && self.pending.insert(index) {
             // A page not drawn yet comes quickly and coarse first, then at the size it is shown at.
@@ -3822,12 +4011,12 @@ impl PdfView {
         let open = self.note_open.clone();
         let mut notes: Vec<Div> = self.annotations.iter().filter(|a| a.page == index + 1 && a.kind == Kind::Note).map(|a| {
             let [x, y, ..] = self.rect_of(a);
-            let (x, y) = turned_point(turn, size, (x, y));
+            let (x, y) = frame.point((x, y));
             let lit = open.as_deref() == Some(a.id.as_str());
             note_icon(x * scale, y * scale, lit).when(free, |d| d.cursor_pointer())
         }).collect();
         if let Some((page, x, y)) = self.note_draft && page == index {
-            let (x, y) = turned_point(turn, size, (x, y));
+            let (x, y) = frame.point((x, y));
             notes.push(note_icon(x * scale, y * scale, true))
         }
         // The quotation on this page: a translucent marker over each of its lines.
@@ -3867,7 +4056,7 @@ impl PdfView {
             let pieces: Vec<Div> = facing.get(&index).filter(|_| picture.is_some()).map(Vec::as_slice).unwrap_or_default().iter().enumerate().filter_map(|(n, piece)| {
                 let [x0, y0, x1, y1] = on(piece.rect);
                 // The colour the paragraph stands on (a tinted box, a table's band), read off the page beside it.
-                let (paper, ink) = picture.as_ref().and_then(|image| ground(image, (w, h), [x0, y0, x1, y1])).unwrap_or((gpui::white(), gpui::black()));
+                let (paper, ink) = picture.as_ref().and_then(|image| ground(image, whole, [x0 + left, y0 + top, x1 + left, y1 + top])).unwrap_or((gpui::white(), gpui::black()));
                 let place = div().absolute().left(px((x0 - 1.) * scale)).top(px((y0 - 0.5) * scale)).w(px((x1 - x0 + 2.) * scale));
                 match &piece.text {
                     Some(text) => {
@@ -3883,13 +4072,13 @@ impl PdfView {
                 }
             }).collect();
             let sheet = match image {
-                Some((image, _)) => sheet.child(sheet_picture(image, width, height, exact, sharp)).children(pieces),
+                Some((image, _)) => sheet.child(div().absolute().left(px(-left * scale)).top(px(-top * scale)).child(sheet_picture(image, whole.0 * scale, whole.1 * scale, exact, sharp))).children(pieces),
                 None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(tf!("第 {} 页", "Page {}", index + 1)),
             };
             return div().w_full().flex().pb(px(PAGE_GAP)).child(sheet).into_any_element();
         }
         let sheet = match image {
-            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, exact, sharp)).children(refs).children(links).children(cites).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(pictures).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing).children(hand),
+            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(div().absolute().left(px(-left * scale)).top(px(-top * scale)).child(sheet_picture(image, whole.0 * scale, whole.1 * scale, exact, sharp))).children(refs).children(links).children(cites).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(pictures).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing).children(hand),
             None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(if self.broken.contains(&index) { tf!("第 {} 页无法渲染", "Cannot render page {}", index + 1) } else { tf!("第 {} 页", "Page {}", index + 1) }),
         };
         // Draw over the image without changing its size or covering the text.
@@ -3932,7 +4121,7 @@ impl PdfView {
         let scale = self.scale_of(page);
         let left = f32::from(bounds.left()) + self.sheet_left(pane, self.shown_size(page).0 * scale);
         let shown = ((f32::from(position.x) - left) / scale, f32::from(position.y - bounds.top()) / scale);
-        Some(unturned_point(self.turn_of(page), self.page_size(page), shown))
+        Some(self.frame_of(page).back(shown))
     }
 
     /// A point of a page, in its own points, in the window: where the page stands in that view (`point_on` undone).
@@ -3941,7 +4130,7 @@ impl PdfView {
         if page >= self.sizes.len() { return None }
         let scale = self.scale_of(page);
         let left = f32::from(bounds.left()) + self.sheet_left(pane, self.shown_size(page).0 * scale);
-        let (x, y) = turned_point(self.turn_of(page), self.page_size(page), (x, y));
+        let (x, y) = self.shown_spot(page, (x, y));
         Some(point(px(left + x * scale), bounds.top() + px(y * scale)))
     }
 
@@ -3973,7 +4162,7 @@ impl PdfView {
             if position.y < bounds.top() || position.y >= bounds.bottom() { return None }
             let scale = self.scale_of(index);
             let left = f32::from(bounds.left()) + self.sheet_left(pane, self.shown_size(index).0 * scale);
-            let (x, y) = unturned_point(self.turn_of(index), self.page_size(index), ((f32::from(position.x) - left) / scale, f32::from(position.y - bounds.top()) / scale));
+            let (x, y) = self.frame_of(index).back(((f32::from(position.x) - left) / scale, f32::from(position.y - bounds.top()) / scale));
             Some((index, x, y))
         })
     }
@@ -4527,7 +4716,7 @@ impl PdfView {
     fn here(&self) -> Return {
         let top = self.list().logical_scroll_top();
         let scale = self.scale_of(top.item_ix).max(0.01);
-        Return { pane: self.active, place: (top.item_ix, f32::from(top.offset_in_item) / scale), across: self.panes[self.active].scroll_x / scale, zoom: self.zoom, from: None }
+        Return { pane: self.active, place: self.place_in(self.active), across: self.panes[self.active].scroll_x / scale, zoom: self.zoom, from: None }
     }
 
     /// The places to come back to, each naming its file, to be handed to the viewer of another file.
@@ -4588,7 +4777,7 @@ impl PdfView {
         if let Some((page, top)) = place {
             self.mark_lines(page, mark);
             let gap = PAGE_GAP / self.scale_of(page).max(0.01);
-            self.resume((page, (self.shown_top(page, top) - gap).max(0.)), cx);
+            self.resume((page, (self.whole_top(page, top) - gap).max(0.)), cx);
         }
         cx.notify();
     }
@@ -4604,7 +4793,7 @@ impl PdfView {
         }
         self.mark_lines(page, mark);
         let gap = PAGE_GAP / self.scale_of(page).max(0.01);
-        self.resume((page, (self.shown_top(page, top) - gap).max(0.)), cx);
+        self.resume((page, (self.whole_top(page, top) - gap).max(0.)), cx);
         cx.notify();
     }
 
@@ -4634,7 +4823,7 @@ impl PdfView {
         self.active = pane;
         let index = back.place.0.min(self.sizes.len() - 1);
         let scale = self.scale_of(index);
-        self.panes[pane].list.scroll_to(ListOffset { item_ix: index, offset_in_item: px(back.place.1 * scale) });
+        self.panes[pane].list.scroll_to(self.offset_of((index, back.place.1)));
         self.panes[pane].scroll_x = (back.across * scale).clamp(0., self.max_x);
         cx.notify();
     }
@@ -4667,10 +4856,10 @@ impl PdfView {
     fn figure_piece(&mut self, file: Option<usize>, page: usize, rect: [f32; 4], scale: f32, cx: &mut Context<Self>) -> Div {
         // A page of this file is drawn turned as it is read; another file's as it is.
         let (turn, (w, h)) = match file {
-            None => (self.turn_of(page), self.shown_size(page)),
+            None => (self.turn_of(page), self.whole_size(page)),
             Some(_) => (0, self.sizes_of(file).get(page).copied().unwrap_or((595., 842.))),
         };
-        let [x0, y0, x1, y1] = if file.is_none() { self.shown_rect(page, rect) } else { rect };
+        let [x0, y0, x1, y1] = if file.is_none() { turned_rect(turn, self.page_size(page), rect) } else { rect };
         let frame = div().relative().flex_none().w(px((x1 - x0) * scale)).h(px((y1 - y0) * scale)).overflow_hidden().bg(gpui::white());
         let picture = match file {
             None => self.images.get(&page).map(|(image, ..)| image.clone()),
@@ -4964,8 +5153,8 @@ impl PdfView {
 
     /// A box of a page as drawn, in the page's own points: what `shown_rect` turns back.
     fn own_rect(&self, index: usize, [x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
-        let (turn, size) = (self.turn_of(index), self.page_size(index));
-        let ((ax, ay), (bx, by)) = (unturned_point(turn, size, (x0, y0)), unturned_point(turn, size, (x1, y1)));
+        let frame = self.frame_of(index);
+        let ((ax, ay), (bx, by)) = (frame.back((x0, y0)), frame.back((x1, y1)));
         [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
     }
 
@@ -4982,7 +5171,8 @@ impl PdfView {
 
     /// A piece of a 0-based page as `picture_of` takes it, with the pixels to the point it was drawn at.
     fn piece_of(&self, page: usize, rect: [f32; 4]) -> Option<(image::RgbImage, f32)> {
-        let [x0, y0, x1, y1] = self.shown_rect(page, rect);
+        // The picture is of the whole page, trimmed or not.
+        let [x0, y0, x1, y1] = turned_rect(self.turn_of(page), self.page_size(page), rect);
         let (image, scale, _) = self.images.get(&page)?;
         let (width, height) = (image.size(0).width.0 as u32, image.size(0).height.0 as u32);
         let edge = |at: f32, most: u32| ((at * scale).round().max(0.) as u32).min(most);
@@ -5149,11 +5339,31 @@ impl PdfView {
         cx.notify();
     }
 
+    /// Whether the passage selected is in the paper's map already, word for word: 加到导图 is then the way to it.
+    fn selection_mapped(&self, cx: &App) -> bool {
+        let (Some(map), Some(selection)) = (self.map(), self.selection) else { return false };
+        let map = map.read(cx).map();
+        if let Some((known, count, mapped)) = self.map_picked.get() && (known, count) == (selection, map.count()) { return mapped }
+        let mapped = self.selected().is_some_and(|(page, _, text)| {
+            let anchor = wisp_core::mindmap::Anchor { file: self.resource_id.clone(), page, quote: ui::one_line(&text) };
+            matches!(map.passage(&anchor), Some((_, wisp_core::excerpt::PassageMatch::Exact)))
+        });
+        self.map_picked.set(Some((selection, map.count(), mapped)));
+        mapped
+    }
+
+    /// The paragraphs of a 1-based page in the order they are read, when its glyphs are at hand.
+    pub fn paragraphs(&self, page: usize) -> Vec<pdftext::Paragraph> {
+        page.checked_sub(1).and_then(|page| self.marks.get(&page)).map(|marks| pdftext::page_paragraphs(marks)).unwrap_or_default()
+    }
+
     /// 加到导图: what is selected becomes a node of the paper's mind map, pointing back here.
     pub fn map_selection(&mut self, cx: &mut Context<Self>) {
         let Some((page, _, text)) = self.selected() else { return };
+        let first = self.selection.map(|selection| selection.ends().0).and_then(|(page, at)| self.marks.get(&page)?.get(at));
+        let spot = first.map_or((0., 0.), |mark| (mark.x0, mark.y - mark.size * 0.3));
         self.selection = None;
-        cx.emit(PdfEvent::MapPassage(page, text));
+        cx.emit(PdfEvent::MapPassage { page, text, spot });
         cx.notify();
     }
 
@@ -5396,7 +5606,7 @@ impl PdfView {
                 // Only where the selection cites something (`cites.rs`).
                 .when(!piece && self.selection_cites(), |d| d.child(button("pdf-check-cites", t("引文核查")).text_color(Theme::accent()).tooltip(ui::tip(t("看这句话引用的文献有没有说过它：引用的文献加进文献库，由助手对照全文核对"))).on_click(cx.listener(|this, _, _, cx| this.check_cites(cx)))))
                 .when(!piece, |d| d.child(button("pdf-translate", t("翻译")).on_click(cx.listener(|this, _, _, cx| this.translate(None, cx)))))
-                .when(!piece && self.maps, |d| d.child(button("pdf-to-map", t("加到导图")).on_click(cx.listener(|this, _, _, cx| this.map_selection(cx)))))
+                .when(!piece && self.maps, |d| d.child(button("pdf-to-map", t(if self.selection_mapped(cx) { "在导图里查看" } else { "加到导图" })).on_click(cx.listener(|this, _, _, cx| this.map_selection(cx)))))
                 .when(!piece, |d| d.child(button("pdf-to-method", t("收藏为方法")).on_click(cx.listener(|this, _, _, cx| this.excerpt_selection(wisp_core::excerpt::METHOD, cx)))).child(button("pdf-to-intro", t("收藏为导言")).on_click(cx.listener(|this, _, _, cx| this.excerpt_selection(wisp_core::excerpt::INTRO, cx)))))
                 .when(!piece, |d| d.child(button("pdf-read-aloud", t("朗读")).on_click(cx.listener(|this, _, _, cx| this.read_selection_aloud(cx)))))
                 // A piece of the page: a figure to keep, or a picture for the next question.
@@ -6053,7 +6263,7 @@ fn same_place(a: [f32; 4], b: [f32; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, PATCH_PIXELS, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, holds, page_scale, pane_at, pane_origin, pane_size, patch_rect, spare, views, picture_serves, pixel_size, render_scale, wants_patch, search_words, turn_pixels, turned_point, turned_rect, turned_size, unturned_point, wheel_zoom, zoom_step, zoom_typed, NOTCH_LINES};
+    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, Frame, MARGIN, PAGE_GAP, PATCH_PIXELS, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, holds, page_scale, pane_at, pane_origin, pane_size, patch_rect, spare, views, picture_serves, pixel_size, render_scale, wants_patch, search_words, turn_pixels, turned_point, turned_rect, turned_size, unturned_point, wheel_zoom, zoom_step, zoom_typed, NOTCH_LINES};
     use gpui::{point, px, size, DevicePixels, ScrollDelta};
 
     #[test]
@@ -6334,6 +6544,9 @@ mod tests {
         // A point the pointer is at on the turned page is the page's own again, whichever way.
         for turn in 0..4 {
             for spot in [(0., 0.), (13., 700.), (600., 1.5)] {
+                let frame = Frame { turn, size: page, crop: [50., 70., 550., 730.] };
+                let (fx, fy) = frame.back(frame.point(spot));
+                assert!((fx - spot.0).abs() < 0.01 && (fy - spot.1).abs() < 0.01, "{turn}");
                 let (x, y) = unturned_point(turn, page, turned_point(turn, page, spot));
                 assert!((x - spot.0).abs() < 1e-3 && (y - spot.1).abs() < 1e-3, "{turn} {spot:?}");
             }
