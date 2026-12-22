@@ -198,7 +198,7 @@ fn name_of(code: &str) -> &'static str {
 }
 
 /// What a model is told of a chunk, `message`: `terms` are the file's own (source, translation) that stand in it, `usual` what
-/// the person asks of every translation (设置 › 任务).
+/// the person asks of them (`Settings::prompt_for_files`).
 pub fn instructions(kind: Kind, to: &str, message: &str, terms: &[(String, String)], usual: &str) -> String {
     let language = name_of(to);
     let mut out = format!(

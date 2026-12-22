@@ -110,7 +110,7 @@ pub struct Settings {
     /// The Python, the `Rscript`, the folder for R's packages and the mirrors plugins run with, and whether an
     /// install of packages is asked about (设置 › 自定义 › 插件 › Python 与 R).
     pub plugin_runtime: crate::plugin::Runtime,
-    /// The TeX on this computer that sets manuscripts written in LaTeX (设置 › TeX).
+    /// The TeX on this computer that sets manuscripts written in LaTeX (TeX in 设置 › 写作).
     pub tex: crate::texrun::Setup,
     /// Look for a newer release after launch and twice a day.
     pub auto_update: bool,
@@ -344,6 +344,8 @@ pub struct Settings {
     pub file_language: String,
     /// 工具 › 翻译: the original stays, its translation beside it.
     pub file_both: bool,
+    /// 工具 › 翻译: what the person asks of the translations of files, in place of `translation_prompt`; empty is that one.
+    pub file_prompt: String,
     /// 新手引导: the step it has got to, from 1; 0 before it ever began (`tour::reached`).
     pub tour_step: usize,
     /// It was finished or closed: it begins again only when asked for in 设置 › 新手引导 (`tour::due`).
@@ -363,7 +365,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), tex: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, pdf_trim: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), following: Default::default(), follow_at_work: true, keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_format: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], library_groups: vec![], hidden_libraries: vec![], hiding: false, shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, file_language: String::new(), file_both: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), tex: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, pdf_trim: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), following: Default::default(), follow_at_work: true, keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_format: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], library_groups: vec![], hidden_libraries: vec![], hiding: false, shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, file_language: String::new(), file_both: false, file_prompt: String::new(), tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -1064,6 +1066,11 @@ impl Settings {
         }
     }
 
+    /// What the person asks of the translations of 工具 › 翻译: what is written there, else what is asked of every translation.
+    pub fn prompt_for_files(&self) -> &str {
+        if self.file_prompt.trim().is_empty() { self.translation_prompt.trim() } else { self.file_prompt.trim() }
+    }
+
     /// The model a task uses; without any model at all, the built-in
     /// default, which works as soon as its API key is in the environment.
     pub fn profile_for_or_default(&self, task: Task) -> Profile {
@@ -1211,6 +1218,16 @@ mod tests {
             assert!(own("skills/notes.txt"));
         }
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn files_go_by_their_own_prompt_and_else_by_the_general_one() {
+        let mut settings = Settings { translation_prompt: "译成简体中文".into(), ..Settings::default() };
+        assert_eq!(settings.prompt_for_files(), "译成简体中文");
+        settings.file_prompt = " 语气正式 ".into();
+        assert_eq!((settings.prompt_for_files(), settings.translation_prompt.as_str()), ("语气正式", "译成简体中文"));
+        settings.file_prompt = " \n".into();
+        assert_eq!(settings.prompt_for_files(), "译成简体中文");
     }
 
     #[test]

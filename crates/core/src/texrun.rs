@@ -246,7 +246,7 @@ pub fn prompt(os: &str, english: bool) -> String {
 2. Otherwise tell me the choices, with the disk space and time each takes, and let me choose:\n   - {ways}\n\
 3. Install only what I chose, from its official source or a CTAN mirror near me. Ask me before anything that needs an administrator's password; I type it myself, never ask me for it.\n\
 4. Check it in an empty temporary folder: save the text below as test.tex and compile it with `tectonic test.tex` or `xelatex -interaction=nonstopmode test.tex`. A PDF must come out with its Chinese characters. Install the packages that are missing; for a distribution also natbib, gbt7714, elsarticle, IEEEtran, multirow, siunitx, cleveref, ulem, xcolor, makecell, threeparttable, algorithms and tex-gyre.\n\n```latex\n{sample}\n```\n\n\
-5. When it is done, delete the temporary folder and tell me the full path of the program (tectonic, or xelatex). In Wisp Study I then click \"Check again\" in Settings › TeX; if it is not found there, I paste that path."
+5. When it is done, delete the temporary folder and tell me the full path of the program (tectonic, or xelatex). In Wisp Study I then click \"Check again\" under TeX in Settings › Writing; if it is not found there, I paste that path."
         )
     } else {
         format!(
@@ -255,7 +255,7 @@ pub fn prompt(os: &str, english: bool) -> String {
 2. 没有的话，把下面几种选择和各自占的空间、要的时间告诉我，由我来选：\n   - {ways}\n\
 3. 只装我选的那一种，从官方来源或离我近的 CTAN 镜像下载（国内可用清华、中科大的镜像）。需要管理员密码的步骤先问我，密码由我自己输入，不要向我要。\n\
 4. 在一个空的临时文件夹里检查：把下面的内容存成 test.tex，用 `tectonic test.tex` 或 `xelatex -interaction=nonstopmode test.tex` 编译，要得到 PDF，里面的中文能显示。缺哪个宏包就补哪个；装的是 TeX 发行版时，把 natbib、gbt7714、elsarticle、IEEEtran、multirow、siunitx、cleveref、ulem、xcolor、makecell、threeparttable、algorithms、tex-gyre 也装上。\n\n```latex\n{sample}\n```\n\n\
-5. 做完后删掉临时文件夹，告诉我程序的完整路径（tectonic 或 xelatex）。我回到 Wisp Study 的「设置 › TeX」点「重新检测」；没有找到时把这个路径填进去。"
+5. 做完后删掉临时文件夹，告诉我程序的完整路径（tectonic 或 xelatex）。我回到 Wisp Study 的「设置 › 写作」，在 TeX 那里点「重新检测」；没有找到时把这个路径填进去。"
         )
     }
 }
