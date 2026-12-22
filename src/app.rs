@@ -578,6 +578,8 @@ pub struct Library {
     /// The PDFs being read in, or what came of the last lot until it is put away.
     pub import: Option<ImportRun>,
     pub zotero: Option<ZoteroRun>,
+    /// What changed in Zotero since this library was imported from it (`zotero_since.rs`).
+    pub zotero_since: crate::zotero_since::Since,
     /// The round of looking for open full texts, likewise.
     pub fetching: Option<FetchRun>,
     /// The PDFs other libraries hold of papers this one has without (`elsewhere.rs`).
@@ -1074,6 +1076,7 @@ impl Library {
         self.search_yields = self.store.search_yields()?;
         self.suggestions = self.store.list_suggestions()?.into_iter().map(|s| (s.paper_id.clone(), s)).collect();
         self.batches = self.store.list_batches(30)?;
+        self.zotero_since.followed = !self.store.zotero_sources()?.is_empty();
         self.writing.structures = self.store.structures()?;
         self.glossary.terms = self.store.glossary()?;
         // A paper's record may have changed: how its citations read is worked out again.
@@ -1440,6 +1443,7 @@ impl Workspace {
             self.share_watch(cx);
             window.focus(&self.focus);
             self.extract_missing(cx);
+            self.look_zotero(false, cx);
             return;
         }
         let mut lib = match self.build_library(info, window, cx) {
@@ -1470,6 +1474,7 @@ impl Workspace {
         self.guandan_take_up(cx);
         self.audit_take_up(cx);
         self.extract_missing(cx);
+        self.look_zotero(false, cx);
     }
 
     /// A library as `open_library` makes it, read from its folder and not yet put anywhere: on show, or among
@@ -1716,6 +1721,7 @@ impl Workspace {
             searching: SearchRuns::default(),
             import: None,
             zotero: None,
+            zotero_since: Default::default(),
             fetching: None,
             elsewhere: Default::default(),
             completing: None,

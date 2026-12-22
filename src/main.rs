@@ -180,6 +180,7 @@ mod write_facing;
 mod write_discuss;
 mod write_translate;
 mod write_source;
+mod zotero_since;
 
 use gpui::*;
 

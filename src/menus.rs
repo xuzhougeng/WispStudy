@@ -449,6 +449,7 @@ impl Workspace {
                 items.push(item(t("导入文件夹…"), Cmd::ImportFolder));
                 items.push(item(t("导入题录文件…"), Cmd::ImportReferences));
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));
+                if self.lib.as_ref().is_some_and(|lib| lib.zotero_since.followed) { items.push(item(t("查看 Zotero 的更新"), Cmd::ZoteroSince(crate::zotero_since::Do::Look))) }
                 items.push(item(t("手动录入…"), Cmd::AddManual));
             }
             MenuKind::Manuscripts | MenuKind::Section(_) | MenuKind::ManuscriptExport | MenuKind::ExportParts | MenuKind::ManuscriptLayout | MenuKind::SectionExport(_) | MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::ManuscriptMore | MenuKind::InsertTable => (items, breaks) = self.manuscript_menu(&kind, cx),

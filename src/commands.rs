@@ -310,6 +310,8 @@ pub enum Cmd {
     /// A collection of the Zotero database ticked or unticked (`zotero::Collection::id`).
     ChooseZoteroCollection(i64),
     ShowZotero,
+    /// Zotero 的更新 (`zotero_since.rs`).
+    ZoteroSince(crate::zotero_since::Do),
     ImportPdfs,
     ImportFolder,
     /// Show what came of each file of the last import.
@@ -1076,6 +1078,7 @@ impl Workspace {
             Cmd::Draft(what) => self.run_draft(what, window, cx),
             Cmd::Shelve(what) => self.shelve_do(what, window, cx),
             Cmd::Retractions(what) => self.run_retractions(what, window, cx),
+            Cmd::ZoteroSince(what) => self.run_zotero_since(what, window, cx),
             Cmd::Explore(what) => self.run_explore(what, window, cx),
             Cmd::Referee(what) => self.run_referee(what, window, cx),
             Cmd::Roundtable(what) => self.run_roundtable(what, window, cx),

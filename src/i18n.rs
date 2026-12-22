@@ -208,6 +208,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("相对链接附件需要 Zotero 的链接附件基础目录，请在 Zotero 中改用绝对路径或在 Wisp Study 中手动添加：{}", "A relative linked attachment needs Zotero’s base directory for linked files; use an absolute path in Zotero, or add the file in Wisp Study: {0}"),
     ("附件路径超出 Zotero storage 目录：{}", "The attachment path leads outside Zotero’s storage folder: {0}"),
     ("附件路径无效：{}", "Invalid attachment path: {0}"),
+    // Why a field Zotero changed was not written (`zotero::since::update`).
+    ("{}在查看之后又被改过，没有写入。", "{0} was changed here after the list was made, and was not written."),
     // Where a paper came from (`Paper::source`), as an import of a file names it (`tools::import_references`).
     ("导入 · {}", "Import · {0}"),
     // Why a skill was not brought in, shown, taken out or put back (`skill`).
@@ -365,6 +367,7 @@ pub fn text_failure(message: &str) -> String {
 /// The name an import is kept under (`tools::run_search`: 「PubMed：root[Title]」), its colon in the interface's language.
 pub fn import_label(label: &str) -> String {
     match label.split_once('：') {
+        Some(("Zotero", names)) if is_english() => format!("Zotero: {}", names.replace("我的文库", t("我的文库")).replace('、', ", ")),
         Some((source, query)) if is_english() && wisp_core::sources::KINDS.iter().any(|(_, name)| *name == source) => format!("{source}: {query}"),
         _ => label.to_string(),
     }

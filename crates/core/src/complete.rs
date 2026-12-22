@@ -298,7 +298,7 @@ pub fn apply(paper: &mut Paper, candidate: &Candidate, keys: &[&str]) {
 }
 
 /// One field of `from` put into the paper as it is there, an empty one too.
-fn copy(paper: &mut Paper, from: &Paper, key: &str) {
+pub(crate) fn copy(paper: &mut Paper, from: &Paper, key: &str) {
     match key {
         "title" => paper.title = from.title.clone(),
         "authors" => paper.authors = from.authors.clone(),

@@ -8,15 +8,48 @@ use rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+pub mod since;
+
+/// An item as every copy of its Zotero library knows it: `itemID` is the database's own, the key is not.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Item {
+    /// `user`, or `group/` and the group's id at zotero.org.
+    pub library: String,
+    pub key: String,
+}
+
+/// A PDF of an item: the attachment's key in Zotero, and the file, or why there is none to copy.
+#[derive(Clone, Debug)]
+pub struct Pdf {
+    pub key: String,
+    pub file: Result<PathBuf, String>,
+}
+
+#[derive(Clone)]
 pub struct Entry {
+    /// Whose record it is in Zotero; empty for a file that came another way.
+    pub item: Item,
     pub paper: Paper,
-    pub pdfs: Vec<Result<PathBuf, String>>,
+    pub pdfs: Vec<Pdf>,
+}
+
+/// What an import was asked for: a library (`Item::library`), one collection of it by its key, or with neither every library.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scope {
+    pub library: String,
+    pub collection: String,
+    /// As the person knows it: the library's name or the collection's path.
+    pub name: String,
 }
 
 #[derive(Default)]
 pub struct Import {
     pub entries: Vec<Entry>,
     pub other_attachments: usize,
+    /// The database read, what was asked of it, and every item it holds: how a library remembers where its papers are from (`since`).
+    pub path: PathBuf,
+    pub scopes: Vec<Scope>,
+    pub items: HashSet<Item>,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -29,6 +62,9 @@ pub struct Row {
     pub files_added: usize,
     pub files_existing: usize,
     pub file_ids: Vec<String>,
+    /// Of a paper already here, the fields brought up to what Zotero has now, the tags and the PDFs among them (`since::update`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub updated: Vec<String>,
     pub problems: Vec<String>,
 }
 
@@ -104,7 +140,45 @@ const ITEMS: &str = "FROM items i JOIN itemTypes t USING(itemTypeID) JOIN librar
 /// `library` is one `Library::id`; `None` reads every library.
 /// `collections` (`Collection::id`) narrows it to the items in them or their subcollections; empty is the whole library.
 pub fn read(path: &Path, library: Option<i64>, collections: &[i64]) -> Result<Import> {
-    explained(snapshot(path).and_then(|db| read_items(&db, path.parent().unwrap_or_else(|| Path::new(".")), library, collections)))
+    explained(snapshot(path).and_then(|db| {
+        let tree = Tree::read(&db)?;
+        let wanted = (!collections.is_empty()).then(|| tree.items(collections));
+        let mut imported = read_items(&db, &tree, folder(path), library, wanted.as_ref())?;
+        imported.path = path.to_path_buf();
+        imported.scopes = scopes(&db, &tree, library, collections)?;
+        imported.items = every_item(&db)?;
+        Ok(imported)
+    }))
+}
+
+/// The data folder a database is in, where `storage` lies beside it.
+fn folder(path: &Path) -> &Path { path.parent().unwrap_or_else(|| Path::new(".")) }
+
+/// A library's `libraryID` with what it is called wherever its database is (`Item::library`) and what the person calls it.
+fn owners(db: &Connection) -> Result<BTreeMap<i64, (String, String)>> {
+    Ok(list_libraries(db)?.into_iter().map(|library| {
+        let owner = if library.is_user() { "user".to_string() } else { format!("group/{}", library.group_id.unwrap_or(library.id)) };
+        (library.id, (owner, library.name))
+    }).collect())
+}
+
+fn scopes(db: &Connection, tree: &Tree, library: Option<i64>, collections: &[i64]) -> Result<Vec<Scope>> {
+    let owners = owners(db)?;
+    if collections.is_empty() {
+        return Ok(vec![library.and_then(|id| owners.get(&id)).map_or_else(Scope::default, |(owner, name)| Scope { library: owner.clone(), name: name.clone(), ..Default::default() })])
+    }
+    Ok(collections.iter().filter_map(|id| {
+        let node = tree.nodes.get(id)?;
+        Some(Scope { library: owners.get(&node.library)?.0.clone(), collection: node.key.clone(), name: tree.path(*id)? })
+    }).collect())
+}
+
+/// Every item `read` would take from the whole database.
+fn every_item(db: &Connection) -> Result<HashSet<Item>> {
+    let owners = owners(db)?;
+    let mut keys = db.prepare(&format!("SELECT i.libraryID, i.key {ITEMS}"))?;
+    let keys = keys.query_map([None::<i64>], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(keys.into_iter().filter_map(|(library, key)| Some(Item { library: owners.get(&library)?.0.clone(), key })).collect())
 }
 
 /// The collections of every library `libraries` lists, a library's after one another as Zotero shows
@@ -234,15 +308,15 @@ struct Tree {
     kids: BTreeMap<(i64, Option<i64>), Vec<i64>>,
 }
 
-struct Node { name: String, parent: Option<i64>, library: i64 }
+struct Node { name: String, parent: Option<i64>, library: i64, key: String }
 
 impl Tree {
     fn read(db: &Connection) -> Result<Self> {
         // Zotero 7 keeps a collection in the trash in `deletedCollections`; Zotero 6 has no such table.
         let trash: bool = db.query_row("SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'deletedCollections'", [], |r| r.get(0))?;
         let live = if trash { " WHERE NOT EXISTS (SELECT 1 FROM deletedCollections d WHERE d.collectionID = c.collectionID)" } else { "" };
-        let mut nodes = db.prepare(&format!("SELECT c.collectionID, c.collectionName, c.parentCollectionID, c.libraryID FROM collections c{live}"))?;
-        let nodes = nodes.query_map([], |r| Ok((r.get::<_, i64>(0)?, Node { name: r.get::<_, Option<String>>(1)?.unwrap_or_default(), parent: r.get(2)?, library: r.get(3)? })))?.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+        let mut nodes = db.prepare(&format!("SELECT c.collectionID, c.collectionName, c.parentCollectionID, c.libraryID, c.key FROM collections c{live}"))?;
+        let nodes = nodes.query_map([], |r| Ok((r.get::<_, i64>(0)?, Node { name: r.get::<_, Option<String>>(1)?.unwrap_or_default(), parent: r.get(2)?, library: r.get(3)?, key: r.get(4)? })))?.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
         let mut own = db.prepare(&format!("SELECT ci.collectionID, ci.itemID FROM collectionItems ci WHERE ci.itemID IN (SELECT i.itemID {ITEMS}) ORDER BY ci.itemID"))?;
         let mut kids: BTreeMap<(i64, Option<i64>), Vec<i64>> = BTreeMap::new();
         for (id, node) in &nodes { kids.entry((node.library, node.parent)).or_default().push(*id) }
@@ -300,14 +374,12 @@ impl Tree {
     }
 }
 
-fn read_items(db: &Connection, root: &Path, library: Option<i64>, only: &[i64]) -> Result<Import> {
-    let tree = Tree::read(db)?;
-    let mut items = db.prepare(&format!("SELECT i.itemID, t.typeName {ITEMS} ORDER BY i.itemID"))?;
-    let mut items = items.query_map([library], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    if !only.is_empty() {
-        let wanted = tree.items(only);
-        items.retain(|(id, _)| wanted.contains(id));
-    }
+/// `only`: these items (`itemID`) of the library, or all of them.
+fn read_items(db: &Connection, tree: &Tree, root: &Path, library: Option<i64>, only: Option<&BTreeSet<i64>>) -> Result<Import> {
+    let owners = owners(db)?;
+    let mut items = db.prepare(&format!("SELECT i.itemID, t.typeName, i.libraryID, i.key {ITEMS} ORDER BY i.itemID"))?;
+    let mut items = items.query_map([library], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if let Some(only) = only { items.retain(|(id, ..)| only.contains(id)) }
     let mut fields = db.prepare("SELECT f.fieldName, CAST(v.value AS TEXT) FROM itemData d JOIN fieldsCombined f USING(fieldID) JOIN itemDataValues v USING(valueID) WHERE d.itemID = ?1")?;
     let mut creators = db.prepare("SELECT c.firstName, c.lastName, c.fieldMode FROM itemCreators ic JOIN creators c USING(creatorID) JOIN creatorTypes ct USING(creatorTypeID) WHERE ic.itemID = ?1 AND ct.creatorType = 'author' ORDER BY ic.orderIndex")?;
     let mut tags = db.prepare("SELECT t.name FROM itemTags it JOIN tags t USING(tagID) WHERE it.itemID = ?1 ORDER BY t.name")?;
@@ -315,7 +387,7 @@ fn read_items(db: &Connection, root: &Path, library: Option<i64>, only: &[i64]) 
     let mut attachments = db.prepare("SELECT i.key, a.path, a.contentType, a.linkMode FROM itemAttachments a JOIN items i USING(itemID) WHERE a.parentItemID = ?1 AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = a.itemID) ORDER BY a.itemID")?;
     let mut memberships = db.prepare("SELECT collectionID FROM collectionItems WHERE itemID = ?1 ORDER BY collectionID")?;
     let mut imported = Import::default();
-    for (id, kind) in items {
+    for (id, kind, library, key) in items {
         let values = fields.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
         let get = |key: &str| values.get(key).cloned().unwrap_or_default();
         let authors = creators.query_map([id], |r| {
@@ -351,10 +423,11 @@ fn read_items(db: &Connection, root: &Path, library: Option<i64>, only: &[i64]) 
         for file in attachments.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default(), r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get::<_, i64>(3)?)))? {
             let (key, path, mime, mode) = file?;
             if mime.eq_ignore_ascii_case("application/pdf") || path.to_lowercase().ends_with(".pdf") {
-                pdfs.push(attachment_path(root, &key, &path, mode));
+                pdfs.push(Pdf { file: attachment_path(root, &key, &path, mode), key });
             } else { imported.other_attachments += 1 }
         }
-        imported.entries.push(Entry { paper, pdfs });
+        let item = Item { library: owners.get(&library).map(|(owner, _)| owner.clone()).unwrap_or_default(), key };
+        imported.entries.push(Entry { item, paper, pdfs });
     }
     Ok(imported)
 }
@@ -397,35 +470,40 @@ pub fn import_entry(store: &mut Store, entry: Entry) -> Row {
             skipped.existing_id
         } else { bail!("没有返回文献导入结果") };
         row.paper_id = Some(id.clone());
-        let files = store.paper_files(&id)?;
-        let mut known: HashSet<String> = files.iter().map(|f| f.id.clone()).collect();
-        let mut fulltext = files.iter().any(|f| f.kind == "fulltext");
-        for path in entry.pdfs {
-            let saved = path.map_err(anyhow::Error::msg).and_then(|path| store.import_file(&id, &path, if fulltext { "supplement" } else { "fulltext" }));
-            match saved {
-                Ok(file) => {
-                    fulltext |= file.kind == "fulltext";
-                    row.file_ids.push(file.id.clone());
-                    if known.insert(file.id) { row.files_added += 1 } else { row.files_existing += 1 }
-                }
-                Err(err) => row.problems.push(format!("{err:#}")),
-            }
-        }
-        Ok(())
+        attach(store, &id, entry.pdfs, &mut row)
     })();
     if let Err(err) = result { row.problems.push(format!("{err:#}")) }
     row
 }
 
+/// PDFs copied to a paper: the first is its full text when it has none. What became of each goes into the row.
+fn attach(store: &mut Store, id: &str, pdfs: Vec<Pdf>, row: &mut Row) -> Result<()> {
+    let files = store.paper_files(id)?;
+    let mut known: HashSet<String> = files.iter().map(|f| f.id.clone()).collect();
+    let mut fulltext = files.iter().any(|f| f.kind == "fulltext");
+    for pdf in pdfs {
+        let saved = pdf.file.map_err(anyhow::Error::msg).and_then(|path| store.import_file(id, &path, if fulltext { "supplement" } else { "fulltext" }));
+        match saved {
+            Ok(file) => {
+                fulltext |= file.kind == "fulltext";
+                row.file_ids.push(file.id.clone());
+                if known.insert(file.id) { row.files_added += 1 } else { row.files_existing += 1 }
+            }
+            Err(err) => row.problems.push(format!("{err:#}")),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::new_id;
 
-    struct Fixture { root: PathBuf, db: Connection }
+    pub(crate) struct Fixture { pub root: PathBuf, pub db: Connection }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let root = std::env::temp_dir().join(new_id("wisp-zotero-test"));
             std::fs::create_dir_all(root.join("storage/PDFKEY01")).unwrap();
             std::fs::write(root.join("storage/PDFKEY01/研究.pdf"), b"%PDF-1.4 fixture attachment").unwrap();
@@ -446,7 +524,7 @@ mod tests {
                 CREATE TABLE itemNotes(itemID INTEGER PRIMARY KEY, parentItemID INT, note TEXT);
                 CREATE TABLE itemAttachments(itemID INTEGER PRIMARY KEY, parentItemID INT, linkMode INT, contentType TEXT, path TEXT);
                 CREATE TABLE deletedItems(itemID INTEGER PRIMARY KEY);
-                CREATE TABLE collections(collectionID INTEGER PRIMARY KEY, collectionName TEXT, parentCollectionID INT, libraryID INT);
+                CREATE TABLE collections(collectionID INTEGER PRIMARY KEY, collectionName TEXT, parentCollectionID INT, libraryID INT, key TEXT);
                 CREATE TABLE deletedCollections(collectionID INTEGER PRIMARY KEY);
                 CREATE TABLE collectionItems(collectionID INT, itemID INT);
                 CREATE TABLE groups(groupID INTEGER PRIMARY KEY, libraryID INT, name TEXT);
@@ -465,16 +543,16 @@ mod tests {
                 INSERT INTO itemNotes VALUES(2,1,'<p>Keep &amp; compare</p>'), (5,NULL,'Standalone'), (11,1,'Deleted note');
                 INSERT INTO itemAttachments VALUES(3,1,0,'application/pdf','storage:研究.pdf'), (6,1,0,'application/pdf','storage:missing.pdf'), (7,1,1,'text/html','storage:snapshot.html'), (12,1,0,'application/pdf','storage:deleted.pdf');
                 INSERT INTO deletedItems VALUES(4), (11), (12);
-                INSERT INTO collections VALUES(1, '植物', NULL, 1), (2, '根', 1, 1), (3, 'Trashed', NULL, 1), (4, 'Lab shelf', NULL, 2), (5, '叶', 1, 1);
+                INSERT INTO collections VALUES(1, '植物', NULL, 1, 'COLPLANT'), (2, '根', 1, 1, 'COLROOT1'), (3, 'Trashed', NULL, 1, 'COLTRASH'), (4, 'Lab shelf', NULL, 2, 'COLSHELF'), (5, '叶', 1, 1, 'COLLEAF1');
                 INSERT INTO collectionItems VALUES(2,1), (3,1), (1,4), (4,9);
                 INSERT INTO deletedCollections VALUES(3);
             ").unwrap();
             Self { root, db }
         }
 
-        fn read(&self) -> Import { read(&self.path(), None, &[]).unwrap() }
+        pub(crate) fn read(&self) -> Import { read(&self.path(), None, &[]).unwrap() }
 
-        fn path(&self) -> PathBuf { self.root.join("zotero.sqlite") }
+        pub(crate) fn path(&self) -> PathBuf { self.root.join("zotero.sqlite") }
     }
 
     impl Drop for Fixture {
@@ -634,8 +712,8 @@ mod tests {
         assert_eq!(entry.paper.abstract_text, "Cells & roots");
         assert_eq!(entry.paper.tags, ["单细胞", "Zotero/植物/根"]);
         assert_eq!(entry.paper.notes, "Keep & compare\n\nZotero Extra：\nPMID: 12345678");
-        assert_eq!(entry.pdfs[0].as_ref().unwrap(), &fixture.root.join("storage/PDFKEY01/研究.pdf"));
-        assert!(entry.pdfs[1].as_ref().unwrap_err().contains("找不到 PDF"));
+        assert_eq!(entry.pdfs[0].file.as_ref().unwrap(), &fixture.root.join("storage/PDFKEY01/研究.pdf"));
+        assert!(entry.pdfs[1].file.as_ref().unwrap_err().contains("找不到 PDF"));
         assert_eq!(imported.entries[1].paper.publication_status, "preprint");
         assert_eq!(before, std::fs::read(fixture.root.join("zotero.sqlite")).unwrap());
     }
@@ -681,7 +759,7 @@ mod tests {
         assert!(!row.added);
         assert_eq!(row.paper_id, Some(existing.id));
         assert_eq!(row.files_added, 1);
-        let bad = import_entry(&mut store, Entry { paper: Paper { title: "Bad DOI".into(), doi: "invalid".into(), ..Default::default() }, pdfs: vec![] });
+        let bad = import_entry(&mut store, Entry { item: Item::default(), paper: Paper { title: "Bad DOI".into(), doi: "invalid".into(), ..Default::default() }, pdfs: vec![] });
         assert!(bad.paper_id.is_none());
         assert!(bad.problems[0].contains("DOI"));
         assert!(import_entry(&mut store, fixture.read().entries.remove(1)).added);
@@ -729,7 +807,7 @@ mod tests {
             assert!(attachment_path(&fixture.root, "KEY", path, 0).is_err(), "{path}");
         }
         assert!(attachment_path(&fixture.root, "../bad", "storage:paper.pdf", 0).is_err());
-        let node = |name: &str, parent| Node { name: name.into(), parent: Some(parent), library: 1 };
+        let node = |name: &str, parent| Node { name: name.into(), parent: Some(parent), library: 1, key: String::new() };
         let cycle = Tree { nodes: BTreeMap::from([(1, node("one", 2)), (2, node("two", 1))]), own: BTreeMap::new(), kids: BTreeMap::new() };
         assert!(cycle.path(1).is_none());
     }
