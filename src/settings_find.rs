@@ -69,6 +69,11 @@ impl Entry {
     }
 }
 
+/// The entry of the row named `label`: for a way to one setting from outside 设置.
+pub(crate) fn row_named(label: &str) -> Option<Entry> {
+    ROWS.iter().find(|entry| entry.label == label).copied()
+}
+
 fn tab_title(tab: AiTab) -> &'static str {
     match tab {
         AiTab::Models => tc("ai.models", "模型"),
@@ -85,7 +90,7 @@ const fn ai(label: &'static str, tab: AiTab, words: &'static str) -> Entry {
     Entry { label, context: None, page: SettingsPage::Ai, within: Within::Ai(tab), words }
 }
 
-use SettingsPage::{About, Appearance, Customize, General, Guide, Network, Phone, Storage, Tex, Writing};
+use SettingsPage::{About, Appearance, Customize, General, Guide, Network, Phone, Storage, Writing};
 
 /// The settings that can be found, page by page, each by the name its row shows. A row that is added to a page is
 /// added here, or it cannot be found (`every_entry_names_a_row`).
@@ -131,8 +136,8 @@ const ROWS: &[Entry] = &[
     on("引用样式", Writing, "citation style CSL APA Vancouver 参考文献 格式"),
     on("写作模板", Writing, "template outline 模板 大纲"),
     on("新建稿件的格式", Writing, "Markdown LaTeX TeX format 格式 新建稿件"),
-    on("TeX 程序", Tex, "LaTeX TeX Live MacTeX TinyTeX MiKTeX Tectonic xelatex pdflatex latexmk 路径 程序 编译 排版 PDF"),
-    on("安装 TeX", Tex, "LaTeX install 安装 提示词 WispTerm Claude Code TeX Live Tectonic"),
+    on("TeX 程序", Writing, "LaTeX TeX Live MacTeX TinyTeX MiKTeX Tectonic xelatex pdflatex latexmk 路径 程序 编译 排版 PDF"),
+    on("安装 TeX", Writing, "LaTeX install 安装 提示词 WispTerm Claude Code TeX Live Tectonic"),
     Entry { label: "MCP", context: None, page: Customize, within: Within::Custom(Tab::Connectors), words: "connector server 服务器 连接器 Notion OAuth" },
     Entry { label: "SKILL", context: None, page: Customize, within: Within::Custom(Tab::Skills), words: "skills 技能 SKILL.md" },
     Entry { label: "execute_code", context: None, page: Customize, within: Within::Custom(Tab::Plugins), words: "plugin 插件 运行代码 代码执行 执行代码 code interpreter python R shell 脚本 script 工具 tool 模板 template" },

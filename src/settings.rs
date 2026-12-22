@@ -56,12 +56,10 @@ pub enum SettingsPage {
     About,
     /// 手机: the phones paired with this computer (`remote.rs`).
     Phone,
-    /// TeX: what sets the manuscripts written in LaTeX (`tex_page.rs`).
-    Tex,
 }
 
 impl SettingsPage {
-    pub(crate) const ALL: [SettingsPage; 13] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Tex, SettingsPage::Memory, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Phone, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
+    pub(crate) const ALL: [SettingsPage; 12] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Memory, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Phone, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
 
     /// The pages listed, in their order: all of them.
     pub(crate) fn shown() -> impl Iterator<Item = SettingsPage> {
@@ -83,7 +81,6 @@ impl SettingsPage {
             SettingsPage::Guide => "新手引导",
             SettingsPage::About => "关于",
             SettingsPage::Phone => "手机",
-            SettingsPage::Tex => "TeX",
         }
     }
 
@@ -105,7 +102,6 @@ impl SettingsPage {
             SettingsPage::Guide => "compass",
             SettingsPage::About => "info",
             SettingsPage::Phone => "smartphone",
-            SettingsPage::Tex => "file-text",
         }
     }
 }
@@ -189,7 +185,7 @@ pub struct SettingsView {
     pub(crate) plugin: Option<crate::plugins::Page>,
     /// The fields of 插件 › Python 与 R, made when it is first opened.
     pub(crate) runtime: Option<crate::plugin_runtime::Fields>,
-    /// The field of 设置 › TeX, made when it is first opened.
+    /// The field of 写作's TeX, made when the page is first opened.
     pub(crate) tex: Option<crate::tex_page::Fields>,
     /// A tool of the plugin on show being tried, and what it answered.
     pub(crate) trial: Option<crate::plugins::Trial>,
@@ -539,7 +535,7 @@ pub(crate) fn context_label(tokens: usize) -> String {
     if tokens >= 1_000_000 { format!("{}M", tokens / 1_000_000) } else { format!("{}K", tokens / 1_000) }
 }
 
-fn link_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
+pub(crate) fn link_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
     div().id(id).flex().flex_none().items_center().h(text_px(26.)).px(px(8.)).rounded(px(7.)).cursor_pointer().text_size(text_px(12.)).text_color(Theme::accent()).hover(|s| s.bg(Theme::hover())).child(label)
 }
 
@@ -742,7 +738,7 @@ impl Workspace {
         // 新手引导 found: the note in the corner that says where it is has done its work for this version (tour.rs).
         if page == SettingsPage::Guide { self.guide_hint_seen(cx) }
         if page == SettingsPage::Phone { self.phones_page_opened(window, cx) }
-        if page == SettingsPage::Tex { self.open_tex_page(cx) }
+        if page == SettingsPage::Writing { self.tend_tex_fields(cx) }
         window.focus(&self.focus);
         cx.notify();
     }
@@ -1693,7 +1689,6 @@ impl Workspace {
             SettingsPage::Customize => self.customize_page(window, cx),
             SettingsPage::Network => self.network_page(window, cx),
             SettingsPage::Phone => self.phone_page(window, cx),
-            SettingsPage::Tex => self.tex_page(window, cx),
             SettingsPage::Storage => self.storage_page(cx),
             SettingsPage::Guide => self.guide_page(cx),
             SettingsPage::About => self.about_page(&mut |line| div().text_color(Theme::text_secondary()).child(line), cx),

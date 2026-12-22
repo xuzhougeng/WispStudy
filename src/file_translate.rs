@@ -13,9 +13,10 @@
 
 use crate::app::{Cmd, MenuKind, Workspace};
 use crate::i18n::t;
-use crate::menus::MenuItem;
+use crate::input::{InputEvent, TextInput};
+use crate::menus::{MenuItem, MenuSide};
 use crate::places::{Choose, Pick as Panel};
-use crate::settings::segmented;
+use crate::settings::{link_button, segmented};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
@@ -40,6 +41,8 @@ pub enum Do {
     To(String),
     Both(bool),
     Model(String),
+    /// The prompt emptied, so that the one of 设置 counts again.
+    ResetPrompt,
     Start,
     /// A file's run ended before it is through, or its turn given up; the file taken off the list.
     Stop(u64),
@@ -49,6 +52,9 @@ pub enum Do {
     /// Where a result goes whose folder took none.
     SaveAs(u64),
 }
+
+/// How wide the text of the prompt's card is.
+const PROMPT_WIDTH: f32 = 380.;
 
 /// What a translation was made with: the language, the model and what the person asks of translations.
 type Made = (String, String, String);
@@ -106,6 +112,8 @@ pub struct FileTranslate {
     run: Option<(u64, Arc<AtomicBool>)>,
     terms: HashMap<Made, Table>,
     scroll: ScrollHandle,
+    /// The prompt being written, while its card is open (`MenuKind::FilePrompt`).
+    prompt: Option<(Entity<TextInput>, Subscription)>,
 }
 
 impl FileTranslate {
@@ -176,12 +184,17 @@ impl Workspace {
                 self.save_settings(cx);
             }
             Do::Model(model) => self.file_translate.model = Some(model),
+            Do::ResetPrompt => {
+                if let Some((input, _)) = &self.file_translate.prompt { input.update(cx, |input, cx| input.set_text("", cx)) }
+                self.settings.file_prompt.clear();
+                self.save_settings(cx);
+            }
             Do::Start => {
                 let profile = self.file_translate_profile();
                 if let Some(missing) = profile.missing() {
                     return self.say_with(tf!("翻译用的模型{}。", "The model for translating is not set up yet: {}.", t(missing)), t("去设置"), Cmd::OpenSettings(crate::settings::SettingsPage::Ai), cx);
                 }
-                let (to, both, usual) = (self.settings.file_language.clone(), self.settings.file_both, self.settings.translation_prompt.clone());
+                let (to, both, usual) = (self.settings.file_language.clone(), self.settings.file_both, self.settings.prompt_for_files().to_string());
                 for file in &mut self.file_translate.files {
                     if file.behind(&to, both, &profile.id, &usual) { file.state = State::Waiting }
                 }
@@ -219,6 +232,38 @@ impl Workspace {
                 .detach();
             }
         }
+        cx.notify();
+    }
+
+    /// The prompt opened under its button, with what counts while it is empty in its place.
+    fn file_prompt_open(&mut self, from: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let general = self.settings.translation_prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+        let general = if general.chars().count() > 120 { general.chars().take(119).chain(['…']).collect() } else { general };
+        let empty = if general.is_empty() { t("例如：「叶枕」一律写作 lamina joint；用正式的书面语").to_string() } else { tf!("现在用的是设置里的：{general}", "In use now, from Settings: {general}") };
+        let text = self.settings.file_prompt.clone();
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(empty, cx).multiline(3).with_text(&text);
+            input.follow = Some(ScrollHandle::new());
+            input
+        });
+        let heard = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+            if *event != InputEvent::Changed { return }
+            this.settings.file_prompt = input.read(cx).text().trim().to_string();
+            this.save_settings(cx);
+            cx.notify();
+        });
+        input.read(cx).focus(window);
+        self.file_translate.prompt = Some((input, heard));
+        self.menu = None;
+        self.open_menu(MenuKind::FilePrompt, from.origin, cx);
+        if let Some(menu) = self.menu.as_mut() { menu.from = Some((from, MenuSide::Below)) }
+    }
+
+    /// Its card closed, however it was: what was typed is kept already.
+    pub(crate) fn file_prompt_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file_translate.prompt.take().is_none() { return }
+        self.menu = None;
+        window.focus(&self.focus);
         cx.notify();
     }
 
@@ -267,7 +312,7 @@ impl Workspace {
         if self.file_translate.busy() { return }
         let profile = self.file_translate_profile();
         let (chosen, both) = (self.settings.file_language.clone(), self.settings.file_both);
-        let (usual, workers) = (self.settings.translation_prompt.clone(), self.settings.translate_workers);
+        let (usual, workers) = (self.settings.prompt_for_files().to_string(), self.settings.translate_workers);
         let Some(entry) = self.file_translate.files.iter_mut().find(|file| matches!(file.state, State::Waiting)) else { return };
         let Some(file) = entry.file.clone() else { return };
         let (id, path, entry_from, to) = (entry.id, entry.path.clone(), entry.from, target(&chosen, entry.from));
@@ -401,11 +446,12 @@ impl Workspace {
     fn file_translate_options(&self, cx: &mut Context<Self>) -> AnyElement {
         let profile = self.file_translate_profile();
         let (chosen, both) = (self.settings.file_language.as_str(), self.settings.file_both);
-        let ready = self.file_translate.files.iter().any(|file| file.behind(chosen, both, &profile.id, &self.settings.translation_prompt));
+        let ready = self.file_translate.files.iter().any(|file| file.behind(chosen, both, &profile.id, self.settings.prompt_for_files()));
         let language = if chosen.is_empty() { t("自动（中英互译）") } else { t(language_label(chosen)) };
         let model = if profile.missing().is_some() { t("未配置模型").to_string() } else { profile.model.trim().to_string() };
         let to = option("file-translate-to", t("译成"), language, self.on_menu(MenuKind::FileLanguage, cx));
         let model = option("file-translate-model", t("模型"), &model, self.on_menu(MenuKind::FileModel, cx));
+        let prompt = option("file-translate-prompt", t("提示词"), if self.settings.file_prompt.is_empty() { t("默认") } else { t("自定义") }, cx.listener(|this, event: &ClickEvent, window, cx| this.file_prompt_open(event.bounds(), window, cx)));
         div()
             .flex()
             .flex_none()
@@ -419,9 +465,47 @@ impl Workspace {
             .child(to)
             .child(segmented("file-translate-both", vec![(t("只要译文"), Cmd::FileTranslate(Do::Both(false))), (t("双语对照"), Cmd::FileTranslate(Do::Both(true)))], usize::from(both), self, cx))
             .child(model)
+            .child(prompt)
             .child(div().flex_1())
             .child(ui::primary_button("file-translate-start", t("开始翻译")).when(!ready, |d| d.opacity(0.4).cursor_default()).when(ready, |d| d.on_click(self.on(Cmd::FileTranslate(Do::Start), cx))))
             .into_any_element()
+    }
+
+    /// The prompt over the page, from its button and in the menu's layer: what the person asks of these translations.
+    pub(crate) fn render_file_prompt(&self, from: Option<(Bounds<Pixels>, MenuSide)>, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (input, _) = self.file_translate.prompt.as_ref()?;
+        let foot = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .w(px(PROMPT_WIDTH))
+            .min_h(text_px(26.))
+            .child(div().flex_1().min_w_0().px(px(2.)).text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(t("只管翻译文档；留空则用设置里翻译的提示词")))
+            .when(!self.settings.file_prompt.is_empty(), |d| d.child(link_button("file-translate-prompt-reset", t("恢复默认")).on_click(self.on(Cmd::FileTranslate(Do::ResetPrompt), cx))));
+        let card = ui::popover()
+            .id("file-translate-prompt-card")
+            .max_w(px(PROMPT_WIDTH + 22.))
+            .p(px(10.))
+            .gap(px(6.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(div().w(px(PROMPT_WIDTH)).child(ui::field_up_to("file-translate-prompt-text", 240., input, window, cx)))
+            .child(foot);
+        let at = from.map_or(at, |(bounds, _)| point(bounds.left(), bounds.bottom() + px(4.)));
+        let close = |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| this.file_prompt_close(window, cx);
+        Some(
+            div()
+                .id("menu-layer")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(close))
+                .on_mouse_down(MouseButton::Right, cx.listener(close))
+                .child(anchored().anchor(Corner::TopLeft).position(at).snap_to_window_with_margin(px(8.)).child(card))
+                .into_any_element(),
+        )
     }
 
     /// Nothing put in yet: the page is the place to put files, and says what becomes of each kind.
@@ -575,7 +659,7 @@ impl Workspace {
     }
 
     /// The scripted steps: `filetranslate` opens the page, `filetranslate:add=<file>|<file>` puts files on it, `to=<code>`,
-    /// `both` / `one` and `model=<id>` set the options, `start`, `stop=<n>` and `remove=<n>` (from 0), `show=<n>` opens a
+    /// `both` / `one` and `model=<id>` set the options, `prompt` opens the prompt, `prompt=<text>` writes it, `start`, `stop=<n>` and `remove=<n>` (from 0), `show=<n>` opens a
     /// result, `close` leaves.
     #[cfg(debug_assertions)]
     pub(crate) fn file_translate_step(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -588,8 +672,13 @@ impl Workspace {
             "to" => Do::To(rest.into()),
             "both" | "one" => Do::Both(what == "both"),
             "model" => Do::Model(rest.into()),
-            // What is typed into 设置 › AI › 任务 › 翻译 › 提示词, `\n` for a new line.
-            "prompt" => { self.settings.translation_prompt = rest.replace("\\n", "\n"); return self.save_settings(cx) }
+            "prompt" if rest.is_empty() => return self.file_prompt_open(Bounds::new(point(px(545.), px(106.)), size(px(69.), px(28.))), window, cx),
+            // `\n` for a new line.
+            "prompt" => {
+                self.settings.file_prompt = rest.replace("\\n", "\n");
+                if let Some((input, _)) = &self.file_translate.prompt { input.update(cx, |input, cx| input.set_text(&self.settings.file_prompt, cx)) }
+                return self.save_settings(cx);
+            }
             "start" => Do::Start,
             "stop" => { let Some(file) = nth else { return }; Do::Stop(file.id) }
             "remove" => { let Some(file) = nth else { return }; Do::Remove(file.id) }

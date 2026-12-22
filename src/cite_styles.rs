@@ -739,7 +739,7 @@ impl Workspace {
     }
 
     /// 设置 › 写作: default writing & translation languages, whose name a Word file's comments carry, the templates a new
-    /// manuscript starts from (templates.rs), and citation styles.
+    /// manuscript starts from (templates.rs), the TeX that sets one in LaTeX (tex_page.rs), and citation styles.
     pub(crate) fn writing_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::i18n::label;
         use crate::menus::MenuKind;
@@ -809,6 +809,7 @@ impl Workspace {
                 ],
             ))
             .child(self.template_group(column, window, cx))
+            .child(self.tex_group(window, cx))
             .child(
                 div()
                     .flex()

@@ -2731,6 +2731,8 @@ impl Workspace {
                     "tasks" => Cmd::AiTab(AiTab::Tasks),
                     "commands" => Cmd::AiTab(AiTab::Commands),
                     "customize" => Cmd::OpenSettings(SettingsPage::Customize),
+                    "tex" => Cmd::Tex(crate::write_tex::Do::Settings),
+                    "texprompt" => Cmd::Tex(crate::write_tex::Do::Prompt),
                     "plugins" => Cmd::Custom(crate::custom::Do::Tab(crate::custom::Tab::Plugins)),
                     "skills" => Cmd::Custom(crate::custom::Do::Tab(crate::custom::Tab::Skills)),
                     _ => Cmd::OpenSettings(match arg {
@@ -2740,7 +2742,6 @@ impl Workspace {
                         "memory" => SettingsPage::Memory,
                         "network" => SettingsPage::Network,
                         "phone" => SettingsPage::Phone,
-                        "tex" => SettingsPage::Tex,
                         "storage" => SettingsPage::Storage,
                         "about" => SettingsPage::About,
                         "guide" => SettingsPage::Guide,

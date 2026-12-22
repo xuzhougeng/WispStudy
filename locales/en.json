@@ -4630,13 +4630,6 @@
   "已复制安装提示词": "Installation prompt copied",
   "TeX 程序": "TeX program",
   "安装 TeX": "Install TeX",
-  "排版引擎": "Typesetting engine",
-  "把安装提示词交给能在本机运行命令的助手": "Give the installation prompt to an assistant that can run commands on this computer",
-  "WispTerm、Claude Code 这类工具都可以。它会先看这台电脑上有没有 TeX，没有就把几种装法和大小告诉你，由你选一种，装好后试编译一份中英文样稿。": "WispTerm, Claude Code and similar tools all work. It first checks whether this computer has TeX; if not, it tells you the ways to install one and their sizes, you choose, and it then compiles a sample in Chinese and English.",
-  "回到这里重新检测": "Come back here and check again",
-  "找到后，上面会写出它的版本。没有自动找到时，把助手给出的程序路径填进「TeX 程序」。": "Once found, its version is shown above. If it is not found automatically, enter the program path the assistant gave you in TeX program.",
-  "写 LaTeX 稿件": "Write a LaTeX manuscript",
-  "新建稿件时选 LaTeX。写的时候和 Markdown 稿件一样边写边看；点稿件上方的 PDF 按钮，就用这里的 TeX 排出全文。": "Choose LaTeX when you create a manuscript. You see the result as you write, as with Markdown; the PDF button above the manuscript typesets all of it with this TeX.",
   "用 LaTeX 写的稿件由你电脑上的 TeX 排成 PDF。Wisp Study 不带 TeX，也不替你下载；没有它也能写、能预览、能导出，只是排不出 PDF。": "Manuscripts written in LaTeX are typeset to PDF by the TeX on your computer. Wisp Study does not include TeX or download it for you. Without it you can still write, preview and export; only the PDF needs it.",
   "可以填 latexmk、xelatex、pdflatex 或 tectonic 的完整路径。TeX Live、MacTeX、TinyTeX、MiKTeX 和 Tectonic 都可以；写中文需要 ctex 宏包。": "Enter the full path of latexmk, xelatex, pdflatex or tectonic. TeX Live, MacTeX, TinyTeX, MiKTeX and Tectonic all work; Chinese text needs the ctex package.",
   "编译时不允许文档运行外部命令（shell escape 关闭），所以 minted 这类要调用外部程序的宏包用不了。": "Documents may not run other programs while compiling (shell escape is off), so packages that need one, such as minted, do not work.",
@@ -4723,5 +4716,9 @@
   "没有从这个文件里读出要翻译的文字。": "No text to translate was found in this file.",
   "这个 PDF 里没有文字，像是扫描件。先对它做「文字识别」，识别出的文字可以在论文的「对照译文」里翻译。": "This PDF holds no text and looks like a scan. Recognise its text first; what is recognised can be translated beside the paper.",
   "这台电脑上没有找到能写译文的字体，PDF 的译文排不出来。": "No font for the translation was found on this computer, so the PDF cannot be set.",
-  "没有可以写进文件的译文。": "There is no translation to write into the file."
+  "没有可以写进文件的译文。": "There is no translation to write into the file.",
+  "把提示词交给 WispTerm、Claude Code 这类能在本机运行命令的助手，它会列出几种装法由你选，装好后回来点「重新检测」。": "Give the prompt to an assistant that runs commands on this computer, such as WispTerm or Claude Code. It lists the ways to install TeX and you choose one; then come back and click “Check again”.",
+  "查看提示词": "Show the prompt",
+  "例如：「叶枕」一律写作 lamina joint；用正式的书面语": "For example: always write 叶枕 as “lamina joint”; keep a formal, written tone",
+  "只管翻译文档；留空则用设置里翻译的提示词": "For translating files only. Blank uses the translation prompt in Settings"
 }

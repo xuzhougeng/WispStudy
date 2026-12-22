@@ -1053,7 +1053,7 @@ impl Workspace {
 
     pub fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         // The card under the manuscript's title stays open under its own buttons.
-        if !matches!(cmd, Cmd::About(_)) && let Some(menu) = self.menu.take() && menu.kind == crate::menus::MenuKind::ManuscriptAbout { self.about_close(window, cx) }
+        if !matches!(cmd, Cmd::About(_) | Cmd::FileTranslate(crate::file_translate::Do::ResetPrompt)) && let Some(menu) = self.menu.take() { self.card_closed(&menu.kind, window, cx) }
         // Anything else than a key ends the wait for a shortcut's new key.
         if !matches!(cmd, Cmd::RecordShortcut(_)) { self.stop_recording(cx) }
         cx.notify();
@@ -2965,9 +2965,18 @@ impl Workspace {
         if let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.draft && lib.page != Page::Ask) { lib.page = Page::Ask }
     }
 
+    /// A menu went that is a card with fields: what they hold is seen to, and the keyboard goes back.
+    fn card_closed(&mut self, kind: &crate::menus::MenuKind, window: &mut Window, cx: &mut Context<Self>) {
+        match kind {
+            crate::menus::MenuKind::ManuscriptAbout => self.about_close(window, cx),
+            crate::menus::MenuKind::FilePrompt => self.file_prompt_close(window, cx),
+            _ => {}
+        }
+    }
+
     pub fn dismiss(&mut self, action: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = self.menu.take() {
-            if menu.kind == crate::menus::MenuKind::ManuscriptAbout { self.about_close(window, cx) }
+            self.card_closed(&menu.kind, window, cx);
         } else if self.bell.open {
             self.bell.open = false;
             cx.notify();
