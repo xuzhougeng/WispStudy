@@ -38,6 +38,21 @@ pub fn written(key: &str) -> String {
     format!("[@{key}]")
 }
 
+/// Where a paper cited at `at` joins the citation that already stands there. A second paper cited at the same
+/// place is one group with the first (`[@A; @B]`, which a style writes as `[1, 2]` or `(A, 2020; B, 2021)`), not a
+/// second pair of brackets beside it, which every style writes as two citations. The place is before the group's
+/// closing bracket, blanks between the group and `at` allowed; with it, whether the group cites the paper already.
+/// None where no group of keys ends there.
+pub fn joins(text: &str, at: usize, key: &str) -> Option<(usize, bool)> {
+    let before = text.get(..at)?.trim_end_matches(' ');
+    let close = before.strip_suffix(']')?.len();
+    let open = before[..close].rfind('[')?;
+    let inside = &before[open + 1..close];
+    if !inside.starts_with('@') || inside.contains('\n') { return None }
+    let cited = inside.split(';').any(|one| one.trim().strip_prefix('@').is_some_and(|rest| rest.split(|c: char| c == ',' || c.is_whitespace()).next() == Some(key)));
+    Some((close, cited))
+}
+
 /// Several papers cited together.
 pub(crate) fn group<'a>(keys: impl Iterator<Item = &'a str>) -> String {
     format!("[{}]", keys.map(|key| format!("@{key}")).collect::<Vec<_>>().join("; "))
@@ -1412,6 +1427,21 @@ mod tests {
             paper("P4", "Jürgen Müller", None, "Auxin", "2024-04-01"),
             paper("P5", "Smith, Alice; Jones, Bob", Some(2019), "Two authors", "2024-05-01"),
         ]
+    }
+
+    #[test]
+    fn a_second_paper_cited_at_the_same_place_joins_the_first() {
+        // Right behind a group, a blank between allowed: the place is before its closing bracket.
+        assert_eq!(joins("Roots [@Zhang2024]", 18, "Li2019"), Some((17, false)));
+        assert_eq!(joins("Roots [@Zhang2024] ", 19, "Li2019"), Some((17, false)));
+        assert_eq!(joins("根系[@Zhang2024, p. 5; @Smith2019]。", "根系[@Zhang2024, p. 5; @Smith2019]".len(), "Li2019"), Some(("根系[@Zhang2024, p. 5; @Smith2019".len(), false)));
+        // A paper the group cites already is not written into it twice, with a page or without.
+        assert_eq!(joins("Roots [@Zhang2024, p. 5; @Smith2019]", 36, "Zhang2024").map(|(_, cited)| cited), Some(true));
+        assert_eq!(joins("Roots [@Zhang2024b]", 19, "Zhang2024").map(|(_, cited)| cited), Some(false));
+        // Words between, other brackets, a line's end: no group stands there.
+        for (text, at) in [("Roots [@Zhang2024] grow", 23), ("Roots [1]", 9), ("Roots [see the note]", 20), ("Roots [@Zhang2024]\n", 19), ("", 0)] {
+            assert_eq!(joins(text, at, "Li2019"), None, "{text}");
+        }
     }
 
     #[test]

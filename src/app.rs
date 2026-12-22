@@ -1065,6 +1065,9 @@ impl Library {
         self.note_links = self.store.note_links()?;
         self.obsidian_links = self.store.obsidian_links()?;
         self.papers = self.store.list_papers()?;
+        // 从哪里开始 is asked of a library with nothing in it. Once papers are on its list, by whatever way they came
+        // (dropped on the window, a file picked, Zotero, a DOI), the list is what there is to look at.
+        if self.page == Page::Guide && self.guide.choosing && !self.papers.is_empty() { self.page = Page::Papers }
         self.inbox = self.store.inbox()?;
         self.retractions = crate::retractions::Known::of(self.store.all_notices()?, self.papers.iter().chain(&self.inbox));
         self.inbox_from = self.store.inbox_batches()?;
