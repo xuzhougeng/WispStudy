@@ -139,6 +139,8 @@ pub mod linkcite;
 pub mod lan;
 pub mod lookup;
 pub mod manuscript;
+pub mod tex;
+pub mod texrun;
 pub mod threeway;
 pub mod markdown;
 pub mod math;

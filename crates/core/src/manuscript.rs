@@ -105,6 +105,37 @@ pub const KEEP_SNAPSHOTS: usize = 40;
 /// How long typing stops before the text is kept as a snapshot, in seconds.
 pub const PAUSE_SECS: u64 = 30;
 
+/// What a manuscript's text is written in. Chosen when the manuscript is made: everything that reads a section's
+/// text asks its section (`Section::format`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Format {
+    #[default]
+    Markdown,
+    /// LaTeX (`tex`): set by the TeX on the person's own computer (`texrun`).
+    Tex,
+}
+
+impl Format {
+    pub fn from_key(key: &str) -> Format {
+        if key == "tex" { Format::Tex } else { Format::Markdown }
+    }
+
+    /// As the column keeps it.
+    pub fn key(self) -> &'static str {
+        match self { Format::Markdown => "", Format::Tex => "tex" }
+    }
+
+    fn is_markdown(&self) -> bool {
+        *self == Format::Markdown
+    }
+}
+
+impl Serialize for Format {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> std::result::Result<S::Ok, S::Error> {
+        to.serialize_str(match self { Format::Markdown => "markdown", Format::Tex => "latex" })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manuscript {
@@ -112,6 +143,13 @@ pub struct Manuscript {
     pub title: String,
     /// A code of `LANGUAGES`.
     pub language: String,
+    /// What its text is written in.
+    #[serde(skip_serializing_if = "Format::is_markdown")]
+    pub format: Format,
+    /// What the person puts before `\begin{document}` of one written in LaTeX: packages, commands of their own, the
+    /// authors; with a `\documentclass` in it, all of it (`latex::project`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preamble: String,
     /// The key of the style its citations are written in (`csl::style`); empty, it follows the one the settings
     /// keep for manuscripts that chose none.
     pub cite_style: String,
@@ -254,11 +292,48 @@ pub struct Section {
     /// The outline is the sections in their order with their levels; what is under a section is the sections
     /// after it that are deeper (`under`), and a section moves, rises and sinks with them.
     pub level: u8,
+    /// What its text is written in: its manuscript's.
+    #[serde(skip)]
+    pub format: Format,
+}
+
+impl Section {
+    /// The headings written in its text.
+    pub fn heads(&self) -> Vec<Head> {
+        match self.format { Format::Markdown => heads(&self.body), Format::Tex => crate::tex::heads(&self.body, self.level) }
+    }
+
+    /// The pictures of its text.
+    pub fn pictures(&self) -> Vec<PictureLine> {
+        match self.format { Format::Markdown => picture_lines(&self.body), Format::Tex => crate::tex::pictures(&self.body) }
+    }
+
+    /// Words of this section, or meant for it, as a reader reads them: without what LaTeX is written with.
+    pub fn reads<'a>(&self, words: &'a str) -> std::borrow::Cow<'a, str> {
+        self.format.reads(words)
+    }
+}
+
+impl Format {
+    /// A text written in it as Markdown.
+    pub fn reads(self, words: &str) -> std::borrow::Cow<'_, str> {
+        match self { Format::Markdown => words.into(), Format::Tex => crate::tex::aside(words).md.into() }
+    }
+
+    /// Words about to be put into a text written in it, their citations written as it writes them.
+    pub fn cited(self, words: String) -> String {
+        match self { Format::Markdown => words, Format::Tex => crate::tex::commanded(&words) }
+    }
+
+    /// How long a text written in it is (`text_length`).
+    pub fn length(self, text: &str) -> (usize, bool) {
+        text_length(&self.reads(text))
+    }
 }
 
 impl Default for Section {
     fn default() -> Self {
-        Section { id: String::new(), name: String::new(), kind: String::new(), body: String::new(), updated_at: String::new(), bare: false, level: 1 }
+        Section { id: String::new(), name: String::new(), kind: String::new(), body: String::new(), updated_at: String::new(), bare: false, level: 1, format: Format::Markdown }
     }
 }
 
@@ -405,7 +480,7 @@ pub fn contents(sections: &[Section]) -> Vec<Entry> {
     for (at, section) in sections.iter().enumerate() {
         let level = section.level.clamp(1, MOST_LEVELS);
         entries.push(Entry { at, head: None, level, number: String::new() });
-        entries.extend(heads(&section.body).into_iter().map(|head| Entry { at, level: level + head.down, head: Some(head), number: String::new() }));
+        entries.extend(section.heads().into_iter().map(|head| Entry { at, level: level + head.down, head: Some(head), number: String::new() }));
     }
     let mut counts: Vec<usize> = vec![];
     for entry in &mut entries {
@@ -634,7 +709,7 @@ pub fn library_picture(address: &str) -> bool {
 /// The pictures of the figure library a manuscript shows, each once, in the order they stand.
 pub fn pictures_used(manuscript: &Manuscript) -> Vec<String> {
     let mut used: Vec<String> = vec![];
-    for picture in manuscript.sections.iter().flat_map(|section| picture_lines(&section.body)) {
+    for picture in manuscript.sections.iter().flat_map(Section::pictures) {
         if library_picture(&picture.address) && !used.contains(&picture.address) { used.push(picture.address) }
     }
     used
@@ -776,9 +851,17 @@ pub fn section_markdown(body: &str, under: u8) -> String {
     blocks.join("\n\n")
 }
 
+/// The manuscript in Markdown, which the files other than the PDF are made from: itself, or what one in LaTeX says
+/// (`tex::as_markdown`), its citations as `Store::read_in_markdown` leaves them where that came first.
+fn in_markdown(manuscript: &Manuscript) -> std::borrow::Cow<'_, Manuscript> {
+    match manuscript.format { Format::Markdown => std::borrow::Cow::Borrowed(manuscript), Format::Tex => std::borrow::Cow::Owned(crate::tex::as_markdown(manuscript, None)) }
+}
+
 /// The manuscript as Markdown: the title, then each section with text under its name. Its spans of colour are
 /// the HTML any reader of Markdown takes (`tint::portable`); a file taken in makes them spans again (`from_markdown`).
 pub fn markdown(manuscript: &Manuscript) -> String {
+    let read = in_markdown(manuscript);
+    let manuscript = &*read;
     let mut out = format!("# {}\n", manuscript.shown_title());
     for (level, name, body) in sections_with_text(manuscript) {
         // The title is the first level: a section is the second, a subsection the third.
@@ -805,7 +888,7 @@ pub struct TablePicture {
 /// It has no caption, which the text has over the table, under the table's own number.
 pub fn tables_as_pictures(manuscript: &Manuscript, said: &dyn Fn(&str) -> String, font: &str) -> (Manuscript, Vec<TablePicture>) {
     let mut pictures: Vec<TablePicture> = vec![];
-    let mut shown = manuscript.clone();
+    let mut shown = in_markdown(manuscript).into_owned();
     for section in &mut shown.sections {
         let body = section.body.as_str();
         let lines = markdown::lines(body);
@@ -840,12 +923,16 @@ pub fn tables_as_pictures(manuscript: &Manuscript, said: &dyn Fn(&str) -> String
 
 /// The manuscript as plain text, for the clipboard: headings on lines of their own, without the Markdown.
 pub fn plain_text(manuscript: &Manuscript) -> String {
+    let read = in_markdown(manuscript);
+    let manuscript = &*read;
     format!("{}\n{}", manuscript.shown_title(), plain_sections(manuscript))
 }
 
 /// The sections of a manuscript as `plain_text` has them, without its title: a part copied (`part`) is pasted
 /// among other text, where the manuscript's title would stand in the way. Each section begins with a blank line.
 pub fn plain_sections(manuscript: &Manuscript) -> String {
+    let read = in_markdown(manuscript);
+    let manuscript = &*read;
     let mut out = String::new();
     for (_, name, body) in sections_with_text(manuscript) {
         out.push_str(&format!("\n{name}\n\n"));
@@ -864,7 +951,7 @@ fn word_runs(body: &str, line: &markdown::Line) -> String {
         let text = match piece.part {
             markdown::Part::Text => &body[piece.range.clone()],
             markdown::Part::Bullet => "• ",
-            markdown::Part::Syntax => continue,
+            markdown::Part::Syntax | markdown::Part::Command => continue,
         };
         let look = docx::Look::of(&piece.marks).properties();
         let look = if look.is_empty() { look } else { format!("<w:rPr>{look}</w:rPr>") };
@@ -1150,7 +1237,7 @@ fn line_rich(body: &str, line: &markdown::Line, cites: Option<&Cites>) -> cite::
             markdown::Part::Text => (&body[piece.range.clone()], docx::Look::of(&piece.marks)),
             markdown::Part::Bullet => ("•", docx::Look::default()),
             markdown::Part::Syntax if line.code && !line.rule => (&body[piece.range.clone()], docx::Look::default()),
-            markdown::Part::Syntax => continue,
+            markdown::Part::Syntax | markdown::Part::Command => continue,
         };
         if looks != look && !words.is_empty() { put(&mut out, &std::mem::take(&mut words), look) }
         look = looks;
@@ -1278,6 +1365,8 @@ pub(crate) fn xml_escape(text: &str) -> String {
 /// (`word_table`). Written by hand, with the zip entries stored: Word reads
 /// a docx without compression.
 pub fn docx(manuscript: &Manuscript) -> Vec<u8> {
+    let read = in_markdown(manuscript);
+    let manuscript = &*read;
     document(manuscript, true, &|_| false)
 }
 
@@ -3143,10 +3232,11 @@ impl Store {
         // TeX the file came with is its author's: a paragraph nobody changed stays as it is.
         let said = source.as_ref().and_then(|source| docx::read(&std::fs::read(self.source_file(source)).ok()?).ok());
         let mut held = omml::Held::beside(&said.as_ref().map(|read| read.paragraphs.iter().map(|para| para.text.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default());
-        let mut manuscript = manuscript.clone();
+        let format = manuscript.format;
+        let mut manuscript = self.read_in_markdown(manuscript)?;
         manuscript.title = held.hold(&manuscript.title);
         for section in &mut manuscript.sections { (section.name, section.body) = (held.hold(&section.name), held.hold(&section.body)) }
-        let comments: Vec<Comment> = comments.iter().map(|comment| Comment { quote: held.hold(&comment.quote), ..comment.clone() }).collect();
+        let comments: Vec<Comment> = comments.iter().map(|comment| Comment { quote: held.hold(&format.reads(&comment.quote)), suggestion: format.reads(&comment.suggestion).into_owned(), replaced: format.reads(&comment.replaced).into_owned(), ..comment.clone() }).collect();
         let (mut done, from_file) = self.word_file_held(&manuscript, &comments, track, author, style, manager, source, &mut held)?;
         (done.bytes, done.formulas, done.formulas_left) = docx::equations(&done.bytes, &held)?;
         if from_file || manager == Manager::EndNote {
@@ -3322,11 +3412,11 @@ pub(crate) fn migrate_drafts(db: &mut Connection) -> Result<()> {
 
 /// A row of `manuscript_sections`, read from the columns `SECTION_COLUMNS` names in their order.
 fn read_section(r: &rusqlite::Row) -> rusqlite::Result<Section> {
-    Ok(Section { id: r.get(0)?, name: r.get(1)?, kind: r.get(2)?, body: r.get(3)?, updated_at: r.get(4)?, bare: r.get(5)?, level: r.get(6)? })
+    Ok(Section { id: r.get(0)?, name: r.get(1)?, kind: r.get(2)?, body: r.get(3)?, updated_at: r.get(4)?, bare: r.get(5)?, level: r.get(6)?, format: Format::from_key(&r.get::<_, String>(7)?) })
 }
 
 /// What `read_section` reads.
-const SECTION_COLUMNS: &str = "id, name, kind, body, updated_at, bare, level";
+const SECTION_COLUMNS: &str = "id, name, kind, body, updated_at, bare, level, COALESCE((SELECT format FROM manuscripts WHERE manuscripts.id = manuscript_id), '')";
 
 /// Put a manuscript's levels in order (`fit_levels`) after a change that can leave a section deeper than the one before it allows.
 fn fit_outline(db: &Connection, manuscript_id: &str) -> Result<()> {
@@ -3375,14 +3465,14 @@ impl Store {
 
     /// The manuscripts of the library that were not removed, oldest first, with their sections.
     pub fn manuscripts(&self) -> Result<Vec<Manuscript>> {
-        let mut stmt = self.db.prepare("SELECT id, title, language, created_at, updated_at, cite_style, requirement, direction, layout FROM manuscripts WHERE removed_at = '' ORDER BY created_at, id")?;
-        let mut list = stmt.query_map([], |r| Ok(Manuscript { id: r.get(0)?, title: r.get(1)?, language: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, cite_style: r.get(5)?, requirement: r.get(6)?, direction: Direction::read(&r.get::<_, String>(7)?), layout: r.get(8)?, sections: vec![] }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = self.db.prepare("SELECT id, title, language, created_at, updated_at, cite_style, requirement, direction, layout, format, preamble FROM manuscripts WHERE removed_at = '' ORDER BY created_at, id")?;
+        let mut list = stmt.query_map([], |r| Ok(Manuscript { id: r.get(0)?, title: r.get(1)?, language: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, cite_style: r.get(5)?, requirement: r.get(6)?, direction: Direction::read(&r.get::<_, String>(7)?), layout: r.get(8)?, format: Format::from_key(&r.get::<_, String>(9)?), preamble: r.get(10)?, sections: vec![] }))?.collect::<rusqlite::Result<Vec<_>>>()?;
         for manuscript in &mut list { manuscript.sections = self.sections_of(&manuscript.id)? }
         Ok(list)
     }
 
     pub fn manuscript(&self, id: &str) -> Result<Option<Manuscript>> {
-        let found = self.db.query_row("SELECT id, title, language, created_at, updated_at, cite_style, requirement, direction, layout FROM manuscripts WHERE id = ?1 AND removed_at = ''", [id], |r| Ok(Manuscript { id: r.get(0)?, title: r.get(1)?, language: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, cite_style: r.get(5)?, requirement: r.get(6)?, direction: Direction::read(&r.get::<_, String>(7)?), layout: r.get(8)?, sections: vec![] })).optional()?;
+        let found = self.db.query_row("SELECT id, title, language, created_at, updated_at, cite_style, requirement, direction, layout, format, preamble FROM manuscripts WHERE id = ?1 AND removed_at = ''", [id], |r| Ok(Manuscript { id: r.get(0)?, title: r.get(1)?, language: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, cite_style: r.get(5)?, requirement: r.get(6)?, direction: Direction::read(&r.get::<_, String>(7)?), layout: r.get(8)?, format: Format::from_key(&r.get::<_, String>(9)?), preamble: r.get(10)?, sections: vec![] })).optional()?;
         let Some(mut manuscript) = found else { return Ok(None) };
         manuscript.sections = self.sections_of(id)?;
         Ok(Some(manuscript))
@@ -3394,7 +3484,7 @@ impl Store {
     }
 
     fn section_row(&self, id: &str) -> Result<(String, Section)> {
-        let found = self.db.query_row(&format!("SELECT {SECTION_COLUMNS}, manuscript_id FROM manuscript_sections WHERE id = ?1"), [id], |r| Ok((r.get(7)?, read_section(r)?))).optional()?;
+        let found = self.db.query_row(&format!("SELECT {SECTION_COLUMNS}, manuscript_id FROM manuscript_sections WHERE id = ?1"), [id], |r| Ok((r.get(8)?, read_section(r)?))).optional()?;
         found.ok_or_else(|| anyhow::anyhow!("没有这一节：{id}"))
     }
 
@@ -3471,6 +3561,28 @@ impl Store {
     /// How the files a manuscript is exported as are laid out, by the layout's key (`typeset::LAYOUTS`); no change to its words or date.
     pub fn set_manuscript_layout(&mut self, id: &str, key: &str) -> Result<()> {
         self.db.execute("UPDATE manuscripts SET layout = ?2 WHERE id = ?1", params![id, key.trim()])?;
+        Ok(())
+    }
+
+    /// What a manuscript that is still empty is to be written in; one with something written keeps what it is written in.
+    pub fn set_manuscript_format(&mut self, id: &str, format: Format) -> Result<()> {
+        if self.sections_of(id)?.iter().any(|section| section.format != format && !section.body.trim().is_empty()) { bail!("这份稿件已经写了内容，不能再换格式。") }
+        self.db.execute("UPDATE manuscripts SET format = ?2 WHERE id = ?1", params![id, format.key()])?;
+        Ok(())
+    }
+
+    /// A manuscript as every file but the PDF is made from it: one in LaTeX read as Markdown, the authors its
+    /// sentences name by a citation (`\\citet`) written out as the library has them.
+    pub fn read_in_markdown(&self, manuscript: &Manuscript) -> Result<Manuscript> {
+        if manuscript.format == Format::Markdown { return Ok(manuscript.clone()) }
+        let (papers, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
+        let index = cite::Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
+        Ok(crate::tex::as_markdown(manuscript, Some(&|key| cite::named(&index, key))))
+    }
+
+    /// What stands before the text of a manuscript in LaTeX, as it is typed; no change to its words or date.
+    pub fn set_manuscript_preamble(&mut self, id: &str, preamble: &str) -> Result<()> {
+        self.db.execute("UPDATE manuscripts SET preamble = ?2 WHERE id = ?1", params![id, preamble])?;
         Ok(())
     }
 
@@ -3688,12 +3800,13 @@ impl Store {
         if at.start > at.end || at.end > body.len() || !body.is_char_boundary(at.start) || !body.is_char_boundary(at.end) { bail!("这一段已经不在这一节里了。") }
         let before = body[..at.start].trim_end();
         let (name, after) = if heading {
-            (heading_name(&body[at.clone()])?, body[at.end..].trim_start())
+            let words = match section.format { Format::Markdown => body[at.clone()].to_string(), Format::Tex => crate::tex::plain(&body[at.clone()]) };
+            (heading_name(&words)?, body[at.end..].trim_start())
         } else {
             let after = body[at.start..].trim_start();
             if after.is_empty() { bail!("这里之后没有文字可以拆成新的一节。") }
             if before.is_empty() { bail!("这已经是这一节的开头。") }
-            let first = markdown::plain(paragraphs(after).next().unwrap_or(""));
+            let first = markdown::plain(&section.format.reads(paragraphs(after).next().unwrap_or("")));
             let first = first.trim();
             let short: String = first.chars().take(16).collect();
             (if short.len() < first.len() { format!("{short}…") } else { short }, after)
@@ -3758,8 +3871,9 @@ impl Store {
         for one in &gone {
             // How far under the section merged into it stands, and the headings of its text with it.
             let down = one.level.saturating_sub(previous.level);
-            if !one.bare && !one.name.trim().is_empty() { parts.push(if headings { format!("{} {}", "#".repeat((down + 1).min(6) as usize), one.name.trim()) } else { one.name.trim().to_string() }) }
-            parts.push(if headings { deeper(one.body.trim(), down) } else { one.body.trim().to_string() });
+            if !one.bare && !one.name.trim().is_empty() { parts.push(match (headings, one.format) { (true, Format::Tex) => crate::tex::heading(one.level, one.name.trim()), (true, Format::Markdown) => format!("{} {}", "#".repeat((down + 1).min(6) as usize), one.name.trim()), _ => one.name.trim().to_string() }) }
+            // A heading of LaTeX says how deep it is in the manuscript, wherever it stands.
+            parts.push(if headings && one.format == Format::Markdown { deeper(one.body.trim(), down) } else { one.body.trim().to_string() });
         }
         let body = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
         let (mut places, mut comments, mut passages) = (vec![], vec![], vec![]);

@@ -54,6 +54,20 @@ LaTeX: `Store::manuscript_latex` gives a `Project` (`main.tex`, `references.bib`
 
 Checked by compiling every layout in English and Chinese, by numbers and by authors, with Tectonic, which is XeTeX: the pdfLaTeX side was not compiled. See `docs/dev/debugging.md`.
 
+## A manuscript written in LaTeX (`tex.rs`, `latex/written.rs`, `texrun.rs`)
+
+`manuscript::Format` (a column of `manuscripts`, empty for Markdown) says what the sections of a manuscript are written in. It is chosen when one is made: `Store::set_manuscript_format` refuses once anything is written, since nothing turns one into the other unasked. The words are kept as typed, in LaTeX; the preamble the person adds is `Manuscript::preamble`. `Section::format` is the manuscript's, copied when it is read, so what has only a section knows how to read it (`Section::heads`, `pictures`, `reads`).
+
+- Everything that reads a manuscript for its meaning reads Markdown. `tex::read` gives a section as Markdown with its citations drawn, its references as numbers and the person's own commands put in, and a map both ways: `Read::source` (where a stretch of it was written) and `Read::said` (where what is written came to stand). The preview, comments, the search in the preview, the Word and Markdown exports and the word counts all go through it, so none has a second way of drawing LaTeX. `Numbers::of` counts headings, figures, tables, equations and labels through the whole manuscript, as the classes number them (`latex::written::numbers`).
+- A command it does not know leaves its words. Commands that call themselves are stopped by a budget (`MOST_PUT_IN`), not by their depth alone.
+- `tex::lines` is what the editor draws, in the shapes Markdown is drawn from (`markdown::Line`, with `Part::Command`): the text itself is never changed.
+- A citation is `\citep{Key}` and its kin (`tex::cites`); `cite` finds it beside `[@Key]`. What the engine or a model writes as `[@Key]` goes through `Format::cited` before it is put into a manuscript.
+- `compose::note` tells the assistant to write LaTeX, for these manuscripts alone; a Markdown manuscript's note is what it was. An action on a passage says so by `versions::Ask::tex`. Neither was measured with real models yet.
+- `latex::written` makes the `Project` of one: the class and packages of the layout, the person's preamble (a package named there replaces the layout's), the sections as typed. `Project::pieces` keeps which lines of `main.tex` are whose, and `Project::place` answers a line of the log with a section and a line of it, from 0.
+- `texrun` knows the programs (`candidates`, `Engine`), reads a log into `Fault`s, and words them (`explained`); `prompt` is what 设置 › TeX gives to copy. `wisp_net::tex` finds one that runs (`find`) and runs it (`compile`): shell escape off, in a folder of its own beside the settings, stopped when nobody waits for it.
+
+Compiled with Tectonic 0.17.0, every layout in English and Chinese (the ignored test `tex_sets_a_manuscript_in_every_layout` of `wisp_net`). Not compiled: pdfLaTeX, latexmk, and anything on Windows.
+
 ## Merged cells of a table (`markdown::Merge`, `tablepic.rs`)
 
 A table with merged cells (#834) is an ordinary pipe table: a cell that says only `<` is part of the cell to its left, one that says only `^` part of the one above. So the manuscript stays Markdown with every row as wide as the head, and what reads a manuscript (citations, 译文, formulas, the count of words, a model) needs to know nothing of it. HTML in the manuscript was tried first (#840) and given up: each of those had to be taught to read it, and the preview showed its source.

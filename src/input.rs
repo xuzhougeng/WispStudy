@@ -213,6 +213,8 @@ pub struct TextInput {
     /// quotes, code), its syntax shown only on the lines being edited. The
     /// text itself stays the Markdown as written.
     pub markdown: bool,
+    /// What is drawn as Markdown is LaTeX: a section of a manuscript written in it (`set_tex`).
+    tex: bool,
     /// While the button is held, the lines that show their syntax stay those
     /// of the press, so the text does not move under a drag.
     reveal_held: Option<Range<usize>>,
@@ -303,6 +305,7 @@ impl TextInput {
             asks_paste: false,
             pasted_text: vec![],
             markdown: false,
+            tex: false,
             reveal_held: None,
             pasted: vec![],
             pasted_long: vec![],
@@ -341,6 +344,20 @@ impl TextInput {
     /// Written on a PDF page in `ink` (`paper_ink`); the owner sets it anew when the words change colour.
     pub fn set_paper_ink(&mut self, ink: Hsla) {
         self.paper_ink = Some(ink);
+    }
+
+    /// Whether the text, drawn as Markdown is, is LaTeX (`wisp_core::tex::lines`), and the keys write commands.
+    pub fn set_tex(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.tex == on { return }
+        self.tex = on;
+        cx.notify();
+    }
+
+    /// The words selected put in a command of LaTeX, or taken out of it.
+    fn wrap_tex(&mut self, command: &str, cx: &mut Context<Self>) {
+        let (range, text, select) = wisp_core::tex::wrap(&self.text, self.sel.clone(), command);
+        self.replace_range(range, &text, cx);
+        self.select_range(select, cx);
     }
 
     /// Draw the text as Markdown (`markdown`).
@@ -445,7 +462,7 @@ impl TextInput {
     /// each whole (`whole_cites`, `stepped`).
     fn cites(&self) -> impl Iterator<Item = Range<usize>> + '_ {
         let on = !self.masked;
-        self.folds.iter().map(|(range, _)| range.clone()).filter(move |range| on && self.text.get(range.clone()).is_some_and(|written| written.starts_with('[') && written.ends_with(']')))
+        self.folds.iter().map(|(range, _)| range.clone()).filter(move |range| on && self.text.get(range.clone()).is_some_and(wisp_core::tex::is_cite))
     }
 
     /// The stretch drawn as other words that ends (`before`) or begins at `o`, while it is drawn so: a citation of a
@@ -453,7 +470,7 @@ impl TextInput {
     fn fold_beside(&self, o: usize, before: bool) -> Option<Range<usize>> {
         if self.masked { return None }
         let text = &self.text;
-        self.folds.iter().map(|(range, _)| range.clone()).find(|range| (if before { range.end == o } else { range.start == o }) && text.get(range.clone()).is_some_and(|written| written.starts_with('[') && written.ends_with(']')))
+        self.folds.iter().map(|(range, _)| range.clone()).find(|range| (if before { range.end == o } else { range.start == o }) && text.get(range.clone()).is_some_and(wisp_core::tex::is_cite))
     }
 
     /// A selection takes a citation whole or lies inside it: an end standing in one that the selection is not
@@ -508,6 +525,12 @@ impl TextInput {
         cx.notify();
     }
 
+    /// `select_range`, for a place the owner shows: what stands beside a selection the person makes stays away.
+    pub fn select_quietly(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.select_range(range, cx);
+        self.dismiss_selection_toolbar(cx);
+    }
+
     /// Put `text` in place of `range` as one step that Undo takes back, and select it.
     pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         let range = self.text.floor_char_boundary(range.start.min(self.text.len()))..self.text.floor_char_boundary(range.end.min(self.text.len()));
@@ -540,6 +563,7 @@ impl TextInput {
         if !self.markdown || self.masked { return cx.propagate() }
         // While a word is being composed (an input method) the key is the composition's.
         if self.marked.is_some() { return }
+        if self.tex { return self.wrap_tex(if strong { "textbf" } else { "textit" }, cx) }
         let Some(edit) = wisp_core::markdown::emphasize(&self.text, self.sel.clone(), strong) else { return };
         if !edit.range.is_empty() || !edit.text.is_empty() { self.replace_range(edit.range, &edit.text, cx) }
         self.select_range(edit.select, cx);
@@ -548,7 +572,7 @@ impl TextInput {
     /// A colour, a colour under the words or an underline (`tint::Paint`) for what is selected, in a field drawn as
     /// Markdown (`markdown::paint`): `None` takes it off. One step of Undo; the words stay selected.
     pub fn paint(&mut self, paint: Paint, value: Option<&str>, cx: &mut Context<Self>) {
-        if !self.markdown || self.masked || self.marked.is_some() { return }
+        if !self.markdown || self.masked || self.marked.is_some() || self.tex { return }
         let Some(edit) = wisp_core::markdown::paint(&self.text, self.sel.clone(), paint, value) else { return };
         if !edit.range.is_empty() || !edit.text.is_empty() { self.replace_range(edit.range, &edit.text, cx) }
         self.select_range(edit.select, cx);
@@ -565,6 +589,7 @@ impl TextInput {
     /// Elsewhere the key goes on.
     fn underline(&mut self, cx: &mut Context<Self>) {
         if !self.markdown || self.masked { return cx.propagate() }
+        if self.tex { return if self.marked.is_none() { self.wrap_tex("underline", cx) } }
         let on = !matches!(self.painted(Paint::Underline), Some(Some(_)));
         self.paint(Paint::Underline, on.then_some(wisp_core::tint::UNDERLINE), cx);
     }
@@ -834,7 +859,9 @@ impl TextInput {
     /// Paste words that were copied as `text` and, by a program that sets words, as `html` too: in a field that
     /// shows marks they come with what the HTML sets them with (`wisp_core::copied`: raised, in italics, in a colour).
     pub fn paste_copied(&mut self, text: &str, html: Option<&str>, cx: &mut Context<Self>) {
-        match html.filter(|_| self.markdown).and_then(|html| wisp_core::copied::copied(html, text)) {
+        // LaTeX copied from an editor that colours it comes as HTML too: it is taken as it is.
+        let html = html.filter(|_| self.markdown && !(self.tex && text.contains('\\')));
+        match html.and_then(|html| wisp_core::copied::copied(html, text)).map(|set| if self.tex { wisp_core::latex::from_markdown(&set, 1, wisp_core::manuscript::text_length(&set).1) } else { set }) {
             Some(set) => self.paste_text(&set, cx),
             None => self.paste_text(text, cx),
         }
@@ -845,6 +872,13 @@ impl TextInput {
             // In a list or a quote the next line goes on with it; Enter on an empty item ends it.
             if self.markdown && self.sel.is_empty() && self.marked.is_none() {
                 let (start, at) = (self.line_start(self.cursor()), self.cursor());
+                if self.tex {
+                    match wisp_core::tex::continued(&self.text, at) {
+                        Some((_, true, from)) => return self.replace(from..self.line_end(at), "", cx),
+                        Some((prefix, ..)) => return self.replace(at..at, &format!("\n{prefix}"), cx),
+                        None => return self.replace(at..at, "\n", cx),
+                    }
+                }
                 match wisp_core::markdown::continued(&self.text[start..self.line_end(at)]) {
                     Some(next) if at >= start + next.marker && next.empty => return self.replace(start..self.line_end(at), "", cx),
                     Some(next) if at >= start + next.marker => return self.replace(at..at, &format!("\n{}", next.prefix), cx),
@@ -1387,7 +1421,7 @@ fn shape(input: &TextInput, style: &TextStyle, window: &mut Window, wrap: Option
 /// that overlaps the one before, is drawn as written.
 fn shape_folded(input: &TextInput, style: &TextStyle, window: &mut Window, wrap: Option<Pixels>) -> (Vec<Row>, DisplayMap) {
     let text = &input.text;
-    let mut folds: Vec<(Range<usize>, &str)> = input.folds.iter().filter(|(range, label)| !label.is_empty() && text.get(range.clone()).is_some_and(|written| written.starts_with('[') && written.ends_with(']'))).map(|(range, label)| (range.clone(), label.as_str())).collect();
+    let mut folds: Vec<(Range<usize>, &str)> = input.folds.iter().filter(|(range, label)| !label.is_empty() && text.get(range.clone()).is_some_and(wisp_core::tex::is_cite)).map(|(range, label)| (range.clone(), label.as_str())).collect();
     folds.sort_by_key(|(range, _)| range.start);
     let mut map = DisplayMap::default();
     let mut shown = String::new();
@@ -1564,7 +1598,7 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
     let mut map = DisplayMap::default();
     let mut rows: Vec<Row> = vec![];
     let (mut start, mut top) = (0usize, px(0.));
-    let lines = markdown::lines(text);
+    let lines = if input.tex { wisp_core::tex::lines(text) } else { markdown::lines(text) };
     let empty = |n: usize| text[lines[n].range.clone()].trim().is_empty();
     // A blank line's height, which parts a paragraph not written from those around it as a blank line would.
     let blank = base_height * crate::theme::paragraph_factor();
@@ -1580,6 +1614,8 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
         let base_color = if line.quote > 0 { Theme::text_secondary() } else { style.color };
         // The words not written that stand inside this line, in order: before what is written at their byte.
         let inline: Vec<(usize, usize)> = input.ghosts.iter().enumerate().filter(|(_, ghost)| ghost.place == Place::Inline && line.range.start <= ghost.at && ghost.at <= line.range.end && text.is_char_boundary(ghost.at)).map(|(n, ghost)| (ghost.at, n)).collect();
+        // An item of a list LaTeX counts has its number, which is not in the text.
+        let numbered = line.item.filter(|_| input.tex).and_then(|item| match item { markdown::Marker::Number(n) => Some(format!("{n}.")), _ => None });
         let mut next = 0;
         for piece in &line.pieces {
             let written = &text[piece.range.clone()];
@@ -1588,15 +1624,15 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
             let folded = piece.cite.then(|| input.folds.iter().find(|(range, _)| *range == piece.range)).flatten().filter(|(range, _)| !(focused && opens(range, &reveal))).map(|(_, label)| label.as_str());
             // Raised words (`^72^`) in raised characters, lowered ones (`~2~`) in lowered, while their marks are out of sight: nothing here is drawn off the line.
             let raised = ((piece.marks.sup || piece.marks.sub) && piece.part == Part::Text && !revealed && folded.is_none()).then(|| if piece.marks.sup { wisp_core::markdown::raised(written) } else { wisp_core::markdown::lowered(written) }).flatten();
-            let drawn: &str = if let Some(label) = folded { label } else if let Some(raised) = &raised { raised } else if piece.part == Part::Bullet && !revealed { "•" } else if hidden { "" } else { written };
+            let drawn: &str = if let Some(label) = folded { label } else if let Some(raised) = &raised { raised } else if piece.part == Part::Bullet && !revealed { numbered.as_deref().unwrap_or("•") } else if hidden { "" } else { written };
             let same = drawn.len() == written.len() && !hidden && drawn == written;
             let marks = &piece.marks;
             let mut font = style.font();
             if marks.bold || line.heading > 0 { font.weight = FontWeight::SEMIBOLD }
             if marks.italic { font.style = FontStyle::Italic }
-            if marks.code || line.code { font.family = crate::theme::MONO_FONT.into() }
+            if marks.code || line.code || piece.part == Part::Command { font.family = crate::theme::MONO_FONT.into() }
             let color = match piece.part {
-                Part::Syntax => Theme::text_tertiary(),
+                Part::Syntax | Part::Command => Theme::text_tertiary(),
                 Part::Bullet => Theme::text_secondary(),
                 Part::Text if marks.link.is_some() || piece.cite => Theme::accent(),
                 // Words the person gave a colour (`[words]{color=red}`).
@@ -1652,7 +1688,7 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
             runs.push(TextRun { len: invite.len(), font: style.font(), color: Theme::text_placeholder(), background_color: None, underline: None, strikethrough: None });
         }
         let scale = heading_scale(line.heading);
-        let (size, mut line_height) = if line.code { (font_size * 0.9, base_height) } else { (font_size * scale, (base_height * scale).round()) };
+        let (size, mut line_height) = if line.code { (font_size * 0.9, base_height) } else if line.quiet { (font_size * 0.8, (base_height * 0.86).round()) } else { (font_size * scale, (base_height * scale).round()) };
         let x = px(QUOTE_INDENT * line.quote as f32) + if line.code { px(CODE_INDENT) } else { px(0.) };
         let decor = if line.code {
             Decor::Code
@@ -1664,7 +1700,8 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
             Decor::None
         };
         // Room between paragraphs, more over a heading; none inside a list, a quote or code.
-        let gap = if n == 0 || empty(n) || empty(n - 1) {
+        // A line of LaTeX goes on with the paragraph the one before it is of.
+        let gap = if n == 0 || empty(n) || empty(n - 1) || (line.joined && line.heading == 0 && lines[n - 1].heading == 0) {
             px(0.)
         } else if line.heading > 0 {
             (base_height * 0.5).round()

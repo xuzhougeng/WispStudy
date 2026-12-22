@@ -344,17 +344,18 @@ impl Workspace {
     /// The places of `query` in a stretch drawn on a page read through, `within` of the text `written` (a section's,
     /// or a unit's translation as written, `unit`), drawn as `shown` with `labels`: where each is drawn and its tint,
     /// and where the one gone to is, if it is here.
-    pub(crate) fn seek_read_marks(&self, query: &str, section: &str, unit: Option<usize>, written: &str, labels: &[(Range<usize>, String)], within: Range<usize>, shown: &str) -> (Vec<(Place, Place, Hsla)>, Option<(Place, Place)>) {
+    pub(crate) fn seek_read_marks(&self, query: &str, section: &str, unit: Option<usize>, sheet: &crate::write_tex::Sheet, within: Range<usize>, shown: &str) -> (Vec<(Place, Place, Hsla)>, Option<(Place, Place)>) {
         let Some(seek) = self.lib.as_ref().map(|lib| &lib.writing.seek).filter(|seek| seek.open) else { return (vec![], None) };
-        let ranges: Vec<Range<usize>> = manuscript::occurrences(written, query).into_iter().filter(|range| within.start <= range.start && range.start < within.end).collect();
+        // Each as it is written, and where it stands in the text the page is drawn from.
+        let ranges: Vec<(Range<usize>, Range<usize>)> = manuscript::occurrences(sheet.written, query).into_iter().filter_map(|range| Some((range.clone(), sheet.said(range)?))).filter(|(_, said)| within.start <= said.start && said.start < within.end).collect();
         if ranges.is_empty() { return (vec![], None) }
         let current = seek.at.as_ref().filter(|hit| hit.unit == unit && hit.section == section).map(|hit| hit.range.clone());
-        let reading = Reading::new(written, labels, within, shown);
+        let reading = Reading::new(&sheet.text, sheet.labels, within, shown);
         let mut gone = None;
         let marks = ranges
             .into_iter()
-            .filter_map(|range| {
-                let (from, to) = reading.drawn(range.clone())?;
+            .filter_map(|(range, said)| {
+                let (from, to) = reading.drawn(said)?;
                 let here = current.as_ref() == Some(&range);
                 if here { gone = Some((from, to)) }
                 Some((from, to, if here { Theme::found_current() } else { Theme::found() }))

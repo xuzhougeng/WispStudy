@@ -962,7 +962,7 @@ impl Workspace {
                 // `heading:2` goes to the third heading written in the section being written, as its row in the outline does.
                 "heading" => self.lib.as_ref().and_then(|lib| {
                     let section = lib.writing.current()?.section(&lib.writing.section_id)?;
-                    let head = wisp_core::manuscript::heads(&section.body).into_iter().nth(arg.parse().unwrap_or(0))?;
+                    let head = section.heads().into_iter().nth(arg.parse().unwrap_or(0))?;
                     Some(Cmd::PickHeading(section.id.clone(), head.line.start))
                 }),
                 // `manuscript:new` makes another manuscript, `manuscript:<title>` gives the current one its title;
@@ -1010,6 +1010,23 @@ impl Workspace {
                     n => crate::comments::Do::Heading(n.parse().unwrap_or(0)),
                 })),
                 "reading" => Some(Cmd::WriteReading(true)),
+                // A manuscript in LaTeX (write_tex.rs): `tex` shows its pages set by this computer's TeX, `tex:off` the manuscript again,
+                // `tex:set` sets it anew, `tex:fault<n>` goes to the n-th fault's line, `tex:preamble` opens the dialog of its preamble,
+                // `tex:latex` / `tex:markdown` chooses in 新建稿件's dialog, `tex:body<file>` writes the section on show from a file.
+                "tex" => Some(Cmd::Tex(match arg {
+                    "off" => crate::write_tex::Do::Show(false),
+                    "set" => crate::write_tex::Do::Set,
+                    "preamble" => crate::write_tex::Do::Preamble,
+                    "latex" => crate::write_tex::Do::Format(wisp_core::manuscript::Format::Tex),
+                    "markdown" => crate::write_tex::Do::Format(wisp_core::manuscript::Format::Markdown),
+                    _ if arg.starts_with("fault") => crate::write_tex::Do::Fault(arg[5..].parse().unwrap_or(0)),
+                    _ if arg.starts_with("body") => {
+                        let text = std::fs::read_to_string(&arg[4..]).unwrap_or_default();
+                        if let Some(lib) = self.lib.as_ref() { lib.writing.editor.update(cx, |input, cx| { let end = input.text().len(); input.replace_range(0..end, text.trim_end(), cx) }) }
+                        return;
+                    }
+                    _ => crate::write_tex::Do::Show(true),
+                })),
                 // `wlanguage:<code>` sets the language the manuscript is written in (a code of `manuscript::LANGUAGES`).
                 "wlanguage" => Some(Cmd::WriteLanguage(arg.to_string())),
                 // 译文对照: `wfacing` reads the manuscript beside its translation, `wfacing:off` without, `wfacing:retry` asks again
@@ -2679,6 +2696,7 @@ impl Workspace {
                         "memory" => SettingsPage::Memory,
                         "network" => SettingsPage::Network,
                         "phone" => SettingsPage::Phone,
+                        "tex" => SettingsPage::Tex,
                         "storage" => SettingsPage::Storage,
                         "about" => SettingsPage::About,
                         "guide" => SettingsPage::Guide,

@@ -292,7 +292,7 @@ fn listed(lib: &Library, cx: &App) -> Listed {
                 let alone = cited.iter().filter(|other| other.group == one.group).count() == 1;
                 for id in ids {
                     let label = format!("@{} {}", key_of(id), index.paper(id).map(|paper| paper.title.clone()).unwrap_or_default());
-                    let fix = alone.then(|| (one.group.start, one.group.end, text[one.group.clone()].to_string(), cite::written(&key_of(id))));
+                    let fix = alone.then(|| (one.group.start, one.group.end, text[one.group.clone()].to_string(), manuscript.format.cited(cite::written(&key_of(id)))));
                     picks.push(Pick { paper_id: id.clone(), label, fix });
                 }
             }
@@ -300,7 +300,7 @@ fn listed(lib: &Library, cx: &App) -> Listed {
         }
     }
     // Old-style citations that name one paper each can become keys.
-    let upgrades = cite::upgrades(&cited_here, &index).into_iter().map(|(range, to)| (range.start, range.end, text_here[range].to_string(), to)).collect();
+    let upgrades = cite::upgrades(&cited_here, &index).into_iter().map(|(range, to)| (range.start, range.end, text_here[range].to_string(), manuscript.format.cited(to))).collect();
     let offered = index
         .matching(lib.citing.find.read(cx).text().trim(), OFFERED)
         .into_iter()
@@ -350,12 +350,13 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let (text, caret) = { let editor = lib.writing.editor.read(cx); (editor.text().to_string(), editor.caret()) };
         let cited_here = from.as_ref().and_then(|_| wisp_core::citefind::sentences(&text).into_iter().find(|range| range.start <= caret && caret <= range.end)).filter(|range| wisp_core::citefind::cites(&text[range.clone()], &key));
+        let written = lib.writing.current().map(|m| m.format).unwrap_or_default().cited(cite::written(&key));
         if cited_here.is_none() {
             lib.writing.editor.update(cx, |input, cx| {
                 let before = input.text()[..input.caret()].chars().last();
                 // After a word a space; after Chinese, an opening bracket or a space, none.
                 let space = if before.is_some_and(|c| c.is_ascii() && !c.is_whitespace() && !"([（".contains(c)) { " " } else { "" };
-                input.insert(&format!("{space}{}", cite::written(&key)), cx);
+                input.insert(&format!("{space}{written}"), cx);
             });
         }
         lib.citing.find.update(cx, |input, cx| input.set_text("", cx));

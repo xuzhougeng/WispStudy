@@ -50,6 +50,8 @@ impl Workspace {
     /// The chips of the two colours, each showing what the selected words have, and the underline.
     pub(crate) fn paint_tools(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
+        // The colours are Markdown's.
+        if self.writes_tex() { return vec![] }
         let editor = lib.writing.editor.read(cx);
         let has = |paint: Paint| editor.painted(paint).flatten();
         let (color, background, underlined) = (has(Paint::Color), has(Paint::Background), has(Paint::Underline).is_some());

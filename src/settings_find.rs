@@ -85,7 +85,7 @@ const fn ai(label: &'static str, tab: AiTab, words: &'static str) -> Entry {
     Entry { label, context: None, page: SettingsPage::Ai, within: Within::Ai(tab), words }
 }
 
-use SettingsPage::{About, Appearance, Customize, General, Guide, Network, Phone, Storage, Writing};
+use SettingsPage::{About, Appearance, Customize, General, Guide, Network, Phone, Storage, Tex, Writing};
 
 /// The settings that can be found, page by page, each by the name its row shows. A row that is added to a page is
 /// added here, or it cannot be found (`every_entry_names_a_row`).
@@ -130,6 +130,9 @@ const ROWS: &[Entry] = &[
     on("默认译稿语言", Writing, "translation language 译稿 翻译 语言"),
     on("引用样式", Writing, "citation style CSL APA Vancouver 参考文献 格式"),
     on("写作模板", Writing, "template outline 模板 大纲"),
+    on("新建稿件的格式", Writing, "Markdown LaTeX TeX format 格式 新建稿件"),
+    on("TeX 程序", Tex, "LaTeX TeX Live MacTeX TinyTeX MiKTeX Tectonic xelatex pdflatex latexmk 路径 程序 编译 排版 PDF"),
+    on("安装 TeX", Tex, "LaTeX install 安装 提示词 WispTerm Claude Code TeX Live Tectonic"),
     Entry { label: "MCP", context: None, page: Customize, within: Within::Custom(Tab::Connectors), words: "connector server 服务器 连接器 Notion OAuth" },
     Entry { label: "SKILL", context: None, page: Customize, within: Within::Custom(Tab::Skills), words: "skills 技能 SKILL.md" },
     Entry { label: "execute_code", context: None, page: Customize, within: Within::Custom(Tab::Plugins), words: "plugin 插件 运行代码 代码执行 执行代码 code interpreter python R shell 脚本 script 工具 tool 模板 template" },
@@ -363,7 +366,7 @@ mod tests {
 
     /// The files the pages of 设置 are drawn by.
     /// And the manifest of the plugin the app brings: its row in 插件 is named by it.
-    const PAGES: [&str; 12] = [include_str!("../crates/core/plugins/execute_code/plugin.json"), include_str!("../plugins/browser/plugin.json"), include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("remote.rs"), include_str!("plugins.rs"), include_str!("plugin_runtime.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
+    const PAGES: [&str; 13] = [include_str!("tex_page.rs"), include_str!("../crates/core/plugins/execute_code/plugin.json"), include_str!("../plugins/browser/plugin.json"), include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("remote.rs"), include_str!("plugins.rs"), include_str!("plugin_runtime.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
 
     #[test]
     fn every_entry_names_a_row() {

@@ -361,12 +361,17 @@ impl Workspace {
     }
 
     /// 新建稿件 from the template `key` (`templates.rs`), in the language a new one starts in: shown, its title to be typed.
-    pub(crate) fn write_new(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn write_new(&mut self, key: &str, format: manuscript::Format, window: &mut Window, cx: &mut Context<Self>) {
         let configured = (!self.settings.write_language.is_empty()).then(|| self.settings.default_write_language().to_string());
         let template = wisp_core::template::chosen(key, &self.settings.write_templates);
         let Some(lib) = self.lib.as_mut() else { return };
         let language = configured.unwrap_or_else(|| lib.writing.language().to_string());
-        match lib.store.create_from_template("", &language, template) {
+        let made = lib.store.create_from_template("", &language, template).and_then(|made| {
+            if format == made.format { return Ok(made) }
+            lib.store.set_manuscript_format(&made.id, format)?;
+            Ok(lib.store.manuscript(&made.id)?.unwrap_or(made))
+        });
+        match made {
             Ok(made) => {
                 let (id, section) = (made.id.clone(), first_to_write(&made));
                 lib.writing.manuscripts.push(made);
@@ -408,11 +413,14 @@ impl Workspace {
         let (body, title) = (section.map(|s| s.body.clone()).unwrap_or_default(), manuscript.title.clone());
         writing.section_id = section.map(|s| s.id.clone()).unwrap_or_default();
         writing.manuscript = manuscript.id.clone();
+        let tex = manuscript.format == manuscript::Format::Tex;
         // A manuscript shown is on show: one closed beside a draft's conversation comes back (a menu, a new one, comments arriving).
         writing.away = false;
         writing.assist.leave();
         writing.revise.leave();
-        writing.editor.update(cx, |input, cx| input.set_text(&body, cx));
+        // A section asked for is written, not the pages it is set on.
+        writing.tex.shown = false;
+        writing.editor.update(cx, |input, cx| { input.set_tex(tex, cx); input.set_text(&body, cx) });
         writing.title.update(cx, |input, cx| input.set_text(&title, cx));
         // A comment being written was about the section left.
         writing.comments.drafting = None;
@@ -479,7 +487,7 @@ impl Workspace {
         if !here { self.pick_section(section.clone(), window, cx) }
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.writing.section_id == section && !lib.writing.reading) else { return };
         let writing = &mut lib.writing;
-        let Some(head) = manuscript::heads(writing.editor.read(cx).text()).into_iter().find(|head| head.line.start == at) else { return };
+        let Some(head) = writing.section().map(|s| manuscript::Section { body: writing.editor.read(cx).text().to_string(), ..s.clone() }.heads()).unwrap_or_default().into_iter().find(|head| head.line.start == at) else { return };
         writing.editor.update(cx, |input, cx| input.select_range(head.line.end..head.line.end, cx));
         writing.editor.read(cx).focus(window);
         writing.seek.reveal_heading(head.line.start);
@@ -711,6 +719,7 @@ impl Workspace {
                 }
             }
             Cmd::WriteReading(reading) => {
+                if let Some(lib) = self.lib.as_mut() { lib.writing.tex.shown = false }
                 // What stands beside the words read goes with the preview; a comment written there is kept first.
                 self.read_letgo(cx);
                 if let Some(lib) = self.lib.as_mut() {
@@ -756,6 +765,7 @@ impl Workspace {
         if lib.writing.section_id.is_empty() { return self.fail(t("没有放进去：先在大纲里选一节。"), cx) }
         // Read through, the manuscript is not written in: the section is brought back to be.
         lib.writing.reading = false;
+        if lib.writing.current().is_some_and(|m| m.format == manuscript::Format::Tex) { return self.insert_tex_table(kind, window, cx) }
         let table = manuscript::starter(kind, lib.writing.language());
         let first = lib.writing.editor.update(cx, |input, cx| {
             let (at, words, lead) = manuscript::place_table(input.text(), input.caret(), table);
@@ -970,6 +980,7 @@ impl Workspace {
         let id = lib.writing.manuscript.clone();
         if let Err(err) = lib.store.set_manuscript_layout(&id, layout.key()) { return self.fail(format!("{err:#}"), cx) }
         if let Some(manuscript) = lib.writing.manuscripts.iter_mut().find(|manuscript| manuscript.id == id) { manuscript.layout = layout.key().to_string() }
+        if self.tex_shown() { return self.run(Cmd::Tex(crate::write_tex::Do::Set), window, cx) }
         self.run(Cmd::OpenMenu(MenuKind::ManuscriptExport), window, cx)
     }
 
@@ -1108,6 +1119,8 @@ impl Workspace {
                 if m.sections.len() > 1 { items.push(item(t("删除这一节…").into(), false, Cmd::AskRemoveSection(id.clone()))) }
             }
             MenuKind::ManuscriptExport => {
+                // One in LaTeX is set first and saved from its pages, where what is wrong with it is said.
+                if self.writes_tex() { items.push(item(t("PDF：用本机的 TeX 排版…").into(), false, Cmd::Tex(crate::write_tex::Do::Show(true)))) }
                 items.push(item("Markdown（.md）".into(), false, Cmd::ExportManuscript(ManuscriptExport::Markdown)));
                 // A manuscript that came from a Word file goes back into that file. In 修订模式 what changed since it began
                 // is written as Word's revisions, whatever the manuscript came from (tracking.rs).
@@ -1237,7 +1250,7 @@ impl Workspace {
         let Some(manuscript) = writing.current() else { return div().into_any_element() };
         let whole: String = manuscript.sections.iter().map(|s| s.body.as_str()).collect::<Vec<_>>().join("\n");
         let waiting: usize = manuscript.sections.iter().map(|s| writing.comments.open_in(&s.id)).sum();
-        let mut about = vec![crate::write::length_label(&whole)];
+        let mut about = vec![crate::write::length_label_in(manuscript.format, &whole)];
         if waiting > 0 { about.push(tf!("{waiting} 条批注待处理", "{waiting} open comments")) }
         let row = |id: ElementId, on: bool| div().id(id).flex().items_center().gap(px(8.)).px(px(8.)).rounded(px(6.)).cursor_pointer().when(on, |d| d.bg(Theme::accent_soft())).when(!on, |d| d.hover(|s| s.bg(Theme::hover())));
         let sections = &manuscript.sections;
@@ -1274,7 +1287,7 @@ impl Workspace {
                                     .items_baseline()
                                     .gap(px(6.))
                                     .child(div().flex_1().min_w_0().truncate().text_size(text_px(13.)).when(on, |d| d.text_color(Theme::accent()).font_weight(FontWeight::MEDIUM)).when(!on, |d| d.text_color(Theme::text_secondary())).child(head.name.clone()))
-                                    .when(!part.trim().is_empty(), |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(crate::write::length_label(part)))),
+                                    .when(!part.trim().is_empty(), |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(crate::write::length_label_in(section.format, part)))),
                             )
                             .into_any_element(),
                     );
@@ -1296,7 +1309,7 @@ impl Workspace {
                 // Its headings folded: how many there are, opened with the section.
                 let folded = if shows(n) { 0 } else { entries[e + 1..].iter().take_while(|next| next.at == n).count() };
                 if folded > 0 { said.push(tf!("{folded} 个标题", "{folded} headings")) }
-                said.push(if empty { t("未写").to_string() } else { crate::write::length_label(&whole) });
+                said.push(if empty { t("未写").to_string() } else { crate::write::length_label_in(section.format, &whole) });
                 // 修订模式: how many changes stand in it (tracking.rs).
                 let tracked = self.track_changes_in(&section.id);
                 if tracked > 0 { said.push(tn!("{n} 处修订", "{n}", tracked, "change")) }
@@ -1449,7 +1462,8 @@ impl Workspace {
                     parts.extend([scaled(26.); 3]);
                     parts.push(39. + wide(&languages(short)) + if named { wide(t("写作：")) } else { 0. });
                 }
-                parts.push(if named { 37. + wide(t("译稿")) } else { 28. });
+                // 译稿, or of one in LaTeX, which has none, PDF in its place.
+                parts.push(if named { 37. + wide(if manuscript.format == manuscript::Format::Tex { "PDF" } else { t("译稿") }) } else { 28. });
                 if facing && tools { parts.push(5. + 2. * scaled(24.)) }
                 if let Some((at, count)) = version { parts.push(58. + wide(&version_said(at, count, short))) }
                 parts.push(scaled(26.));
@@ -1511,8 +1525,8 @@ impl Workspace {
             (words + 16. + if title_focused { 48. } else { 8. }).max(BAR_TITLE_MIN)
         };
         // Over a section beside its translation the eye is off: it is the whole manuscript, and alone.
-        let reading = writing.reading_whole();
-        let preview_tip = if reading { t("预览中：再点一下回到编辑") } else { t("预览：看排好版的全文，Markdown 照它写的样子画出来") };
+        let reading = writing.reading_whole() && !self.tex_shown();
+        let preview_tip = if reading { t("预览中：再点一下回到编辑") } else if self.writes_tex() { t("预览：看排好版的全文，不需要 TeX") } else { t("预览：看排好版的全文，Markdown 照它写的样子画出来") };
         let preview = div()
             .id("write-preview")
             .flex()
@@ -1655,7 +1669,8 @@ impl Workspace {
                     .when(tools, |d| d.child(fill_button))
                     // Primary + target language configuration popover, paired with the 1-click 译稿 toggle.
                     .when(tools, |d| d.child(language_button))
-                    .child(facing_button)
+                    .when(manuscript.format == manuscript::Format::Markdown, |d| d.child(facing_button))
+                    .when(manuscript.format == manuscript::Format::Tex, |d| d.child(self.render_tex_button(roomy, cx)))
                     // Where the translation stands, beside the switch that shows it, while it is on (design rule 21).
                     .when(facing && tools, |d| d.child(self.render_facing_arrangement(cx)))
                     .children(version.map(|(at, count)| self.render_version_stepper(at, count, short, cx)))
@@ -1868,7 +1883,7 @@ impl Workspace {
 
     /// The whole manuscript, to be read through; a heading opens its section. Its words can be selected, copied and
     /// commented on, and a comment's words are tinted (write_read.rs).
-    pub(crate) fn render_manuscript_reading(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_manuscript_reading(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let Some(manuscript) = lib.writing.current() else { return div().into_any_element() };
         // Only the sections in or near the view are drawn whole (rows.rs); the others stand as empty blocks of their height.
@@ -1884,7 +1899,9 @@ impl Workspace {
                 let comments: Vec<(&str, &str, &str)> = lib.writing.comments.list.iter().filter(|c| c.section_id == section.id).map(|c| (c.id.as_str(), c.state.as_str(), c.quote.as_str())).collect();
                 let print = crate::memo::key(((look, under, n == 0), (&section.name, &section.kind, section.level, &section.body, labels), (over, manuscript::under(&manuscript.sections, n).len() == 1, comments)));
                 // A picture's height comes when it is read: a section with one is always drawn whole.
-                let live = !crate::memo::picture_lines(&section.body).is_empty() || lib.writing.read.pick.as_ref().is_some_and(|pick| !pick.facing && pick.section == section.id) || self.seek_going_in(&section.id, None, &(0..section.body.len()));
+                let numbered = if section.format == manuscript::Format::Tex { crate::write_tex::numbered(manuscript) } else { 0 };
+                let print = crate::memo::key((print, numbered));
+                let live = !section.pictures().is_empty() || lib.writing.read.pick.as_ref().is_some_and(|pick| !pick.facing && pick.section == section.id) || self.seek_going_in(&section.id, None, &(0..section.body.len()));
                 rows.row(scroll, crate::memo::key(("read", &section.id)), print, live, Some(&recording), || self.render_section_read(n, 1, false, window, cx))
             })
             .collect();
@@ -1899,7 +1916,8 @@ impl Workspace {
             // No frame, like the section being written: one line under it, where the text scrolls away.
             .border_b_1()
             .border_color(Theme::line())
-            .child(div().flex().justify_center().px(px(28.)).py(px(24.)).child(div().flex().flex_col().gap(px(22.)).w_full().max_w(theme::manuscript_width()).child(div().text_size(text_px(24.)).font_weight(FontWeight::SEMIBOLD).line_height(text_px(32.)).child(crate::i18n::manuscript_title(manuscript).to_string())).children(sections).children(references)))
+            // A width in pixels: as `w_full().max_w(…)` a section of short lines was measured as wide as its words, and a formula in it made that small.
+            .child(div().flex().justify_center().px(px(28.)).py(px(24.)).child(div().flex().flex_col().gap(px(22.)).w(px((width - 56.).min(f32::from(theme::manuscript_width())).max(0.))).child(div().text_size(text_px(24.)).font_weight(FontWeight::SEMIBOLD).line_height(text_px(32.)).child(crate::i18n::manuscript_title(manuscript).to_string())).children(sections).children(references)))
             .into_any_element()
     }
 
@@ -1914,13 +1932,13 @@ impl Workspace {
         let Some(manuscript) = lib.writing.current() else { return div().into_any_element() };
         let Some(section) = manuscript.sections.get(n) else { return div().into_any_element() };
         let depth = section.level.saturating_sub(top) + 1;
-        let written = manuscript::section_markdown(&section.body, depth);
-        let labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
+        let Some(sheet) = lib.sheet(n) else { return div().into_any_element() };
+        let written = manuscript::section_markdown(&sheet.text, depth);
         // The text between two pictures is a piece; read through, its words can be selected, copied and commented on
         // (write_read.rs). Under the section being written a click anywhere opens it, so there it is only drawn.
         let mut pieces: Vec<AnyElement> = vec![];
         let mut words = 0;
-        for (at, part) in crate::write_read::parts(&section.body, labels, depth).into_iter().enumerate() {
+        for (at, part) in crate::write_read::parts(&sheet.text, sheet.labels, depth).into_iter().enumerate() {
             match part {
                 crate::write_read::Part::Words(_, shown) if open => pieces.push(crate::markdown::render_page(&format!("write-read-{n}-{at}"), &shown, READ_SIZE).into_any_element()),
                 crate::write_read::Part::Words(within, shown) => {
@@ -1929,7 +1947,7 @@ impl Workspace {
                 }
                 crate::write_read::Part::Picture(picture) => {
                     let drawn = self.render_manuscript_picture(format!("write-read-picture-{n}-{at}"), &picture, f32::from(theme::manuscript_width()), window);
-                    pieces.push(if open { drawn } else { self.seek_hold(crate::write_seek::Holder::Words(section.id.clone(), picture.line.clone()), drawn) });
+                    pieces.push(if open { drawn } else { self.seek_hold(crate::write_seek::Holder::Words(section.id.clone(), sheet.source(picture.line.clone()).unwrap_or_default()), drawn) });
                 }
             }
         }
@@ -2103,7 +2121,7 @@ impl Workspace {
                         .border_color(Theme::line())
                         .bg(Theme::bg_body())
                         .when(snapshot.body.trim().is_empty(), |d| d.child(div().text_size(text_px(13.)).text_color(Theme::text_tertiary()).child(t("（这一版是空的）"))))
-                        .when(!snapshot.body.trim().is_empty(), |d| d.child(div().text_size(text_px(14.)).text_color(Theme::text()).child(crate::markdown::render("write-version", &manuscript::section_markdown(&snapshot.body, 2), None, None)))),
+                        .when(!snapshot.body.trim().is_empty(), |d| d.child(div().text_size(text_px(14.)).text_color(Theme::text()).child(crate::markdown::render("write-version", &manuscript::section_markdown(&crate::write_tex::aside(self.writes(), &snapshot.body), 2), None, None)))),
                 ),
         };
         Some(

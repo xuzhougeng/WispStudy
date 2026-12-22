@@ -2392,6 +2392,12 @@ pub const KEEP_FORMULAS: &str = "公式（$…$ 和 $$…$$，连同两边的 $�
 /// 写作时也带上, and for the actions that give versions the paragraph around it and a requirement for this once
 /// (`versions::Ask`). None of these goes into a person's own command.
 pub fn assist_prompt(assist: &Assist, language: &str, paragraph: &str, examples: &[Example], own: &[Command], ask: &crate::versions::Ask) -> Result<(String, String), String> {
+    let (mut system, message) = assist_asked(assist, language, paragraph, examples, own, ask)?;
+    if ask.tex { system.push_str(&format!("\n{}", crate::versions::KEEP_LATEX)) }
+    Ok((system, message))
+}
+
+fn assist_asked(assist: &Assist, language: &str, paragraph: &str, examples: &[Example], own: &[Command], ask: &crate::versions::Ask) -> Result<(String, String), String> {
     let paragraph = paragraph.trim();
     if paragraph.is_empty() { return Err("没有要处理的文字：先选中一段，或把光标放在要处理的段落里。".into()) }
     if paragraph.len() > ASSIST_LIMIT { return Err("选中的文字太长，一次处理一两段就好。".into()) }
@@ -3314,6 +3320,10 @@ mod tests {
     fn writing_requests() {
         let profile = Profile { api_key: "k".into(), model: "claude-opus-5-5".into(), ..Default::default() };
         let none = crate::versions::Ask::default();
+        // Of a manuscript in LaTeX, that its commands stay; of any other nothing more is said.
+        let (said, tex) = (assist_prompt(&Assist::Polish, "en", "The \\textbf{rate} rose.", &[], &[], &none).unwrap(), crate::versions::Ask { tex: true, ..Default::default() });
+        let of_tex = assist_prompt(&Assist::Polish, "en", "The \\textbf{rate} rose.", &[], &[], &tex).unwrap();
+        assert!(!said.0.contains("LaTeX 源码") && of_tex.0 == format!("{}\n{}", said.0, crate::versions::KEEP_LATEX) && of_tex.1 == said.1);
         let examples = vec![
             Example { text: "Root growth is limited by soil strength.".into(), cite: "Smith et al., 2020".into(), key: "Smith2020".into(), page: Some(3), heading: "Introduction".into() },
             Example { text: "Ethylene mediates the response.".into(), cite: "Lee, 2019".into(), key: String::new(), page: None, heading: String::new() },

@@ -28,6 +28,7 @@
 //! trash (`Trashed`, still in the reference list), an old-style citation that
 //! fits several papers (`Ambiguous`).
 
+use crate::tex::Cite;
 use crate::model::Paper;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -479,8 +480,16 @@ pub struct Cited {
     pub found: Found,
 }
 
+impl Cited {
+    /// Where its key is written, without the `@` Markdown has before it.
+    pub fn key(&self) -> Range<usize> {
+        self.range.start + usize::from(self.written.starts_with('@'))..self.range.end
+    }
+}
+
 /// The citations of a text in the order they are written: the keys in
-/// brackets, and the old author-year form in parentheses.
+/// brackets, those of LaTeX's commands (`\citep{Zhang2024}`, `tex::cites`),
+/// and the old author-year form in parentheses.
 pub fn find(text: &str, index: &Index) -> Vec<Cited> {
     let mut found = keyed(text, index);
     let taken: Vec<Range<usize>> = found.iter().map(|cited| cited.group.clone()).collect();
@@ -491,10 +500,10 @@ pub fn find(text: &str, index: &Index) -> Vec<Cited> {
 
 /// `[… @key …; @key …]`: Pandoc's bracketed citations.
 fn keyed(text: &str, index: &Index) -> Vec<Cited> {
-    bracketed(text).into_iter().map(|(group, range)| Cited { written: text[range.clone()].to_string(), found: index.resolve(&text[range.start + 1..range.end]), range, group, old: false }).collect()
+    bracketed(text).into_iter().map(|(group, range)| Cited { written: text[range.clone()].to_string(), found: index.resolve(text[range.clone()].trim_start_matches('@')), range, group, old: false }).collect()
 }
 
-/// Each key of a text's bracketed citations: the brackets it stands in, and where it is written with its `@`.
+/// Each key a text cites by: the brackets or the command it stands in, and where it is written, with its `@` in brackets.
 fn bracketed(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
     let mut out = vec![];
     let mut from = 0;
@@ -507,13 +516,25 @@ fn bracketed(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
         for (at, key) in key_starts(&text[open + 1..close]) { out.push((open..close + 1, open + 1 + at..open + 2 + at + key.len())) }
         from = close + 1;
     }
+    let commands = crate::tex::cites(text);
+    if !commands.is_empty() {
+        // What a command says beside its keys (`[see @…]`) is words.
+        out.retain(|(group, _)| !commands.iter().any(|cited| cited.whole.start < group.end && group.start < cited.whole.end));
+        out.extend(commands.into_iter().flat_map(|cited| cited.keys.into_iter().map(move |key| (cited.whole.clone(), key))));
+        out.sort_by_key(|(_, range)| range.start);
+    }
     out
+}
+
+/// Each key a text cites by, with the brackets or the command it stands in (`bracketed`).
+pub(crate) fn keys_and_groups(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    bracketed(text)
 }
 
 /// Where the keys a text cites stand, without their `@`, whatever paper each names: what `citekeys` keeps and
 /// rewrites.
 pub fn keys_in(text: &str) -> Vec<Range<usize>> {
-    bracketed(text).into_iter().map(|(_, at)| at.start + 1..at.end).collect()
+    bracketed(text).into_iter().map(|(_, at)| at.start + usize::from(text[at.clone()].starts_with('@'))..at.end).collect()
 }
 
 /// Where the keys stand in what a pair of brackets holds, each `@` with the
@@ -927,6 +948,21 @@ pub struct Formatter {
     groups: HashMap<Vec<String>, Rich>,
 }
 
+/// A citation of one paper without its authors: `(Zhang et al., 2024)` as `(2024)`. A number has none.
+fn unnamed(rich: Rich, year: &str) -> Rich {
+    let Some(open) = rich.text.chars().next().filter(|c| matches!(c, '(' | '（' | '[')) else { return rich };
+    let from = open.len_utf8();
+    let Some(at) = rich.text.find(year).filter(|at| rich.text[from..*at].chars().any(char::is_alphabetic)) else { return rich };
+    let moved = |range: Range<usize>| if range.end <= from { range } else { range.start.max(at) - (at - from)..range.end.max(at) - (at - from) };
+    let kept = |range: &Range<usize>| !range.is_empty();
+    Rich {
+        text: format!("{open}{}", &rich.text[at..]),
+        looks: rich.looks.into_iter().map(|(range, look)| (moved(range), look)).filter(|(range, _)| kept(range)).collect(),
+        links: rich.links.into_iter().map(|(range, id)| (moved(range), id)).filter(|(range, _)| kept(range)).collect(),
+        cites: rich.cites.into_iter().map(|(range, ids)| (moved(range), ids)).filter(|(range, _)| kept(range)).collect(),
+    }
+}
+
 /// The papers a group cites, each once in the order written; none when a key of it names no paper.
 fn cited_ids(group: &[Cited], known: impl Fn(&str) -> bool) -> Option<Vec<&str>> {
     let mut ids: Vec<&str> = group.iter().map(|one| one.found.paper().filter(|id| known(id))).collect::<Option<_>>()?;
@@ -1024,6 +1060,28 @@ impl Formatter {
         Some(out)
     }
 
+    /// How a group reads as it is written: beside the words, or as `tex::reads` says the command it is written with
+    /// does: the authors in the sentence and the rest in the style's brackets (`\citet`), one of the two, nothing.
+    fn narrated(&self, written: &str, ids: &[&str], index: &Index) -> Option<Rich> {
+        let reads = crate::tex::reads(written);
+        let mut out = Rich::default();
+        match reads {
+            Cite::Beside => return self.written(ids),
+            Cite::Unsaid => {}
+            Cite::Named | Cite::Year | Cite::Author => for (n, id) in ids.iter().enumerate() {
+                let paper = index.paper(id)?;
+                if n > 0 { out.push(if self.chinese { "；" } else { "; " }) }
+                if reads != Cite::Year { out.push_linked(&who(paper), id) }
+                if reads == Cite::Author { continue }
+                // A style read group by group knows this paper only in the groups it was cited in.
+                let Some(alone) = self.written(&[id]) else { return self.written(ids) };
+                if reads == Cite::Named { out.push(" ") }
+                out.append(&unnamed(alone, &year_of(paper)));
+            },
+        }
+        Some(out)
+    }
+
     /// `text` with each citation group that names papers written in the
     /// style, the rest as it was; with what the style sets apart, and
     /// which words cite which paper.
@@ -1032,7 +1090,7 @@ impl Formatter {
         for group in written_groups(text, index) {
             let Some(first) = group.first() else { continue };
             let Some(ids) = cited_ids(&group, |id| self.numbers.contains_key(id)) else { continue };
-            let Some(written) = self.written(&ids) else { continue };
+            let Some(written) = self.narrated(&text[first.group.clone()], &ids, index) else { continue };
             out.push(&text[at..first.group.start]);
             let start = out.text.len();
             out.append(&written);
@@ -1052,7 +1110,7 @@ impl Formatter {
             .into_iter()
             .filter_map(|group| {
                 let place = group.first()?.group.clone();
-                let rich = cited_ids(&group, |id| self.numbers.contains_key(id)).and_then(|ids| self.written(&ids))?;
+                let rich = cited_ids(&group, |id| self.numbers.contains_key(id)).and_then(|ids| self.narrated(&text[place.clone()], &ids, index))?;
                 let raised = !rich.looks.is_empty() && rich.looks.iter().all(|(_, look)| look.sup);
                 let words = rich.text.trim();
                 Some((place, if raised { format!("[{words}]") } else { words.to_string() }))
@@ -1064,7 +1122,7 @@ impl Formatter {
     /// group as this formatter (the manuscript's) writes it, and one naming a paper the manuscript does not cite yet
     /// by its authors and year, since it has no number before it is in. A key nothing has stays as written.
     pub fn beside(&self, text: &str, index: &Index, language: &str) -> String {
-        if !text.contains('@') { return text.to_string() }
+        if !text.contains(['@', '\\']) { return text.to_string() }
         let ours = self.labels(text, index);
         let (mut out, mut at) = (String::new(), 0);
         for (range, label) in Formatter::new(&[text], index, &Style::AuthorYear, language).labels(text, index) {
@@ -1147,7 +1205,7 @@ pub fn sample(style: &Style) -> Sample {
 pub fn read_as(text: &str, labels: &[(Range<usize>, String)], within: Range<usize>) -> String {
     let (mut out, mut at) = (String::new(), within.start);
     for (range, label) in labels {
-        if range.start < at || range.end > within.end || !text.get(range.clone()).is_some_and(|written| written.starts_with('[') && written.ends_with(']')) { continue }
+        if range.start < at || range.end > within.end || !text.get(range.clone()).is_some_and(crate::tex::is_cite) { continue }
         let Some(before) = text.get(at..range.start) else { continue };
         out.push_str(before);
         out.push_str(label);
@@ -1184,8 +1242,13 @@ pub(crate) fn group_ends(text: &str, index: &Index) -> Vec<usize> {
     written_groups(text, index).iter().filter_map(|group| Some(group.first()?.group.end)).collect()
 }
 
+/// The authors of the paper with a key as a sentence names them, for a citation that does (`\citet`).
+pub fn named(index: &Index, key: &str) -> Option<String> {
+    index.holder(key).and_then(|id| index.paper(id)).map(who)
+}
+
 /// Who a paper is in an author-year citation: `Zhang`, `Zhang & Li`, `Zhang et al.`; `张等` for a name in Chinese.
-fn who(paper: &Paper) -> String {
+pub(crate) fn who(paper: &Paper) -> String {
     let names = families(&paper.authors);
     let chinese = names.first().is_some_and(|name| name.chars().any(crate::structure::is_cjk));
     match names.as_slice() {

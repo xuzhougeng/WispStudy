@@ -56,10 +56,12 @@ pub enum SettingsPage {
     About,
     /// 手机: the phones paired with this computer (`remote.rs`).
     Phone,
+    /// TeX: what sets the manuscripts written in LaTeX (`tex_page.rs`).
+    Tex,
 }
 
 impl SettingsPage {
-    pub(crate) const ALL: [SettingsPage; 12] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Memory, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Phone, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
+    pub(crate) const ALL: [SettingsPage; 13] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Tex, SettingsPage::Memory, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Phone, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
 
     /// The pages listed, in their order: all of them.
     pub(crate) fn shown() -> impl Iterator<Item = SettingsPage> {
@@ -81,6 +83,7 @@ impl SettingsPage {
             SettingsPage::Guide => "新手引导",
             SettingsPage::About => "关于",
             SettingsPage::Phone => "手机",
+            SettingsPage::Tex => "TeX",
         }
     }
 
@@ -102,6 +105,7 @@ impl SettingsPage {
             SettingsPage::Guide => "compass",
             SettingsPage::About => "info",
             SettingsPage::Phone => "smartphone",
+            SettingsPage::Tex => "file-text",
         }
     }
 }
@@ -185,6 +189,8 @@ pub struct SettingsView {
     pub(crate) plugin: Option<crate::plugins::Page>,
     /// The fields of 插件 › Python 与 R, made when it is first opened.
     pub(crate) runtime: Option<crate::plugin_runtime::Fields>,
+    /// The field of 设置 › TeX, made when it is first opened.
+    pub(crate) tex: Option<crate::tex_page::Fields>,
     /// A tool of the plugin on show being tried, and what it answered.
     pub(crate) trial: Option<crate::plugins::Trial>,
     /// The shortcut waiting for its new key. While it waits, every key
@@ -702,7 +708,7 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, fulltext_proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, memory: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, runtime: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, fulltext_proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, memory: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, runtime: None, tex: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
@@ -715,6 +721,7 @@ impl Workspace {
         // 新手引导 found: the note in the corner that says where it is has done its work for this version (tour.rs).
         if page == SettingsPage::Guide { self.guide_hint_seen(cx) }
         if page == SettingsPage::Phone { self.phones_page_opened(window, cx) }
+        if page == SettingsPage::Tex { self.open_tex_page(cx) }
         window.focus(&self.focus);
         cx.notify();
     }
@@ -727,6 +734,7 @@ impl Workspace {
         self.save_fulltext_proxy(cx);
         self.save_contact(cx);
         self.save_runtime(cx);
+        self.save_tex(cx);
         self.settings_view = None;
         window.focus(&self.focus);
         cx.notify();
@@ -1664,6 +1672,7 @@ impl Workspace {
             SettingsPage::Customize => self.customize_page(window, cx),
             SettingsPage::Network => self.network_page(window, cx),
             SettingsPage::Phone => self.phone_page(window, cx),
+            SettingsPage::Tex => self.tex_page(window, cx),
             SettingsPage::Storage => self.storage_page(cx),
             SettingsPage::Guide => self.guide_page(cx),
             SettingsPage::About => self.about_page(&mut |line| div().text_color(Theme::text_secondary()).child(line), cx),

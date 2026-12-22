@@ -152,6 +152,7 @@ impl Workspace {
             Modal::RelayHow => self.render_relay_how(cx),
             Modal::Bind { .. } => self.render_bind_dialog(cx)?,
             Modal::Template { .. } => self.render_template_dialog(window, cx)?,
+            Modal::Preamble { .. } => self.render_preamble_dialog(window, cx)?,
             Modal::CiteStyle { .. } => self.render_cite_style_dialog(window, cx)?,
             Modal::FileInto { .. } => self.render_file_into_dialog(cx)?,
             Modal::CompleteMany => self.render_complete_many_dialog(cx)?,

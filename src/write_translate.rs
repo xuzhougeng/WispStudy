@@ -1420,7 +1420,7 @@ impl Workspace {
             // kept as the version writes them.
             Refine::Reword => {
                 let kept = terms.iter().map(|(_, theirs)| (theirs.clone(), theirs.clone())).collect();
-                let ask = versions::Ask { source: language.clone(), context: target_block.clone(), terms: kept, requirement, memories: vec![], once: String::new(), single };
+                let ask = versions::Ask { source: language.clone(), context: target_block.clone(), terms: kept, requirement, memories: vec![], once: String::new(), single, tex: false };
                 match ai::assist_prompt(&ai::Assist::Reword, &ai::language_name(&language), &target_sent, &[], &[], &ask) {
                     Ok(asked) => asked,
                     Err(error) => return self.fail(error, cx),
@@ -1452,7 +1452,7 @@ impl Workspace {
         let primary = manuscript.language.clone();
         let (single, profiles) = self.settings.versions_by(Task::Translate);
         let (pairs, requirement) = self.translate_rules(&id, &language);
-        let ask = versions::Ask { source: ai::language_name(&primary), context, terms: glossary::occurring(&unit.sent, &pairs), requirement, memories: vec![], once: String::new(), single };
+        let ask = versions::Ask { source: ai::language_name(&primary), context, terms: glossary::occurring(&unit.sent, &pairs), requirement, memories: vec![], once: String::new(), single, tex: false };
         let (system, message) = match ai::assist_prompt(&ai::Assist::Translate, &ai::language_name(&language), &follow::as_written(&unit.sent, &unit.cites), &[], &[], &ask) {
             Ok(asked) => asked,
             Err(error) => return self.fail(error, cx),
@@ -2456,7 +2456,7 @@ impl Workspace {
                                         hovered_at = Some((from, to));
                                     }
                                     // What the search over the manuscript found in the version (write_seek.rs), last.
-                                    marks.extend(self.seek_read_marks(&query, &section.id, Some(u), &written, &tr_labels, 0..written.len(), &shown_md).0);
+                                    marks.extend(self.seek_read_marks(&query, &section.id, Some(u), &crate::write_tex::Sheet::plain(&written, &tr_labels), 0..written.len(), &shown_md).0);
                                 }
                                 // Read alone, the sentence hovered is told where it was drawn, and once its card is up the card stands over it.
                                 let peek = translate.peek.on.as_ref().filter(|peek| alone && !covered && peek.unit == u && hovered.as_ref() == Some(&peek.target));

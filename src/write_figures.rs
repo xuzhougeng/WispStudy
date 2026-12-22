@@ -343,8 +343,9 @@ impl Workspace {
         // One cut from a paper says so where it stands: its caption cites the paper.
         let key = if figure.paper_id.is_empty() { None } else { self.cite_key_kept(&figure.paper_id, cx) };
         let caption = caption_of(&figure.legend, key.as_deref());
-        let line = manuscript::picture_markdown(&caption, &figure.local_path);
         let lib = self.lib.as_mut()?;
+        let tex = lib.writing.current().is_some_and(|m| m.format == manuscript::Format::Tex);
+        let line = if tex { wisp_core::tex::figure(&wisp_core::latex::from_markdown(&caption, 1, false), &figure.local_path) } else { manuscript::picture_markdown(&caption, &figure.local_path) };
         if lib.writing.section_id.is_empty() { return None }
         // Read through, the manuscript is not written in: the section is brought back to be.
         lib.writing.reading = false;
@@ -353,7 +354,7 @@ impl Workspace {
             input.replace_range(at..at, &words, cx);
             let start = at + lead;
             // With no caption yet the caret waits between the brackets; with one, after the line.
-            let caret = if caption.is_empty() { start + 2 } else { start + line.len() };
+            let caret = if let Some(at) = line.find("\\caption{").filter(|_| tex && caption.is_empty()) { start + at + 9 } else if caption.is_empty() { start + 2 } else { start + line.len() };
             input.select_range(caret..caret, cx);
             start..start + line.len()
         });
@@ -364,7 +365,7 @@ impl Workspace {
         let Some((_, captioned)) = self.write_figures_put(id, cx) else { return self.fail(t("没有放进去：先在大纲里选一节。"), cx) };
         if close { self.run(Cmd::CloseModal, window, cx) }
         if let Some(lib) = self.lib.as_ref() { lib.writing.editor.read(cx).focus(window) }
-        self.say(if captioned { t("图片已放进稿件，图注在它下面，可以直接改。") } else { t("图片已放进稿件，在方括号里写图注。") }, cx);
+        self.say(if captioned { t("图片已放进稿件，图注在它下面，可以直接改。") } else { t("图片已放进稿件，在光标处写图注。") }, cx);
     }
 
     /// Pictures pasted into the manuscript, or files dropped on it: kept in the figure library and put in at the caret.

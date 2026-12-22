@@ -11,7 +11,7 @@ use crate::settings::SettingsPage;
 use crate::theme::{Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use wisp_core::manuscript::MOST_LEVELS;
+use wisp_core::manuscript::{Format, MOST_LEVELS};
 use wisp_core::template::{self, BUILT_IN, Chosen, Template};
 
 /// The width of the names at the left.
@@ -96,26 +96,28 @@ impl Workspace {
     pub(crate) fn ask_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.write_template_remembered {
             let key = self.settings.default_template().key().to_string();
-            return self.write_new(&key, window, cx);
+            return self.write_new(&key, Format::from_key(&self.settings.write_format), window, cx);
         }
         self.modal_error.clear();
-        self.modal = Some(Modal::Template { chosen: self.settings.default_template().key().to_string(), remember: false });
+        self.modal = Some(Modal::Template { chosen: self.settings.default_template().key().to_string(), remember: false, format: Format::from_key(&self.settings.write_format) });
+        if self.settings.write_format == Format::Tex.key() { self.find_tex(false, cx) }
         window.focus(&self.focus);
         cx.notify();
     }
 
     /// The dialog's 新建: the manuscript, from the template looked at; ticked, it is the default and not asked again.
     pub(crate) fn submit_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Modal::Template { chosen, remember }) = &self.modal else { return };
-        let (key, remember) = (chosen.clone(), *remember);
+        let Some(Modal::Template { chosen, remember, format }) = &self.modal else { return };
+        let (key, remember, format) = (chosen.clone(), *remember, *format);
         self.modal = None;
         if remember {
             self.settings.write_template = key.clone();
             self.settings.write_template_remembered = true;
+            self.settings.write_format = format.key().to_string();
             self.save_settings(cx);
         }
-        self.write_new(&key, window, cx);
-        if remember { self.say(t("以后新建稿件直接用这个模板；在 设置 › 写作 里可以改。"), cx) }
+        self.write_new(&key, format, window, cx);
+        if remember { self.say(t("以后新建稿件直接用这个模板和格式；在 设置 › 写作 里可以改。"), cx) }
     }
 
     /// The fields on 设置 › 写作 are those of the default when it is one of the person's own, and none else.
@@ -282,15 +284,24 @@ impl Workspace {
             .child(group(
                 None,
                 vec![
-                    row(t("新建稿件时选择模板"), Some(t("关掉后，新建稿件直接用上面选中的默认模板。").into()), switch("write-template-ask", !self.settings.write_template_remembered).on_click(self.on(Cmd::Template(Do::Ask), cx))).into_any_element(),
+                    row(t("新建稿件的格式"), Some(t("Markdown，或用本机的 TeX 排版的 LaTeX。新建时还可以改，写了内容以后不能换。").into()), crate::settings::segmented("write-format-default", vec![("Markdown", Cmd::Tex(crate::write_tex::Do::NewFormat(Format::Markdown))), ("LaTeX", Cmd::Tex(crate::write_tex::Do::NewFormat(Format::Tex)))], (self.settings.write_format == Format::Tex.key()) as usize, self, cx)).into_any_element(),
+                    row(t("新建稿件时选择模板"), Some(t("关掉后，新建稿件直接用上面选中的默认模板和格式。").into()), switch("write-template-ask", !self.settings.write_template_remembered).on_click(self.on(Cmd::Template(Do::Ask), cx))).into_any_element(),
                 ],
             ))
     }
 
     /// 新建稿件's dialog: which template, the default looked at first.
     pub(crate) fn render_template_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let Some(Modal::Template { chosen, remember }) = &self.modal else { return None };
+        let Some(Modal::Template { chosen, remember, format }) = &self.modal else { return None };
         let width = 640.;
+        // What it is written in: it cannot be changed once something is. Of LaTeX, whether this computer can set it.
+        let tex = *format == Format::Tex;
+        let (said, color): (SharedString, Hsla) = if !tex { (t("所见即所得地写，导出 Word、Markdown 或 LaTeX").into(), Theme::text_tertiary()) } else if self.tex_found.none() { (t("没有找到 TeX：能写、能预览，排成 PDF 前要先装").into(), Theme::warning()) } else if self.tex_found.engine().is_some() { (tf!("写 LaTeX，边写边看；用 {} 排成 PDF", "Write LaTeX and see it as you go; {} sets the PDF", self.tex_found.line().0).into(), Theme::text_tertiary()) } else { (t("写 LaTeX，边写边看；用你电脑上的 TeX 排成 PDF").into(), Theme::text_tertiary()) };
+        let format_row = div().flex().flex_none().items_center().gap(px(12.)).px(px(20.)).pb(px(12.))
+            .child(div().flex_none().text_size(text_px(13.)).child(t("格式")))
+            .child(crate::settings::segmented("write-format", vec![("Markdown", Cmd::Tex(crate::write_tex::Do::Format(Format::Markdown))), ("LaTeX", Cmd::Tex(crate::write_tex::Do::Format(Format::Tex)))], tex as usize, self, cx))
+            .child(div().flex_1().min_w_0().text_size(text_px(12.)).line_height(text_px(17.)).text_color(color).child(said))
+            .when(tex && self.tex_found.none(), |d| d.child(ui::ghost_button("write-format-tex", None, Some(t("去设置").into())).text_size(text_px(12.)).text_color(Theme::accent()).on_click(self.on(Cmd::Tex(crate::write_tex::Do::Settings), cx))));
         let remember_row = div()
             .id("write-template-remember")
             .flex()
@@ -306,6 +317,7 @@ impl Workspace {
             ui::dialog(width)
                 .child(div().flex().items_center().justify_between().pr(px(14.)).child(ui::dialog_title(t("新建稿件"))).child(ui::ghost_button("write-template-manage", None, Some(t("修改模板…").into())).text_size(text_px(12.)).text_color(Theme::accent()).on_click(self.on(Cmd::Template(Do::Manage), cx))))
                 .child(div().px(px(20.)).pt(px(4.)).pb(px(10.)).child(self.template_list(chosen, |key| Cmd::Template(Do::Look(key)), false, width - 40., Some(300.), window, cx)))
+                .child(format_row)
                 .child(
                     div()
                         .flex()

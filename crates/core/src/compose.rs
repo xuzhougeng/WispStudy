@@ -43,13 +43,13 @@ fn names(sections: &[Section]) -> String {
 /// The outline as the tools say it: each section with its number (3.1 is the first subsection of the third section) and level.
 pub fn outline_of(manuscript: &Manuscript) -> Vec<Value> {
     let numbers = manuscript::numbers(&manuscript.sections);
-    manuscript.sections.iter().zip(numbers).map(|(s, number)| json!({"id": s.id, "number": number, "level": s.level, "name": s.name, "kind": s.kind, "characters": s.body.chars().count(), "words": manuscript::text_length(&s.body).0})).collect()
+    manuscript.sections.iter().zip(numbers).map(|(s, number)| json!({"id": s.id, "number": number, "level": s.level, "name": s.name, "kind": s.kind, "characters": s.body.chars().count(), "words": s.format.length(&s.body).0})).collect()
 }
 
 /// How long the whole of a manuscript is, as its outline counts each section (`manuscript::text_length`): what a
 /// tool says beside the sections' own, so that nobody has to add them up or count the text again.
 pub fn words_of(manuscript: &Manuscript) -> usize {
-    manuscript.sections.iter().map(|s| manuscript::text_length(&s.body).0).sum()
+    manuscript.sections.iter().map(|s| s.format.length(&s.body).0).sum()
 }
 
 /// The manuscript `wanted` names by id or title; the only one when nothing is said.
@@ -104,7 +104,7 @@ fn keep(store: &mut Store, manuscript: &Manuscript, section: &Section, body: &st
         "section": {"id": section.id, "name": section.name},
         "edited": changed,
         "characters": body.chars().count(),
-        "words": manuscript::text_length(body).0,
+        "words": section.format.length(body).0,
     });
     if !unknown.is_empty() { out["unknownCitations"] = json!(unknown) }
     Ok(out)
@@ -225,7 +225,7 @@ pub fn edit(store: &mut Store, args: &Value) -> Result<Value> {
     let mut body = section.body.clone();
     let (mut changed, mut missed, mut near) = (0, vec![], None);
     for one in edits {
-        let (old, new) = (one["old"].as_str().unwrap_or(""), keyed(one["new"].as_str().unwrap_or(""), &index));
+        let (old, new) = (one["old"].as_str().unwrap_or(""), section.format.cited(keyed(one["new"].as_str().unwrap_or(""), &index)));
         match revise::place(&body, &Edit { old: old.to_string(), new }, near) {
             Placed::At(range, new) => {
                 near = Some(range.start + new.len());
@@ -253,7 +253,7 @@ pub fn write(store: &mut Store, args: &Value) -> Result<Value> {
     let Some(text) = args["text"].as_str() else { bail!("用 text 给出这一节完整的新正文。只改其中几处，用 edit_section。") };
     let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
-    let text = keyed(text.trim(), &index);
+    let text = section.format.cited(keyed(text.trim(), &index));
     let held = section.body.trim();
     if text.is_empty() && !held.is_empty() { bail!("text 是空的：不会把写了内容的一节清空。要删去一段，用 edit_section 并把 new 留空。") }
     if text == held { return keep(store, &manuscript, &section, &section.body, 0, &index) }
@@ -319,7 +319,7 @@ pub fn proposed(store: &Store, args: &Value, sources: &[Source]) -> Option<Propo
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
     let mut args = args.clone();
     label_citations(&mut args, sources, &index);
-    let after = Some(keyed(args["text"].as_str()?.trim(), &index)).filter(|text| !text.is_empty())?;
+    let after = Some(section.format.cited(keyed(args["text"].as_str()?.trim(), &index))).filter(|text| !text.is_empty())?;
     let replacing = Replacing::of(&section.body, &after)?;
     Some(Proposed { section: section.id, before: section.body.trim().to_string(), after, replacing })
 }
@@ -476,7 +476,7 @@ pub fn note(asked: &Asked) -> String {
     for (section, number) in manuscript.sections.iter().zip(manuscript::numbers(&manuscript.sections)) {
         let kind = SECTIONS.iter().find(|(key, _)| *key == section.kind).map_or(section.kind.as_str(), |(_, name)| name);
         // As the outline beside the conversation counts it: letters of Chinese (字), words of a language that spaces them (词).
-        let length = if section.body.trim().is_empty() { "未写".to_string() } else { manuscript::length_said(&section.body) };
+        let length = if section.body.trim().is_empty() { "未写".to_string() } else { manuscript::length_said(&section.reads(&section.body)) };
         let indent = "  ".repeat(section.level.saturating_sub(1) as usize);
         out.push_str(&format!("{indent}{number} {} · {} · {kind} · {length}{}\n", section.id, section.name, if section.id == asked.showing { " ← 右边正显示这一节" } else { "" }));
     }
@@ -512,6 +512,14 @@ pub fn note(asked: &Asked) -> String {
 - 只做用户要求的范围。删去或合并写了内容的节、大段删改之前，先在对话里说明并征得同意；整节重写会让一节少掉一大半文字时，窗口还会再问用户一次。",
         by_example(&written_in)
     ));
+    if manuscript.format == manuscript::Format::Tex {
+        // The two lines about Markdown give way to what its text is written in: the rest is the same for every manuscript.
+        let (from, to) = (out.find(&format!("- 正文用{language}写，是 Markdown")).unwrap_or(out.len()), out.find("- 只做用户要求的范围").unwrap_or(out.len()));
+        if from < to { out.replace_range(from..to, &format!("- 正文用{language}写，是 LaTeX：这份稿件由用户电脑上的 TeX 编译，工具说明里关于 Markdown 的话对它不适用，不要写 Markdown 记号（**、#、竖线表格）。节的名称不要作为 \\section 写进正文；不写 \\documentclass、\\begin{{document}}、\\usepackage 和 \\bibliography，常用宏包按用到的命令自动载入。\n\\
+- 公式写 $…$ 和 equation、align 环境；表格用 table 加 tabular，booktabs 的三线，\\multicolumn、\\multirow 合并单元格；图保留原有的 \\includegraphics 地址。图、表、公式用 \\label 和 \\ref 相互引用，编号由 LaTeX 给，不要手写。正文里的 % & _ # 写成 \\% \\& \\_ \\#。\n\\
+- 引用照上面说的用 [P3 p.5 \"…\"] 写，写入时会换成 \\citep{{Key}}；作者是句子成分时用稿件已有的引用键写 \\citet{{Key}}。\n")) }
+        if !manuscript.preamble.trim().is_empty() { out.push_str(&format!("\n- 用户的导言区里已有这些定义，可以直接用，不要再定义：\n```latex\n{}\n```", manuscript.preamble.trim().chars().take(4000).collect::<String>())) }
+    }
     if beside.is_some() {
         out.push_str("\n- 用户说到译文、另一种语言的那一版、「这一段对应的英文」这样的话时，要改的是译稿，不是主稿：先用 read_translation 读那一节的原文和译文对照，找到那一段，再用 edit_translation 逐处改，或用 write_translation 写出整段的译文。这三个工具不动主稿，edit_section、write_section 不动译稿。主稿改了以后，翻译模型译的段落会自己跟着重译，不用你去改；用户改过的译文（state 是 edited）只按用户说的改，别的一字不动。");
     }

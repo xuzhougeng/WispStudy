@@ -577,7 +577,7 @@ impl Workspace {
 }
 
 /// One step: its number (a tick once it is seen to be done), what to do, and where that is done.
-fn step(number: usize, done: bool, title: &'static str, body: &'static str, control: Option<AnyElement>, under: Option<AnyElement>) -> AnyElement {
+pub(crate) fn step(number: usize, done: bool, title: &'static str, body: &'static str, control: Option<AnyElement>, under: Option<AnyElement>) -> AnyElement {
     let mark = div().flex().flex_none().items_center().justify_center().mt(px(1.)).size(text_px(20.)).rounded_full().text_size(text_px(12.)).font_weight(FontWeight::SEMIBOLD);
     let mark = if done { mark.bg(Theme::success()).child(ui::icon("check", 12., Theme::on_accent())) } else { mark.bg(Theme::accent_soft()).text_color(Theme::accent()).child(number.to_string()) };
     div().flex().items_start().w_full().gap(px(12.)).px(px(16.)).py(px(12.))

@@ -295,6 +295,8 @@ pub struct Writing {
     /// What became of the citations of the files manuscripts were made of since the library was opened, by
     /// manuscript: said over each until it is put away (`cite_note.rs`).
     pub cite_notes: HashMap<String, crate::cite_note::CiteNote>,
+    /// A manuscript in LaTeX set by the person's TeX: its pages, and what LaTeX had to say (`write_tex.rs`).
+    pub tex: crate::write_tex::Setting,
     /// Whose each block of the section on show is (`signing.rs`).
     pub signing: crate::signing::Signing,
     /// The comments on the manuscript, and the assistant's review (`comments.rs`).
@@ -678,6 +680,8 @@ pub struct Workspace {
     pub(crate) mcp: crate::mcp_server::Served,
     /// The phones paired with this computer, answered through the relay (`remote.rs`).
     pub(crate) phones: crate::remote::Phones,
+    /// The TeX of this computer, once something asked for it (`tex_page.rs`).
+    pub(crate) tex_found: crate::tex_page::Found,
     /// What the system opens PDFs with, as it last said (`default_reader.rs`).
     pub(crate) default_reader: Option<crate::default_reader::Reader>,
     /// 设置, shown instead of the home page or the library while it is open.
@@ -1162,7 +1166,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), elsewhere: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), phones: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), elsewhere: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), phones: Default::default(), tex_found: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if first && this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1583,7 +1587,7 @@ impl Workspace {
         subscriptions.extend(heard);
         let seek = crate::write_seek::Seek::new(&mut subscriptions, cx);
         let translate = crate::write_translate::Translating::new(&mut subscriptions, cx);
-        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, flow: Default::default(), facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, about: None, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), cite_notes: HashMap::new(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), turn: Default::default(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false, others_seen: store.others_mark().unwrap_or_default() };
+        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, flow: Default::default(), facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, about: None, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), cite_notes: HashMap::new(), tex: Default::default(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), turn: Default::default(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false, others_seen: store.others_mark().unwrap_or_default() };
         let citing = crate::cite::Citing::new(&store, &writing.manuscript, &mut subscriptions, cx);
         let glossary = crate::glossary::Glossary::new(&mut subscriptions, window, cx);
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);

@@ -141,7 +141,7 @@ fn windows_python() -> Option<PathBuf> {
 
 /// A path as set, with a leading `~` read as the home folder (it is quoted on the command line, where a shell would
 /// not); none when nothing is set.
-fn home(path: &str) -> Option<String> {
+pub(crate) fn home(path: &str) -> Option<String> {
     let path = path.trim().trim_matches('"');
     if path.is_empty() { return None }
     let rest = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"));
@@ -154,7 +154,7 @@ fn home(path: &str) -> Option<String> {
 
 /// A program's path as one word of a command line: as it is when it needs no quoting, otherwise in single quotes for
 /// a POSIX shell and in double ones for `cmd`.
-fn quoted(path: &str, windows: bool) -> String {
+pub(crate) fn quoted(path: &str, windows: bool) -> String {
     let plain = !path.is_empty() && path.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:+@%=".contains(c) || (windows && c == '\\'));
     if plain { path.to_string() } else if windows { format!("\"{path}\"") } else { format!("'{}'", path.replace('\'', "'\\''")) }
 }
