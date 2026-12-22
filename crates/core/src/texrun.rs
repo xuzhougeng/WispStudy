@@ -266,10 +266,13 @@ mod tests {
 
     #[test]
     fn a_program_is_known_by_its_name_and_the_others_stand_beside_it() {
-        let live = Engine::of("/Library/TeX/texbin/xelatex");
-        assert_eq!((live.kind, live.folder()), (Kind::Distribution, Some(Path::new("/Library/TeX/texbin"))));
+        // On Windows a path with no drive is not a whole one.
+        let bin = if cfg!(windows) { "C:/texlive/2026/bin/windows" } else { "/Library/TeX/texbin" };
+        let live = Engine::of(&format!("{bin}/xelatex"));
+        assert_eq!((live.kind, live.folder()), (Kind::Distribution, Some(Path::new(bin))));
+        assert_eq!(Engine::of("xelatex").folder(), None);
         let programs = |engine: &Engine, xelatex, bib| engine.steps(xelatex, bib).into_iter().map(|step| step.program).collect::<Vec<_>>();
-        assert_eq!(programs(&live, false, true), ["/Library/TeX/texbin/pdflatex", "/Library/TeX/texbin/bibtex", "/Library/TeX/texbin/pdflatex", "/Library/TeX/texbin/pdflatex"]);
+        assert_eq!(programs(&live, false, true), ["pdflatex", "bibtex", "pdflatex", "pdflatex"].map(|name| format!("{bin}/{name}")));
         assert_eq!(programs(&Engine::of("C:\\texlive\\2026\\bin\\windows\\pdflatex.exe"), true, false), ["C:\\texlive\\2026\\bin\\windows\\xelatex.exe"; 2]);
         assert_eq!(programs(&Engine::of("xelatex"), true, false), ["xelatex"; 2]);
         let tectonic = Engine::of("/opt/homebrew/bin/tectonic");
