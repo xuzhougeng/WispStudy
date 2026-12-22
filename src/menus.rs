@@ -84,6 +84,8 @@ pub enum MenuKind {
     ManuscriptExport,
     /// 导出 › 只导出一节…: the sections of the manuscript, each leading to `SectionExport`.
     ExportParts,
+    /// 导出 › 排版…: how its Word and LaTeX files are laid out (`typeset::LAYOUTS`).
+    ManuscriptLayout,
     /// What a section with what is under it is written out as (#825).
     SectionExport(String),
     WriteLanguage,
@@ -91,6 +93,8 @@ pub enum MenuKind {
     ManuscriptAbout,
     /// What the bar over a manuscript has no room for in a narrow column (`manuscripts::BAR_NO_TOOLS`).
     ManuscriptMore,
+    /// 插入表格: the tables there are to begin with.
+    InsertTable,
     /// 小游戏: what a double click on the researcher offers (`play.rs`).
     Games,
     /// 译文对照: the language the manuscript is read beside.
@@ -447,7 +451,7 @@ impl Workspace {
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));
                 items.push(item(t("手动录入…"), Cmd::AddManual));
             }
-            MenuKind::Manuscripts | MenuKind::Section(_) | MenuKind::ManuscriptExport | MenuKind::ExportParts | MenuKind::SectionExport(_) | MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::ManuscriptMore => (items, breaks) = self.manuscript_menu(&kind, cx),
+            MenuKind::Manuscripts | MenuKind::Section(_) | MenuKind::ManuscriptExport | MenuKind::ExportParts | MenuKind::ManuscriptLayout | MenuKind::SectionExport(_) | MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::ManuscriptMore | MenuKind::InsertTable => (items, breaks) = self.manuscript_menu(&kind, cx),
             MenuKind::WriteFacingLanguage => (items, breaks) = self.translate_facing_menu(),
             MenuKind::TranslateLanguage => (items, breaks) = self.translate_language_menu(),
             MenuKind::TranslateExport => (items, breaks) = self.translate_export_menu(),

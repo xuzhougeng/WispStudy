@@ -34,6 +34,7 @@ use wisp_core::bilingual::{self, Kind};
 use wisp_core::cite;
 use wisp_core::follow::{self, Kept, Part, State, Unit, Unready};
 use wisp_core::glossary;
+use crate::manuscripts::Beside;
 use wisp_core::manuscript::{self, LANGUAGES, Manuscript};
 use wisp_core::preview::Reading;
 use wisp_core::settings::Task;
@@ -47,6 +48,7 @@ use wisp_core::versions;
 pub enum ExportOut {
     Markdown,
     Docx,
+    Latex,
     Copy,
     BilingualMarkdown,
     BilingualDocx,
@@ -599,11 +601,13 @@ fn peek_told(me: WeakEntity<Workspace>, scroll: ScrollHandle, drawn_for: (usize,
     })
 }
 
-/// Format a manuscript's Markdown with CSL citations resolved and a formatted reference list appended when available.
-fn formatted_markdown(manuscript: &Manuscript, index: &cite::Index<'_>, style: &cite::Style) -> String {
+/// Format a manuscript's Markdown with CSL citations resolved and a formatted reference list appended when available,
+/// with the pictures of its tables that have merged cells.
+fn formatted_markdown(manuscript: &Manuscript, index: &cite::Index<'_>, style: &cite::Style) -> (String, Vec<manuscript::TablePicture>) {
     let bodies: Vec<&str> = manuscript.sections.iter().map(|s| s.body.as_str()).collect();
     let format = cite::Formatter::new(&bodies, index, style, &manuscript.language);
-    let mut formatted = manuscript.clone();
+    // The tables first: drawn, a citation the style raises is raised.
+    let (mut formatted, tables) = manuscript::tables_as_pictures(manuscript, &|text| format.apply_marked(text, index), &crate::diagram::families());
     for section in &mut formatted.sections {
         section.body = format.apply(&section.body, index);
     }
@@ -614,7 +618,7 @@ fn formatted_markdown(manuscript: &Manuscript, index: &cite::Index<'_>, style: &
         out.push_str(&entries.join("\n\n"));
         out.push('\n');
     }
-    out
+    (out, tables)
 }
 
 impl Workspace {
@@ -1815,7 +1819,7 @@ impl Workspace {
         self.translate_settled(&id, &code, cx);
         let name_lang = label(&LANGUAGES, &code).to_string();
         match out {
-            ExportOut::Docx => {
+            ExportOut::Docx | ExportOut::Latex => {
                 let Some(mut manuscript) = self.build_translated_manuscript(&id, &code) else { return };
                 if manuscript.sections.iter().all(|s| s.body.trim().is_empty()) { return self.fail(t("这份稿件还没有写什么。"), cx) }
                 // Disambiguate filename when title wasn't translated or matches primary.
@@ -1824,7 +1828,7 @@ impl Workspace {
                     let base = if primary_title.is_empty() { t(manuscript::UNTITLED).to_string() } else { primary_title };
                     manuscript.title = format!("{base}-{code}");
                 }
-                self.export_this(manuscript, ManuscriptExport::Docx, cx);
+                self.export_this(manuscript, if out == ExportOut::Latex { ManuscriptExport::Latex } else { ManuscriptExport::Docx }, cx);
             }
             ExportOut::Copy => {
                 let Some(manuscript) = self.build_translated_manuscript(&id, &code) else { return };
@@ -1836,22 +1840,22 @@ impl Workspace {
             ExportOut::Markdown => {
                 let Some(manuscript) = self.build_translated_manuscript(&id, &code) else { return };
                 if manuscript.sections.iter().all(|s| s.body.trim().is_empty()) { return self.fail(t("这份稿件还没有写什么。"), cx) }
-                let md = self.format_markdown_with_cites(&manuscript);
+                let (md, beside) = self.format_markdown_with_cites(&manuscript);
                 let primary_title = self.lib.as_ref().and_then(|l| l.writing.manuscripts.iter().find(|m| m.id == id)).map(|m| crate::i18n::manuscript_title(m).to_string()).unwrap_or_default();
                 let stem = if manuscript.title.trim().is_empty() || manuscript.title.trim() == primary_title {
                     format!("{}-{code}", crate::manuscripts::file_name(&primary_title))
                 } else {
                     crate::manuscripts::file_name(&manuscript.title)
                 };
-                self.save_exported_bytes(md.into_bytes(), "md", &stem, self.markdown_pictures(&manuscript), String::new(), cx);
+                self.save_exported_bytes(md.into_bytes(), "md", &stem, beside, String::new(), cx);
             }
             ExportOut::BilingualMarkdown => {
                 let Some(manuscript) = self.build_bilingual_manuscript(&id, &code) else { return };
                 if manuscript.sections.iter().all(|s| s.body.trim().is_empty()) { return self.fail(t("这份稿件还没有写什么。"), cx) }
-                let md = self.format_markdown_with_cites(&manuscript);
+                let (md, beside) = self.format_markdown_with_cites(&manuscript);
                 let base = self.lib.as_ref().and_then(|l| l.writing.manuscripts.iter().find(|m| m.id == id)).map(|m| crate::manuscripts::file_name(crate::i18n::manuscript_title(m))).unwrap_or_else(|| manuscript::UNTITLED.to_string());
                 let suffix = if crate::i18n::is_english() { format!("bilingual-{code}") } else { format!("双语对照-{code}") };
-                self.save_exported_bytes(md.into_bytes(), "md", &format!("{base}-{suffix}"), self.markdown_pictures(&manuscript), String::new(), cx);
+                self.save_exported_bytes(md.into_bytes(), "md", &format!("{base}-{suffix}"), beside, String::new(), cx);
             }
             ExportOut::BilingualDocx => {
                 let Some(manuscript) = self.build_bilingual_manuscript(&id, &code) else { return };
@@ -1862,17 +1866,19 @@ impl Workspace {
                 };
                 let base = self.lib.as_ref().and_then(|l| l.writing.manuscripts.iter().find(|m| m.id == id)).map(|m| crate::manuscripts::file_name(crate::i18n::manuscript_title(m))).unwrap_or_else(|| manuscript::UNTITLED.to_string());
                 let suffix = if crate::i18n::is_english() { format!("bilingual-{code}") } else { format!("双语对照-{code}") };
-                self.save_exported_bytes(bytes, "docx", &format!("{base}-{suffix}"), vec![], note, cx);
+                self.save_exported_bytes(bytes, "docx", &format!("{base}-{suffix}"), Beside::default(), note, cx);
             }
         }
     }
 
-    fn format_markdown_with_cites(&self, manuscript: &Manuscript) -> String {
-        let Some(lib) = self.lib.as_ref() else { return manuscript::markdown(manuscript) };
+    fn format_markdown_with_cites(&self, manuscript: &Manuscript) -> (String, Beside) {
+        let plain = || (manuscript::markdown(manuscript), Beside { pictures: self.markdown_pictures(manuscript), tables: vec![] });
+        let Some(lib) = self.lib.as_ref() else { return plain() };
         let style_key = if manuscript.cite_style.is_empty() { &self.settings.cite_style } else { &manuscript.cite_style };
-        let Ok(style) = wisp_core::csl::style(style_key, &self.data_root()) else { return manuscript::markdown(manuscript) };
+        let Ok(style) = wisp_core::csl::style(style_key, &self.data_root()) else { return plain() };
         let index = crate::cite::index(lib);
-        formatted_markdown(manuscript, &index, &style)
+        let (text, tables) = formatted_markdown(manuscript, &index, &style);
+        (text, Beside { pictures: self.markdown_pictures(manuscript), tables })
     }
 
     fn format_plain_with_cites(&self, manuscript: &Manuscript) -> String {
@@ -1893,7 +1899,7 @@ impl Workspace {
         out
     }
 
-    fn save_exported_bytes(&self, bytes: Vec<u8>, extension: &'static str, stem: &str, pictures: Vec<(String, std::path::PathBuf)>, note: String, cx: &mut Context<Self>) {
+    fn save_exported_bytes(&self, bytes: Vec<u8>, extension: &'static str, stem: &str, beside: Beside, note: String, cx: &mut Context<Self>) {
         let name = format!("{stem}.{extension}");
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
         let picked = self.pick_new_path(Pick::Manuscript, &directory, &name, cx);
@@ -1901,7 +1907,7 @@ impl Workspace {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(extension); }
                 let result = std::fs::write(&path, bytes);
-                let note = if result.is_ok() && !pictures.is_empty() { crate::manuscripts::pictures_beside(&path, &pictures) } else { note };
+                let note = if result.is_ok() { note + &beside.put(&path) } else { note };
                 this.update(cx, |this, cx| match result {
                     Ok(()) => this.say(tf!("已导出到 {}{note}", "Exported to {}{note}", path.display()), cx),
                     Err(err) => this.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
@@ -1984,12 +1990,13 @@ impl Workspace {
         let item = |label: String, out: ExportOut| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::Translate(Do::Export(code.clone(), out)) };
         let items = vec![
             item(tf!("Word（.docx）：{name}译稿", "Word (.docx): {name} version"), ExportOut::Docx),
+            item(tf!("LaTeX（.zip）：{name}译稿", "LaTeX (.zip): {name} version"), ExportOut::Latex),
             item(tf!("Markdown（.md）：{name}译稿", "Markdown (.md): {name} version"), ExportOut::Markdown),
             item(tf!("复制{name}译稿全文", "Copy full {name} version"), ExportOut::Copy),
             item(t("双语对照 Word（.docx）：原文 + 译稿").into(), ExportOut::BilingualDocx),
             item(t("双语对照 Markdown（.md）：原文 + 译稿").into(), ExportOut::BilingualMarkdown),
         ];
-        (items, vec![3])
+        (items, vec![4])
     }
 
     /// In the main top-bar 导出 menu: available whenever the current manuscript keeps ANY version (even while back in
@@ -2008,6 +2015,7 @@ impl Workspace {
             let name = label(&LANGUAGES, &code);
             for (what, kind) in [
                 ("Word（.docx）", ExportOut::Docx),
+                (t("LaTeX（.zip）"), ExportOut::Latex),
                 ("Markdown（.md）", ExportOut::Markdown),
                 (t("复制全文"), ExportOut::Copy),
                 (t("双语对照 Word（.docx）"), ExportOut::BilingualDocx),

@@ -275,7 +275,7 @@ mod tests {
         for text in body { xml.push_str(&para("", text)) }
         xml.push_str(&para("Heading1", "References"));
         for entry in list { xml.push_str(&para("", entry)) }
-        manuscript::word_file(&xml, "en")
+        manuscript::word_file(&xml, "en", Default::default())
     }
 
     const LIST: [&str; 6] = [

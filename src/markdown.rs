@@ -11,7 +11,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::rc::Rc;
 use wisp_core::ai::{self, Citation};
 use wisp_core::figref;
-use wisp_core::markdown::{Align, Block, Marker, Rich, parse};
+use wisp_core::markdown::{Align, Block, Marker, Merge, Rich, parse};
 use wisp_core::mermaid;
 
 /// What a click on a citation does.
@@ -513,32 +513,40 @@ fn block(block: &Block, links: &mut Draw) -> AnyElement {
         }
         Block::Quote(inner) => div().flex().flex_col().gap(theme::paragraph_gap(8.)).pl(px(12.)).border_l_2().border_color(Theme::line_strong()).text_color(Theme::text_secondary()).children(blocks(inner, links)).into_any_element(),
         Block::Rule => div().h(px(1.)).bg(Theme::line()).into_any_element(),
-        Block::Table { aligns, rows } => {
+        Block::Table { aligns, rows, spans } => {
             // Rows of cells, each column a share of the width: a cell's words wrap inside it. (As a grid, a cell
             // was measured for two lines and then drawn on one, over the cell beside it.)
-            let shares = column_shares(rows);
+            let shares = column_shares(rows, spans);
+            let heads = wisp_core::markdown::head_rows(spans);
             let mut lines: Vec<Div> = vec![];
             for (r, row) in rows.iter().enumerate() {
                 links.row = row_cited(row, links);
                 let mut cells: Vec<Div> = vec![];
                 for (c, cell) in row.iter().enumerate() {
+                    let span = spans[r][c];
+                    let own = matches!(span, Merge::Own { .. });
+                    // A place another cell reaches over is still one of the pieces `texts` counts; there is no text of it to select.
+                    if !own { links.layouts.push(None) }
+                    if span == Merge::Within { continue }
                     cells.push(
                         div()
-                            .w(relative(shares.get(c).copied().unwrap_or(0.)))
+                            .w(relative(shares.iter().skip(c).take(span.cols()).sum()))
                             .min_w_0()
                             .px(px(10.))
                             .py(px(6.))
                             .border_color(Theme::line())
                             .when(c > 0, |d| d.border_l_1())
-                            .map(|d| match aligns.get(c) {
-                                Some(Align::Center) => d.text_center(),
-                                Some(Align::Right) => d.text_right(),
-                                _ => d,
+                            // A cell that comes down from the row above has no line between.
+                            .when(r > 0 && own, |d| d.border_t_1())
+                            .map(|d| match wisp_core::markdown::side(aligns, spans, r, c) {
+                                Align::Center => d.text_center(),
+                                Align::Right => d.text_right(),
+                                Align::Left => d,
                             })
-                            .child(rich(cell, links)),
+                            .when(own, |d| d.child(rich(cell, links))),
                     );
                 }
-                lines.push(div().flex().w_full().border_color(Theme::line()).when(r > 0, |d| d.border_t_1()).when(r == 0, |d| d.bg(Theme::bg_sunken()).font_weight(FontWeight::MEDIUM)).children(cells));
+                lines.push(div().flex().w_full().when(r < heads || wisp_core::markdown::is_title(&spans[r]), |d| d.bg(Theme::bg_sunken()).font_weight(FontWeight::MEDIUM)).children(cells));
             }
             links.row = None;
             div().flex().flex_col().rounded(px(8.)).border_1().border_color(Theme::line()).overflow_hidden().text_size(text_px(13.)).line_height(theme::body_line(20.)).children(lines).into_any_element()
@@ -547,9 +555,9 @@ fn block(block: &Block, links: &mut Draw) -> AnyElement {
 }
 
 /// The share of a table's width each of its columns gets (`markdown::column_shares`, which a Word file follows too).
-fn column_shares(rows: &[Vec<Rich>]) -> Vec<f32> {
+fn column_shares(rows: &[Vec<Rich>], spans: &[Vec<Merge>]) -> Vec<f32> {
     let widths: Vec<Vec<usize>> = rows.iter().map(|row| row.iter().map(|cell| wisp_core::markdown::width(&cell.text)).collect()).collect();
-    wisp_core::markdown::column_shares(&widths)
+    wisp_core::markdown::column_shares(&wisp_core::markdown::shared_widths(&widths, spans))
 }
 
 /// What a click in a text leads to.
@@ -714,7 +722,7 @@ mod tests {
     use wisp_core::figref::{Key, Kind, Series};
     use gpui::{FontWeight, HighlightStyle};
     use wisp_core::ai;
-    use wisp_core::markdown::{Block, parse};
+    use wisp_core::markdown::{Block, Merge, Rich, parse};
 
     #[test]
     fn pieces_and_what_lies_between() {
@@ -732,16 +740,17 @@ mod tests {
     #[test]
     fn a_table_gives_its_columns_the_room_their_words_need() {
         let table = |text: &str| match parse(text).remove(0) {
-            Block::Table { rows, .. } => rows,
+            Block::Table { rows, spans, .. } => (rows, spans),
             other => panic!("a table: {other:?}"),
         };
+        let shares_of = |(rows, spans): (Vec<Vec<Rich>>, Vec<Vec<Merge>>)| column_shares(&rows, &spans);
         // A column of labels beside two of sentences: narrow, and the two alike.
-        let shares = column_shares(&table("| 维度 | 顶刊那几批，自造数据并做了功能验证的研究 | 子刊那批，多用已发布数据做二次挖掘的研究 |\n|---|---|---|\n| 数据来源 | 自造 | 二次挖掘 |"));
+        let shares = shares_of(table("| 维度 | 顶刊那几批，自造数据并做了功能验证的研究 | 子刊那批，多用已发布数据做二次挖掘的研究 |\n|---|---|---|\n| 数据来源 | 自造 | 二次挖掘 |"));
         assert!((shares.iter().sum::<f32>() - 1.).abs() < 1e-4 && shares[0] < 0.2 && shares[1] == shares[2], "{shares:?}");
         // Columns alike in what they hold share the width evenly, however short.
-        assert_eq!(column_shares(&table("| a | b |\n|---|---|\n| 1 | 2 |")), [0.5, 0.5]);
+        assert_eq!(shares_of(table("| a | b |\n|---|---|\n| 1 | 2 |")), [0.5, 0.5]);
         // One very long cell does not take the table: the short column keeps room for a word.
-        let shares = column_shares(&table(&format!("| P1 | {} |\n|---|---|\n| P2 | x |", "long ".repeat(60))));
+        let shares = shares_of(table(&format!("| P1 | {} |\n|---|---|\n| P2 | x |", "long ".repeat(60))));
         assert!(shares[0] > 0.15, "{shares:?}");
     }
 

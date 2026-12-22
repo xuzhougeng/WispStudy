@@ -1083,6 +1083,20 @@ impl Formatter {
         self.rich(text, index).text
     }
 
+    /// `apply` for a text that is still read as Markdown: a citation the style raises is in the carets that raise it.
+    pub fn apply_marked(&self, text: &str, index: &Index) -> String {
+        let rich = self.rich(text, index);
+        let mut raised: Vec<Range<usize>> = rich.looks.iter().filter(|(range, look)| look.sup && !range.is_empty()).map(|(range, _)| range.clone()).collect();
+        raised.sort_by_key(|range| range.start);
+        let (mut out, mut at) = (String::new(), 0);
+        for range in raised.into_iter().filter(|range| !rich.text[range.clone()].contains([' ', '^'])) {
+            if range.start < at { continue }
+            out.push_str(&format!("{}^{}^", &rich.text[at..range.start], &rich.text[range.clone()]));
+            at = range.end;
+        }
+        out + &rich.text[at..]
+    }
+
     /// The reference list in the style's order: each paper's id and its entry.
     pub fn references(&self) -> &[(String, Rich)] {
         &self.list
@@ -1153,6 +1167,16 @@ fn written_groups(text: &str, index: &Index) -> Vec<Vec<Cited>> {
         }
     }
     groups
+}
+
+/// The bracketed citations of a text whose every key names a paper, each by where it is written with the papers it
+/// cites, once each; and how many there are with a key nothing has.
+pub(crate) fn known_groups(text: &str, index: &Index) -> (Vec<(Range<usize>, Vec<String>)>, usize) {
+    let groups = written_groups(text, index);
+    let all = groups.len();
+    let known: Vec<_> = groups.iter().filter_map(|group| Some((group.first()?.group.clone(), cited_ids(group, |id| index.paper(id).is_some())?.into_iter().map(str::to_string).collect()))).collect();
+    let unknown = all - known.len();
+    (known, unknown)
 }
 
 /// Where each bracketed citation of a text ends, in order.
@@ -1681,6 +1705,10 @@ mod tests {
         assert_eq!(rich.text, "Roots 1 and shoots 2,3 [@Gone2000].");
         assert_eq!(linked(rich.clone()), [pair("1", "Zhang2024"), pair("2", "Smith2019"), pair("3", "Zhang2024b")]);
         assert!(rich.looks.iter().all(|(_, look)| look.sup) && !rich.looks.is_empty());
+        // For a text read as Markdown again, the carets that raise it are written about the same words.
+        let marked = format.apply_marked(one, &index);
+        assert_eq!(marked.replace('^', ""), rich.text);
+        assert!(rich.looks.iter().all(|(range, _)| marked.contains(&format!("^{}^", &rich.text[range.clone()]))), "{marked}");
         assert_eq!(format.apply(two, &index), "Again 1–4 (Zhang et al., 2024).");
         assert_eq!(format.references().len(), 4);
         assert!(format.references()[0].1.text.starts_with("1. Zhang, W., Li, Q. & Wang, F."), "{:?}", format.references()[0]);

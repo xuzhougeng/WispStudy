@@ -12,6 +12,7 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use wisp_core::manuscript::{self, LANGUAGES, Manuscript, Section};
 use wisp_core::structure::SECTIONS;
+use wisp_core::typeset::{LAYOUTS, Layout};
 
 /// What a manuscript is exported as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub enum ManuscriptExport {
     DocxZotero,
     /// One whose citations and list are EndNote's fields, with the cited works as an EndNote library (`.enl`) beside it.
     DocxEndNote,
+    /// A LaTeX project in a zip: the `.tex`, what it cites and its pictures (`wisp_core::latex`).
+    Latex,
     /// The whole text to the clipboard.
     Copy,
 }
@@ -194,31 +197,38 @@ pub(crate) fn pictures_beside(path: &std::path::Path, pictures: &[(String, std::
     }
 }
 
-/// Write SVG table assets beside a Markdown document.
-pub(crate) fn table_assets_beside(path: &std::path::Path, assets: &[wisp_core::manuscript::TableAsset]) -> String {
-    let beside = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-    let mut written = 0;
-    for asset in assets {
-        let target = beside.join(asset.path.replace('/', std::path::MAIN_SEPARATOR_STR));
-        let Some(bytes) = table_png(&asset.svg) else { continue };
-        if target.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok()) && std::fs::write(target, bytes).is_ok() { written += 1; }
-    }
-    if written == assets.len() {
-        tf!("（{written} 张表格图片在它旁边的 tables 文件夹里）", " ({written} table images in the tables folder beside it)")
-    } else {
-        tf!("（{written} 张表格图片已写入，{} 张没有写入）", " ({written} table images written, {} could not be written)", assets.len() - written)
+/// What goes beside a manuscript written as Markdown: the pictures it names, with where each is kept, and its tables with merged cells, drawn.
+#[derive(Default)]
+pub(crate) struct Beside {
+    pub pictures: Vec<(String, std::path::PathBuf)>,
+    pub tables: Vec<manuscript::TablePicture>,
+}
+
+impl Beside {
+    /// Put them beside the file written at `path`, and say so in words; nothing when there are none.
+    pub(crate) fn put(&self, path: &std::path::Path) -> String {
+        let pictures = if self.pictures.is_empty() { String::new() } else { pictures_beside(path, &self.pictures) };
+        let tables = if self.tables.is_empty() { String::new() } else { tables_beside(path, &self.tables) };
+        pictures + &tables
     }
 }
 
-fn table_png(svg: &str) -> Option<Vec<u8>> {
-    let mut fonts = resvg::usvg::fontdb::Database::new();
-    fonts.load_system_fonts();
-    let options = resvg::usvg::Options { fontdb: std::sync::Arc::new(fonts), ..Default::default() };
-    let tree = resvg::usvg::Tree::from_str(svg, &options).ok()?;
-    let size = tree.size().to_int_size();
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
-    pixmap.encode_png().ok()
+/// Draw the tables a Markdown file written at `path` shows as pictures at their places beside it, and say so in words.
+fn tables_beside(path: &std::path::Path, tables: &[manuscript::TablePicture]) -> String {
+    let beside = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let drawn = tables
+        .iter()
+        .filter(|table| {
+            let to = beside.join(table.address.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let Ok(bytes) = crate::diagram::svg_png(&table.svg, 2.) else { return false };
+            to.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok()) && std::fs::write(&to, bytes).is_ok()
+        })
+        .count();
+    if drawn == tables.len() {
+        tf!("（{drawn} 张有合并单元格的表格画成了图片，在它旁边的 tables 文件夹里）", " ({drawn} with merged cells drawn as pictures in the tables folder beside it)")
+    } else {
+        tf!("（有合并单元格的表格画成图片放在它旁边的 tables 文件夹里，{} 张没有写进去）", " (tables with merged cells are pictures in the tables folder beside it, {} could not be written)", tables.len() - drawn)
+    }
 }
 
 /// The size the words of a manuscript read through are set in.
@@ -719,7 +729,7 @@ impl Workspace {
             }
             Cmd::ExportManuscript(kind) => self.export_manuscript(kind, cx),
             Cmd::ExportPart(section, kind) => self.export_part(&section, kind, cx),
-            Cmd::InsertComplexTable => self.insert_complex_table(window, cx),
+            Cmd::InsertTable(kind) => self.insert_table(kind, window, cx),
             Cmd::WriteHistory => {
                 self.write_snapshot("leave");
                 let Some(lib) = self.lib.as_ref() else { return };
@@ -740,25 +750,25 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Insert a structured HTML table that the writer can edit in place. The
-    /// merged panel rows are preserved for Word and become an SVG sidecar in
-    /// Markdown exports.
-    fn insert_complex_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_ref() else { return };
-        let editor = lib.writing.editor.clone();
-        let mut panel_a = wisp_core::rich_table::Cell::new("Panel A").span(4, 1);
-        panel_a.header = true;
-        panel_a.align = wisp_core::rich_table::CellAlign::Center;
-        let mut panel_b = wisp_core::rich_table::Cell::new("Panel B").span(4, 1);
-        panel_b.header = true;
-        panel_b.align = wisp_core::rich_table::CellAlign::Center;
-        let mut headers = vec![wisp_core::rich_table::Cell::new("Group"), wisp_core::rich_table::Cell::new("A"), wisp_core::rich_table::Cell::new("B"), wisp_core::rich_table::Cell::new("Value")];
-        for cell in &mut headers { cell.header = true; }
-        let table = wisp_core::rich_table::Table::new(vec![vec![panel_a], headers, vec![wisp_core::rich_table::Cell::new("Control"), wisp_core::rich_table::Cell::new("1"), wisp_core::rich_table::Cell::new("2"), wisp_core::rich_table::Cell::new("3")], vec![panel_b], vec![wisp_core::rich_table::Cell::new("Treatment"), wisp_core::rich_table::Cell::new("4"), wisp_core::rich_table::Cell::new("5"), wisp_core::rich_table::Cell::new("6")]]);
-        let insertion = format!("\n\n{}\n\n", table.html());
-        self.write_snapshot("insert");
-        editor.update(cx, |input, cx| input.insert(&insertion, cx));
-        editor.read(cx).focus(window);
+    /// 插入表格: a table to write over, after the paragraph the caret is in.
+    fn insert_table(&mut self, kind: manuscript::Starter, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if lib.writing.section_id.is_empty() { return self.fail(t("没有放进去：先在大纲里选一节。"), cx) }
+        // Read through, the manuscript is not written in: the section is brought back to be.
+        lib.writing.reading = false;
+        let table = manuscript::starter(kind, lib.writing.language());
+        let first = lib.writing.editor.update(cx, |input, cx| {
+            let (at, words, lead) = manuscript::place_table(input.text(), input.caret(), table);
+            input.replace_range(at..at, &words, cx);
+            // The caret after the words of the first cell: selected, they would have the tools of a selection drawn over the table.
+            let first = at + lead + 2 + table[2..].find(" |").unwrap_or(0);
+            input.select_range(first..first, cx);
+            first
+        });
+        // The caret may have been out of sight, or never put anywhere: the table is shown where it went.
+        lib.writing.seek.reveal_at(first);
+        if let Some(lib) = self.lib.as_ref() { lib.writing.editor.read(cx).focus(window) }
+        if kind != manuscript::Starter::Plain { self.say(t("格子里只写 <，就并入左边一格；只写 ^，就并入上面一格。"), cx) }
     }
 
     /// The section dialog's or the history's button.
@@ -821,7 +831,7 @@ impl Workspace {
         // What a Word file was made of: said once it is written.
         let mut note = String::new();
         let mut records = vec![];
-        let mut table_assets = vec![];
+        let mut beside = Beside::default();
         let (bytes, extension) = match kind {
             // A part goes among other text, without the manuscript's title.
             ManuscriptExport::Copy if manuscript::is_part(&manuscript) => {
@@ -834,8 +844,8 @@ impl Workspace {
                 return self.say(t("已复制整份稿件。"), cx);
             }
             ManuscriptExport::Markdown => {
-                let (text, assets) = manuscript::markdown_with_table_images(&manuscript);
-                table_assets = assets;
+                let (text, others) = self.manuscript_markdown(&manuscript);
+                beside = others;
                 (text.into_bytes(), "md")
             }
             ManuscriptExport::Docx | ManuscriptExport::DocxTracked | ManuscriptExport::DocxZotero | ManuscriptExport::DocxEndNote => match self.manuscript_word(&manuscript, kind) {
@@ -843,6 +853,13 @@ impl Workspace {
                     note = word.note;
                     records = word.records;
                     (word.bytes, "docx")
+                }
+                Err(error) => return self.fail(error, cx),
+            },
+            ManuscriptExport::Latex => match self.manuscript_latex(&manuscript) {
+                Ok((bytes, said)) => {
+                    note = said;
+                    (bytes, "zip")
                 }
                 Err(error) => return self.fail(error, cx),
             },
@@ -855,17 +872,14 @@ impl Workspace {
         };
         let name = format!("{}.{extension}", file_name(&title));
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let pictures = if kind == ManuscriptExport::Markdown { self.markdown_pictures(&manuscript) } else { vec![] };
         let picked = self.pick_new_path(Pick::Manuscript, &directory, &name, cx);
-        let table_assets = table_assets.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(extension); }
                 let result = save_document(&path, &bytes, &records);
-                let note = if result.is_ok() && !pictures.is_empty() { pictures_beside(&path, &pictures) } else { note };
-                let table_note = if result.is_ok() && !table_assets.is_empty() { table_assets_beside(&path, &table_assets) } else { String::new() };
+                let note = if result.is_ok() { note + &beside.put(&path) } else { note };
                 this.update(cx, |this, cx| match result {
-                    Ok(beside) => this.say(tf!("已导出到 {}{note}{beside}{table_note}", "Exported to {}{note}{beside}{table_note}", path.display()), cx),
+                    Ok(library) => this.say(tf!("已导出到 {}{note}{library}", "Exported to {}{note}{library}", path.display()), cx),
                     Err(err) => this.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
                 })
                 .ok();
@@ -938,12 +952,49 @@ impl Workspace {
         Ok(WordExport { bytes: done.bytes, note, records: done.endnote_records })
     }
 
+    /// The manuscript as a LaTeX project in a zip, and what was done in words.
+    pub(crate) fn manuscript_latex(&self, manuscript: &Manuscript) -> Result<(Vec<u8>, String), String> {
+        let Some(lib) = self.lib.as_ref() else { return Err(String::new()) };
+        let style = wisp_core::csl::style(if manuscript.cite_style.is_empty() { &self.settings.cite_style } else { &manuscript.cite_style }, &self.data_root()).map_err(|err| tf!("没有导出，引用样式读不了：{err:#}", "Not exported, the citation style cannot be read: {err:#}"))?;
+        let project = lib.store.manuscript_latex(manuscript, &style).map_err(|err| tf!("没有导出：{err:#}", "Not exported: {err:#}"))?;
+        let mut said = vec![if project.xelatex { t("用 XeLaTeX 编译").to_string() } else { t("用 pdfLaTeX 或 XeLaTeX 编译").to_string() }];
+        if !project.pictures.is_empty() { said.push(tf!("图片 {} 张", "{} pictures", project.pictures.len())) }
+        if project.unknown > 0 { said.push(tf!("{} 处引用在文献库里找不到，留着原样", "{} citations not found in the library stay as written", project.unknown)) }
+        if !project.left_out.is_empty() { said.push(tf!("{} 张图片没有放进去（文件不在了，或是 LaTeX 不认的 WebP）", "{} pictures left out (file missing, or a WebP, which LaTeX does not take)", project.left_out.len())) }
+        Ok((project.zip(), tf!("（{}）", " ({})", said.join(if crate::i18n::is_english() { ", " } else { "，" }))))
+    }
+
+    /// How the manuscript's files are laid out from now on; the export menu opens again, to go on exporting.
+    pub(crate) fn set_manuscript_layout(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let id = lib.writing.manuscript.clone();
+        if let Err(err) = lib.store.set_manuscript_layout(&id, layout.key()) { return self.fail(format!("{err:#}"), cx) }
+        if let Some(manuscript) = lib.writing.manuscripts.iter_mut().find(|manuscript| manuscript.id == id) { manuscript.layout = layout.key().to_string() }
+        self.run(Cmd::OpenMenu(MenuKind::ManuscriptExport), window, cx)
+    }
+
     /// The pictures a manuscript's Markdown names, with where each is kept. The file names them by their place in
     /// the library (`figures/…`): copied to the same place beside it (`pictures_beside`), it reads the same there
     /// and Pandoc finds them.
     pub(crate) fn markdown_pictures(&self, manuscript: &Manuscript) -> Vec<(String, std::path::PathBuf)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         manuscript::pictures_used(manuscript).into_iter().map(|address| (address.clone(), lib.store.root().join(address.replace('/', std::path::MAIN_SEPARATOR_STR)))).collect()
+    }
+
+    /// A manuscript as a Markdown file has it, its citations as keys, and what goes beside the file.
+    fn manuscript_markdown(&self, manuscript: &Manuscript) -> (String, Beside) {
+        let pictures = self.markdown_pictures(manuscript);
+        let style = wisp_core::csl::style(if manuscript.cite_style.is_empty() { &self.settings.cite_style } else { &manuscript.cite_style }, &self.data_root());
+        let (shown, tables) = match (self.lib.as_ref(), style) {
+            (Some(lib), Ok(style)) => {
+                let index = crate::cite::index(lib);
+                let bodies: Vec<&str> = manuscript.sections.iter().map(|section| section.body.as_str()).collect();
+                let format = wisp_core::cite::Formatter::new(&bodies, &index, &style, &manuscript.language);
+                manuscript::tables_as_pictures(manuscript, &|text| format.apply_marked(text, &index), &crate::diagram::families())
+            }
+            _ => manuscript::tables_as_pictures(manuscript, &str::to_string, &crate::diagram::families()),
+        };
+        (manuscript::markdown(&shown), Beside { pictures, tables })
     }
 
     /// Write the manuscript on show as Markdown at `path`, its pictures beside it, without asking where: a scripted run's export.
@@ -960,13 +1011,11 @@ impl Workspace {
     }
 
     fn write_markdown_of(&mut self, manuscript: Manuscript, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        let pictures = self.markdown_pictures(&manuscript);
-        let (text, table_assets) = manuscript::markdown_with_table_images(&manuscript);
+        let (text, beside) = self.manuscript_markdown(&manuscript);
         match std::fs::write(&path, text) {
             Ok(()) => {
-                let picture_note = if pictures.is_empty() { String::new() } else { pictures_beside(&path, &pictures) };
-                let table_note = if table_assets.is_empty() { String::new() } else { table_assets_beside(&path, &table_assets) };
-                self.say(tf!("已导出到 {}{picture_note}{table_note}", "Exported to {}{picture_note}{table_note}", path.display()), cx)
+                let note = beside.put(&path);
+                self.say(tf!("已导出到 {}{note}", "Exported to {}{note}", path.display()), cx)
             }
             Err(err) => self.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
         }
@@ -976,6 +1025,15 @@ impl Workspace {
     pub(crate) fn write_word_to(&mut self, path: std::path::PathBuf, kind: ManuscriptExport, cx: &mut Context<Self>) {
         let Some(manuscript) = self.lib.as_ref().and_then(|l| l.writing.current()).cloned() else { return };
         self.write_word_of(manuscript, path, kind, cx)
+    }
+
+    /// Write the manuscript on show as a LaTeX project's zip at `path`, without asking where: a scripted run's export.
+    pub(crate) fn write_latex_to(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let Some(manuscript) = self.lib.as_ref().and_then(|l| l.writing.current()).cloned() else { return };
+        match self.manuscript_latex(&manuscript).and_then(|(bytes, said)| std::fs::write(&path, bytes).map(|_| said).map_err(|err| err.to_string())) {
+            Ok(said) => self.say(tf!("已导出到 {}{said}", "Exported to {}{said}", path.display()), cx),
+            Err(error) => self.fail(error, cx),
+        }
     }
 
     fn write_word_of(&mut self, manuscript: Manuscript, path: std::path::PathBuf, kind: ManuscriptExport, cx: &mut Context<Self>) {
@@ -1067,6 +1125,7 @@ impl Workspace {
                 items.push(item(t("Word（.docx）：引用交给 Zotero").into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxZotero)));
                 // And with EndNote: its fields, and the cited works as a library of EndNote's beside the file (`endnote`).
                 items.push(item(t("Word（.docx）：引用交给 EndNote，附文库（.enl）").into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxEndNote)));
+                items.push(item(t("LaTeX（.zip）").into(), false, Cmd::ExportManuscript(ManuscriptExport::Latex)));
                 items.push(item(t("复制全文").into(), false, Cmd::ExportManuscript(ManuscriptExport::Copy)));
                 // A part of it alone (#825): 摘要, or 结果 with its subsections.
                 if writing.current().is_some_and(|m| (0..m.sections.len()).filter(|&at| manuscript::written_under(&m.sections, at)).count() > 1) {
@@ -1086,8 +1145,9 @@ impl Workspace {
                     breaks.push(items.len());
                     items.extend(version);
                 }
-                // How it cites is the manuscript's own, chosen in a dialog of its own: the menu says which style it is.
+                // How its files are laid out and how it cites are the manuscript's own: the menu says which each is.
                 breaks.push(items.len());
+                items.push(MenuItem { label: t("排版…").into(), checked: false, note: writing.current().map(|m| t(Layout::from_key(&m.layout).label()).into()), cmd: Cmd::OpenMenu(MenuKind::ManuscriptLayout) });
                 items.push(MenuItem { label: t("引用样式…").into(), checked: false, note: Some(self.cite_style_name(&self.cite_style_key()).into()), cmd: Cmd::OpenCiteStyles });
             }
             MenuKind::ExportParts => {
@@ -1102,14 +1162,24 @@ impl Workspace {
                     items.push(MenuItem { label: format!("{indent}{name}").into(), checked: on, note, cmd: Cmd::OpenMenu(MenuKind::SectionExport(section.id.clone())) });
                 }
             }
+            MenuKind::ManuscriptLayout => {
+                let on = writing.current().map(|m| Layout::from_key(&m.layout)).unwrap_or_default();
+                for (layout, _, name, note) in LAYOUTS { items.push(MenuItem { label: t(name).into(), checked: layout == on, note: Some(t(note).into()), cmd: Cmd::SetManuscriptLayout(layout) }) }
+            }
             MenuKind::SectionExport(id) => {
                 // What the whole is exported as, but always a new Word file: revisions and the layout of a file it came from are the whole's.
                 let part = |kind| Cmd::ExportPart(id.clone(), kind);
                 items.push(item("Word（.docx）".into(), false, part(ManuscriptExport::Docx)));
                 items.push(item(t("Word（.docx）：引用交给 Zotero").into(), false, part(ManuscriptExport::DocxZotero)));
                 items.push(item(t("Word（.docx）：引用交给 EndNote，附文库（.enl）").into(), false, part(ManuscriptExport::DocxEndNote)));
+                items.push(item(t("LaTeX（.zip）").into(), false, part(ManuscriptExport::Latex)));
                 items.push(item("Markdown（.md）".into(), false, part(ManuscriptExport::Markdown)));
                 items.push(item(t("复制这一节").into(), false, part(ManuscriptExport::Copy)));
+            }
+            MenuKind::InsertTable => {
+                items.push(item(t("普通表格").into(), false, Cmd::InsertTable(manuscript::Starter::Plain)));
+                items.push(item(t("分组表头").into(), false, Cmd::InsertTable(manuscript::Starter::Grouped)));
+                items.push(item(t("分段小标题").into(), false, Cmd::InsertTable(manuscript::Starter::Titled)));
             }
             MenuKind::ManuscriptMore => {
                 // Under the names the bar gives them in a wide column; the way of looking in force is ticked.
@@ -1136,6 +1206,7 @@ impl Workspace {
                 let language = LANGUAGES.iter().find(|(code, _)| *code == writing.language()).map_or(writing.language(), |(_, name)| t(name));
                 let target = label(&LANGUAGES, self.write_facing_language());
                 items.push(MenuItem { label: t("写作语言…").into(), checked: false, note: Some(format!("{language} → {target}").into()), cmd: Cmd::OpenMenu(MenuKind::WriteLanguage) });
+                items.push(item(t("插入表格…").into(), false, Cmd::OpenMenu(MenuKind::InsertTable)));
                 items.push(item(t("历史").into(), false, Cmd::WriteHistory));
                 items.push(item(t("导出…").into(), false, Cmd::OpenMenu(MenuKind::ManuscriptExport)));
             }
@@ -1383,7 +1454,7 @@ impl Workspace {
                 if let Some((at, count)) = version { parts.push(58. + wide(&version_said(at, count, short))) }
                 parts.push(scaled(26.));
                 // 历史 and 导出, or ⋯ in their place.
-                if tools { parts.extend([30., button(t("插入表格")), button(t("导出"))]) } else { parts.push(30.) }
+                if tools { parts.extend([30., 30., button(t("导出"))]) } else { parts.push(30.) }
                 if draft { parts.push(30.) }
                 32. + parts.iter().sum::<f32>() + 4. * (parts.len() - 1) as f32
             };
@@ -1591,10 +1662,10 @@ impl Workspace {
                     // 修订模式: lit while the changes since it was turned on are marked (tracking.rs).
                     .child(self.render_track_button(cx))
                     .when(tools, |d| d.child(tool("write-history", "history", None).on_click(self.on(Cmd::WriteHistory, cx))))
-                    .when(tools, |d| d.child(tool("write-table", "table", Some(t("插入表格").into())).on_click(self.on(Cmd::InsertComplexTable, cx))))
+                    .when(tools, |d| d.child(tool("write-table", "table", None).tooltip(ui::tip(t("插入表格"))).on_click(self.on_menu(MenuKind::InsertTable, cx))))
                     .when(tools, |d| d.child(tool("write-export", "export", Some(t("导出").into())).on_click(self.on_menu(MenuKind::ManuscriptExport, cx))))
                     // What the bar has no room for, under the same names; the way of looking in force is ticked there.
-                    .when(!tools, |d| d.child(tool("write-more", "ellipsis", None).tooltip(ui::tip(t("更多：引用卡片、预览、铺满、写作语言、历史、导出"))).on_click(self.on_menu(MenuKind::ManuscriptMore, cx))))
+                    .when(!tools, |d| d.child(tool("write-more", "ellipsis", None).tooltip(ui::tip(t("更多：引用卡片、预览、铺满、写作语言、插入表格、历史、导出"))).on_click(self.on_menu(MenuKind::ManuscriptMore, cx))))
                     // Beside a draft's conversation the manuscript can be closed: the conversation has the page, 稿件 in its header brings it back.
                     .when(self.in_draft(), |d| d.child(ui::ghost_button("draft-manuscript-close", Some("x"), None).h(text_px(26.)).px(px(7.)).tooltip(ui::tip(t("关闭稿件：对话占满页面，稿件留在对话里，点对话上方的「稿件」再打开"))).on_click(self.on(Cmd::Draft(crate::draft::Do::Manuscript(false)), cx)))),
             )

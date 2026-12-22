@@ -30,7 +30,7 @@
 
 use crate::ai::diff_tokens;
 use crate::manuscript::{crc32, xml_escape as escape};
-pub use crate::markdown::Align;
+pub use crate::markdown::{Align, Merge};
 pub use crate::pptx::Picture;
 use anyhow::{Result, anyhow, bail};
 use std::collections::BTreeMap;
@@ -2785,61 +2785,56 @@ pub struct Table {
     /// The first row is the header. A cell is its paragraphs, each with its looks, its links and its comments; one
     /// without any is empty.
     pub rows: Vec<Vec<Vec<Wanted>>>,
-    /// Cell spans in the same shape as `rows`. A zero `rowspan` marks a
-    /// continuation cell for a vertical merge.
-    pub spans: Vec<Vec<CellSpan>>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CellSpan {
-    pub colspan: usize,
-    pub rowspan: usize,
+    /// Which of them are merged, place by place as `rows` (`markdown::Merge`); one that reaches past it is a cell of its own.
+    pub spans: Vec<Vec<Merge>>,
 }
 
 /// The width of the text on a page a document is made with here (`manuscript::docx`), in twentieths of a point:
 /// A4 with inch margins. What a table is as wide as in a file that does not say its page.
 const TEXT_WIDTH: u32 = 9026;
 
-/// The width of the text where a document ends, in twentieths of a point: the page without its margins.
+/// The width of the text where a document ends, in twentieths of a point: the page without its margins, one of its
+/// columns where it has several of a width.
 fn text_width(xml: &str) -> u32 {
     let section = xml.rfind("<w:sectPr").map_or("", |at| &xml[at..]);
     let read = |element: &str, name: &str| section.find(&format!("<{element} ")).and_then(|at| attr(open_tag(&section[at..]), name)).and_then(|value| value.parse::<u32>().ok());
+    let columns = read("w:cols", "w:num").unwrap_or(1).max(1);
+    let between = read("w:cols", "w:space").unwrap_or(720) * (columns - 1);
     match (read("w:pgSz", "w:w"), read("w:pgMar", "w:left"), read("w:pgMar", "w:right")) {
-        (Some(page), Some(left), Some(right)) if page > left + right + 1440 => page - left - right,
+        (Some(page), Some(left), Some(right)) if page > left + right + between + 1440 * columns => (page - left - right - between) / columns,
         _ => TEXT_WIDTH,
     }
 }
 
 impl Table {
+    /// How many letters each column holds at the most.
+    pub fn letters(&self) -> Vec<usize> {
+        let widths: Vec<Vec<usize>> = self.rows.iter().map(|row| row.iter().map(|cell| cell.iter().map(|para| crate::markdown::width(&para.text)).max().unwrap_or(0)).collect()).collect();
+        let widths = crate::markdown::shared_widths(&widths, &self.spans);
+        (0..widths.iter().map(Vec::len).max().unwrap_or(0)).map(|c| widths.iter().filter_map(|row| row.get(c)).copied().max().unwrap_or(0)).collect()
+    }
+
     /// The paragraphs of its cells, row by row.
     pub fn paragraphs_mut(&mut self) -> impl Iterator<Item = &mut Wanted> {
         self.rows.iter_mut().flatten().flatten()
     }
 
     /// The table as Word's, `width` wide: a grid of thin lines, the columns sharing the width by what they hold
-    /// (`markdown::column_shares`, as the app draws it), the first row in bold and said again at the top of each
-    /// page the table goes on to. A cell's paragraph is one of the document's own style without its indent, its
+    /// (`markdown::column_shares`, as the app draws it), its head (`markdown::head_rows`) in bold and said again at the top of
+    /// each page the table goes on to, a title across it in bold too, merged cells as Word merges them. A cell's paragraph is one of the document's own style without its indent, its
     /// text set by `rpr`; `set` gives each its looks, links and comments. With `track`, every row is one put in.
     fn xml(&self, width: u32, rpr: &str, mut track: Option<&mut Track>, set: &mut dyn FnMut(String, &Wanted) -> String) -> String {
-        let columns = self.rows.iter().enumerate().map(|(r, row)| row.iter().enumerate().map(|(c, _)| self.spans.get(r).and_then(|spans| spans.get(c)).map_or(1, |span| span.colspan.max(1))).sum::<usize>()).max().unwrap_or(0).max(1);
-        let widths: Vec<Vec<usize>> = self.rows.iter().enumerate().map(|(r, row)| {
-            let mut expanded = vec![0; columns];
-            let mut col = 0;
-            for (c, cell) in row.iter().enumerate() {
-                let span = self.spans.get(r).and_then(|spans| spans.get(c)).copied().unwrap_or(CellSpan { colspan: 1, rowspan: 1 });
-                let colspan = span.colspan.max(1);
-                let words = cell.iter().map(|para| crate::markdown::width(&para.text)).max().unwrap_or(0) / colspan;
-                for width in expanded.iter_mut().skip(col).take(colspan) { *width = (*width).max(words); }
-                col += colspan;
-            }
-            expanded
-        }).collect();
+        let columns = self.rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
+        let spans: Vec<Vec<Merge>> = (0..self.rows.len()).map(|r| (0..columns).map(|c| self.spans.get(r).and_then(|row| row.get(c)).copied().unwrap_or(Merge::ONE)).collect()).collect();
+        let heads = crate::markdown::head_rows(&spans);
+        let widths: Vec<Vec<usize>> = self.rows.iter().map(|row| row.iter().map(|cell| cell.iter().map(|para| crate::markdown::width(&para.text)).max().unwrap_or(0)).collect()).collect();
+        let widths = crate::markdown::shared_widths(&widths, &spans);
         let shares = crate::markdown::column_shares(&widths);
         let mut wide: Vec<u32> = (0..columns).map(|c| (width as f32 * shares.get(c).copied().unwrap_or(1. / columns as f32)) as u32).collect();
         // No column narrower than its longest word, which would else be broken inside it ("Record|s"): what it
         // lacks is taken from the columns wider than theirs, by how much wider, when the table has room for it.
         let least: Vec<u32> = (0..columns).map(|c| {
-            let words = self.rows.iter().filter_map(|row| row.get(c)).flatten().flat_map(|para| para.text.split_whitespace()).map(crate::markdown::width).max().unwrap_or(0);
+            let words = self.rows.iter().zip(&spans).filter(|(_, spans)| matches!(spans[c], Merge::Own { cols: 1, .. })).filter_map(|(row, _)| row.get(c)).flatten().flat_map(|para| para.text.split_whitespace()).map(crate::markdown::width).max().unwrap_or(0);
             words as u32 * WORD_TWIPS + 216 + 60
         }).collect();
         if least.iter().sum::<u32>() <= width {
@@ -2858,36 +2853,40 @@ impl Table {
         // no other line.
         let rule = |side: &str, size: u32| format!("<w:{side} w:val=\"single\" w:sz=\"{size}\" w:space=\"0\" w:color=\"auto\"/>");
         let borders: String = [rule("top", 12), rule("left", 0).replace("single", "nil"), rule("bottom", 12), rule("right", 0).replace("single", "nil"), rule("insideH", 0).replace("single", "nil"), rule("insideV", 0).replace("single", "nil")].concat();
-        let under_head = format!("<w:tcBorders>{}</w:tcBorders>", rule("bottom", 6));
+        let ruled_under = format!("<w:tcBorders>{}</w:tcBorders>", rule("bottom", 6));
         let grid: String = wide.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect();
         let mut out = format!("<w:tbl><w:tblPr><w:tblW w:w=\"{width}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>{grid}</w:tblGrid>");
         let bold = with_look(rpr, Look { bold: true, ..Default::default() });
         for (r, row) in self.rows.iter().enumerate() {
             // A row is not broken over two pages; the table is kept on one where it fits (its cells keep with the next row).
-            let head = if r == 0 { "<w:cantSplit/><w:tblHeader/>" } else { "<w:cantSplit/>" };
+            let head = if r < heads { "<w:cantSplit/><w:tblHeader/>" } else { "<w:cantSplit/>" };
             let keep = if r + 1 < self.rows.len() { "<w:keepNext/>" } else { "" };
             let put_in = track.as_deref_mut().map(|track| format!("<w:ins{}/>", track.attrs())).unwrap_or_default();
             out.push_str("<w:tr>");
             out.push_str(&format!("<w:trPr>{head}{put_in}</w:trPr>"));
-            let mut col = 0;
-            for (c, cell) in row.iter().enumerate() {
-                let span = self.spans.get(r).and_then(|spans| spans.get(c)).copied().unwrap_or(CellSpan { colspan: 1, rowspan: 1 });
-                let colspan = span.colspan.max(1).min(wide.len().saturating_sub(col).max(1));
-                let cell_width = wide.iter().skip(col).take(colspan).sum::<u32>();
-                let side = match self.aligns.get(col) {
-                    Some(Align::Center) => "center",
-                    Some(Align::Right) => "right",
-                    _ => "left",
+            for (c, &span) in spans[r].iter().enumerate() {
+                // A cell to its left has the place.
+                if span == Merge::Within { continue }
+                let cell_width = wide.iter().skip(c).take(span.cols()).sum::<u32>();
+                let side = match crate::markdown::side(&self.aligns, &spans, r, c) {
+                    Align::Center => "center",
+                    Align::Right => "right",
+                    Align::Left => "left",
                 };
                 // Whatever the document's text has for a first line or between its lines, a cell's is plain.
                 let ppr = format!("<w:pPr>{keep}<w:spacing w:before=\"40\" w:after=\"40\" w:line=\"240\" w:lineRule=\"auto\"/><w:ind w:leftChars=\"0\" w:left=\"0\" w:firstLineChars=\"0\" w:firstLine=\"0\"/><w:jc w:val=\"{side}\"/></w:pPr>");
-                let rpr = if r == 0 { bold.as_str() } else { rpr };
-                let merge = if span.rowspan == 0 { "<w:vMerge/>" } else if span.rowspan > 1 { "<w:vMerge w:val=\"restart\"/>" } else { "" };
-                let grid_span = if colspan > 1 { format!("<w:gridSpan w:val=\"{colspan}\"/>") } else { String::new() };
-                // The head's rule is under the cells of its first row, and under those of a cell that runs down from it.
-                let ruled = if (r == 0 && span.rowspan <= 1) || (r > 0 && self.head_reaches(r, col)) { under_head.as_str() } else { "" };
+                let rpr = if r < heads || crate::markdown::is_title(&spans[r]) { bold.as_str() } else { rpr };
+                let grid_span = if span.cols() > 1 { format!("<w:gridSpan w:val=\"{}\"/>", span.cols()) } else { String::new() };
+                let (merge, ends) = match span {
+                    Merge::Own { rows: 1, .. } => ("", true),
+                    Merge::Own { .. } => ("<w:vMerge w:val=\"restart\"/>", false),
+                    Merge::Under { last, .. } => ("<w:vMerge/>", last),
+                    Merge::Within => ("", false),
+                };
+                // The head's rule is under its last row; inside the head one stands under each cell over several columns.
+                let ruled = if ends && (r + 1 == heads || (r + 1 < heads && span.cols() > 1)) { ruled_under.as_str() } else { "" };
                 out.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{cell_width}\" w:type=\"dxa\"/>{grid_span}{merge}{ruled}</w:tcPr>"));
-                let paras: Vec<&Wanted> = cell.iter().filter(|para| !para.text.trim().is_empty()).collect();
+                let paras: Vec<&Wanted> = row.get(c).into_iter().flatten().filter(|para| !para.text.trim().is_empty()).collect();
                 for para in &paras { out.push_str(&set(new_para(&ppr, rpr, para.text.trim(), track.as_deref_mut()), para)) }
                 // A cell ends in a paragraph, also one that says nothing.
                 if paras.is_empty() {
@@ -2898,29 +2897,11 @@ impl Table {
                     out.push_str(&format!("<w:p>{ppr}</w:p>"));
                 }
                 out.push_str("</w:tc>");
-                col += colspan;
             }
             out.push_str("</w:tr>");
         }
         out.push_str("</w:tbl>");
         out
-    }
-
-    /// Whether the cell at row `r` (below the first), column `col` is the last of a cell of the head that runs down
-    /// over the rows from the first: the head's rule goes under it.
-    fn head_reaches(&self, r: usize, col: usize) -> bool {
-        // Where each row's cells begin, by column.
-        let starting = |row: usize, at: usize| -> Option<CellSpan> {
-            let mut column = 0;
-            for (c, _) in self.rows.get(row)?.iter().enumerate() {
-                let span = self.spans.get(row).and_then(|spans| spans.get(c)).copied().unwrap_or(CellSpan { colspan: 1, rowspan: 1 });
-                if column == at { return Some(span) }
-                column += span.colspan.max(1);
-            }
-            None
-        };
-        let Some(first) = starting(0, col) else { return false };
-        first.rowspan > 1 && r == first.rowspan - 1
     }
 
     /// The table in a document made here, with the looks of its cells and nothing else: no links, no comments.
@@ -2988,17 +2969,19 @@ pub struct Rewritten {
 const PICTURE_MOST: (u64, u64) = (5_486_400, 7_315_200);
 /// A pixel of a picture, at the 96 to the inch a screen has.
 const EMU_PER_PIXEL: u64 = 9525;
+/// A twentieth of a point.
+const EMU_PER_TWIP: u64 = 635;
 
 /// How a paragraph that is a picture is set: in the middle of the line, as the manuscript shows it; a first-line
 /// indent of the file's style would push it off.
 const CENTRED: &str = "<w:pPr><w:ind w:firstLineChars=\"0\" w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr>";
 
-/// The size a picture of so many pixels is set at, in EMU: its own, or the largest that fits a page.
-fn picture_extent(width: u32, height: u32) -> (u64, u64) {
+/// The size a picture of so many pixels is set at, in EMU: its own, or the largest that fits (`most`).
+fn picture_extent(width: u32, height: u32, most: (u64, u64)) -> (u64, u64) {
     let (w, h) = (width.max(1) as u64 * EMU_PER_PIXEL, height.max(1) as u64 * EMU_PER_PIXEL);
-    if w <= PICTURE_MOST.0 && h <= PICTURE_MOST.1 { return (w, h) }
+    if w <= most.0 && h <= most.1 { return (w, h) }
     // By the side that is further over.
-    if w * PICTURE_MOST.1 >= h * PICTURE_MOST.0 { (PICTURE_MOST.0, (h * PICTURE_MOST.0 / w).max(1)) } else { ((w * PICTURE_MOST.1 / h).max(1), PICTURE_MOST.1) }
+    if w * most.1 >= h * most.0 { (most.0, (h * most.0 / w).max(1)) } else { ((w * most.1 / h).max(1), most.1) }
 }
 
 /// The pictures put into a document: the parts they are kept in, the relationships that name them, and the numbers
@@ -3016,8 +2999,8 @@ struct Media {
 
 impl Media {
     /// A paragraph that draws `picture`, which becomes a part of the file beside `main`. With `keep` it stays on
-    /// the page of the paragraph after it: a figure over its caption.
-    fn para(&mut self, picture: &Picture, keep: bool, zip: &Zip, main: &str, rels: &str) -> String {
+    /// the page of the paragraph after it: a figure over its caption. `most` is how wide it may be, in EMU.
+    fn para(&mut self, picture: &Picture, keep: bool, most: u64, zip: &Zip, main: &str, rels: &str) -> String {
         let mut n = self.files.len() + 1;
         let (part, target, id) = loop {
             let target = format!("media/wisp{n}.{}", picture.kind);
@@ -3029,7 +3012,7 @@ impl Media {
         self.added.push_str(&format!("<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{target}\"/>"));
         if picture.kind == "png" { self.png = true } else { self.jpeg = true }
         self.drawing += 1;
-        let (number, (cx, cy)) = (self.drawing, picture_extent(picture.width, picture.height));
+        let (number, (cx, cy)) = (self.drawing, picture_extent(picture.width, picture.height, (most, PICTURE_MOST.1)));
         let ppr = if keep { CENTRED.replacen("<w:pPr>", "<w:pPr><w:keepNext/>", 1) } else { CENTRED.to_string() };
         // The names are said on the elements that use them: the document's root may not have them.
         format!(
@@ -3431,9 +3414,14 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
     let main_rels = zip.text(&rels_of(&main))?;
     let drawings = xml.match_indices("<wp:docPr ").filter_map(|(at, _)| attr(open_tag(&xml[at..]), "id")?.parse::<u32>().ok()).max().unwrap_or(0);
     let mut media = Media { files: vec![], added: String::new(), drawing: drawings, jpeg: false, png: false };
+    // How wide the text is at a block of the file: the page's, or in a file with columns that of the stretch of pages
+    // it stands in, whose properties are those of the next paragraph that ends one.
+    let parted = xml.contains("<w:cols w:num=\"");
+    let width_at = |from: usize| if parted { doc.blocks[from.min(doc.blocks.len())..].iter().map(|block| match block { Block::Para(xml, _) | Block::Other(xml) => xml }).find(|xml| xml.contains("<w:sectPr")).map_or(TEXT_WIDTH, |xml| text_width(xml)) } else { text_width(&xml) };
     let mut with_pictures = |xml: String, wanted: &Wanted, block: Option<usize>| -> Vec<Piece> {
+        let most = if parted { width_at(block.unwrap_or(0)) as u64 * EMU_PER_TWIP } else { PICTURE_MOST.0 };
         let mut drawn = |art: &Art, keep: bool| match art {
-            Art::New(picture) => Piece { block, xml: media.para(picture, keep, &zip, &main, &main_rels), what: What::New },
+            Art::New(picture) => Piece { block, xml: media.para(picture, keep, most, &zip, &main, &main_rels), what: What::New },
             Art::Own(key) => Piece { block, xml: String::new(), what: What::Own(key.clone()) },
         };
         let mut pieces: Vec<Piece> = wanted.above.iter().map(|art| drawn(art, true)).collect();
@@ -3449,7 +3437,6 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
     // The paragraph of the file last gone past: among the blocks, and among the paragraphs.
     let (mut last, mut last_old): (Option<usize>, Option<usize>) = (None, None);
     let mut done = Rewritten::default();
-    let width = text_width(&xml);
     // Before the first step: the tables that stand before every paragraph of the manuscript.
     for step in std::iter::once(None).chain(steps.iter().copied().map(Some)) {
         // The paragraph of the manuscript after the one just written: the tables that stand there follow it.
@@ -3493,7 +3480,7 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
         for (w, table) in wanted.iter().enumerate().skip(next).map_while(|(w, wanted)| Some((w, wanted.table.as_ref()?))) {
             // Its words are set like the text around it.
             let (_, rpr) = template(w, last_old);
-            let xml = table.xml(width, &rpr, track.as_mut(), &mut |para, cell| dressed(noted(para, &cell.notes, &mut comments), cell, &anchors));
+            let xml = table.xml(width_at(last.map_or(0, |block| block + 1)), &rpr, track.as_mut(), &mut |para, cell| dressed(noted(para, &cell.notes, &mut comments), cell, &anchors));
             let pieces = with_pictures(xml, &wanted[w], last);
             match last {
                 Some(block) => out[block].extend(pieces),

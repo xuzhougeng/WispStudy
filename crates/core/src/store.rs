@@ -675,6 +675,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("manuscript_sections", "level", "INTEGER NOT NULL DEFAULT 1"),
     // The style a manuscript cites in; empty follows the settings (`Manuscript::cite_style`).
     ("manuscripts", "cite_style", "TEXT NOT NULL DEFAULT ''"),
+    // How the files a manuscript is exported as are laid out; empty is a journal's manuscript (`Manuscript::layout`).
+    ("manuscripts", "layout", "TEXT NOT NULL DEFAULT ''"),
     // What every translation and new version of a manuscript's words is to follow (`Manuscript::requirement`).
     ("manuscripts", "requirement", "TEXT NOT NULL DEFAULT ''"),
     // Where a manuscript is going, as 创作流程's 定方向 settled it (`manuscript::Direction`, JSON; empty for none).
