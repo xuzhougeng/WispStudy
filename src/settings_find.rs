@@ -55,7 +55,7 @@ impl Entry {
     }
 
     /// Where it is, as the list of what was found says under its name: the page, and the tab.
-    fn place(&self) -> String {
+    pub(crate) fn place(&self) -> String {
         match self.within {
             Within::Page => self.page.title().to_string(),
             Within::Ai(tab) => format!("AI › {}", tab_title(tab)),
@@ -182,6 +182,19 @@ pub fn found(query: &str) -> Vec<Entry> {
         if holds(&name) { by_name.push(entry) } else if holds(&around) { by_word.push(entry) }
     }
     by_name.into_iter().chain(by_word).take(MOST).collect()
+}
+
+/// The settings the command palette offers for what is typed there: found by their own name or a word they are known by.
+/// The pages are rows of its own, and a page's name does not bring in all that stands on it.
+pub fn named(query: &str, most: usize) -> Vec<Entry> {
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+    if words.is_empty() { return vec![] }
+    let holds = |text: &str| { let text = text.to_lowercase(); words.iter().all(|word| text.contains(word.as_str())) };
+    let mine = |entry: &Entry| format!("{} {}", entry.label, entry.english());
+    let is_page = |entry: &Entry| entry.within == Within::Page && entry.label == entry.page.key();
+    let (by_name, rest): (Vec<Entry>, Vec<Entry>) = entries().into_iter().filter(|entry| !is_page(entry)).partition(|entry| holds(&mine(entry)));
+    let by_word = rest.into_iter().filter(|entry| holds(&format!("{} {}", mine(entry), entry.words)));
+    by_name.into_iter().chain(by_word).take(most).collect()
 }
 
 /// The search as 设置 holds it.
@@ -359,7 +372,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{ROWS, Within, entries, found};
+    use super::{ROWS, Within, entries, found, named};
     use crate::i18n::translate;
     use crate::settings::SettingsPage;
     use wisp_core::settings::Language;
@@ -397,5 +410,14 @@ mod tests {
         assert_eq!((guide[0].page, guide[0].within), (SettingsPage::Guide, Within::Page));
         assert!(found("zzzz-nothing").is_empty());
         assert!(found("   ").is_empty());
+    }
+    #[test]
+    fn the_palette_is_given_settings_by_their_own_words_and_not_by_their_page() {
+        let labels = |query: &str| named(query, 8).iter().map(|entry| entry.label).collect::<Vec<_>>();
+        assert_eq!((labels("proxy").first(), labels("代理").first()), (Some(&"代理地址"), Some(&"代理地址")));
+        assert!(labels("深色").contains(&"主题"));
+        // A page is a row of the palette already, and its name alone does not list what is on it.
+        assert!(named("新手引导", 8).iter().all(|entry| entry.page != SettingsPage::Guide || entry.label != entry.page.key()));
+        assert!(named("a", 3).len() <= 3 && named("  ", 8).is_empty());
     }
 }

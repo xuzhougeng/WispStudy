@@ -434,6 +434,8 @@ pub struct Library {
     pub reading: bool,
     /// Reading mode at the PDF: the panels that come over the pages at the window's edges (immersed.rs).
     pub immersed: crate::immersed::Immersed,
+    /// Passages sent to a mind map whose file is still being read for its headings.
+    pub(crate) map_waits: Vec<crate::viewers::MapWait>,
     /// A conversation made just now of a PDF handed over to be read, how long that was in front of the person, and
     /// whether its DOI is being looked up (shelve.rs).
     pub(crate) handed: bool,
@@ -1658,6 +1660,7 @@ impl Workspace {
             float_area: (0., 0.),
             follow: Default::default(),
             immersed: Default::default(),
+            map_waits: vec![],
             handed: false,
             sat: Default::default(),
             naming: false,

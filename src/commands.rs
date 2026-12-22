@@ -477,6 +477,8 @@ pub enum Cmd {
     AskPdfPage,
     /// 自定义缩放… of the zoom's menu: a percentage typed is drawn at (`Modal::PdfZoom`).
     AskPdfZoom,
+    /// 裁白边 on or off, for every PDF.
+    PdfTrim,
     /// 页面总览 of the PDF on show, on or off: all its pages small, to go to one.
     PdfOverview,
     /// The find bar of the PDF on show: opened with the keyboard in it, or put away.
@@ -717,6 +719,11 @@ pub enum Cmd {
     QuotePicked(Talk),
     /// Make a note of the selected paper out of an answer about it: the question, and the answer.
     AnswerToNote(String, String),
+    /// 加到导图: an answer about the paper on show as a branch of its mind map, named by the question; what is selected in one as a node.
+    AnswerToMap(String, String),
+    PickedToMap(Talk),
+    /// The PDF of the paper on show, with its mind map beside the pages.
+    ShowMap,
     /// Show or put away the panel of the papers the library's questions are put to.
     ToggleMaterials,
     /// What that panel does to the scope of the next conversation (`ScopeDo`).
@@ -2121,6 +2128,7 @@ impl Workspace {
                 percent.read(cx).focus(window);
                 self.modal = Some(Modal::PdfZoom(percent));
             }
+            Cmd::PdfTrim => self.set_trim(!self.settings.pdf_trim, cx),
             Cmd::PdfZoom(to) => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.tab == Tab::Pdf || lib.split) && let Some(pdf) = lib.pdf.clone() {
                     // A fit chosen is the one the next paper opens at; a percentage stays with this paper.
@@ -2614,6 +2622,18 @@ impl Workspace {
                 let text = cx.new(|cx| TextInput::new("要记下的内容", cx).multiline(8).with_text(&note));
                 text.read(cx).focus(window);
                 self.modal = Some(Modal::Note { paper_id, text });
+            }
+            Cmd::AnswerToMap(question, answer) => self.answer_to_map(&question, &answer, cx),
+            Cmd::PickedToMap(talk) => {
+                let Some(text) = self.lib.as_ref().and_then(|lib| lib.chat(talk).picked_text()) else { return };
+                self.answer_to_map("", &text, cx);
+            }
+            Cmd::ShowMap => {
+                let Some(lib) = self.lib.as_mut() else { return };
+                if !lib.split { lib.tab = Tab::Pdf }
+                self.ensure_pdf(cx);
+                let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) else { return };
+                if self.ensure_map(&pdf, cx).is_some() { self.show_passage_map(&pdf, cx) }
             }
             Cmd::PickText(paper, at, pointer, place) => {
                 use crate::markdown::Pointer;

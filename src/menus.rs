@@ -352,6 +352,7 @@ impl Workspace {
             items.push(plain(t("放大"), Cmd::PdfZoom(ZoomTo::In)));
             items.push(plain(t("缩小"), Cmd::PdfZoom(ZoomTo::Out)));
             items.push(ticked(t("适应整页"), view.zoom() == Zoom::FitPage, Cmd::PdfZoom(ZoomTo::Set(Zoom::FitPage))));
+            items.push(ticked(t("裁去白边"), self.settings.pdf_trim, Cmd::PdfTrim));
             items.push(ticked(t("顺时针旋转本页"), view.page_turned(), Cmd::PdfTurn));
         }
         if level >= crate::detail::BAR_NO_TOOLS {
@@ -541,6 +542,9 @@ impl Workspace {
                     let note = (zoom == Zoom::FitWidth && !key.is_empty()).then(|| crate::shortcuts::pretty(&key).into());
                     items.push(MenuItem { label: label.into(), checked: current == zoom, note, cmd: Cmd::PdfZoom(ZoomTo::Set(zoom)) });
                 }
+                breaks.push(items.len());
+                items.push(MenuItem { label: t("裁去白边").into(), checked: self.settings.pdf_trim, note: None, cmd: Cmd::PdfTrim });
+                breaks.push(items.len());
                 // Any size between, typed.
                 items.push(MenuItem { label: t("自定义缩放…").into(), checked: false, note: None, cmd: Cmd::AskPdfZoom });
             }

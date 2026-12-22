@@ -231,7 +231,7 @@ pub fn read(engine: &'static Engine, status: u16, body: &str) -> Result<Transcri
             500..=599 => "语音识别服务暂时不可用，请稍后再试",
             _ => "语音识别请求有误",
         };
-        let said = if said.is_empty() { String::new() } else { format!("：{said}") };
+        let said = if said.is_empty() { String::new() } else { format!("：{}", crate::ai::without_keys(&said)) };
         let code = if (200..300).contains(&status) { String::new() } else { format!("（HTTP {status}）") };
         return Err(format!("{} 语音输入：{hint}{code}{said}", engine.name));
     }

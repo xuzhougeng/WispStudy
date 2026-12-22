@@ -7,18 +7,27 @@ use crate::app::{Cmd, Library, Page, Tab, Talk, Workspace};
 use crate::chat_state::{ChatQuote, MAX_QUOTES, Picture};
 use crate::listening::pages_of;
 use crate::i18n::t;
-use crate::mindmap::{MapEvent, MindMapView};
+use crate::mindmap::{Landing, MapEvent, MindMapView};
 use crate::pdf::{PdfEvent, PdfView, Shows, Split, Zoom};
 use gpui::*;
 use wisp_core::excerpt::PassageMatch;
 use wisp_core::mindmap::Anchor;
 use wisp_core::model::*;
+use wisp_core::pdfnav;
 use wisp_core::store::Store;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MapChoice {
     Locate,
-    AddUnder(u64),
+    /// Added all the same, where it would have gone when it was sent; the spot is that of its first word on the page.
+    Again(Landing, (f32, f32)),
+}
+
+/// A passage sent to a map while its file is still being read for the headings it goes by.
+pub(crate) struct MapWait {
+    view: WeakEntity<PdfView>,
+    anchor: Anchor,
+    spot: (f32, f32),
 }
 
 /// A paper kept in a pane of its own beside the paper on show (#194): choosing another paper leaves it
@@ -273,7 +282,7 @@ impl Workspace {
             Ok(annotations) => annotations,
             Err(error) => { self.fail(format!("{error:#}"), cx); return None }
         };
-        let zoom = zoom.unwrap_or(lib.zoom);
+        let (zoom, trim) = (zoom.unwrap_or(lib.zoom), self.settings.pdf_trim);
         let place = place.or_else(|| lib.file_places.get(&file.id).copied());
         let turns = lib.store.page_turns(&file.id).unwrap_or_default();
         let root = lib.store.root().to_path_buf();
@@ -282,6 +291,7 @@ impl Workspace {
             pdf.set_pictures_root(root);
             // A file read before, of this paper, opens where it was left, its pages turned as they were.
             pdf.set_turns(turns, cx);
+            pdf.set_trim(trim, cx);
             if let Some(place) = place { pdf.resume(place, cx) }
             pdf
         });
@@ -545,6 +555,15 @@ impl Workspace {
         cx.notify();
     }
 
+    /// 裁白边 on or off, in every viewer of this window: how pages are read does not change from one paper to the next.
+    pub(crate) fn set_trim(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.settings.pdf_trim = on;
+        self.save_settings(cx);
+        let viewers: Vec<Entity<PdfView>> = self.lib.iter().chain(&self.parked).flat_map(|lib| lib.pdf.iter().chain(lib.beside.iter().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|window| &window.view))).cloned().collect();
+        for view in viewers { view.update(cx, |pdf, cx| pdf.set_trim(on, cx)) }
+        cx.notify();
+    }
+
     /// The map is to come as a column of the viewer worked in: under 分屏 自由 a file split on itself is two viewers,
     /// which have no third column, so they become one viewer showing the file twice first, as for 译文 (`toggle_facing`),
     /// and the map stands to the right of both halves. `PdfEvent::MapGone` parts them again.
@@ -667,6 +686,8 @@ impl Workspace {
             })
         });
         viewer.update(cx, |pdf, _| pdf.set_map(map.clone(), heard));
+        // What a passage sent to the map goes by, read before the first one is.
+        self.headings_of(viewer, cx);
         Some(map)
     }
 
@@ -736,20 +757,84 @@ impl Workspace {
         let Some(view) = self.lib.as_ref().and_then(|lib| lib.passage_view(viewer)).cloned() else { return };
         let Some(map) = view.read(cx).map().cloned() else { return };
         match choice {
-            MapChoice::Locate => {
-                let Some((id, _)) = map.read(cx).map().passage(anchor) else { return self.say(t("导图里已没有这段原文。"), cx) };
-                if view.read(cx).full() && !view.read(cx).map_shown() { return self.say(t("已经有三栏了：先关掉一栏，或在某一栏的标签里选「显示导图」。"), cx) }
-                map.update(cx, |map, cx| map.reveal_passage(id, cx));
-            }
-            MapChoice::AddUnder(parent) => {
-                if !map.update(cx, |map, cx| map.add_passage(parent, anchor.clone(), cx)) { return self.say(t("原来的节点已移除，请重新选择。"), cx) }
+            MapChoice::Locate => return self.locate_in_map(&view, &map, anchor, cx),
+            MapChoice::Again(landing, spot) => {
+                if !self.map_passage(&view, &map, landing, anchor.clone(), spot, cx) { return self.say(t("原来的节点已移除，请重新选择。"), cx) }
             }
         }
         self.work_in(&view, cx);
         self.show_passage_map(&view, cx);
     }
 
-    fn show_passage_map(&mut self, view: &Entity<PdfView>, cx: &mut Context<Self>) {
+    /// Show the node a passage of the paper is in its map.
+    fn locate_in_map(&mut self, view: &Entity<PdfView>, map: &Entity<MindMapView>, anchor: &Anchor, cx: &mut Context<Self>) {
+        let Some((id, _)) = map.read(cx).map().passage(anchor) else { return self.say(t("导图里已没有这段原文。"), cx) };
+        if view.read(cx).full() && !view.read(cx).map_shown() { return self.say(t("已经有三栏了：先关掉一栏，或在某一栏的标签里选「显示导图」。"), cx) }
+        map.update(cx, |map, cx| map.reveal_passage(id, cx));
+        self.work_in(view, cx);
+        self.show_passage_map(view, cx);
+    }
+
+    /// Put a passage into a viewer's map where `landing` says: by its section, once the file's headings are read. False when
+    /// the node it was to go to is gone.
+    fn map_passage(&mut self, view: &Entity<PdfView>, map: &Entity<MindMapView>, landing: Landing, anchor: Anchor, spot: (f32, f32), cx: &mut Context<Self>) -> bool {
+        if landing != Landing::Section { return map.update(cx, |map, cx| map.add_passage(landing, None, anchor, cx)) }
+        let Some(headings) = self.headings_of(view, cx) else {
+            if let Some(lib) = self.lib.as_mut() { lib.map_waits.push(MapWait { view: view.downgrade(), anchor, spot }) }
+            return true;
+        };
+        let at = pdfnav::over(&headings, anchor.page, &view.read(cx).paragraphs(anchor.page), spot);
+        map.update(cx, |map, cx| map.add_passage(landing, at.map(|at| (headings.as_slice(), at)), anchor, cx))
+    }
+
+    /// A file was read for its headings: what was sent to its map meanwhile goes in, in the order it was sent.
+    pub(crate) fn map_waiting(&mut self, file: &str, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let (ready, rest) = std::mem::take(&mut lib.map_waits).into_iter().partition(|wait| wait.anchor.file == file);
+        lib.map_waits = rest;
+        let ready: Vec<MapWait> = ready;
+        for wait in ready {
+            let Some(view) = wait.view.upgrade() else { continue };
+            let Some(map) = view.read(cx).map().cloned() else { continue };
+            self.map_passage(&view, &map, Landing::Section, wait.anchor, wait.spot, cx);
+        }
+    }
+
+    /// 加到导图 of an answer in a paper's own conversation: the whole of it as a branch named by its question, or the words
+    /// selected in it as a node. It goes where a passage would, and points at the pages it cites.
+    pub(crate) fn answer_to_map(&mut self, question: &str, answer: &str, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let Some(paper) = lib.selected.clone() else { return };
+        let (sources, main, attached) = (lib.paper_chat.sources(), lib.main_file(&paper).map(|f| f.id.clone()), lib.attachments(&paper));
+        let place = |cited: &wisp_core::ai::Citation| {
+            sources.iter().find(|source| source.label == cited.label && source.paper_id == paper && source.library.is_empty())?;
+            let file = match cited.file { Some(n) => attached.get(n - 1)?.id.clone(), None => main.clone()? };
+            Some(Anchor { file, page: cited.page?, quote: cited.quote.clone() })
+        };
+        let title = wisp_core::mention::cut(question, 40);
+        let branch = wisp_core::mindmap::MindMap::from_answer(answer, &title, &place);
+        if let Some(view) = lib.pdf.clone().filter(|view| view.read(cx).paper_id() == paper) {
+            let Some(map) = self.ensure_map(&view, cx) else { return };
+            if !map.update(cx, |map, cx| map.add_branch(&branch, cx)) { return }
+            // Beside the conversation the map comes into view; with no PDF there it is said where it went.
+            if self.lib.as_ref().is_some_and(|lib| lib.tab == Tab::Pdf || lib.split) { return self.show_passage_map(&view, cx) }
+            return self.say_with(t("已加到导图。"), t("打开导图"), Cmd::ShowMap, cx);
+        }
+        let title = lib.paper(&paper).map(|p| p.title.clone()).unwrap_or_default();
+        let Some(lib) = self.lib.as_mut() else { return };
+        let kept = lib.store.mind_map(&paper).and_then(|kept| {
+            let mut map = kept.unwrap_or_else(|| wisp_core::mindmap::MindMap::new(&title));
+            let root = map.root.id;
+            if map.graft(root, false, &branch).is_none() { return Ok(()) }
+            lib.store.save_mind_map(&paper, &map)
+        });
+        match kept {
+            Ok(()) => self.say_with(t("已加到导图。"), t("打开导图"), Cmd::ShowMap, cx),
+            Err(error) => self.fail(tf!("无法保存思维导图：{error:#}", "Cannot save the mind map: {error:#}"), cx),
+        }
+    }
+
+    pub(crate) fn show_passage_map(&mut self, view: &Entity<PdfView>, cx: &mut Context<Self>) {
         self.join_for_map(view, cx);
         if !view.update(cx, |pdf, cx| pdf.map_shown() || pdf.toggle_map(cx)) { self.say(t("已加到导图。现在有三栏，关掉一栏就能看到它。"), cx) }
     }
@@ -800,23 +885,26 @@ impl Workspace {
             }
             // Under 分屏 自由 the file shown twice is two viewers again once the map is gone (`part_itself` checks the rest).
             PdfEvent::MapGone => if self.settings.pdf_split_free && self.lib.as_ref().is_some_and(|lib| lib.pdf.as_ref() == Some(&view)) { self.part_itself(cx) },
-            // 加到导图: the passage is a node under the one chosen, pointing back at its page; the map comes into view.
-            PdfEvent::MapPassage(page, text) => {
+            // 加到导图: the passage is a node pointing back at its page (`Landing` says where); the map comes into view.
+            PdfEvent::MapPassage { page, text, spot } => {
+                // The viewer knew its map, and the button said the passage is in it: it is gone to.
+                let knew = view.read(cx).map().is_some();
                 let Some(map) = self.ensure_map(&view, cx) else { return };
                 let file = view.read(cx).resource_id().to_string();
                 let anchor = Anchor { file, page: *page, quote: crate::ui::one_line(text) };
-                let parent = map.read(cx).passage_parent();
+                let landing = map.read(cx).landing();
                 if let Some((_, how)) = map.read(cx).map().passage(&anchor) {
+                    if knew && how == PassageMatch::Exact { return self.locate_in_map(&view, &map, &anchor, cx) }
                     let message = match how {
                         PassageMatch::Exact => t("这段原文已在导图里。"),
                         PassageMatch::Similar => t("导图里已有相似的原文。"),
                     };
                     let anchor = std::sync::Arc::new(anchor);
                     let locate = Cmd::MapPassage(view.entity_id(), anchor.clone(), MapChoice::Locate);
-                    let again = Cmd::MapPassage(view.entity_id(), anchor, MapChoice::AddUnder(parent));
+                    let again = Cmd::MapPassage(view.entity_id(), anchor, MapChoice::Again(landing, *spot));
                     return self.remind_passage(view.entity_id(), message, (t("定位节点").into(), locate), (t("再次添加").into(), again), cx);
                 }
-                if map.update(cx, |map, cx| map.add_passage(parent, anchor, cx)) { self.show_passage_map(&view, cx) }
+                if self.map_passage(&view, &map, landing, anchor, *spot, cx) { self.show_passage_map(&view, cx) }
             }
             PdfEvent::Pressed => {
                 if let Some(paper) = self.lib.as_ref().and_then(|lib| lib.pins.iter().find(|pin| pin.view == view).map(|pin| pin.paper.clone())) { self.work_in_pane(&paper, cx) }
