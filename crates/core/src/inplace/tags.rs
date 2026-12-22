@@ -286,6 +286,37 @@ pub(super) fn kept(sent: &str, said: &str) -> bool {
     things(sent) == things(said)
 }
 
+/// What a model wrote without the signs it had no reason to write: those it copied from what it is told of them
+/// (`<x/>`, `<xN/>`), and the HTML it writes a raised number in (`<sup>92</sup>` for `⁹²`). They are no signs, so they
+/// would stand in the file as they are. One the source has itself, as Markdown may, is the text's.
+pub(super) fn tidied(sent: &str, said: &str) -> String {
+    let (mut out, mut rest) = (String::new(), said);
+    // Where the words of a `<sup>` or `<sub>` not closed yet begin, and whether they are raised.
+    let mut small: Option<(usize, bool)> = None;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let written = rest.find('>').filter(|end| *end <= 12).map(|end| &rest[..=end]).filter(|tag| !sent.contains(tag));
+        let name = written.map(|tag| tag[1..tag.len() - 1].replace([' ', '/'], "").to_ascii_lowercase());
+        match (name.as_deref(), written) {
+            (Some(name @ ("sup" | "sub")), Some(tag)) => {
+                if !tag.contains('/') { small = Some((out.len(), name == "sup")) }
+                else if let Some((from, raised)) = small.take() && let Some(set) = super::pdf::small(&out[from..], raised) { out.replace_range(from.., &set) }
+                rest = &rest[tag.len()..];
+            }
+            (Some("x" | "xn" | "g" | "gn" | "b" | "i" | "u" | "em" | "strong"), Some(tag)) => rest = &rest[tag.len()..],
+            _ => { out.push('<'); rest = &rest[1..] }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether the number of a paragraph (`</p3>`) stands in a text.
+pub(super) fn numbered(text: &str) -> bool {
+    text.match_indices("</p").any(|(at, sign)| text[at + sign.len()..].split_once('>').is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+}
+
 /// The words of a text without its signs.
 pub(super) fn plain(text: &str) -> String {
     pieces(text).into_iter().filter_map(|piece| match piece { Piece::Text(text) => Some(text), _ => None }).collect()
@@ -322,6 +353,20 @@ mod tests {
         assert!(kept("a <x1/> b", "甲< x1 />乙") && !kept("a <x1/> b", "甲乙") && !kept("a <x1/>", "<x1/><x1/>"));
         // What only looks like a sign is text.
         assert_eq!(plain("p <0.05, <g1>n</g1> < 3 <b>x</b>"), "p <0.05, n < 3 <b>x</b>");
+    }
+
+    #[test]
+    fn what_a_model_makes_up_of_the_signs_is_not_left_in_the_text() {
+        // As models wrote them, in a paper's abstract and its methods.
+        assert_eq!(tidied("restricted to Arabidopsis callus", "仅限于<x/>拟南芥愈伤组织"), "仅限于拟南芥愈伤组织");
+        assert_eq!(tidied("during <g1>de novo</g1> organogenesis", "在<xN/><g1>从头</g1>器官发生中"), "在<g1>从头</g1>器官发生中");
+        assert_eq!(tidied("modifications⁹³,⁹⁴.", "修改<sup>93,94</sup>。用 H<sub>2</sub>O"), "修改⁹³,⁹⁴。用 H₂O");
+        // No small letter for it: the words alone.
+        assert_eq!(tidied("a", "甲<sup>乙</sup>，<b>丙</b>"), "甲乙，丙");
+        // The text's own, signs that are numbered, and what is no tag at all.
+        for (sent, said) in [("x<sup>2</sup> and <b>y</b>", "x<sup>2</sup> 与 <b>y</b>"), ("a <x1/>", "甲 <x1/><g2>乙</g2>"), ("p < 0.05", "p < 0.05，n > 3，**P <0.01"), ("a", "甲<")] {
+            assert_eq!(tidied(sent, said), said);
+        }
     }
 
     #[test]

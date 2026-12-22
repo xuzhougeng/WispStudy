@@ -22,9 +22,43 @@ pub struct Job {
     /// What the person asks of every translation (设置 › 任务).
     pub usual: String,
     pub workers: usize,
+    /// The terms it keeps to (Chinese, other), settled for all the files translated together (`Terms`).
+    pub terms: Vec<(String, String)>,
+    /// The service did not answer when it was asked for them: it is asked once more, not another round.
+    pub refused: bool,
 }
 
-/// How far a run is: paragraphs done of all, or still looking for the file's terms.
+/// Files whose terms are settled together, before the first is translated: a word is then said one way in all of them.
+pub struct Terms {
+    /// The language beside Chinese.
+    pub other: String,
+    pub texts: Vec<String>,
+    pub profile: Profile,
+    pub usual: String,
+}
+
+impl Terms {
+    pub fn new(files: &[&Document], other: &str, to: impl Fn(&Document) -> String, profile: Profile, usual: &str) -> Terms {
+        let wanted: Vec<Vec<usize>> = files.iter().map(|file| file.wanted(&to(file))).collect();
+        let files: Vec<(&[Unit], &[usize], &str)> = files.iter().zip(&wanted).map(|(file, wanted)| (file.units.as_slice(), wanted.as_slice(), file.language())).collect();
+        Terms { other: other.into(), texts: inplace::terms_texts(&files), profile, usual: usual.into() }
+    }
+
+    /// Ask for them, one text after the other, each being told what is settled: `table` is what files translated
+    /// before have, and comes back with more. Whether every text was answered.
+    pub fn settle(&self, table: &mut Vec<(String, String)>, stop: &AtomicBool) -> bool {
+        for text in &self.texts {
+            if stop.load(Ordering::Relaxed) { return false }
+            let (system, message) = inplace::terms_prompt(text, &self.other, table, &self.usual);
+            let said = ai::plain_request(&self.profile, &system, &message).and_then(|request| crate::complete(request, self.profile.protocol));
+            let Ok(said) = said else { return false };
+            inplace::settle(table, glossary::parse_proposals(&said));
+        }
+        true
+    }
+}
+
+/// How far a run is: paragraphs done of all, or the terms still being settled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Progress { pub done: usize, pub total: usize, pub terms: bool }
 
@@ -37,7 +71,7 @@ const GIVE_UP: usize = 3;
 
 impl Job {
     pub fn new(file: &Document, to: &str, profile: Profile, usual: &str, workers: usize) -> Job {
-        Job { kind: file.kind, units: file.units.clone(), wanted: file.wanted(to), from: file.language(), to: to.into(), profile, usual: usual.into(), workers }
+        Job { kind: file.kind, units: file.units.clone(), wanted: file.wanted(to), from: file.language(), to: to.into(), profile, usual: usual.into(), workers, terms: vec![], refused: false }
     }
 
     /// Translate what `known` does not have yet. `tell` hears of every step; `stop` ends it once what is under way is back.
@@ -46,13 +80,11 @@ impl Job {
         let left: Vec<usize> = self.wanted.iter().copied().filter(|at| !known.contains_key(&self.units[*at].text)).collect();
         let chunks = inplace::chunks(&self.units, &left);
         let count = |said: &HashMap<String, String>| self.wanted.iter().filter(|at| said.contains_key(&self.units[**at].text)).count();
-        tell(Progress { done: count(&known), total, terms: chunks.len() > 1 });
-        // A service that did not answer this is asked once more, not another round.
-        let (terms, refused) = match if chunks.len() > 1 { self.terms() } else { Ok(vec![]) } { Ok(terms) => (terms, 0), Err(_) => (vec![], GIVE_UP - 1) };
+        let terms = inplace::directed(&self.terms, self.from, &self.to);
         tell(Progress { done: count(&known), total, terms: false });
         let said = Mutex::new(known);
         let error = Mutex::new(None);
-        let (next, failed, answered) = (AtomicUsize::new(0), AtomicUsize::new(refused), AtomicUsize::new(0));
+        let (next, failed, answered) = (AtomicUsize::new(0), AtomicUsize::new(if self.refused { GIVE_UP - 1 } else { 0 }), AtomicUsize::new(0));
         std::thread::scope(|scope| {
             for _ in 0..self.workers.clamp(1, 16).min(chunks.len()) {
                 scope.spawn(|| loop {
@@ -71,20 +103,9 @@ impl Job {
         Outcome { said: said.into_inner().unwrap(), error: error.into_inner().unwrap() }
     }
 
-    /// The file's own terms, once for all its requests, so that the last says what the first said. None where the
-    /// model proposes none, or the two languages are not Chinese and another (the table is of those).
-    fn terms(&self) -> Result<Vec<(String, String)>, String> {
-        if self.to != "zh" && self.from != "zh" || self.to == self.from { return Ok(vec![]) }
-        let other = if self.to == "zh" { self.from } else { self.to.as_str() };
-        let (system, message) = glossary::propose_prompt(&inplace::terms_text(&self.units, &self.wanted), self.from, other, &[]);
-        let request = ai::plain_request(&self.profile, &system, &message)?;
-        let said = crate::complete(request, self.profile.protocol)?;
-        Ok(inplace::directed(glossary::parse_proposals(&said), self.from, &self.to))
-    }
-
     fn ask(&self, chunk: &[usize], terms: &[(String, String)]) -> Result<Vec<Option<String>>, String> {
         let message = inplace::message(&self.units, chunk);
-        let system = inplace::instructions(self.kind, &self.to, &glossary::occurring(&message, terms), &self.usual);
+        let system = inplace::instructions(self.kind, &self.to, &message, &glossary::occurring(&message, terms), &self.usual);
         let said = crate::complete(ai::plain_request(&self.profile, &system, &message)?, self.profile.protocol)?;
         Ok(inplace::read_answer(&self.units, chunk, &said))
     }

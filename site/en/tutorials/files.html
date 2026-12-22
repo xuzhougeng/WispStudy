@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/files.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/files.html">
+<title>Translate a file and keep its layout · Wisp Study tutorials</title>
+<meta name="description" content="Under “Tools › Translate files” on the home page, put in PDF, Word, PowerPoint, EPUB and Markdown files together and get them back in Chinese or English with the same layout. The files share one table of terms, and the result is the translation only or both languages.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/files.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Read</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 09 · Read</p>
+    <h1>Translate a file and keep its layout</h1>
+    <p class="lead">You would like to read an English paper in Chinese, your proposal is in Chinese and a partner abroad needs it in English, and the slides for the group meeting need an English version too. Pasted into a translation site, only the words come back, and the figures, tables and formatting have to be done again. “Translate files”, under “Tools” on the home page, exchanges the words where they stand: put in a PDF, Word, PowerPoint, EPUB or Markdown file and get a new file with the same layout. Files put in together also agree on their terms.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>Before a meeting with a partner abroad, put a proposal, slides and a protocol into English, and two English papers into Chinese to read.</dd></div>
+      <div><dt>Needs</dt><dd>The files to translate and a model provider. No library. A version after v0.41.0.</dd></div>
+      <div><dt>Time</dt><dd>About 10 minutes.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Put the files in and see how much there is</a></li>
+        <li><a href="#s2">Translate: the terms first, then file by file</a></li>
+        <li><a href="#s3">Read the translated PDF</a></li>
+        <li><a href="#s4">Switch to both languages without translating again</a></li>
+        <li><a href="#s5">Look at the Word file and the slides</a></li>
+        <li><a href="#s6">Look at the EPUB and the Markdown file</a></li>
+        <li><a href="#s7">Settle how a word is translated</a></li>
+        <li><a href="#s8">What cannot be translated, and what is sent</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Put the files in and see how much there is</h2>
+        <p>At the top right of the home page is a row of icons; the toolbox to the right of the pencil is “Tools”. Click it, then click the “Translate files” card. You can also drop files straight on the card.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-01-home.jpg" width="1372" height="870" loading="lazy" alt="The home page. The row of icons at the top right: search, book (tutorials), star (favorites), notes, pencil (writing), toolbox (tools), cards and list layouts, import a library, data folder, settings. Below are the cards of two libraries, Large language models and Root tip single cells, and a dashed card for a new library.">
+          <figcaption><b>Figure 1.</b> The top right of the home page: the toolbox to the right of the pencil is “Tools”.</figcaption>
+        </figure>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-02-tools.jpg" width="1372" height="870" loading="lazy" alt="The Tools page with two cards. PDF: join PDFs, split them, take pages out, turn, sign or compress them. Translate files: the translation takes the place of the words; layout, pictures, tables, formulas and citations stay as they are; for PDF, Word, PowerPoint, EPUB and Markdown files. A grey line below says that your files are never changed.">
+          <figcaption><b>Figure 2.</b> “Tools” has two cards. This tutorial uses the right one, “Translate files”; for “PDF” on the left, see <a href="pages.html">Put your PDFs in order</a>.</figcaption>
+        </figure>
+
+        <p>Drop the five files in together, or choose them with “Add files”. Each gets a line at once: how many paragraphs there are to translate, and into which language.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-03-list.jpg" width="1372" height="870" loading="lazy" alt="The Translate files page. Back at the top left, Add files at the top right. A row of options: Into Automatic (Chinese ↔ English); Translation only | Bilingual; Model deepseek/deepseek-flash; and a blue Translate button at the right. Five lines follow: Shang 2026 callus regeneration.pdf, 157 paragraphs, into Chinese; proposal.docx, 23 paragraphs, into English; lab meeting.pptx, 23 paragraphs, into English; Araki 2026 cicada life cycles.epub, 167 paragraphs, into Chinese; nuclei protocol.md, 10 paragraphs, into English.">
+          <figcaption><b>Figure 3.</b> Five files, two going into Chinese and three into English. Nothing has been sent yet.</figcaption>
+        </figure>
+
+        <p>“Into” starts as “Automatic (Chinese ↔ English)”: a Chinese file goes into English and any other into Chinese, so files of both directions can be done together. You can also choose Chinese, English, German, French, Spanish or Japanese. The number of paragraphs tells you how much will be used: this paper of 25 pages has 157, not counting its reference list, which stays as it is.</p>
+        <aside class="note"><b>Tip</b>“Model” starts as the one for translating in “Settings › AI › Tasks”. You can pick another here for the time being.</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Translate: the terms first, then file by file</h2>
+        <p>Click “Translate”. The first step is “Settling the terms…”: all the files of this run are gone through together, and one table of Chinese and English terms is made. Every paragraph after that is translated by it.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-04-terms.jpg" width="1372" height="870" loading="lazy" alt="After Translate was clicked: the line of the first file says Settling the terms… over an empty progress bar, with Stop at the right. The other four say Waiting, with Cancel at the right.">
+          <figcaption><b>Figure 4.</b> The terms are settled before anything is translated, in one table for all five files.</figcaption>
+        </figure>
+
+        <p>Then the files are translated one after another, with a count such as “27 of 157 paragraphs”. You can leave the page and do something else; you are told when a file is done. After “Stop”, clicking “Translate” again does only what is left.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-05-done.jpg" width="1372" height="870" loading="lazy" alt="All five files are done. Under each is a green tick and the name of the result in blue: Shang 2026 callus regeneration (translated).pdf, proposal (translated).docx, lab meeting (translated).pptx, Araki 2026 cicada life cycles (translated).epub, nuclei protocol (translated).md, each with a folder icon after it.">
+          <figcaption><b>Figure 5.</b> Done. Click a name to open the file, or the folder icon to find it in Finder.</figcaption>
+        </figure>
+
+        <p>The five files come to 380 paragraphs, and it took about a minute and a half from the click to the last file, most of it for the PDF. Another model may be faster or slower. A translation is a new file beside the original, called “name (translated)”. The original is not changed, and a file already there is not overwritten.</p>
+        <p>One word shows whether the table of terms works: 叶枕, the joint between the blade and the sheath of a rice leaf. It is in the proposal, the slides and the protocol, and English has several words for it: lamina joint, pulvinus, leaf cushion. In the three translated files it comes up 18 times, and every time it is lamina joint.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Read the translated PDF</h2>
+        <p>Click the translated PDF and it opens in reading mode. The English words are gone from the page, and the Chinese stands in their place:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-06-pdf.jpg" width="1372" height="870" loading="lazy" alt="Page 2 in reading mode. Both columns of text are Chinese, while the word Article at the top, the rule at the left and the journal name and page number at the bottom are where they were. The headings are bold. Gene names such as PLT3 and WOX5 and the species name A. thaliana are still in English italics, and the reference numbers are still superscripts.">
+          <figcaption><b>Figure 6.</b> Page 2. Columns, headings, header and footer are where they were, and gene names and reference numbers are untouched.</figcaption>
+        </figure>
+
+        <p>The translation is real text that you can select and search. Chinese is shorter than English, so some paragraphs leave a little space below them. Words inside pictures and the reference list stay in the original language, so you can still look a reference up by its number.</p>
+        <aside class="note"><b>Tip</b>If the original could not be taken out of some pages, the line of the file says so: “On 2 pages the original could not be taken out and is covered instead”. Paragraphs that were not translated or are set smaller are listed there too. If the line says nothing, everything went through.</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Switch to both languages without translating again</h2>
+        <p>To check against the original, switch to “Bilingual” at the top and click “Translate” again. The translations are already there, so the model is not asked again, and all five files are written in a second or two, called “name (bilingual)”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-07-bilingual.jpg" width="1372" height="870" loading="lazy" alt="Page 3 of the bilingual PDF, a page of double width: the English page on the left and the same page in Chinese on the right. Both have Figure 1, an atlas of cells, with the same pictures; its caption is English on the left and Chinese on the right.">
+          <figcaption><b>Figure 7.</b> A bilingual PDF: every page is twice as wide, with the original on the left and the translation on the right, each with its own figures.</figcaption>
+        </figure>
+
+        <p>The other formats have no room for two pages side by side, so there each paragraph is followed by its translation.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Look at the Word file and the slides</h2>
+        <p>In a Word file, headings, lists, tables, pictures and footnotes stay where they are, and bold, italics and superscripts go with the words they belong to. This is the first page of the proposal, the original on the left and the translation on the right:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-08-word.jpg" width="1372" height="870" loading="lazy" alt="Two pages side by side: the Chinese proposal on the left and, on the right, Single-nucleus transcriptome study of rice lamina joint development. Both have blue headings, a numbered list and a table with a shaded head; the citations [1][2] and the italic OsLG1 are there in both.">
+          <figcaption><b>Figure 8.</b> The first page of the proposal. The translation keeps the styles, and the three Zotero citations are still there.</figcaption>
+        </figure>
+
+        <p>Citations that Zotero or EndNote put into a Word file are still live after translating and can be updated; the three Zotero citations of this proposal are all kept. Tracked changes that nobody has dealt with are translated as if they were accepted.</p>
+        <p>Slides are translated with their tables, SmartArt and speaker notes. English is longer than Chinese; where it does not fit, PowerPoint makes it smaller by itself.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-09-slides.jpg" width="1372" height="870" loading="lazy" alt="Four slides: two in Chinese on the left and the same two in English on the right. Why look at single nuclei, with leaf angle in bold and avoids enzymatic digestion of the cell wall in bold red; and Pilot experiment: the lamina joint elongates rapidly after P3, with the bar chart unchanged.">
+          <figcaption><b>Figure 9.</b> The original on the left, the translation on the right. Bold and red go with the words; words inside a picture are not translated.</figcaption>
+        </figure>
+
+        <aside class="note warn"><b>Note</b>Before you hand a Word file or slides on, open them in Office and look through them. In another language the text has other lengths, so lines and pages break in other places.</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Look at the EPUB and the Markdown file</h2>
+        <p>In an EPUB, the text, the title and the table of contents are translated; pictures, formulas, links to notes and the style of the book stay the same. This one is a paper downloaded from the PNAS site, with 167 paragraphs; its 103 references stay in English. The result opens in any e-book reader. Dropped into a library, it can be read in Wisp Study too:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-10-epub.jpg" width="1372" height="870" loading="lazy" alt="The bilingual EPUB opened in a library and filling the window: tabs Info, EPUB, Figures, References and Ask, and 2 / 53 pages at the top right. Under Significance is its Chinese heading, then a paragraph in English followed by the same paragraph in Chinese, with the genus name Magicicada in italics. Abstract follows below.">
+          <figcaption><b>Figure 10.</b> The bilingual EPUB: each paragraph is followed by its translation.</figcaption>
+        </figure>
+
+        <p>In Markdown the signs are what matters. This protocol has a header, a link, a formula, a table and a command. After translating they are all where they were, and only the words have changed:</p>
+
+        <figure class="code">
+          <figcaption>nuclei protocol (translated).md, an excerpt</figcaption>
+          <pre><code>1. Take 30 lamina joints and chop them with a razor blade in a pre-chilled Petri dish for about 3 minutes.
+2. Filter through a `40 μm` cell strainer, then centrifuge at 500 g for 5 minutes.
+3. After resuspension, stain and count the nuclei; calculate the concentration using the formula below:
+
+$$c = \frac{N}{V} \times 10^4$$
+
+| Step | Time | Temperature |
+|---|---:|---:|
+| Chopping | 3 min | 4 °C |</code></pre>
+        </figure>
+
+        <p>A block of code is left alone, and so are the Chinese comments in it. The header (<code>title</code>, <code>date</code>) stays as well; change it yourself if you need to.</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>Settle how a word is translated</h2>
+        <p>The table of terms makes the files agree, but the model picks the words. Suppose the papers of your group have always said pulvinus. Settle it: open “Settings › AI › Tasks” and write it in the “Prompt” box under “Translate”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-11-prompt.jpg" width="1372" height="870" loading="lazy" alt="Settings, AI, the Tasks tab, scrolled to Translate: its model is the same as the assistant’s and Concurrent translations is 4. The Prompt box below holds two lines: Translate into Simplified Chinese. Keep gene and species names and all numbers as they are. Give the translation only. When the translation is into English 叶枕 is always “pulvinus”. Reset to default is at the top right of the box.">
+          <figcaption><b>Figure 11.</b> The translation of a word, settled under “Prompt”.</figcaption>
+        </figure>
+
+        <p>What you write there takes the place of the default instructions, so the first line repeats the parts of them that matter:</p>
+        <blockquote><cite>Prompt</cite><p>Translate into Simplified Chinese. Keep gene and species names and all numbers as they are. Give the translation only.<br>When the translation is into English 叶枕 is always “pulvinus”.</p></blockquote>
+        <p>Back on “Translate files”, “Translate” can be clicked again: you now ask for something else, so files already done can be done anew. Only the three Chinese files are left on the list here:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/files-12-again.jpg" width="1372" height="870" loading="lazy" alt="Back on the Translate files page: proposal.docx, lab meeting.pptx and nuclei protocol.md are on the list, each with the bilingual file made before. Translation only is chosen, and the Translate button at the top right is blue.">
+          <figcaption><b>Figure 12.</b> With the prompt changed, the button can be clicked again.</figcaption>
+        </figure>
+
+        <p>Nine seconds later there are three new files, with a 2 after their names; the earlier ones are still there. All 18 places now say pulvinus (one of them the plural, pulvini). A word you settle in the prompt always comes before the table the model made.</p>
+        <aside class="note"><b>Tip</b>This prompt counts for every translation, titles, abstracts and the translation beside a PDF in your libraries included. If you wrote something for this one time, click “Reset to default” when you are done.</aside>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>What cannot be translated, and what is sent</h2>
+        <p>A few kinds of file cannot be translated. When you put one in, its line says why:</p>
+        <ul>
+          <li>A scanned PDF, whose pages are pictures with no text.</li>
+          <li>A file with a password, and an EPUB with copy protection (DRM) or a fixed layout.</li>
+          <li>The old formats <code>.doc</code> and <code>.ppt</code>: save them as <code>.docx</code> and <code>.pptx</code> in Office first.</li>
+        </ul>
+        <p>The text of a file is sent to the model you chose; its pictures are not. Before you put in an unpublished manuscript, a contract or anything with personal data, consider whether that service may have it, or choose a model that runs on your own computer.</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>“Tools › Translate files” on the home page: put files in, look at the number of paragraphs and the language, and nothing is sent until you click “Translate”.</li>
+          <li>Files translated together have their terms settled first, so a word is translated the same way in all of them. Settle a word yourself under “Prompt”, in “Translate” of “Settings › AI › Tasks”.</li>
+          <li>Switch between “Translation only” and “Bilingual” at any time without asking the model again. Change the prompt and click “Translate” to translate anew.</li>
+          <li>Figures, formulas, code and reference lists stay as they are; Zotero and EndNote citations can still be updated afterwards.</li>
+          <li>The result is always a new file, and the original is not changed.</li>
+          <li>Next: to read a paper in a library with the translation beside it, see <a href="read.html">Read one paper closely</a>; to put a manuscript of your own into English on the Write page, see <a href="translate.html">Translate a Chinese draft into English</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="pages.html"><small>Previous · 08</small><strong>Put your PDFs in order</strong></a>
+    <a class="next" href="read.html"><small>Next · 10</small><strong>Read one paper closely</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#翻译文档pdfwordpptepubmarkdown">Features: translating files (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots and numbers come from a real run on December 22, 2026 on macOS, with a development build after v0.41.0, the English interface and the model deepseek-flash. The two papers are real open access articles, both published under CC BY 4.0: Shang et al., Vita 2026, <a href="https://doi.org/10.15302/vita.2026.10.0086">doi:10.15302/vita.2026.10.0086</a>; Araki et al., PNAS 2026, <a href="https://doi.org/10.1073/pnas.2622116123">doi:10.1073/pnas.2622116123</a>. The proposal, the slides and the protocol were written for the demo and their data are made up; the Zotero citations were put in by a script too and were not refreshed in a Word with Zotero. The run was scripted, so putting the files in did not go through the system's own file dialog, and the prompt was put straight into the settings. Figures 8 and 9 were drawn with LibreOffice and set side by side; they were not checked in Microsoft Office. The text uses the labels of the English interface (Settings › General › Interface language).</p>
+      <p><b>Read a translation yourself.</b> Models make mistakes. Before you hand a file on, check its numbers, names and conclusions against the bilingual version.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>
