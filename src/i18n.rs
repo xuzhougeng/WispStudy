@@ -49,6 +49,9 @@ pub fn short_authors(paper: &wisp_core::model::Paper) -> String {
 /// number. The English names the values by their place: `{0}` as it is, `{0:t}` looked up in turn, `{0|page|pages}`
 /// the word for one or for several. Of two patterns one text fits, the first is taken: the more exact goes first.
 const PHRASES: &[(&str, &str)] = &[
+    // Setting a manuscript in LaTeX (`wisp_net::tex`).
+    ("无法写入编译用的文件夹：{err}", "Cannot write to the folder it is compiled in: {0}"),
+    ("上一次编译的文件正被别的程序占用：{err}", "Another program is using the files of the last run: {0}"),
     // What a tool was called with (`tools::describe_call`).
     ("第 {n} 页起", "from page {0}"),
     ("第 {n} 行起", "from row {0}"),

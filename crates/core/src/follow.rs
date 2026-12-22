@@ -991,7 +991,7 @@ mod tests {
     use crate::manuscript::Section;
 
     fn section(id: &str, name: &str, body: &str) -> Section {
-        Section { id: id.into(), name: name.into(), kind: "other".into(), body: body.into(), updated_at: String::new(), bare: false, level: 1 }
+        Section { id: id.into(), name: name.into(), kind: "other".into(), body: body.into(), updated_at: String::new(), bare: false, format: Default::default(), level: 1 }
     }
 
     fn manuscript(sections: Vec<Section>) -> Manuscript {

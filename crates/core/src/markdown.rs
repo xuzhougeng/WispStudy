@@ -563,6 +563,8 @@ pub enum Part {
     Text,
     Syntax,
     Bullet,
+    /// A command of LaTeX that builds the page (`\begin{figure}`, `\label{…}`): always in sight, set back (`tex::lines`).
+    Command,
 }
 
 /// A stretch of a written text, in bytes of the whole text, with its marks.
@@ -593,6 +595,10 @@ pub struct Line {
     /// The line is a picture, `![caption](figures/G1.png)`: where its address is, in bytes of the text.
     /// Its words are the caption's; one without a caption says nothing.
     pub picture: Option<Range<usize>>,
+    /// The line goes on from the one before it, as LaTeX reads lines with no blank one between: no room parts them.
+    pub joined: bool,
+    /// The line is commands alone, which say nothing to a reader.
+    pub quiet: bool,
     pub pieces: Vec<Piece>,
 }
 
@@ -786,7 +792,7 @@ pub fn plain_line(text: &str, line: &Line) -> String {
             Part::Bullet => "•",
             // Code is kept whole, fences and all.
             Part::Syntax if line.code && !line.rule => &text[piece.range.clone()],
-            Part::Syntax => "",
+            Part::Syntax | Part::Command => "",
         })
         .collect()
 }

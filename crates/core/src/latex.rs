@@ -22,6 +22,10 @@ use crate::typeset::Layout;
 use anyhow::Result;
 use std::collections::{BTreeSet, HashMap};
 
+mod written;
+pub(crate) use written::numbers;
+pub use written::{Piece, from_markdown};
+
 /// The files' names in the zip.
 pub const MAIN: &str = "main.tex";
 pub const REFERENCES: &str = "references.bib";
@@ -40,6 +44,8 @@ pub struct Project {
     pub unknown: usize,
     /// Whether it needs XeLaTeX.
     pub xelatex: bool,
+    /// Where the lines of a manuscript written in LaTeX went (`Project::place`).
+    pub pieces: Vec<Piece>,
 }
 
 impl Project {
@@ -62,7 +68,10 @@ impl Store {
             let read = std::fs::read(self.root().join(address.replace('/', std::path::MAIN_SEPARATOR_STR))).ok().and_then(|bytes| Picture::read(bytes).ok());
             (address, read)
         }).collect();
-        Ok(project(manuscript, &index, style, pictures))
+        Ok(match manuscript.format {
+            manuscript::Format::Tex => written::project(manuscript, &index, style, pictures),
+            manuscript::Format::Markdown => project(manuscript, &index, style, pictures),
+        })
     }
 }
 
@@ -110,6 +119,9 @@ struct Writer<'a> {
     /// The numbers LaTeX gives the next figure and the next table.
     next: [usize; 2],
     labels: BTreeSet<String>,
+    /// What is written goes on being written by the person (`from_markdown`): a figure keeps its place in the library, and
+    /// LaTeX counts, not the legends.
+    kept: bool,
 }
 
 fn project(manuscript: &Manuscript, index: &cite::Index, style: &Style, pictures: HashMap<String, Option<Picture>>) -> Project {
@@ -121,7 +133,7 @@ fn project(manuscript: &Manuscript, index: &cite::Index, style: &Style, pictures
     let texts: Vec<&str> = manuscript.sections.iter().map(|section| section.body.as_str()).collect();
     let format = cite::Formatter::new(&texts, index, style, &manuscript.language);
     let eastern = matches!(manuscript.language.as_str(), "zh" | "ja");
-    let mut writer = Writer { index, format, held, layout, eastern, cite: if layout == Layout::Ieee { "\\cite" } else { "\\citep" }, pictures, needs: BTreeSet::new(), cited: vec![], unknown: 0, shown: vec![], next: [1, 1], labels: BTreeSet::new() };
+    let mut writer = Writer { index, format, held, layout, eastern, cite: if layout == Layout::Ieee { "\\cite" } else { "\\citep" }, pictures, needs: BTreeSet::new(), cited: vec![], unknown: 0, shown: vec![], next: [1, 1], labels: BTreeSet::new(), kept: false };
     let body = writer.document(&manuscript);
     let papers: Vec<(&str, &Paper)> = writer.cited.iter().filter_map(|id| Some((index.key(id)?, index.paper(id)?))).collect();
     let bib = if papers.is_empty() { String::new() } else { export::bibtex_typeset(&papers, &|text| escape(text, false)) };
@@ -129,7 +141,7 @@ fn project(manuscript: &Manuscript, index: &cite::Index, style: &Style, pictures
     let tex = format!("{}\n\\begin{{document}}\n{body}{}\n\\end{{document}}\n", preamble(&manuscript, &writer.needs, Form::of(style), xelatex, body.chars().chain(bib.chars()).any(eastern_letter), &bib), if bib.is_empty() { String::new() } else { format!("\n\\bibliography{{{}}}\n", REFERENCES.trim_end_matches(".bib")) });
     let left_out = writer.pictures.iter().filter(|(_, picture)| picture.is_none()).map(|(address, _)| address.clone()).collect::<BTreeSet<_>>().into_iter().collect();
     let pictures = writer.shown.iter().filter_map(|address| Some((placed(address, writer.pictures.get(address)?.as_ref()?), writer.pictures.get(address)?.as_ref()?.bytes.clone()))).collect();
-    Project { tex, bib, pictures, left_out, unknown: writer.unknown, xelatex }
+    Project { tex, bib, pictures, left_out, unknown: writer.unknown, xelatex, pieces: vec![] }
 }
 
 /// Where a picture stands in the project: under its name in the library, with the ending its bytes are of.
@@ -698,6 +710,10 @@ impl Writer<'_> {
             return (String::new(), format!("\\caption{{{}}}", self.words(words).trim()), String::new());
         };
         let said = self.words(&from(words, at));
+        if self.kept {
+            let name = format!("{}:{}", if table { "tab" } else { "fig" }, number.to_lowercase());
+            return (String::new(), format!("\\caption{{{}}}\n\\label{{{name}}}", said.trim()), String::new());
+        }
         let usual = matches!(label, "Figure" | "Fig." | "图") && !table || matches!(label, "Table" | "表") && table;
         let (before, after) = match number.parse::<usize>().ok().filter(|_| usual) {
             Some(n) => {
@@ -717,6 +733,11 @@ impl Writer<'_> {
     }
 
     fn figure(&mut self, address: &str, legend: Words) -> String {
+        if self.kept {
+            let at = manuscript::legend_label(&plain(&legend)).map_or(0, |(_, _, at)| at);
+            let caption = self.words(&from(&legend, at));
+            return crate::tex::figure(caption.trim(), address);
+        }
         let read = self.pictures.get(address).and_then(Option::as_ref).map(|picture| (placed(address, picture), picture.width, picture.height));
         let Some((path, width, height)) = read else {
             // Nothing to show: its legend stays, where a person will look for it.

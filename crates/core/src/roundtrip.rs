@@ -104,6 +104,9 @@ pub struct ManuscriptState {
     pub language: String,
     pub cite_style: String,
     pub requirement: String,
+    /// What it is written in (`manuscript::Format`) and what stands before its text; missing from a package of an earlier build.
+    pub format: String,
+    pub preamble: String,
     pub created_at: String,
     pub sections: Vec<SectionState>,
 }
@@ -193,7 +196,7 @@ fn rekeyed(text: &str, index: &crate::cite::Index, renamed: &HashMap<String, Str
     if renamed.is_empty() { return text.to_string() }
     let mut edits: Vec<(std::ops::Range<usize>, &str)> = vec![];
     for one in crate::cite::find(text, index).into_iter().filter(|one| !one.old) {
-        if let Some(now) = renamed.get(&one.written.trim_start_matches('@').to_lowercase()) { edits.push((one.range.start + 1..one.range.end, now.as_str())) }
+        if let Some(now) = renamed.get(&one.written.trim_start_matches('@').to_lowercase()) { edits.push((one.key(), now.as_str())) }
     }
     edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
     let mut out = text.to_string();
@@ -247,7 +250,7 @@ impl Store {
         for section in &manuscript.sections {
             sections.push(SectionState { id: section.id.clone(), name: section.name.clone(), kind: section.kind.clone(), level: section.level, bare: section.bare, body: section.body.clone(), blocks: self.section_blocks(&section.id)? });
         }
-        let state = ManuscriptState { id: manuscript.id.clone(), title: manuscript.title.clone(), language: manuscript.language.clone(), cite_style: manuscript.cite_style.clone(), requirement: manuscript.requirement.clone(), created_at: manuscript.created_at.clone(), sections };
+        let state = ManuscriptState { id: manuscript.id.clone(), title: manuscript.title.clone(), language: manuscript.language.clone(), cite_style: manuscript.cite_style.clone(), requirement: manuscript.requirement.clone(), format: manuscript.format.key().to_string(), preamble: manuscript.preamble.clone(), created_at: manuscript.created_at.clone(), sections };
         let comments: Vec<CommentState> = self.comments(manuscript_id)?.into_iter().filter(|c| c.origin != comment::MEMBER).map(|c| CommentState { id: c.id, section_id: c.section_id, quote: c.quote, body: c.body, author: c.author, origin: c.origin, suggestion: c.suggestion, replaced: c.replaced, state: c.state, created_at: c.created_at }).collect();
         let records: Vec<Change> = {
             let mut stmt = tx.prepare(&format!("SELECT {} FROM changes WHERE manuscript = ?1 ORDER BY device, seq", changes::CHANGE_COLUMNS))?;
@@ -535,7 +538,7 @@ fn open_new(tx: &rusqlite::Transaction, package: &Package) -> Result<()> {
     let m = &package.manuscript;
     let now = now_iso();
     let language = if crate::manuscript::is_language(&m.language) { m.language.as_str() } else { crate::manuscript::DEFAULT_LANGUAGE };
-    tx.execute("INSERT INTO manuscripts(id, title, language, created_at, updated_at, cite_style, requirement) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![m.id, m.title, language, if m.created_at.is_empty() { &now } else { &m.created_at }, now, m.cite_style, m.requirement])?;
+    tx.execute("INSERT INTO manuscripts(id, title, language, created_at, updated_at, cite_style, requirement, format, preamble) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", params![m.id, m.title, language, if m.created_at.is_empty() { &now } else { &m.created_at }, now, m.cite_style, m.requirement, m.format, m.preamble])?;
     for (position, section) in m.sections.iter().enumerate() { insert_section(tx, &m.id, position as i64, section, &now)? }
     for theirs in &package.comments {
         if m.sections.iter().any(|s| s.id == theirs.section_id) { insert_their_comment(tx, &m.id, theirs)? }

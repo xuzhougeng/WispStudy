@@ -244,8 +244,8 @@ impl Workspace {
         let lib = self.lib.as_ref()?;
         let manuscript = lib.writing.current()?;
         let n = manuscript.sections.iter().position(|s| s.id == section)?;
-        let body = &manuscript.sections[n].body;
-        let labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
+        let sheet = lib.sheet(n)?;
+        let (body, labels) = (&*sheet.text, sheet.labels);
         if facing {
             let block = bilingual::blocks(body).into_iter().nth(piece).filter(|block| block.kind != bilingual::Kind::Picture)?;
             return Some((n, block.range.clone(), crate::memo::section_markdown(&read_as(body, labels, block.range), 1)));
@@ -269,9 +269,9 @@ impl Workspace {
         let pick = lib.writing.read.pick.as_ref().filter(|pick| pick.anchor != pick.head)?;
         let (n, within, shown) = self.read_piece(&pick.section, pick.piece, pick.facing)?;
         let section = lib.writing.current()?.sections.get(n)?;
-        let labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
+        let sheet = lib.sheet(n)?;
         let (from, to) = pick.range();
-        Some((section.id.clone(), Reading::new(&section.body, labels, within, &shown).written(from, to)?))
+        Some((section.id.clone(), sheet.source(Reading::new(&sheet.text, sheet.labels, within, &shown).written(from, to)?)?))
     }
 
     /// 批注 on what is selected: the comment is written beside it, on the words as the section has them. Of a
@@ -325,14 +325,14 @@ impl Workspace {
     /// The words of the open comments of a section drawn in one piece of it: from, to, their tint, and the comment.
     fn read_marks(&self, section: &str, body: &str, n: usize, within: Range<usize>, shown: &str) -> Vec<(Place, Place, Hsla, String)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
+        let Some(sheet) = lib.sheet(n) else { return vec![] };
         let located: Vec<(Range<usize>, &comment::Comment)> = lib.writing.comments.list.iter()
             .filter(|c| c.section_id == section && c.state != comment::DONE)
-            .filter_map(|c| Some((wisp_core::roundtrip::standing(body, c, lib.writing.comments.blocks_for(section, body))?, c)))
+            .filter_map(|c| Some((sheet.said(wisp_core::roundtrip::standing(body, c, lib.writing.comments.blocks_for(section, body))?)?, c)))
             .filter(|(range, _)| within.start <= range.start && range.end <= within.end)
             .collect();
         if located.is_empty() { return vec![] }
-        let labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
-        let reading = Reading::new(body, labels, within, shown);
+        let reading = Reading::new(&sheet.text, sheet.labels, within, shown);
         located.into_iter().filter_map(|(range, c)| {
             let (from, to) = reading.drawn(range)?;
             Some((from, to, if c.proposes() { Theme::note_strong() } else { Theme::note() }, c.id.clone()))
@@ -352,8 +352,8 @@ impl Workspace {
             }
         }
         // What the search over the manuscript found here, last, as the editor has them (write_seek.rs).
-        let labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
-        let (found, gone) = self.seek_read_marks(&self.seek_query(cx), &section.id, None, &section.body, labels, within.clone(), shown);
+        let Some(sheet) = lib.sheet(n) else { return div().into_any_element() };
+        let (found, gone) = self.seek_read_marks(&self.seek_query(cx), &section.id, None, &sheet, within.clone(), shown);
         draw_marks.extend(found);
         let read = &lib.writing.read;
         let pick = read.pick.as_ref().filter(|pick| pick.is(&section.id, piece, facing));
@@ -393,7 +393,7 @@ impl Workspace {
         let key = if facing { format!("write-face-{n}-{piece}-o") } else { format!("write-read-{n}-{piece}") };
         let page = crate::markdown::render_page_selecting(&key, shown, READ_SIZE, Some(selecting))
             .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::ReadPiece(section.id.clone(), piece, facing), cx))
-            .child(self.seek_holder(crate::write_seek::Holder::Words(section.id.clone(), within.clone())));
+            .child(self.seek_holder(crate::write_seek::Holder::Words(section.id.clone(), sheet.source(within.clone()).unwrap_or(within.clone()))));
         // What stands beside the stretch, once it is let go and drawn; not under a menu or a dialog.
         let covered = self.menu.is_some() || self.modal.is_some() || self.palette.is_some();
         let Some(pick) = pick.filter(|pick| !pick.held && !covered && (selected.is_some() || card.is_some())) else { return page.into_any_element() };

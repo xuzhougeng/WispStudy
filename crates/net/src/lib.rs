@@ -18,6 +18,7 @@ pub mod replot;
 pub mod serve;
 pub mod sight;
 pub mod socket;
+pub mod tex;
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader};

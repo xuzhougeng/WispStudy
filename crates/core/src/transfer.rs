@@ -460,9 +460,9 @@ impl Store {
             let rewrite = |written: &str| -> String {
                 let mut edits: Vec<(std::ops::Range<usize>, &str)> = vec![];
                 for one in crate::cite::find(written, &index).into_iter().filter(|one| !one.old) {
-                    if let Some(now) = renamed.get(&one.written.trim_start_matches('@').to_lowercase()) { edits.push((one.range.start + 1..one.range.end, now.as_str())) }
+                    if let Some(now) = renamed.get(&one.written.trim_start_matches('@').to_lowercase()) { edits.push((one.key(), now.as_str())) }
                 }
-                for picture in crate::manuscript::picture_lines(written) {
+                for picture in crate::manuscript::picture_lines(written).into_iter().chain(crate::tex::pictures(written)) {
                     if let Some(now) = addresses.get(&picture.address).filter(|now| **now != picture.address) { edits.push((picture.place, now.as_str())) }
                 }
                 edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));

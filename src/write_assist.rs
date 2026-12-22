@@ -328,6 +328,7 @@ impl Workspace {
                 (range, original, context, String::new())
             }
         };
+        let tex = writing.current().is_some_and(|m| m.format == wisp_core::manuscript::Format::Tex);
         let source = glossary::text_language(&original, &written).to_string();
         // What the result is in: for 译成… the language chosen over the card, else the one sensible for the text;
         // 换个说法 stays in the text's own; the others write the manuscript's.
@@ -366,7 +367,7 @@ impl Workspace {
             .collect();
         if assist == Assist::Rewrite { card.keys = sentences.iter().filter_map(|sentence| sentence["paperId"].as_str()).filter_map(|paper| Some((paper.to_string(), index.key(paper)?.to_string()))).collect() }
         // What the request carries besides the text: the terms it holds, the manuscript's requirement, and for versions the paragraph around it and the requirement for this once.
-        let mut ask = versions::Ask { source: source.clone(), context: card.context.clone(), terms: card.terms.clone(), requirement, memories: card.remembered.clone(), once: card.once.clone(), single: false };
+        let mut ask = versions::Ask { source: source.clone(), context: card.context.clone(), terms: card.terms.clone(), requirement, memories: card.remembered.clone(), once: card.once.clone(), single: false, tex };
         // Two or more models chosen for a comparison: each is asked for one version, in the same words (compare.rs).
         if assist.versions() && single {
             ask.single = true;
@@ -518,6 +519,8 @@ impl Workspace {
         // The draft may have been edited meanwhile: the paragraph is found again by what it says.
         let text = writing.editor.read(cx).text().to_string();
         let found = if text.get(card.range.clone()) == Some(card.original.as_str()) { Some(card.range.clone()) } else { text.find(&card.original).map(|at| at..at + card.original.len()) };
+        // A manuscript in LaTeX has its citations as commands.
+        let result = writing.current().map(|m| m.format).unwrap_or_default().cited(result);
         let (changed, why) = (how == Use::Replace && found.is_some(), (card.original.clone(), crate::i18n::assist_title(&card.assist, &card.language)));
         match (how, found) {
             (Use::Replace, Some(range)) => {

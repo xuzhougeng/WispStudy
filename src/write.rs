@@ -14,6 +14,7 @@ use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use serde_json::Value;
+use wisp_core::manuscript::Format;
 use wisp_core::settings::Task;
 use wisp_core::structure::SECTIONS;
 
@@ -59,6 +60,17 @@ pub(crate) fn length_label(text: &str) -> String {
     count_label(n, letters)
 }
 
+/// The same for a text written in `format`: of LaTeX its words, not its commands.
+pub(crate) fn length_label_in(format: wisp_core::manuscript::Format, text: &str) -> String {
+    let (n, letters) = length_in(format, text);
+    count_label(n, letters)
+}
+
+pub(crate) fn length_in(format: wisp_core::manuscript::Format, text: &str) -> (usize, bool) {
+    crate::memo!(LENGTHS: (usize, bool), 512);
+    LENGTHS.with(|memo| memo.get(crate::memo::key((format, text)), || format.length(text)))
+}
+
 /// A length already counted, said: in letters (字) or in words (词).
 pub(crate) fn count_label(n: usize, letters: bool) -> String {
     if letters { tf!("{n} 字", "{n} characters") } else { tf!("{n} 词", "{n} words") }
@@ -94,6 +106,14 @@ impl Workspace {
     pub(crate) fn render_manuscript_column(&mut self, width: f32, agent: bool, stacked: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.glossary_attend(cx);
         self.signs_tend();
+        self.tex_tend(cx);
+        // A manuscript in LaTeX set by the person's TeX: its pages in the manuscript's place (write_tex.rs).
+        if self.tex_shown() {
+            return div().flex().flex_col().flex_1().min_w_0().when(!stacked, |d| d.h_full()).when(stacked, |d| d.min_h_0())
+                .child(self.render_manuscript_bar(width, window, cx))
+                .children(self.render_write_flow(width, window, cx))
+                .child(self.render_tex(cx));
+        }
         self.track_tend(cx);
         self.comment_reveal(window, cx);
         self.seek_reveal(window, cx);
@@ -111,6 +131,7 @@ impl Workspace {
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
         let text = writing.editor.read(cx).text().to_string();
+        let format = writing.current().map(|manuscript| manuscript.format).unwrap_or_default();
         // The words comments are about, drawn on a tint in the manuscript, and a marker in its margin on each line that has some.
         let marks = self.comment_marks(&text);
         let noted: Vec<(std::ops::Range<usize>, Hsla)> = marks.iter().map(|(range, tint, _)| (range.clone(), *tint)).collect();
@@ -135,7 +156,7 @@ impl Workspace {
         // The pictures the text shows (write_figures.rs): those of the section being written, or of every section read through.
         let shown: Vec<String> = match self.lib.as_ref().filter(|lib| lib.writing.reading).and_then(|lib| lib.writing.current()) {
             Some(manuscript) => pictures_used(manuscript),
-            None => wisp_core::manuscript::picture_lines(&text).into_iter().map(|picture| picture.address).collect(),
+            None => match format { Format::Markdown => wisp_core::manuscript::picture_lines(&text), Format::Tex => wisp_core::tex::pictures(&text) }.into_iter().map(|picture| picture.address).collect(),
         };
         let pictures = self.manuscript_shots(&shown, cx);
         let lib = self.lib.as_ref().unwrap();
@@ -157,7 +178,7 @@ impl Workspace {
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
         let text = writing.editor.read(cx).text();
-        let (length, characters) = (length_label(text), text.chars().filter(|c| !c.is_whitespace()).count());
+        let (length, characters) = (length_label_in(format, text), text.chars().filter(|c| !c.is_whitespace()).count());
         // A section the assistant wants to write anew, waiting for a yes: what it holds and what it would, in its place.
         let proposal = writing.agent.proposal.as_ref().filter(|proposal| agent && !writing.reading && proposal.section == writing.section_id && lib.write_chat.pending.is_some());
         // An earlier version of the section, looked at in its place.
@@ -166,7 +187,7 @@ impl Workspace {
         // One section is on show, not the whole manuscript: the wheel turned on past its end goes on to the next (write_turn.rs).
         let facing_section = facing && writing.facing_section();
         // What is selected can be quoted to the assistant: the line says how.
-        let picked = if agent && editing { text_length(writing.editor.read(cx).selected()).0 } else { 0 };
+        let picked = if agent && editing { length_in(format, writing.editor.read(cx).selected()).0 } else { 0 };
         // What the assistant changed in this section in answer to the last question: each change to go to or take back, in either mode.
         let told = writing.revise.run.as_ref().filter(|run| editing && !tracking && run.section == writing.section_id);
         // The line under it all: what there is to say of the text. The tools are beside what is selected, nowhere else.
@@ -176,7 +197,7 @@ impl Workspace {
             if let Some(said) = self.translate_status().filter(|_| translating) { said }
             else if facing && writing.facing_section() { tf!("这一节 {} · 译文只是对照 · 要改译文、让它跟着原文变，点译文栏头的「保留成译稿」 · 再点语言图标回去写", "This section: {} · The translation is only for reading · To edit it and keep it in step with the manuscript, click Keep as version over it · Click the languages icon again to write", length_label(&whole)) }
             else if facing { tf!("全文 {} · 译文只是对照 · 要改译文、让它跟着原文变，点译文栏头的「保留成译稿」", "Manuscript: {} · The translation is only for reading · To edit it and keep it in step with the manuscript, click Keep as version over it", length_label(&whole)) }
-            else { tf!("全文 {} · 选中文字可以批注、复制 · 点一节的名称，回到那一节写", "Manuscript: {} · Select text to comment on or copy it · Click a section name to edit it", length_label(&whole)) }
+            else { tf!("全文 {} · 选中文字可以批注、复制 · 点一节的名称，回到那一节写", "Manuscript: {} · Select text to comment on or copy it · Click a section name to edit it", length_label_in(format, &whole)) }
         } else if proposal.is_some() {
             t("助手提议的改写还没有写进稿件：允许，或不允许").to_string()
         } else if version.is_some() {
@@ -227,7 +248,7 @@ impl Workspace {
             .children(note)
             .children(seek)
             .child(
-                div().relative().flex().flex_col().flex_1().min_h_0().px(px(16.)).pb(px(8.)).when(version.is_some() || proposal.is_some(), |d| d.pt(px(12.))).when(editing || facing_section, |d| d.child(Self::turn_listener(cx))).child(if translating { self.render_translating(inner - 32., window, cx) } else if facing { self.render_manuscript_facing(inner - 32., window, cx) } else if writing.reading { self.render_manuscript_reading(window, cx) } else if let Some(proposal) = proposal { self.render_proposal(proposal, inner - 32., cx) } else if let Some(version) = version { self.render_version(version, inner - 32., cx) } else {
+                div().relative().flex().flex_col().flex_1().min_h_0().px(px(16.)).pb(px(8.)).when(version.is_some() || proposal.is_some(), |d| d.pt(px(12.))).when(editing || facing_section, |d| d.child(Self::turn_listener(cx))).child(if translating { self.render_translating(inner - 32., window, cx) } else if facing { self.render_manuscript_facing(inner - 32., window, cx) } else if writing.reading { self.render_manuscript_reading(inner - 32., window, cx) } else if let Some(proposal) = proposal { self.render_proposal(proposal, inner - 32., cx) } else if let Some(version) = version { self.render_version(version, inner - 32., cx) } else {
                     // A width in pixels: as `w_full().max_w(…)` in the wider sheet the words were measured at the sheet's width and drawn
                     // at the page's, in more lines than were counted, and the scroll stopped short of a long section's last paragraphs.
                     let page = div().relative().w(px((inner - 32.).min(f32::from(theme::manuscript_width())).max(0.))).mx_auto().pl(px(18.)).pr(px(if markers.is_empty() { 18. } else { MARGIN })).py(px(14.)).text_size(text_px(15.)).line_height(theme::body_line(26.)).text_color(Theme::text());

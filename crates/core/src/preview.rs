@@ -63,7 +63,7 @@ fn written_chars(body: &str, labels: &[(Range<usize>, String)], within: Range<us
     let mut kept: Vec<&(Range<usize>, String)> = vec![];
     for label in labels {
         let (range, _) = label;
-        let fits = within.start <= range.start && range.end <= within.end && body.get(range.clone()).is_some_and(|written| written.starts_with('[') && written.ends_with(']'));
+        let fits = within.start <= range.start && range.end <= within.end && body.get(range.clone()).is_some_and(crate::tex::is_cite);
         if fits && kept.last().is_none_or(|(last, _)| last.end <= range.start) { kept.push(label) }
     }
     let lines = markdown::lines(body);

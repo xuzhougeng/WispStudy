@@ -31,6 +31,8 @@ const OPENING_CHARS: usize = 120;
 
 impl Piece {
     pub fn of(manuscript: &Manuscript) -> Piece {
+        // One in LaTeX says its words, not its commands.
+        let manuscript = &crate::tex::as_markdown(manuscript, None);
         let text: String = manuscript.sections.iter().map(|section| section.body.as_str()).collect::<Vec<_>>().join("\n");
         let (length, letters) = text_length(&text);
         // A picture's line is no words; nor is what marks a heading or a list.

@@ -28,6 +28,8 @@ mod frames;
 mod windows;
 mod play;
 mod plugin_runtime;
+mod tex_page;
+mod write_tex;
 mod plugins;
 mod screen_run;
 mod roundtrip;

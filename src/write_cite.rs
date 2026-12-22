@@ -446,6 +446,7 @@ impl Workspace {
             }
         };
         // The caret stays where the person left it: nothing is selected for what was only added to.
+        let after = writing.current().map(|m| m.format).unwrap_or_default().cited(after);
         writing.editor.update(cx, |input, cx| input.replace_apart(span, &after, cx));
         writing.assist.card = None;
         writing.editor.read(cx).focus(window);

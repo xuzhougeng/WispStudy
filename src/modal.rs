@@ -180,7 +180,9 @@ pub enum Modal {
     Bind { from: String, to: Option<String> },
     /// 新建稿件: which template it starts from (`templates.rs`), by the key of the one looked at, and whether that is the
     /// default from now on, not asked again.
-    Template { chosen: String, remember: bool },
+    Template { chosen: String, remember: bool, format: wisp_core::manuscript::Format },
+    /// 导言区 of a manuscript written in LaTeX (`write_tex.rs`).
+    Preamble { input: Entity<TextInput> },
     /// 归入已有文献: the papers whose files go under another, what narrows the papers offered, and the one chosen (`filing.rs`).
     FileInto { papers: Vec<String>, query: Entity<TextInput>, to: Option<String> },
     /// Full-size preview of a picture attached to or sent in a conversation.
@@ -559,6 +561,7 @@ impl Workspace {
             Modal::Screening(_) => self.run(Cmd::CloseModal, window, cx),
             Modal::CiteStyle { .. } => self.submit_cite_style(cx),
             Modal::Template { .. } => self.submit_template(window, cx),
+            Modal::Preamble { .. } => self.submit_preamble(cx),
             Modal::Confirm { cmd, .. } => {
                 let cmd = cmd.clone();
                 self.run(cmd, window, cx);

@@ -681,6 +681,9 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("manuscripts", "requirement", "TEXT NOT NULL DEFAULT ''"),
     // Where a manuscript is going, as 创作流程's 定方向 settled it (`manuscript::Direction`, JSON; empty for none).
     ("manuscripts", "direction", "TEXT NOT NULL DEFAULT ''"),
+    // What a manuscript's text is written in, empty for Markdown (`manuscript::Format`), and what stands before the text of one in LaTeX.
+    ("manuscripts", "format", "TEXT NOT NULL DEFAULT ''"),
+    ("manuscripts", "preamble", "TEXT NOT NULL DEFAULT ''"),
     // The outline a template made a manuscript with (`template::shape`); empty for IMRaD and what no template made.
     ("manuscripts", "started", "TEXT NOT NULL DEFAULT ''"),
     // 稿件往返包: another member's change waiting as a proposal (`comment::MEMBER`).

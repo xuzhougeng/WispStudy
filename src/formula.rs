@@ -158,7 +158,8 @@ pub fn picture(id: &str, tex: &str, set: &Rc<Set>) -> AnyElement {
         .justify_center()
         .py(px(4.))
         .cursor_default()
-        .child(frame.child(picture.size_full()))
+        // Out of the flow: its frame is as high as its width makes it, and a picture that asked for all of that height was at times given none.
+        .child(frame.relative().child(picture.absolute().size_full()))
         .child(copy_button(id, &group, tex))
         .into_any_element()
 }

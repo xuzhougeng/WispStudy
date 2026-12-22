@@ -164,6 +164,8 @@ pub enum Cmd {
     Talks(crate::talks::Do),
     /// 写作模板: 设置 › 写作's list and 新建稿件's dialog (`templates.rs`).
     Template(crate::templates::Do),
+    /// A manuscript in LaTeX set and shown, and the TeX that sets it (`write_tex.rs`, `tex_page.rs`).
+    Tex(crate::write_tex::Do),
     /// 记忆: 设置's page, the card's 记住 and the line under an answer (memory.rs).
     Memory(crate::memory::Do),
     /// The questions a count of the person's own choices brings (habit.rs).
@@ -1187,6 +1189,7 @@ impl Workspace {
             Cmd::BecomeDefaultReader => self.become_default_reader(cx),
             Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
+            Cmd::Tex(what) => self.run_tex(what, window, cx),
             Cmd::Memory(what) => self.memory_do(what, window, cx),
             Cmd::Habit(what) => self.habit_do(what, cx),
             Cmd::DismissContactHint => {
@@ -1628,6 +1631,8 @@ impl Workspace {
             Cmd::WriteRun(reading) => self.write_run_start(reading, None, cx),
             Cmd::WriteFind => self.write_find(false, cx),
             Cmd::StepHistory(forward) => self.step_history(forward, window, cx),
+            // A manuscript in LaTeX keeps no versions in other languages.
+            Cmd::WriteFacing(true) | Cmd::Translate(crate::write_translate::Do::Open) if self.writes_tex() => self.say(t("LaTeX 稿件还不能对照译稿。要译一段，选中它用「译成…」。"), cx),
             Cmd::WriteFacing(on) => {
                 self.run_write_facing(cmd, cx);
                 // A manuscript that keeps versions is read beside one of them.

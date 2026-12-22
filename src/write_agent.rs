@@ -603,7 +603,7 @@ impl Workspace {
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(edge).child(label))
-                .child(div().pl(px(12.)).border_l_2().border_color(edge.opacity(0.55)).text_size(text_px(15.)).text_color(if going { Theme::text_secondary() } else { Theme::text() }).child(crate::markdown::render(id, &manuscript::section_markdown(text, 2), None, None)))
+                .child(div().pl(px(12.)).border_l_2().border_color(edge.opacity(0.55)).text_size(text_px(15.)).text_color(if going { Theme::text_secondary() } else { Theme::text() }).child(crate::markdown::render(id, &manuscript::section_markdown(&crate::write_tex::aside(self.writes(), text), 2), None, None)))
         };
         div()
             .id("agent-proposal")
@@ -695,7 +695,7 @@ impl Workspace {
                         .text_size(text_px(15.))
                         .text_color(Theme::text())
                         .when(version.body.trim().is_empty(), |d| d.child(div().text_size(text_px(13.)).text_color(Theme::text_tertiary()).child(t("（这一版是空的）"))))
-                        .when(!version.body.trim().is_empty(), |d| d.child(crate::markdown::render("agent-version-body", &manuscript::section_markdown(&version.body, 2), None, None))),
+                        .when(!version.body.trim().is_empty(), |d| d.child(crate::markdown::render("agent-version-body", &manuscript::section_markdown(&crate::write_tex::aside(self.writes(), &version.body), 2), None, None))),
                 ),
             )
             .into_any_element()

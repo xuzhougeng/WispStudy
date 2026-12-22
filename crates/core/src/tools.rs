@@ -3736,6 +3736,7 @@ fn read_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
         Ok(section)
     }).collect::<Result<_>>()?;
     let mut out = json!({ "id": manuscript.id, "title": manuscript.shown_title(), "language": manuscript.language, "words": crate::compose::words_of(manuscript), "sections": sections });
+    if manuscript.format == crate::manuscript::Format::Tex { out["format"] = json!("latex") }
     // The Word file it was made of, as the library keeps it: what the tools that read a file's citations are given.
     if let Some(source) = store.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty()) { out["file"] = json!(store.source_file(&source)) }
     Ok(out)
@@ -3746,8 +3747,8 @@ fn section_read(s: &crate::manuscript::Section, numbers: &std::collections::Hash
     // How long each of its paragraphs is, in the order and by the numbers `fromParagraph` names them: what stands
     // between two that says nothing (a rule, code) is counted with the one before.
     let starts = crate::bilingual::paragraph_starts(&s.body);
-    let lengths: Vec<usize> = starts.iter().enumerate().map(|(n, start)| crate::manuscript::text_length(&s.body[*start..starts.get(n + 1).copied().unwrap_or(s.body.len())]).0).collect();
-    json!({"id": s.id, "number": numbers.get(s.id.as_str()), "level": s.level, "name": s.name, "kind": s.kind, "words": crate::manuscript::text_length(&s.body).0, "paragraphWords": lengths, "body": s.body, "comments": comments.iter().filter(|c| c.section_id == s.id && c.state != crate::comment::DONE).map(|c| json!({"quote": c.quote, "comment": c.body, "by": c.author, "from": c.origin, "proposes": c.suggestion})).collect::<Vec<_>>(), "passages": passages.iter().filter(|p| p.section_id == s.id && p.found()).map(|p| json!({"paperId": p.paper_id, "sentence": p.claim, "passage": p.passage, "in": p.part, "page": p.page, "from": p.origin})).collect::<Vec<_>>()})
+    let lengths: Vec<usize> = starts.iter().enumerate().map(|(n, start)| s.format.length(&s.body[*start..starts.get(n + 1).copied().unwrap_or(s.body.len())]).0).collect();
+    json!({"id": s.id, "number": numbers.get(s.id.as_str()), "level": s.level, "name": s.name, "kind": s.kind, "words": s.format.length(&s.body).0, "paragraphWords": lengths, "body": s.body, "comments": comments.iter().filter(|c| c.section_id == s.id && c.state != crate::comment::DONE).map(|c| json!({"quote": c.quote, "comment": c.body, "by": c.author, "from": c.origin, "proposes": c.suggestion})).collect::<Vec<_>>(), "passages": passages.iter().filter(|p| p.section_id == s.id && p.found()).map(|p| json!({"paperId": p.paper_id, "sentence": p.claim, "passage": p.passage, "in": p.part, "page": p.page, "from": p.origin})).collect::<Vec<_>>()})
 }
 
 /// Record what an agent thinks a custom field of a paper should hold. The

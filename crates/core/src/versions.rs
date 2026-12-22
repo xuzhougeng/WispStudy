@@ -81,7 +81,12 @@ pub struct Ask {
     pub once: String,
     /// One version, not three: what each model of a comparison is asked (`compare`), the same words for each.
     pub single: bool,
+    /// The text is of a manuscript written in LaTeX: its commands stay (`KEEP_LATEX`).
+    pub tex: bool,
 }
+
+/// What a request about words of a manuscript in LaTeX says besides.
+pub const KEEP_LATEX: &str = "这段文字是 LaTeX 源码，输出也用 LaTeX：已有的命令（\\textbf{…}、\\citep{…}、\\ref{…}、\\label{…}、\\begin{…} 等）原样保留，放在对应的词上；正文里的 %、&、_、# 写成 \\%、\\&、\\_、\\#。";
 
 /// The most of each paragraph around a text a request carries for its sense, in bytes.
 const CONTEXT_LIMIT: usize = 1500;
@@ -263,7 +268,7 @@ mod tests {
 
     #[test]
     fn a_request_carries_what_it_is_to_follow() {
-        let ask = Ask { source: "中文".into(), context: "根毛在紧实土壤中变短。这说明微环境很重要。".into(), terms: vec![("微环境".into(), "niche".into())], requirement: "American spelling".into(), memories: vec![], once: "用被动语态".into(), single: false };
+        let ask = Ask { source: "中文".into(), context: "根毛在紧实土壤中变短。这说明微环境很重要。".into(), terms: vec![("微环境".into(), "niche".into())], requirement: "American spelling".into(), memories: vec![], once: "用被动语态".into(), single: false, tex: false };
         let message = translate_message("中文", "英文", "这说明微环境很重要。", &ask);
         for part in ["译成英文", "【贴近原文】紧跟", "【更简洁】", "- 微环境 → niche", "这份稿件的要求：American spelling", "这一次的要求（三个版本都照这个来）：用被动语态", "上下文（只用来理解意思，不要处理它）：\n根毛在紧实土壤中变短。", "要处理的文字：\n这说明微环境很重要。"] {
             assert!(message.contains(part), "{part}\n{message}");
