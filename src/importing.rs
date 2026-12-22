@@ -11,6 +11,7 @@ use serde_json::Value;
 use wisp_core::lookup::{self, Identifier};
 use wisp_core::model::*;
 use wisp_core::store::{ImportResult, Store};
+use wisp_core::zotero::since;
 use wisp_core::{archive, fulltext, import, zotero};
 
 /// The PDFs of an import read at the same time.
@@ -99,15 +100,32 @@ pub struct ZoteroRun {
     pub rows: Vec<zotero::Row>,
     pub other_attachments: usize,
     pub error: String,
+    /// The record it is undone by (`since::Run`).
+    pub batch: String,
+    /// The first of the rows are papers here already, brought up to what Zotero has now: how many, and what was done to them.
+    pub updates: usize,
+    pub done: Vec<since::Done>,
+}
+
+/// One thing an import from Zotero does: write what was chosen of a change into its paper, or take an item in.
+enum Work {
+    Update(Box<since::Changed>, Vec<&'static str>),
+    Take(since::Run, Box<zotero::Entry>),
 }
 
 impl ZoteroRun {
+    pub fn added(&self) -> usize { self.rows.iter().filter(|r| r.added).count() }
+
+    /// Whether it did anything that can be taken back.
+    pub fn undoable(&self) -> bool { !self.running && (self.added() > 0 || self.done.iter().any(|done| !done.is_empty())) }
+
     pub fn summary(&self) -> String {
         if self.running { return tf!("正在导入 Zotero · {}/{} · {}", "Importing Zotero · {}/{} · {}", self.rows.len(), self.total, self.current) }
         let pdfs = tn!("新增 PDF {n} 个", "{n} added", self.rows.iter().map(|r| r.files_added).sum::<usize>(), "PDF");
-        tf!("新增 {} 篇 · 已有 {} 篇 · 回收站 {} 篇 · 失败 {} 篇 · {pdfs} · 待处理 {} 项", "{} added · {} existing · {} in trash · {} failed · {pdfs} · {} pending",
-            self.rows.iter().filter(|r| r.added).count(),
-            self.rows.iter().filter(|r| !r.added && r.paper_id.is_some()).count(),
+        let updated = if self.updates == 0 { String::new() } else { tf!("更新 {} 篇 · ", "{} updated · ", self.rows.iter().take(self.updates).filter(|r| !r.updated.is_empty()).count()) };
+        tf!("{updated}新增 {} 篇 · 已有 {} 篇 · 回收站 {} 篇 · 失败 {} 篇 · {pdfs} · 待处理 {} 项", "{updated}{} added · {} existing · {} in trash · {} failed · {pdfs} · {} pending",
+            self.added(),
+            self.rows.iter().skip(self.updates).filter(|r| !r.added && r.paper_id.is_some()).count(),
             self.rows.iter().filter(|r| r.in_trash).count(),
             self.rows.iter().filter(|r| r.paper_id.is_none() && !r.in_trash).count(),
             self.rows.iter().map(|r| r.problems.len()).sum::<usize>())
@@ -280,53 +298,83 @@ impl Workspace {
         self.modal = Some(Modal::ZoteroReport);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let parsed = cx.background_executor().spawn(async move { zotero::read(&path, only, &collections) }).await;
-            let entries = this.update(cx, |this, cx| {
+            let folder = root.clone();
+            let parsed = cx.background_executor().spawn(async move {
+                let imported = zotero::read(&path, only, &collections)?;
+                // Where the papers are from is kept with them: what Zotero changes later is held against it (`zotero_since.rs`).
+                let run = since::begin(&mut Store::open(&folder)?, &imported)?;
+                Ok::<_, anyhow::Error>((imported, run))
+            }).await;
+            let work = this.update(cx, |this, cx| {
                 let run = this.lib.as_mut().filter(|l| l.info.id == library)?.zotero.as_mut().filter(|r| r.id == run_id)?;
-                let entries = match parsed {
-                    Ok(imported) => {
+                let work = match parsed {
+                    Ok((imported, from)) => {
                         run.total = imported.entries.len();
                         run.other_attachments = imported.other_attachments;
-                        Some(imported.entries)
+                        run.batch = from.batch.clone();
+                        Some(imported.entries.into_iter().map(|entry| Work::Take(from.clone(), Box::new(entry))).collect::<Vec<_>>())
                     }
                     Err(err) => { run.error = format!("{err:#}"); run.running = false; None }
                 };
                 cx.notify();
-                entries
+                work
             });
-            let Ok(Some(entries)) = entries else { return };
-            for entry in entries {
-                let active = this.update(cx, |this, cx| {
-                    let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.zotero.as_mut()).filter(|r| r.id == run_id) else { return false };
-                    run.current = entry.paper.title.clone();
-                    cx.notify();
-                    true
-                });
-                if !matches!(active, Ok(true)) { return }
-                let folder = root.clone();
-                let row = cx.background_executor().spawn(async move {
-                    match Store::open(&folder) {
-                        Ok(mut store) => zotero::import_entry(&mut store, entry),
-                        Err(err) => zotero::Row { title: entry.paper.title, problems: vec![format!("{err:#}")], ..Default::default() },
-                    }
-                }).await;
-                let active = this.update(cx, |this, cx| {
-                    let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.zotero.as_mut()).filter(|r| r.id == run_id) else { return false };
-                    run.rows.push(row);
-                    cx.notify();
-                    true
-                });
-                if !matches!(active, Ok(true)) { return }
-            }
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return };
-                let Some(run) = lib.zotero.as_mut().filter(|r| r.id == run_id) else { return };
-                run.running = false;
-                if let Err(err) = lib.reload() { this.fail(format!("{err:#}"), cx) }
-                this.extract_missing(cx);
-                cx.notify();
-            }).ok();
+            if let Ok(Some(work)) = work { Self::work_zotero(this, library, run_id, root, work, cx).await }
         }).detach();
+    }
+
+    /// What was ticked in the list of Zotero's changes (`zotero_since.rs`): the papers already here first, then the new items.
+    pub(crate) fn import_zotero_since(&mut self, changed: Vec<(since::Changed, Vec<&'static str>)>, new: Vec<since::Fresh>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if lib.zotero.as_ref().is_some_and(|run| run.running) { return }
+        let batch = if new.is_empty() { String::new() } else {
+            match since::open_batch(&mut lib.store, "") { Ok(batch) => batch, Err(err) => return self.fail(format!("{err:#}"), cx) }
+        };
+        let (library, root, run_id) = (lib.info.id.clone(), lib.store.root().to_path_buf(), new_id("Z"));
+        lib.zotero = Some(ZoteroRun { id: run_id.clone(), running: true, total: changed.len() + new.len(), updates: changed.len(), batch: batch.clone(), ..Default::default() });
+        self.modal = Some(Modal::ZoteroReport);
+        cx.notify();
+        let work = changed.into_iter().map(|(changed, keys)| Work::Update(Box::new(changed), keys)).chain(new.into_iter().map(|fresh| Work::Take(since::Run { source: fresh.source, batch: batch.clone() }, Box::new(fresh.entry)))).collect();
+        cx.spawn(async move |this, cx| Self::work_zotero(this, library, run_id, root, work, cx).await).detach();
+    }
+
+    /// The run itself, one thing at a time in the background, for as long as its library is on show.
+    async fn work_zotero(this: WeakEntity<Self>, library: String, run_id: String, root: PathBuf, work: Vec<Work>, cx: &mut AsyncApp) {
+        for one in work {
+            let title = match &one { Work::Update(changed, _) => changed.title.clone(), Work::Take(_, entry) => entry.paper.title.clone() };
+            let active = this.update(cx, |this, cx| {
+                let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.zotero.as_mut()).filter(|r| r.id == run_id) else { return false };
+                run.current = title.clone();
+                cx.notify();
+                true
+            });
+            if !matches!(active, Ok(true)) { return }
+            let folder = root.clone();
+            let (row, done) = cx.background_executor().spawn(async move {
+                match (Store::open(&folder), one) {
+                    (Ok(mut store), Work::Take(run, entry)) => (since::take(&mut store, &run, *entry), None),
+                    (Ok(mut store), Work::Update(changed, keys)) => { let (row, done) = since::update(&mut store, &changed, &keys); (row, Some(done)) }
+                    (Err(err), _) => (zotero::Row { title, problems: vec![format!("{err:#}")], ..Default::default() }, None),
+                }
+            }).await;
+            let active = this.update(cx, |this, cx| {
+                let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.zotero.as_mut()).filter(|r| r.id == run_id) else { return false };
+                run.rows.push(row);
+                run.done.extend(done);
+                cx.notify();
+                true
+            });
+            if !matches!(active, Ok(true)) { return }
+        }
+        this.update(cx, |this, cx| {
+            let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return };
+            let Some(run) = lib.zotero.as_mut().filter(|r| r.id == run_id) else { return };
+            run.running = false;
+            if let Err(err) = lib.reload() { this.fail(format!("{err:#}"), cx) }
+            this.extract_missing(cx);
+            this.look_zotero(false, cx);
+            cx.notify();
+        }).ok();
     }
 
     pub(crate) fn pick_files(&mut self, prompt: &'static str, pdfs: bool, cx: &mut Context<Self>) {

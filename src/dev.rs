@@ -1712,6 +1712,12 @@ impl Workspace {
                     None
                 }
                 "zotero-report" => Some(Cmd::ShowZotero),
+                // Zotero 的更新 (zotero_since.rs): `zoterosince` looks as the menu does, `zoterosince:show` is the sidebar's line,
+                // `zoterosince:new;<n>` / `paper;<n>` / `field;<n>;<key>` tick, `zoterosince:take|ignore|askundo|undo` are the buttons.
+                "zoterosince" => {
+                    self.dev_zotero_since(arg, window, cx);
+                    return;
+                }
                 // `screen` starts the assistant on the pending papers, `screen:decided` on the decided ones, `screen:included` on the included ones;
                 // `screen:unincluded` asks to move the decided papers not included to the trash.
                 // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;

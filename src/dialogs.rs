@@ -184,7 +184,7 @@ impl Workspace {
                         .when(known.is_none(), |d| d.child(div().line_height(text_px(23.)).child(t("1. 在 Zotero 的「设置 › 高级 › 文件和文件夹」中打开数据目录。\n2. 等同步完成，下载需要的 PDF，然后退出 Zotero。\n3. 点击下方按钮，选择该目录中的 zotero.sqlite。"))))
                         .children(found)
                         .child(div().text_color(Theme::text_secondary()).line_height(text_px(21.)).child(t("导入本机个人库（我的文库）和群组库的文献信息、标签、笔记与 PDF；选好文件后可以只导入其中一个文献库，或其中几个分类。分类转为 Zotero/分类路径 标签；原数据库和 PDF 保留。已有文献保留原记录，并补充 PDF。")))
-                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).line_height(text_px(19.)).child(t("这是一次本地复制，不会持续同步。暂不迁移独立笔记、PDF 批注、网页快照及其他非 PDF 附件；相对链接附件会在结果中提示手动处理。只迁移几篇文献时，可从 Zotero 导出 BibTeX / RIS，再使用对应入口。")))
+                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).line_height(text_px(19.)).child(t("这是一次本地复制：以后 Zotero 里有新增或改动，打开这个文献库时会提示，由你决定收不收。暂不迁移独立笔记、PDF 批注、网页快照及其他非 PDF 附件；相对链接附件会在结果中提示手动处理。只迁移几篇文献时，可从 Zotero 导出 BibTeX / RIS，再使用对应入口。")))
                         .child(error))
                     .child(buttons)
             }
@@ -242,14 +242,17 @@ impl Workspace {
                         .child(error))
                     .child(footer(&tn!("导入 {n} 条", "Import {n}", taken, "item"), false, self, cx))
             }
+            Modal::ZoteroSince => self.render_zotero_since_dialog(cx)?,
             Modal::ZoteroReport => {
                 let run = self.lib.as_ref()?.zotero.as_ref()?;
                 let rows = run.rows.iter().enumerate().map(|(i, row)| {
-                    let status = if row.in_trash { t("在回收站中，未导入") } else if row.added { t("新增文献") } else if row.paper_id.is_some() { t("已有文献，保留原记录") } else { t("文献未导入") };
+                    let updated = i < run.updates;
+                    let status = if updated { if row.updated.is_empty() { t("没有改动") } else { t("已按 Zotero 更新") } } else if row.in_trash { t("在回收站中，未导入") } else if row.added { t("新增文献") } else if row.paper_id.is_some() { t("已有文献，保留原记录") } else { t("文献未导入") };
                     let added = tn!("新增 PDF {n}", "{n} added", row.files_added, "PDF");
                     let existing = tn!("已有 PDF {n}", "{n} already present", row.files_existing, "PDF");
                     let issues = if row.problems.is_empty() { String::new() } else { tn!(" · {n} 项待处理", " · {n} to review", row.problems.len(), "issue") };
-                    let summary = format!("{status} · {added} · {existing}{issues}");
+                    // Of a paper brought up to date it is said in what.
+                    let summary = if updated { let names = crate::zotero_since::names_of(&row.updated); format!("{status}{}{names}{issues}", if names.is_empty() { "" } else if crate::i18n::is_english() { ": " } else { "：" }) } else { format!("{status} · {added} · {existing}{issues}") };
                     div().id(("zotero-row", i)).flex().flex_none().flex_col().gap(px(4.)).py(px(8.)).border_b_1().border_color(Theme::line())
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(if row.title.is_empty() { t("（无题目）").into() } else { row.title.clone() }))
                         .child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(summary))
@@ -267,7 +270,7 @@ impl Workspace {
                         .when(run.other_attachments > 0, |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if run.other_attachments == 1 { t("另有 1 个非 PDF 附件未迁移。").to_string() } else { tf!("另有 {} 个非 PDF 附件未迁移。", "{} non-PDF attachments were not migrated.", run.other_attachments) })))
                         .when(run.running, |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("可以收起此窗口。返回首页或切换文献库会停止后续条目，已导入的保留；重新导入会跳过重复项。"))))
                         .children(rows))
-                    .child(div().flex().flex_none().items_center().gap(px(8.)).px(px(20.)).py(px(14.)).border_t_1().border_color(Theme::line()).child(div().flex_1().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if run.running { t("收起后继续在后台导入") } else { t("点击结果可查看文献") })).child(ui::primary_button("zotero-close", if run.running { t("收起") } else { crate::i18n::tc("dialog.close", "关闭") }).on_click(self.on(Cmd::CloseModal, cx))))
+                    .child(div().flex().flex_none().items_center().gap(px(8.)).px(px(20.)).py(px(14.)).border_t_1().border_color(Theme::line()).when(run.undoable(), |d| d.child(ui::ghost_button("zotero-undo", Some("undo-2"), Some(t("撤销导入").into())).on_click(self.on(Cmd::ZoteroSince(crate::zotero_since::Do::AskUndo), cx)))).child(div().flex_1().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if run.running { t("收起后继续在后台导入") } else { t("点击结果可查看文献") })).child(ui::primary_button("zotero-close", if run.running { t("收起") } else { crate::i18n::tc("dialog.close", "关闭") }).on_click(self.on(Cmd::CloseModal, cx))))
             }
             // Every other thing asked here takes something away; restarting into the new version or exporting a partial translation does not.
             Modal::Confirm { title, message, action, cmd } => ui::dialog(440.).child(ui::dialog_title(title.clone())).child(body().child(div().text_color(Theme::text_secondary()).line_height(text_px(21.)).child(message.clone())).child(error)).child(footer(action, !matches!(cmd, Cmd::InstallUpdate | Cmd::SetUpSpeech | Cmd::Translate(_) | Cmd::PdfMode(crate::pdf_mode::Do::PickInk) | Cmd::CopyIn(..)), self, cx)),

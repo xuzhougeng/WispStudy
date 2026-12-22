@@ -255,6 +255,7 @@ impl Workspace {
                 ("plus", "从 Zotero 导入…", "", Cmd::ImportZotero),
                 ("plus", "手动录入…", "", Cmd::AddManual),
             ]);
+            if lib.zotero_since.followed { fixed.push(("plus", "查看 Zotero 的更新", "", Cmd::ZoteroSince(crate::zotero_since::Do::Look))) }
             // A paper another library holds is brought in by the person, from whatever page (`find_to_copy`).
             if self.settings.shelf(&self.libraries).iter().any(|info| info.id != lib.info.id) { fixed.push(("copy", "从其他文献库复制文献…", "", Cmd::FindToCopy)) }
             fixed.extend([
