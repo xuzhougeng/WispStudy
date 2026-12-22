@@ -56,6 +56,8 @@ pub struct Reader {
     /// window of one paper of the library on show.
     tabbed: bool,
     focus: FocusHandle,
+    /// Scrolling with the middle button (`autoscroll.rs`).
+    autoscroll: Entity<crate::autoscroll::Autoscroll>,
     /// 收进文献库's menu while it is open, under its button.
     shelves: Option<Vec<Shelf>>,
     shelve_at: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -87,7 +89,8 @@ impl Reader {
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
-        Reader { workspace, leaves: vec![leaf], on: 0, tabbed, focus, shelves: None, shelve_at: Default::default(), toast: None }
+        let autoscroll = crate::autoscroll::Autoscroll::new(window, cx);
+        Reader { workspace, leaves: vec![leaf], on: 0, tabbed, focus, autoscroll, shelves: None, shelve_at: Default::default(), toast: None }
     }
 
     fn at(&self, library: &str, paper: &str) -> Option<usize> {
@@ -302,7 +305,10 @@ impl Reader {
                 .when(!on, |d| d.text_color(Theme::text_secondary()).hover(|s| s.bg(Theme::hover())))
                 .tooltip(ui::tip(leaf.title.to_string()))
                 .on_click(cx.listener(move |this, _, window, cx| this.turn(at, window, cx)))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.close(at, window, cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.close(at, window, cx);
+                }))
                 .child(div().flex_1().min_w_0().truncate().child(ui::one_line(&leaf.title)))
                 .child(
                     div()
@@ -478,10 +484,12 @@ impl Render for Reader {
             .text_size(text_px(13.))
             .line_height(text_px(20.))
             .text_color(Theme::text())
+            .child(crate::autoscroll::Autoscroll::ear(&self.autoscroll))
             .child(strip)
             .child(div().flex_1().min_w_0().min_h_0().child(view))
             .children(self.render_shelves(window, cx))
             .children(self.render_toast(cx))
+            .child(self.autoscroll.clone())
             .children(ui::window_controls(window))
     }
 }

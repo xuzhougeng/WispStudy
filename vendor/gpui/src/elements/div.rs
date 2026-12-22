@@ -2462,8 +2462,20 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            // quiet.md: whether there is more of it above or below, told to who sent the wheel (below).
+            let padding = style
+                .padding
+                .to_pixels(hitbox.bounds.size.into(), window.rem_size());
+            let taller = overflow.y == Overflow::Scroll
+                && self.content_size.height + padding.top + padding.bottom
+                    > hitbox.bounds.size.height + px(1.);
             window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                    // quiet.md: a wheel event of no length asks whether anything here scrolls up and
+                    // down; `DispatchEventResult::default_prevented` is the answer (`src/autoscroll.rs`).
+                    if taller {
+                        window.prevent_default();
+                    }
                     let mut scroll_offset = scroll_offset.borrow_mut();
                     let old_scroll_offset = *scroll_offset;
                     let delta = event.delta.pixel_delta(line_height);
