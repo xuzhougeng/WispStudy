@@ -183,7 +183,7 @@ pub fn read(store: &Store, args: &Value) -> Result<Value> {
 /// False when the unit already says this.
 fn put(store: &mut Store, standing: &mut Standing, u: usize, written: &str) -> Result<bool> {
     let unit = standing.units[u].clone();
-    let text = follow::placeheld(written, &unit.cites);
+    let text = follow::placeheld(&crate::citeplace::settled(written), &unit.cites);
     let mut one = match standing.pairs[u] {
         Some(k) => standing.kept[k].clone(),
         None => Kept { position: u, ..follow::made(&unit, "") },

@@ -4133,6 +4133,8 @@
   "Wisp Study 不在最前面时，助手答完、筛选这类工作做完，或者助手在等你同意，配对的手机会收到提醒，点开就能在手机上接着看。": "While Wisp Study is not the app in front, paired phones are told when the assistant answers, when work such as screening is done, or when the assistant waits for your yes; tap the reminder to go on there.",
   "把手打的引用换成文献库的引用": "Link typed citations to the library",
   "换成引用前": "Before citations were linked",
+  "移动引用前": "Before citations were moved",
+  "中文稿件的引用放在句号、逗号之前。改的是整份稿件，每节改动前的文字留在历史里": "In Chinese text a citation goes before the full stop or comma. Applies to the whole manuscript; each section’s earlier text stays in its history",
   "换成文献库的引用": "Make them citations of the library",
   "按文件的参考文献表把手打的引用换成文献库的引用：换之前先告诉你会做什么": "Link the typed citations to the library by the file's reference list: you are told what it will do first",
   "正在把参考文献表收进文献库，再替换手打的引用……": "Taking the reference list into the library, then linking the typed citations…",
