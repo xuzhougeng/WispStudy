@@ -187,6 +187,32 @@ fn package(bytes: &[u8]) -> Option<Paper> {
     Some(Package::read(&zip.text(&opf).ok()?, &opf).record)
 }
 
+/// A book's file with the names of what a translation of it changes (`inplace::epub`).
+pub(crate) struct Parts {
+    pub zip: Zip,
+    pub opf: String,
+    /// The chapters in reading order, those that are there.
+    pub spine: Vec<String>,
+    pub nav: Option<String>,
+    pub ncx: Option<String>,
+}
+
+impl Parts {
+    pub fn read(bytes: &[u8]) -> Result<Parts> {
+        // `Zip` speaks of Word files.
+        let zip = Zip::read(bytes).map_err(|_| anyhow!(BROKEN))?;
+        let Some(opf) = opf_of(&zip) else { bail!(BROKEN) };
+        let Package { mut spine, nav, ncx, .. } = Package::read(&zip.text(&opf).unwrap_or_default(), &opf);
+        let locked = locked(&zip.text("META-INF/encryption.xml").unwrap_or_default());
+        if spine.iter().any(|part| locked.contains(part)) { bail!(PROTECTED) }
+        spine.retain(|part| zip.has(part));
+        if spine.is_empty() { bail!(BROKEN) }
+        let there = |name: &String| zip.has(name);
+        let (nav, ncx) = (nav.filter(there), ncx.filter(there));
+        Ok(Parts { zip, opf, spine, nav, ncx })
+    }
+}
+
 /// Where the book's package document is in its file.
 fn opf_of(zip: &Zip) -> Option<String> {
     let named = elements(&zip.text("META-INF/container.xml").unwrap_or_default()).find(|(name, _, _)| name == "rootfile").and_then(|(_, attrs, _)| value(&attrs, "full-path")).map(|path| percent_decoded(&path)).filter(|path| zip.has(path));
@@ -395,11 +421,11 @@ enum Token<'a> {
 }
 
 /// A name without its prefix (`dc:title`, `epub:type`, `opf:role`).
-fn local(name: &str) -> String {
+pub(crate) fn local(name: &str) -> String {
     name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase()
 }
 
-fn value(attrs: &[(String, String)], name: &str) -> Option<String> {
+pub(crate) fn value(attrs: &[(String, String)], name: &str) -> Option<String> {
     attrs.iter().find(|(known, _)| known == name).or_else(|| attrs.iter().find(|(known, _)| local(known) == name)).map(|(_, value)| value.clone())
 }
 
@@ -466,7 +492,7 @@ fn plain(xml: &str) -> String {
 }
 
 /// Text with its entities read, the named ones of HTML that books write among them.
-fn entities(text: &str) -> String {
+pub(crate) fn entities(text: &str) -> String {
     if !text.contains('&') { return text.to_string() }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

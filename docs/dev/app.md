@@ -805,9 +805,25 @@ An unbound manuscript is a conversation of the home page (`draft.rs`) whose manu
 
 绑定到文献库 is `Do::AskBind(conversation)` → `Modal::Bind { from, to }` (`render_bind_dialog`, the look of 移到文献库) → `Do::Bind` → `bind`: refused while the conversation is answering (on show or parked), `Store::take_all` into the library chosen, the conversation's folder to `removed/`, the library opened on 写作 at the manuscript brought, and a toast that says what came along and which keys were written anew. It is offered by the chain in a conversation's header (any conversation of the home page, while there is a library), at the end of an unbound row of the list, and in the right-click menu of 最近对话. Left out: taking a manuscript out of a library again, or from one library to another (`take_paper` moves its papers, which a library would not want to lose); binding without the papers; a manuscript that reads several libraries at once.
 
+## 工具 (`toolbox.rs`) and 翻译 (`file_translate.rs`)
+
+One icon of the home page's row, after the pen, opens a page with a card for each thing done with files that need no library: PDF 模式 and 翻译文档. A tool more is a card more; the home page's row does not grow by it. Each tool is a page over this one, and its 返回 and Esc come back to it (`Workspace::toolbox` stays true under them); gone to from the palette or a toast it comes back to the home page. `tools_open` is that any of the three is open, `leave_tools` closes them when another page over the home page opens, `clear_for_tools` is the other way round. Files dropped on a card go to its tool; dropped beside the cards, to 翻译 when no PDF is among them, else a toast says to choose a card.
+
+翻译 (`Cmd::FileTranslate(Do)`, `Workspace::file_translate`): a list of files, the options over it (language, 只要译文 or 双语对照, model) and one button. The engine is `wisp_core::inplace`, the requests `wisp_net::inplace` (`docs/dev/core.md`, "A file translated where it stands").
+
+- An EPUB may be the folder Apple Books keeps it as; the result is always one file.
+- A file is read when it is put on the list, so the row says how many paragraphs there are before anything is sent. Nothing is sent before 开始翻译.
+- The button brings every file to what the options say (`Entry::behind`). What was translated is kept with its file by language and model (`Entry::said`), so after a stop, a failure or a change to 双语对照 only what is missing is asked for, and the last asks for nothing.
+- The files go one after another, each with `translate_workers` requests at once. The run is the window's, not the page's: it goes on when the page is left or a library opened, a toast says when a file is through, and App Nap is held off (`nap.rs`). It ends with the window; nothing of the list is kept on disk.
+- A result is written beside its original as 「name（译文）」 or 「name（双语）」, under a number more where that is taken (`pdfpages::write_beside_as`), never over a file. Where the folder takes none the bytes are kept in memory and the row offers 另存为….
+- The row says what the person should know of the result: paragraphs left in the original, pages covered, paragraphs set small, revisions read as accepted.
+- 自动 is Chinese for what is in another language and English for what is in Chinese, file by file (`target`). The language and 双语对照 are kept in the settings (`file_language`, `file_both`); the model picked here lasts as long as the window, the usual one is that of 设置 › AI › 任务.
+
+Left out: a tool or a command for agents, since a run is minutes of requests the person should start; .doc and .ppt; Excel; the glossary of a library (the file belongs to none: the run settles the file's own terms first); the list after a restart.
+
 ## PDF 模式 (`pdf_mode.rs`)
 
-The sheets on the home page, after the pen, open a page where PDFs are put together, taken apart, turned and made smaller (#514): `Cmd::PdfMode(Do)`, state `Workspace::pdf_mode`, drawn in place of the home page like 所有对话's, 收藏's and 写作's, one of the four open at a time. `pdf_mode_open` is that it is open, under a library gone to from it too; `pdf_mode_shown` that it is what the window shows, which the keys, the drops and Esc ask.
+The first card of 工具 (`toolbox.rs`, the section before this one) opens a page where PDFs are put together, taken apart, turned and made smaller (#514): `Cmd::PdfMode(Do)`, state `Workspace::pdf_mode`, drawn in place of the home page like 所有对话's, 收藏's and 写作's, one of the four open at a time. `pdf_mode_open` is that it is open, under a library gone to from it too; `pdf_mode_shown` that it is what the window shows, which the keys, the drops and Esc ask.
 
 The whole state is the sequence, `PdfMode::pages` (`pdfpages::Pick`). Which files are on the page is read off it (`present`), so a file out or in is a change of the sequence like a page turned, and undo is a stack of sequences (`change`, `step`). `files` is only added to, so an undone step finds its file; each keeps a thread of `pdf::worker` (the reader's, asked for `Thumb`s alone), which ends with it. Pictures are kept upright, by file and page; a turned one is made of the upright one when it is first drawn (`turn_pixels`), so turning shows at once. A file put in again unchanged is the same file.
 

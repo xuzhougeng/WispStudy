@@ -990,6 +990,36 @@ The objects are read by hayro and written by lopdf (`objects`, `read`), and only
 
 Pure pieces the window uses: `positions` (「3-5, 9」), `moved` (a drag), `write_beside` (a name of its own in a folder), `write` (under another name first), `is_source`.
 
+## A file translated where it stands (`inplace.rs`, `inplace/`)
+
+工具 › 翻译: a PDF, .docx, .pptx, EPUB or Markdown file comes out as the same file with other words in it. `Document::read` gives its paragraphs (`Unit`), `wanted(to)` those worth a request (words, and not in that language already; an entry of a reference list is `skip`), `write(said, both, to, ground)` the file again. A paragraph nothing is said for stays as it was. `wisp_net::inplace::Job` runs the requests: for a file of more than one, its terms are asked for first and given to each request that has them; an answer that lacks a paragraph or lost its signs is asked for once more by itself; three failures with nothing answered end it.
+
+**What a model is sent** (`tags.rs`). Words, with `<g1>…</g1>` round what is set otherwise than most of the paragraph and `<x2/>` for what is no text (a picture, a formula, a citation's field, a footnote's number). The answer is put together whatever became of the signs: a lost `<x/>` goes to the paragraph's end, never away.
+
+**Word and slides** (`office.rs`). Only `<w:p>` / `<a:p>` with words are written anew, in the document, its headers, footers and notes, the slides and what is said with them, SmartArt and charts (comments stay as they are); every other byte of the package is copied. Runs cut up by the editor are one text. A field (Zotero, EndNote, a cross-reference) is one sign, so the citations stay live. Revisions are read as accepted, deleted text and a comment's mark standing on it going with it. `both` puts a second paragraph after the first, without its number and as no heading (`twin`), standing where the item's words do.
+
+**Markdown** (`md.rs`). Read by lines, not made anew from a tree: with nothing said the file comes back byte for byte. Front matter, code, formulas, HTML and link targets are not sent; a footnote's mark is a bullet's like.
+
+**EPUB** (`inplace/epub.rs`). Not made from the `Piece`s of `epub::Book`, which leave out how a book is set: the XHTML of the spine is gone through as written, and only the words change. `epub::Parts` gives the package and refuses a locked book.
+
+- A paragraph is what stands between two tags that are no part of a line (`cuts`), so text straight in a `<div>` is one too; two `<br/>` in a row part paragraphs. An inline element that holds a block, or is never closed, cuts as well: what is written anew is always whole.
+- Tags that set words are looks (`Looks`); a link, or anything with an `id`, stands round its words once; a note's number, a picture, MathML and code go through whole. Kobo's spans round sentences and a drop capital are let go of.
+- Contents (the navigation document and the NCX) and `dc:title` are translated as well; `dc:language` and the `lang` of the chapters say the new language, by which a reader picks its letters. `both` puts a second `<p>` after a `<p>`, and a line more inside anything else (a heading, an item, a cell), so that headings and rows keep their number; the copy has no `id`, the contents have the translation alone, and the title stays.
+- Not done: a book with fixed pages (`rendition:layout`, refused), the words of `alt` and of SVG, vertical and right-to-left setting turned round for the new language.
+
+**PDF** (`pdf.rs`, `content.rs`, `fonts.rs`). The paragraphs are `pdftext::paragraphs_of`, one broken by a column or page joined with its rest and set over both boxes.
+
+- The original's glyphs are taken out of the page's content, not covered: `content.rs` reads the operators and matches them with the glyphs hayro draws, by order and place, and drops single glyphs from a `TJ` while the rest keep their places. The file is then read again. A page on which a glyph that should have stayed is gone or has moved keeps its content, with the words covered in the page's own colour there (`Ground`, `wisp_net`'s `Grounds`); `Written::covered` counts those. A Form used on several pages is copied before it is changed.
+- The translation is set in fonts of this computer (`fonts.rs`), the letters used of them put into the file with what they read as, so it can be searched and copied. Serif, bold and italic follow the original. A formula among the words, or a glyph whose font does not say what it reads as, is set with its own glyphs.
+- A size is found for each paragraph that fits its box and the free room under it, then one for all paragraphs of an original size, so that a page is not of ten sizes; only what does not fit even then is smaller (`Written::small` below 5.5 pt).
+- Table cells are parted where a gap is wider than `CELLS` or a drawn rule stands between (`walls`). Words within figures, running heads, page numbers, formulas on their own lines, code and reference lists are left.
+- A link whose words moved is taken out, as is the structure tree, which would name glyphs that are gone. `both` makes the page twice as wide, the translated one a Form at the right.
+- Not done: a scan (it has no words; the error says to have its text recognised), vertical writing, right-to-left languages, text set at an angle (left as it is).
+
+`pdftext::page_paragraphs`, what 对照译文 sends, must not change by what is done here: its texts are the key kept translations are found by.
+
+Look at it with the example `inplace_probe` (`docs/dev/debugging.md`).
+
 ## The headings of a PDF (`pdfnav.rs`)
 
 What reading mode shows at the left: `pdfnav::of_file` gives the headings of a file in reading order, each with its level, its page (from 1) and how far down the page it stands. A file's own bookmarks come first when there are at least three: those that are captions of figures and tables are dropped, named destinations are looked up, a tree that goes round in a circle ends, and one entry that holds all the others is taken away. Many files' bookmarks name only a page, or its very top; `settled` then looks for the bookmark's words on that page. Without bookmarks the headings are what the pages set apart (`shown`: the lines `structure` takes for headings, with their places). `pdfnav::at` is the heading a place stands under. A layout whose headings are not set apart gives few or none, and the window then has the small pages. `structure -- a.pdf headings` prints them.

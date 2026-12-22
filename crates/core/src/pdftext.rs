@@ -153,43 +153,66 @@ impl Marks {
     }
 }
 
+/// What a glyph reads as; none when its font does not say.
+pub(crate) fn glyph_text(glyph: &Glyph) -> Option<String> {
+    Some(match glyph.as_unicode()? {
+        // A ligature is spelled out, so a word reads the same however it was set.
+        BfString::Char(c) => match c {
+            'ﬀ' => "ff".into(),
+            'ﬁ' => "fi".into(),
+            'ﬂ' => "fl".into(),
+            'ﬃ' => "ffi".into(),
+            'ﬄ' => "ffl".into(),
+            // The non-breaking hyphen some journals break words with is a hyphen to a reader.
+            '\u{2011}' => "-".into(),
+            c => c.to_string(),
+        },
+        BfString::String(text) => text,
+    })
+}
+
+/// How far a glyph moves the line on, in thousandths of its size.
+pub(crate) fn glyph_width(glyph: &Glyph) -> Option<f32> {
+    match glyph {
+        Glyph::Outline(outline) => outline.advance_width(),
+        Glyph::Type3(type3) => type3.advance_width(),
+    }
+}
+
+/// Where a glyph stands: its origin, where it ends along the line, and one size above its origin. Glyph space is a
+/// thousandth of the font size.
+pub(crate) fn glyph_stands(place: Affine, width: Option<f32>) -> (Point, Point, Point) {
+    (place * Point::new(0., 0.), place * Point::new(width.unwrap_or(500.) as f64, 0.), place * Point::new(0., 1000.))
+}
+
+/// Whether a glyph stands as text to be read does, from left to right, in a size that can be.
+pub(crate) fn upright(origin: Point, right: Point, size: f32) -> bool {
+    (right.y - origin.y).abs() <= (right.x - origin.x).abs() && right.x >= origin.x && (1. ..400.).contains(&size)
+}
+
+/// Whether a font's name says that it is a bold one.
+pub(crate) fn bold_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["bold", "black", "heavy", "semibold", "demi"].iter().any(|word| name.contains(word))
+}
+
 impl<'a> Device<'a> for Marks {
     fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
         let mut sideways: Option<Rect> = None;
         // A run is set in one font: its weight is read once.
         let bold = run.glyphs().iter().find_map(|glyph| match &**glyph {
-            Glyph::Outline(outline) => outline.font_data().map(|font| font.weight.is_some_and(|w| w >= 600) || font.postscript_name.is_some_and(|name| ["bold", "black", "heavy", "semibold", "demi"].iter().any(|word| name.to_lowercase().contains(word)))),
+            Glyph::Outline(outline) => outline.font_data().map(|font| font.weight.is_some_and(|w| w >= 600) || font.postscript_name.is_some_and(|name| bold_name(&name))),
             Glyph::Type3(_) => None,
         });
         for glyph in run.glyphs() {
-            let text = match glyph.as_unicode() {
-                // A ligature is spelled out, so a word reads the same however it was set.
-                Some(BfString::Char(c)) => match c {
-                    'ﬀ' => "ff".into(),
-                    'ﬁ' => "fi".into(),
-                    'ﬂ' => "fl".into(),
-                    'ﬃ' => "ffi".into(),
-                    'ﬄ' => "ffl".into(),
-                    // The non-breaking hyphen some journals break words with is a hyphen to a reader.
-                    '\u{2011}' => "-".into(),
-                    c => c.to_string(),
-                },
-                Some(BfString::String(text)) => text,
-                None => {
-                    self.unreadable += 1;
-                    continue;
-                }
+            let Some(text) = glyph_text(glyph) else {
+                self.unreadable += 1;
+                continue;
             };
-            let advance = match &**glyph {
-                Glyph::Outline(outline) => outline.advance_width(),
-                Glyph::Type3(type3) => type3.advance_width(),
-            };
-            // Glyph space is a thousandth of the font size.
-            let place = props.transform * glyph.transform();
-            let (origin, right, up) = (place * Point::new(0., 0.), place * Point::new(advance.unwrap_or(500.) as f64, 0.), place * Point::new(0., 1000.));
+            let (origin, right, up) = glyph_stands(props.transform * glyph.transform(), glyph_width(glyph));
             let size = (up - origin).hypot() as f32;
             // Text set sideways or upside down is a figure's, or a notice in the margin.
-            if (right.y - origin.y).abs() > (right.x - origin.x).abs() || right.x < origin.x || !(1. ..400.).contains(&size) {
+            if !upright(origin, right, size) {
                 // Where it stands is still part of what the page draws: the box from its baseline to its capitals' tops.
                 if self.shapes.is_some() && (1. ..400.).contains(&size) && !text.trim().is_empty() && !matches!(mode, DrawMode::Invisible) {
                     let top = (up - origin) * 0.75;
@@ -1004,13 +1027,34 @@ pub struct Paragraph {
 /// The paragraphs of a page with where they stand, cut where `page_text`
 /// puts its blank lines: what a translation set in their place goes by.
 pub fn page_paragraphs(marks: &[Mark]) -> Vec<Paragraph> {
-    let lines = lines(marks);
+    let numbers = line_numbers(marks);
+    let kept: Vec<Mark> = marks.iter().zip(&numbers).filter(|(_, number)| !**number).map(|(mark, _)| mark.clone()).collect();
+    paragraphs_of(&kept, None).into_iter().map(|(paragraph, _)| paragraph).collect()
+}
+
+/// Whether two neighbours on one line belong to two texts.
+pub(crate) type Parted<'a> = &'a dyn Fn(&Mark, &Mark) -> bool;
+
+/// The paragraphs of marks without line numbers among them, each with the marks its lines are made of. `cells` parts
+/// what stands on one line but is not one text: the cells of a table, a bullet and what it opens.
+pub(crate) fn paragraphs_of(marks: &[Mark], cells: Option<Parted>) -> Vec<(Paragraph, Vec<std::ops::Range<usize>>)> {
+    let mut read: Vec<(Line, std::ops::Range<usize>, bool)> = vec![];
+    let (mut start, mut parted) = (0, false);
+    for at in 1..=marks.len() {
+        let gap = at < marks.len() && cells.is_some_and(|parted| parted(&marks[at - 1], &marks[at]));
+        let ends = at == marks.len() || starts_line(&marks[at - 1], &marks[at]);
+        if ends || gap {
+            if let Some(line) = line_of(&marks[start..at]) { read.push((line, start..at, parted)) }
+            (start, parted) = (at, !ends);
+        }
+    }
+    let lines: Vec<Line> = read.iter().map(|(line, ..)| line.clone()).collect();
     let breaks = breaks(&lines);
-    let mut out: Vec<Paragraph> = vec![];
-    for (index, line) in lines.iter().enumerate() {
+    let mut out: Vec<(Paragraph, Vec<std::ops::Range<usize>>)> = vec![];
+    for (index, (line, range, parted)) in read.into_iter().enumerate() {
         let rect = [line.x0, line.y - line.size * 0.8, line.x1, line.y + line.size * 0.25];
-        match out.last_mut().filter(|_| index > 0 && !breaks[index]) {
-            Some(paragraph) => {
+        match out.last_mut().filter(|_| index > 0 && !breaks[index] && !parted) {
+            Some((paragraph, ranges)) => {
                 let text = &mut paragraph.text;
                 // `devel-` / `opment`: one word. Chinese and Japanese run on without a space.
                 let broken = text.ends_with('-') && text.chars().rev().nth(1).is_some_and(char::is_alphabetic) && line.text.chars().next().is_some_and(char::is_lowercase);
@@ -1019,8 +1063,9 @@ pub fn page_paragraphs(marks: &[Mark]) -> Vec<Paragraph> {
                 text.push_str(line.text.trim());
                 paragraph.rect = [paragraph.rect[0].min(rect[0]), paragraph.rect[1].min(rect[1]), paragraph.rect[2].max(rect[2]), paragraph.rect[3].max(rect[3])];
                 paragraph.lines += 1;
+                ranges.push(range);
             }
-            None => out.push(Paragraph { text: line.text.trim().to_string(), rect, size: line.size, bold: line.bold, lines: 1 }),
+            None => out.push((Paragraph { text: line.text.trim().to_string(), rect, size: line.size, bold: line.bold, lines: 1 }, vec![range])),
         }
     }
     out

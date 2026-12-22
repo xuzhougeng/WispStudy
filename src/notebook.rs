@@ -541,7 +541,7 @@ impl Workspace {
                 // One page over the home page at a time.
                 if self.collected.is_some() { self.run(Cmd::Collected(crate::collected::Do::Close), window, cx) }
                 if self.written.is_some() { self.run(Cmd::Written(crate::written::Do::Close), window, cx) }
-                if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
+                self.leave_tools(window, cx);
                 self.home.talks.every = None;
                 // From the palette on the assistant's page, which would be drawn over it.
                 (self.home.open, self.home.listing) = (false, false);

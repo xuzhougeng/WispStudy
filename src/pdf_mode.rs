@@ -1,5 +1,5 @@
 //! PDF 模式 (#514): files put together, their pages one sequence in a grid, which is taken out of, turned, put in
-//! another order and saved as a new file; the sheets on the home page open it. There is one surface and no list of
+//! another order and saved as a new file; 工具 on the home page has a card that opens it (`toolbox.rs`). There is one surface and no list of
 //! functions: 合并 is several files put in, 删页 is taking pages out, 拆分 is saving the chosen ones or every few of them
 //! as a file, 压缩 is a tick at the export, 签名 puts the handwritten signature on the chosen pages. The files put in are only read; a result is always a new file
 //! (`wisp_core::pdfpages`, which writes them).
@@ -47,7 +47,7 @@ const STEM: usize = 60;
 /// What the page can be told.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
-    /// The sheets on the home page.
+    /// The card on 工具.
     Open,
     /// ← 返回, or Esc with nothing left to put away.
     Close,
@@ -489,6 +489,7 @@ impl Workspace {
                 (self.home.talks.every, self.notebooks) = (None, None);
                 // From the palette on the assistant's page, which would be drawn over it.
                 self.home.open = false;
+                self.file_translate.open = false;
                 match self.pdf_mode.as_mut() {
                     Some(view) => view.open = true,
                     None => self.pdf_mode = Some(PdfMode::new(cx)),

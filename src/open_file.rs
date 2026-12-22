@@ -80,6 +80,9 @@ impl Workspace {
         if self.skills_take_drop() { return self.install_skills(paths, cx) }
         // On PDF 模式's page they are put in with those there.
         if self.pdf_mode_shown() && self.modal.is_none() { return self.pdf_mode_add(paths, cx) }
+        // On 工具's pages, to the tool they are for.
+        if self.file_translate_shown() && self.modal.is_none() { return self.file_translate_add(paths, cx) }
+        if self.toolbox_shown() && self.modal.is_none() { return self.toolbox_drop(paths, window, cx) }
         let home = self.lib.is_none() && !self.home.open && self.settings_view.is_none();
         if home && let [one] = paths.as_slice() && is_pdf(one) { return self.read_pdf(one.clone(), false, window, cx) }
         // Pictures dropped on a manuscript are its figures: kept in 资料库 and put in at the caret (write_figures.rs).

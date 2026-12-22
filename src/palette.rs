@@ -283,6 +283,7 @@ impl Workspace {
             fixed.push(("notebook-text", "所有文献库的笔记", "", Cmd::Notebook(crate::notebook::Do::Open)));
             fixed.push(("pen-line", "写作：所有稿件", "", Cmd::Written(crate::written::Do::Open)));
             fixed.push(("files", "PDF：合并、拆分、删页、签名、压缩", "", Cmd::PdfMode(crate::pdf_mode::Do::Open)));
+            fixed.push(("languages", "翻译文档：PDF、Word、PPT、EPUB、Markdown", "", Cmd::FileTranslate(crate::file_translate::Do::Open)));
             fixed.push(("message-square", "助手：所有对话", "", Cmd::Talks(crate::talks::Do::Open)));
             fixed.push(("pen-line", "写一篇稿件", "", Cmd::Draft(crate::draft::Do::Write)));
         }

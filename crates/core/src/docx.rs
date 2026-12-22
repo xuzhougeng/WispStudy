@@ -151,7 +151,7 @@ impl Zip {
     }
 
     /// The part that holds the document's text: named by the package, `word/document.xml` by custom.
-    fn main(&self) -> Result<String> {
+    pub(crate) fn main(&self) -> Result<String> {
         let named = relationships(&self.text("_rels/.rels")?).into_iter().find(|(kind, _)| kind.ends_with("/officeDocument")).map(|(_, target)| target.trim_start_matches('/').to_string());
         let main = named.unwrap_or_else(|| "word/document.xml".into());
         if !self.has(&main) { bail!("这个文件里没有 Word 文档的正文。") }
@@ -312,7 +312,7 @@ pub(crate) fn attr(tag: &str, name: &str) -> Option<String> {
 }
 
 /// The `w:val` of the first element of this name in `xml`.
-fn val_of(xml: &str, name: &str) -> Option<String> {
+pub(crate) fn val_of(xml: &str, name: &str) -> Option<String> {
     let open = format!("<{name}");
     let mut from = 0;
     while let Some(found) = xml[from..].find(&open) {
@@ -1685,7 +1685,7 @@ impl Document {
 
 /// The paragraph styles of a document, as far as they say what a paragraph is.
 #[derive(Default)]
-struct Styles {
+pub(crate) struct Styles {
     /// By id: the name in lower case, the style it is based on, its outline level.
     list: BTreeMap<String, (String, String, Option<u8>)>,
 }
@@ -1717,7 +1717,7 @@ impl Styles {
     }
 
     /// The level of the heading a style makes: `heading 2` by name (Word keeps the English name in every language), or by its outline level.
-    fn level(&self, id: &str) -> Option<u8> {
+    pub(crate) fn level(&self, id: &str) -> Option<u8> {
         self.chain(id).find_map(|(name, _, outline)| {
             let numbered = name.strip_prefix("heading ").or(name.strip_prefix("标题 ")).and_then(|n| n.trim().parse::<u8>().ok()).filter(|n| (1..=9).contains(n));
             numbered.or(*outline)
@@ -1725,7 +1725,7 @@ impl Styles {
     }
 
     /// Whether the style, or one it is based on, has a name that starts so.
-    fn named(&self, id: &str, start: &str) -> bool {
+    pub(crate) fn named(&self, id: &str, start: &str) -> bool {
         self.chain(id).any(|(name, _, _)| name == start || name.strip_prefix(start).is_some_and(|rest| rest.starts_with(' ')))
     }
 }
@@ -1875,7 +1875,7 @@ fn comments_part(zip: &Zip, main: &str) -> Result<Option<String>> {
     Ok(relationships(&rels).into_iter().find(|(kind, _)| kind.ends_with("/comments")).map(|(_, target)| beside(main, &target)).filter(|part| zip.has(part)))
 }
 
-fn styles_of(zip: &Zip, main: &str) -> Result<Styles> {
+pub(crate) fn styles_of(zip: &Zip, main: &str) -> Result<Styles> {
     let rels = zip.text(&rels_of(main))?;
     let part = relationships(&rels).into_iter().find(|(kind, _)| kind.ends_with("/styles")).map(|(_, target)| beside(main, &target)).unwrap_or_else(|| beside(main, "styles.xml"));
     Ok(Styles::read(&zip.text(&part)?))

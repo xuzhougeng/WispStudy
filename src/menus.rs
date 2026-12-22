@@ -60,6 +60,9 @@ pub enum MenuKind {
     ChatContext(crate::app::Place),
     /// What kind of model the candidate in `new_model` is to be added as (设置 › AI › 模型).
     NewModelKind,
+    /// 工具 › 翻译: the language the files are translated into, and the model (`file_translate.rs`).
+    FileLanguage,
+    FileModel,
     /// PDF 模式: what 导出… saves, a file put in, the pages chosen (`pdf_mode.rs`).
     PdfExport,
     PdfFile(usize),
@@ -475,6 +478,11 @@ impl Workspace {
             MenuKind::GlossaryLanguage => items = self.glossary_language_menu(),
             MenuKind::WriteAssistTarget => items = self.assist_target_menu(),
             MenuKind::CompareModels(task) => items = self.compare_menu(task),
+            MenuKind::FileLanguage => (items, breaks) = self.file_language_menu(),
+            MenuKind::FileModel => {
+                let own = self.file_translate_profile().id;
+                self.model_items(|m| Task::Translate.takes(m), &own, |id| Cmd::FileTranslate(crate::file_translate::Do::Model(id)), &mut items, &mut breaks);
+            }
             MenuKind::TranslateRedo => {
                 let own = self.settings.profile_for_or_default(Task::Translate).id;
                 self.model_items(|m| Task::Translate.takes(m), &own, |id| Cmd::Translate(crate::write_translate::Do::RedoAll(Some(id))), &mut items, &mut breaks);

@@ -236,7 +236,7 @@ fn advance(c: char) -> f32 {
 /// How many lines a text takes at a size in a width. An estimate, no font
 /// being at hand, that errs on the side of more: a word goes to the next
 /// line whole, Chinese breaks after any letter.
-fn line_count(text: &str, size: f32, width: f32) -> usize {
+pub(crate) fn line_count(text: &str, size: f32, width: f32) -> usize {
     let limit = (width / size).max(1.0);
     let mut lines = 0;
     for paragraph in text.split('\n') {

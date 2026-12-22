@@ -28,6 +28,9 @@ pdf-extract = "0.9"
 hayro-interpret = "0.9"
 # Writing a PDF anew, its pictures smaller (`shrink.rs`): the lopdf pdf-extract reads with, and the JPEG codec.
 lopdf = { version = "0.36", default-features = false }
+# The letters of a font a translated PDF is set in, and no others (`inplace/fonts.rs`): MIT OR Apache-2.0; ttf-parser is already in the tree.
+subsetter = { version = "0.2", default-features = false }
+ttf-parser = "0.25"
 # And the PNGs a Word file crops (`manuscript::read_word_pictures`).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # Word files are zip archives, packed with deflate (`docx.rs`); the PDF readers bring it along already.

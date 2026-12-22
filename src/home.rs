@@ -43,6 +43,12 @@ impl Render for Workspace {
         } else if self.pdf_mode_open() {
             // PDF 模式 (`pdf_mode.rs`): under a file of it opened to be read.
             self.render_pdf_mode(window, cx)
+        } else if self.file_translate.open {
+            // 翻译 of 工具 (`file_translate.rs`), the same.
+            self.render_file_translate(cx)
+        } else if self.toolbox {
+            // 工具 (`toolbox.rs`): under both of its tools.
+            self.render_toolbox(cx)
         } else {
             self.render_home(cx)
         };
@@ -615,8 +621,8 @@ impl Workspace {
                                     .child(ui::ghost_button("home-notebook", Some("notebook-text"), None).tooltip(ui::tip(t("所有文献库的笔记"))).on_click(self.on(Cmd::Notebook(crate::notebook::Do::Open), cx)))
                                     // 写作 (`written.rs`): every manuscript, in a library or in none, and where a new one begins without a library. 
                                     .child(ui::ghost_button("home-written", Some("pen-line"), None).tooltip(ui::tip(t("写作"))).on_click(self.on(Cmd::Written(crate::written::Do::Open), cx)))
-                                    // PDF 模式 (`pdf_mode.rs`): PDFs joined, taken apart, pages taken out and turned. The last of those that open something.
-                                    .child(ui::ghost_button("home-pdf", Some("files"), None).mr(px(8.)).tooltip(ui::tip("PDF")).on_click(self.on(Cmd::PdfMode(crate::pdf_mode::Do::Open), cx)))
+                                    // 工具 (`toolbox.rs`): what is done with files that need no library. The last of those that open something.
+                                    .child(ui::ghost_button("home-tools", Some("toolbox"), None).mr(px(8.)).tooltip(ui::tip(t("工具：PDF、翻译文档"))).on_click(self.on(Cmd::Toolbox(crate::toolbox::Do::Open), cx)))
                                     // How the libraries are laid out, once there is one: the two ways side by side, the one in force lit.
                                     .when(!empty, |d| {
                                         let mut way = |id: &'static str, icon: &'static str, rows: bool, name: &'static str| div().id(id).flex().flex_none().items_center().justify_center().size(text_px(28.)).rounded(px(6.)).cursor_pointer().when(listed == rows, |d| d.bg(Theme::pressed())).hover(|s| s.bg(Theme::hover())).child(ui::icon(icon, 15., if listed == rows { Theme::text() } else { Theme::text_tertiary() })).tooltip(ui::tip(t(name))).on_click(self.on(Cmd::HomeList(rows), cx));
