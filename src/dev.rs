@@ -1544,7 +1544,8 @@ impl Workspace {
                     if let Ok(stroke) = Keystroke::parse(arg) { window.defer(cx, move |window, cx| { window.dispatch_keystroke(stroke, cx); }) }
                     return;
                 }
-                "press" | "move" | "hover" | "release" | "click" | "click2" | "click3" | "rclick" | "wheel" | "lookup" => {
+                // The middle button (autoscroll.rs): `mpress:x;y`, `mmove:x;y` (held), `mrelease:x;y`; a click is a press and a release, two steps.
+                "mpress" | "mmove" | "mrelease" | "press" | "move" | "hover" | "release" | "click" | "click2" | "click3" | "rclick" | "wheel" | "lookup" => {
                     let mut numbers = arg.split(';');
                     let mut number = || numbers.next().and_then(|n| n.parse::<f32>().ok()).unwrap_or(0.);
                     let position = point(px(number()), px(number()));
@@ -1553,6 +1554,9 @@ impl Workspace {
                     let modifiers = Modifiers { platform: held == "cmd", control: held == "ctrl", shift: held == "shift", ..Default::default() };
                     let count = match name { "click2" => 2, "click3" => 3, _ => 1 };
                     let events = match name {
+                        "mpress" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Middle, position, modifiers, click_count: 1, first_mouse: false })],
+                        "mmove" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Middle), modifiers })],
+                        "mrelease" => vec![PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Middle, position, modifiers, click_count: 1 })],
                         "press" => vec![PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false })],
                         "move" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers })],
                         "hover" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers })],

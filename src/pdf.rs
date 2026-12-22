@@ -6142,9 +6142,10 @@ impl Render for PdfView {
             .on_action(cx.listener(|this, _: &FindInPdf, window, cx| this.open_finder(None, false, window, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_look_up(cx.listener(|this, event: &LookUpEvent, window, cx| if this.look_up(event.position, window) { cx.stop_propagation() }))
-            // The middle button holds the pages whatever the tool, as in a browser.
+            // The middle button holds the pages whatever the tool; a click of it scrolls by itself (autoscroll.rs).
             .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 let Some(pane) = this.pane_under(event.position) else { return };
+                crate::autoscroll::drags_itself(cx);
                 window.focus(&this.focus);
                 cx.emit(PdfEvent::Worked);
                 (this.active, this.held) = (pane, pane);

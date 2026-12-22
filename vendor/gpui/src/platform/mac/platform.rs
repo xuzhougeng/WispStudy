@@ -978,11 +978,6 @@ impl Platform for MacPlatform {
     /// in macOS's [NSCursor](https://developer.apple.com/documentation/appkit/nscursor).
     fn set_cursor_style(&self, style: CursorStyle) {
         unsafe {
-            if style == CursorStyle::None {
-                let _: () = msg_send![class!(NSCursor), setHiddenUntilMouseMoves:YES];
-                return;
-            }
-
             let new_cursor: id = match style {
                 CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
                 CursorStyle::IBeam => msg_send![class!(NSCursor), IBeamCursor],
@@ -1017,7 +1012,9 @@ impl Platform for MacPlatform {
                 CursorStyle::DragLink => msg_send![class!(NSCursor), dragLinkCursor],
                 CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
                 CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
-                CursorStyle::None => unreachable!(),
+                // quiet.md: a cursor with nothing on it. `setHiddenUntilMouseMoves`, as it was, has the
+                // last one flash up with every move until the next frame hides it again.
+                CursorStyle::None => empty_cursor(),
             };
 
             let old_cursor: id = msg_send![class!(NSCursor), currentCursor];
@@ -1645,6 +1642,24 @@ extern "C" fn handle_dock_menu(this: &mut Object, _: Sel, _: id) -> id {
             nil
         }
     }
+}
+
+/// quiet.md: a cursor that shows nothing: a transparent picture of one pixel, made once and kept.
+fn empty_cursor() -> id {
+    static CURSOR: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    const GIF: &[u8] = &[
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0xf0, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
+    ];
+    *CURSOR.get_or_init(|| unsafe {
+        let bytes = NSData::dataWithBytes_length_(nil, GIF.as_ptr() as *const c_void, GIF.len() as u64);
+        let image: id = msg_send![class!(NSImage), alloc];
+        let image: id = msg_send![image, initWithData: bytes];
+        let cursor: id = msg_send![class!(NSCursor), alloc];
+        let cursor: id = msg_send![cursor, initWithImage: image hotSpot: cocoa::foundation::NSPoint::new(0., 0.)];
+        cursor as usize
+    }) as id
 }
 
 unsafe fn ns_string(string: &str) -> id {

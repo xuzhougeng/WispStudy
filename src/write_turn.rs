@@ -84,6 +84,8 @@ impl Workspace {
 
     /// The wheel over the section on show, before the page hears it. `true` keeps it from the page.
     fn turn_wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Scrolling by itself (autoscroll.rs) stops at the section's end: nobody pushes on there.
+        if self.autoscroll.read(cx).on() { return false }
         let Some(lib) = self.lib.as_mut() else { return false };
         let writing = &mut lib.writing;
         let scroll = if writing.reading { lib.citing.read_scroll.clone() } else { writing.editor_scroll.clone() };
