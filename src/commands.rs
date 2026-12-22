@@ -920,6 +920,9 @@ pub enum Cmd {
     WriteCiteScope(bool),
     /// Put citations in the part being written right: (start, end, what is there, what replaces it), last first.
     WriteCiteFix(Vec<(usize, usize, String, String)>),
+    /// The manuscript's citations that stand after a Chinese mark put before it, and that taken back by the snapshots it took.
+    WriteCiteSettle,
+    WriteCiteUnsettle(Vec<i64>),
     WriteCopyReferences,
     /// The page of the panel beside the manuscript: the candidates, the comments, or the reference list.
     WriteSide(Side),
@@ -1586,6 +1589,8 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() { lib.citing.whole = whole }
             }
             Cmd::WriteCiteFix(pieces) => self.cite_fix(pieces, cx),
+            Cmd::WriteCiteSettle => self.cite_settle(cx),
+            Cmd::WriteCiteUnsettle(snapshots) => self.cite_unsettle(snapshots, cx),
             Cmd::SetDefaultWriteLanguage(code) => {
                 self.settings.write_language = code;
                 self.save_settings(cx);

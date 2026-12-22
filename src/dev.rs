@@ -1934,6 +1934,10 @@ impl Workspace {
                         _ => return,
                     }))
                 }
+                // 参考文献's 把 N 处引用移到标点之前 (cite.rs).
+                "citesettle" => Some(Cmd::WriteCiteSettle),
+                // `citepaper:<n>`: the n-th paper of the library cited at the caret, as one found in 参考文献 is.
+                "citepaper" => self.lib.as_ref().and_then(|lib| Some(Cmd::WriteCite(lib.papers.get(arg.parse::<usize>().unwrap_or(0))?.id.clone()))),
                 // The note over a manuscript on what its file's citations became (cite_note.rs): `citenote:link` is its
                 // 换成文献库的引用, `citenote:go` and `citenote:cancel` the answers to what that asks, `citenote:undo` and
                 // `citenote:assist` the buttons once it is done, `citenote:close` its ×.

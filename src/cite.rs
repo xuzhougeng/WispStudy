@@ -94,6 +94,8 @@ pub struct Listed {
     unresolved: Vec<Issue>,
     /// Old-style citations of the part being written that can become keys.
     upgrades: Vec<(usize, usize, String, String)>,
+    /// How many citations of the manuscript stand after a Chinese full stop or comma (`citeplace`).
+    late: usize,
     /// The papers that fit what is typed into the find box.
     offered: Vec<Offer>,
     /// Every citation of the manuscript that names a paper, with the passage kept for it.
@@ -306,8 +308,9 @@ fn listed(lib: &Library, cx: &App) -> Listed {
         .into_iter()
         .map(|paper| Offer { paper_id: paper.id.clone(), key: key_of(&paper.id), title: paper.title.clone(), about: [crate::i18n::short_authors(paper), paper.year.map(|y| y.to_string()).unwrap_or_default()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ") })
         .collect();
+    let late = found.iter().map(|(_, _, text, _)| wisp_core::citeplace::count(text)).sum();
     let standing = crate::write_source::standing(found.iter().map(|(id, _, text, cited)| (*id, *text, cited.as_slice())), &lib.citing.sources.kept);
-    Listed { here: entries(&cited_here), whole: entries(&all), unresolved, upgrades, offered, standing, cited_here }
+    Listed { here: entries(&cited_here), whole: entries(&all), unresolved, upgrades, late, offered, standing, cited_here }
 }
 
 impl Workspace {
@@ -351,12 +354,22 @@ impl Workspace {
         let (text, caret) = { let editor = lib.writing.editor.read(cx); (editor.text().to_string(), editor.caret()) };
         let cited_here = from.as_ref().and_then(|_| wisp_core::citefind::sentences(&text).into_iter().find(|range| range.start <= caret && caret <= range.end)).filter(|range| wisp_core::citefind::cites(&text[range.clone()], &key));
         let written = lib.writing.current().map(|m| m.format).unwrap_or_default().cited(cite::written(&key));
+        // Where the citation put in ends, when that is not at the caret.
+        let mut ends = None;
         if cited_here.is_none() {
+            // A sentence just closed (`…。|`): its citation goes before the mark, the caret stays after it.
+            let before_mark = lib.writing.editor.read(cx).selection().is_empty().then(|| wisp_core::citeplace::place_for(&text, caret, &written)).flatten();
             lib.writing.editor.update(cx, |input, cx| {
-                let before = input.text()[..input.caret()].chars().last();
                 // After a word a space; after Chinese, an opening bracket or a space, none.
-                let space = if before.is_some_and(|c| c.is_ascii() && !c.is_whitespace() && !"([（".contains(c)) { " " } else { "" };
-                input.insert(&format!("{space}{written}"), cx);
+                let space = |before: Option<char>| if before.is_some_and(|c| c.is_ascii() && !c.is_whitespace() && !"([（".contains(c)) { " " } else { "" };
+                if let Some(at) = before_mark {
+                    let put = format!("{}{written}", space(text[..at].chars().last()));
+                    ends = Some(at + put.len());
+                    input.replace_apart(at..at, &put, cx);
+                } else {
+                    let space = space(input.text()[..input.caret()].chars().last());
+                    input.insert(&format!("{space}{written}"), cx);
+                }
             });
         }
         lib.citing.find.update(cx, |input, cx| input.set_text("", cx));
@@ -366,7 +379,7 @@ impl Workspace {
             let claim = {
                 let index = index(lib);
                 let citations = passage::citations(&text, &cite::find(&text, &index));
-                citations.iter().find(|one| one.paper == id && if cited_here.is_some() { one.sentence.start <= caret && caret <= one.sentence.end } else { one.at.end + 1 == caret }).map(|one| one.claim.clone())
+                citations.iter().find(|one| one.paper == id && if cited_here.is_some() { one.sentence.start <= caret && caret <= one.sentence.end } else { one.at.end + 1 == ends.unwrap_or(caret) }).map(|one| one.claim.clone())
             };
             if let Some(claim) = claim {
                 let section = lib.writing.section_id.clone();
@@ -396,6 +409,24 @@ impl Workspace {
                 if input.text().get(start..end) == Some(was.as_str()) { input.replace_text(start..end, &to, cx) }
             }
         });
+    }
+
+    /// 参考文献's 把 N 处引用移到标点之前: in every section of the manuscript, each kept as it was before.
+    pub(crate) fn cite_settle(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let (count, undo) = match wisp_core::compose::settle_cites(&mut lib.store, &lib.writing.manuscript) {
+            Ok(done) => done,
+            Err(err) => return self.fail(tf!("引用没有移动：{err:#}", "Citations not moved: {err:#}"), cx),
+        };
+        self.write_reload(None, cx);
+        self.say_undoable(tn!("已把 {n} 处引用移到标点之前", "Moved {n} before the punctuation", count, "citation"), Cmd::WriteCiteUnsettle(undo), cx);
+    }
+
+    pub(crate) fn cite_unsettle(&mut self, snapshots: Vec<i64>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let failed: Vec<String> = snapshots.into_iter().filter_map(|snapshot| lib.store.restore_snapshot(snapshot).err()).map(|error| format!("{error:#}")).collect();
+        self.write_reload(None, cx);
+        for error in failed { self.fail(error, cx) }
     }
 
     /// The texts the reference list is made of: the part being written, or every part in order.
@@ -580,7 +611,8 @@ impl Workspace {
                     .child(ui::field(&citing.find, window, cx))
                     .when(typing, |d| d.child(if offered.is_empty() { div().px(px(8.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("没有对得上的文献")).into_any_element() } else { div().flex().flex_col().children(offered).into_any_element() }))
                     .children(issues)
-                    .when(!listed.upgrades.is_empty(), |d| d.child(div().flex().child(small("cite-upgrade", t("旧式引用改为引用键")).on_click(self.on(Cmd::WriteCiteFix(listed.upgrades.clone()), cx))))),
+                    .when(!listed.upgrades.is_empty(), |d| d.child(div().flex().child(small("cite-upgrade", t("旧式引用改为引用键")).on_click(self.on(Cmd::WriteCiteFix(listed.upgrades.clone()), cx)))))
+                    .when(listed.late > 0, |d| d.child(div().flex().child(ui::ghost_button("cite-settle", None, Some(tn!("把 {n} 处引用移到标点之前", "Move {n} before the punctuation", listed.late, "citation").into())).h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).tooltip(ui::tip(t("中文稿件的引用放在句号、逗号之前。改的是整份稿件，每节改动前的文字留在历史里"))).on_click(self.on(Cmd::WriteCiteSettle, cx))))),
             )
             .when(!entries.is_empty(), |d| {
                 d.child(

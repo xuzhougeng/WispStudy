@@ -89,7 +89,8 @@ pub struct Quoted {
 /// caller to keep as the passage the citation rests on. With several papers
 /// in the brackets (`[P1; P2 p.7 "…"]`) the sentence is the last one's,
 /// the paper it was written after, as an answer's is (`ai::citation_spans`).
-/// Conversion is not verification of the claim or page.
+/// Conversion is not verification of the claim or page. A citation written
+/// after a Chinese full stop or comma goes before it (`citeplace`).
 ///
 /// Nothing but such a sentence leaves the text. A sentence is what
 /// `ai::bracketed` reads as one: it runs to the closing bracket. A model
@@ -179,6 +180,8 @@ pub fn convert_ai_citations(answer: &str, sources: &[crate::ai::Source], index: 
     }
     left.extend(open(&answer[after..]));
     text.push_str(&answer[end..]);
+    // An answer cites after the full stop as often as before it; a Chinese manuscript cites before it.
+    let text = crate::citeplace::settled_at(&text, &mut quoted.iter_mut().map(|one: &mut Quoted| &mut one.at).collect::<Vec<_>>());
     AiCitationConversion { text, keys, quoted, dropped, left }
 }
 
@@ -1103,7 +1106,8 @@ impl Formatter {
 
     /// How each group of `text` that is written for a reader reads, by where the group is written: what a
     /// manuscript being written shows in a group's place while the caret is not in it. A group a style raises
-    /// (a numbered journal style) is put in brackets, as it stands on the line there. A group with a key
+    /// (a numbered journal style) is put in brackets, as it stands on the line there, unless the style has its own
+    /// (GB/T 7714's raised `[1]`). A group with a key
     /// nothing has is not among them: it stays as written.
     pub fn labels(&self, text: &str, index: &Index) -> Vec<(Range<usize>, String)> {
         written_groups(text, index)
@@ -1113,7 +1117,7 @@ impl Formatter {
                 let rich = cited_ids(&group, |id| self.numbers.contains_key(id)).and_then(|ids| self.narrated(&text[place.clone()], &ids, index))?;
                 let raised = !rich.looks.is_empty() && rich.looks.iter().all(|(_, look)| look.sup);
                 let words = rich.text.trim();
-                Some((place, if raised { format!("[{words}]") } else { words.to_string() }))
+                Some((place, if raised && !words.starts_with(['[', '(', '（', '【']) { format!("[{words}]") } else { words.to_string() }))
             })
             .collect()
     }
@@ -1827,6 +1831,10 @@ mod tests {
         let nature = Style::Csl(std::sync::Arc::new(crate::csl::load("csl:nature", std::path::Path::new("/nowhere")).unwrap()));
         let format = Formatter::new(&[one, two], &index, &nature, "en");
         assert_eq!(placed(&format, one), [pair("[@Zhang2024 p.2 \"quoted\"]", "[1]"), pair("[@Smith2019; @Zhang2024b]", "[2,3]")]);
+        // One raised with brackets of its own gets no second pair.
+        let national = Style::Csl(std::sync::Arc::new(crate::csl::load("csl:gb-7714-2015-numeric", std::path::Path::new("/nowhere")).unwrap()));
+        let format = Formatter::new(&[one, two], &index, &national, "zh");
+        assert_eq!(placed(&format, two), [pair("[@DeNovo2020]", "[4]")]);
     }
 
     #[test]

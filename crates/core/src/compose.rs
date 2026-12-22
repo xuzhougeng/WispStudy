@@ -82,6 +82,12 @@ pub fn keyed(text: &str, index: &Index) -> String {
     out
 }
 
+/// Words a caller gave for a section as the section takes them: its papers by their keys, each citation before the
+/// Chinese mark it was written after (`citeplace`), in the form the manuscript cites in.
+fn worded(section: &Section, words: &str, index: &Index) -> String {
+    section.format.cited(crate::citeplace::settled(&keyed(words, index)))
+}
+
 /// The section the two tools that write one name: `manuscript` by id or title, `section` by id or name.
 fn section_named(store: &Store, args: &Value) -> Result<(Manuscript, Section)> {
     let manuscript = find_manuscript(store, word(args, "manuscript"))?;
@@ -126,6 +132,25 @@ pub const LINK: &str = "link_citations";
 
 /// Why a section's snapshot was taken by `link_typed`.
 pub const LINKED: &str = "link";
+
+/// Why a section's snapshot was taken by `settle_cites`.
+pub const SETTLED: &str = "settle";
+
+/// The citations of a manuscript that stand after a Chinese mark put before it (`citeplace`), in every section, each
+/// section it changes kept first as a snapshot (`SETTLED`): how many places, and the snapshots that put them back.
+pub fn settle_cites(store: &mut Store, manuscript: &str) -> Result<(usize, Vec<i64>)> {
+    let manuscript = find_manuscript(store, manuscript)?;
+    let (mut places, mut undo) = (0, vec![]);
+    for section in &manuscript.sections {
+        let count = crate::citeplace::count(&section.body);
+        if count == 0 { continue }
+        store.take_snapshot(&section.id, SETTLED)?;
+        store.save_section_body(&section.id, &crate::citeplace::settled(&section.body))?;
+        places += count;
+        if let Some(snapshot) = store.snapshots(&section.id)?.into_iter().find(|snapshot| snapshot.body == section.body) { undo.push(snapshot.id) }
+    }
+    Ok((places, undo))
+}
 
 /// What `link_typed` did.
 #[derive(Clone, Debug, Default)]
@@ -225,7 +250,7 @@ pub fn edit(store: &mut Store, args: &Value) -> Result<Value> {
     let mut body = section.body.clone();
     let (mut changed, mut missed, mut near) = (0, vec![], None);
     for one in edits {
-        let (old, new) = (one["old"].as_str().unwrap_or(""), section.format.cited(keyed(one["new"].as_str().unwrap_or(""), &index)));
+        let (old, new) = (one["old"].as_str().unwrap_or(""), worded(&section, one["new"].as_str().unwrap_or(""), &index));
         match revise::place(&body, &Edit { old: old.to_string(), new }, near) {
             Placed::At(range, new) => {
                 near = Some(range.start + new.len());
@@ -253,7 +278,7 @@ pub fn write(store: &mut Store, args: &Value) -> Result<Value> {
     let Some(text) = args["text"].as_str() else { bail!("用 text 给出这一节完整的新正文。只改其中几处，用 edit_section。") };
     let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
-    let text = section.format.cited(keyed(text.trim(), &index));
+    let text = worded(&section, text.trim(), &index);
     let held = section.body.trim();
     if text.is_empty() && !held.is_empty() { bail!("text 是空的：不会把写了内容的一节清空。要删去一段，用 edit_section 并把 new 留空。") }
     if text == held { return keep(store, &manuscript, &section, &section.body, 0, &index) }
@@ -319,7 +344,7 @@ pub fn proposed(store: &Store, args: &Value, sources: &[Source]) -> Option<Propo
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
     let mut args = args.clone();
     label_citations(&mut args, sources, &index);
-    let after = Some(section.format.cited(keyed(args["text"].as_str()?.trim(), &index))).filter(|text| !text.is_empty())?;
+    let after = Some(worded(&section, args["text"].as_str()?.trim(), &index)).filter(|text| !text.is_empty())?;
     let replacing = Replacing::of(&section.body, &after)?;
     Some(Proposed { section: section.id, before: section.body.trim().to_string(), after, replacing })
 }
@@ -1021,6 +1046,33 @@ mod tests {
         assert!(done["copied"].is_null() && done["edited"] == 1);
         // Any other tool goes as the table has it.
         assert!(call(&mut store, &info, "list_manuscripts", &json!({}), &sources, &nothing, &none).unwrap()["manuscripts"].is_array());
+    }
+
+    #[test]
+    fn a_citation_written_after_a_chinese_stop_is_kept_before_it_with_its_sentence() {
+        let (mut store, made, paper) = library();
+        let section = made.sections[1].id.clone();
+        let sources = vec![Source { label: "P1".into(), paper_id: paper.id.clone(), title: paper.title.clone(), ..Default::default() }];
+        let info = crate::libraries::LibraryInfo::default();
+        let nothing = |_: &str| -> Result<String, String> { Err("no network".into()) };
+        let none = |_: &str| -> Result<Vec<u8>, String> { Err("no network".into()) };
+        let body = |store: &Store, at: usize| store.manuscript(&made.id).unwrap().unwrap().sections[at].body.clone();
+        // As a model writes it, the citation after the stop: before it in the manuscript, the sentence it quotes kept for it.
+        let done = call(&mut store, &info, "write_section", &json!({"section": section, "text": "静止中心由 WOX5 维持。[P1 \"WOX5 maintains the quiescent centre of the root.\"] 干细胞围着它。"}), &sources, &nothing, &none).unwrap();
+        assert_eq!(body(&store, 1), "静止中心由 WOX5 维持[@Zhang2021]。干细胞围着它。");
+        let kept = store.passages(&made.id).unwrap();
+        assert_eq!((done["passagesKept"].as_u64(), kept.len(), kept[0].claim.as_str()), (Some(1), 1, "静止中心由 WOX5 维持。"));
+        // A caller outside a conversation, by the paper's id.
+        edit(&mut store, &json!({"section": section, "edits": [{"old": "干细胞围着它。", "new": format!("干细胞围着它。[@{}]", paper.id)}]})).unwrap();
+        assert!(body(&store, 1).ends_with("干细胞围着它[@Zhang2021]。"));
+        // What stands there already is changed when asked, every section of it, and put back whole.
+        let held = ["根向下长。[@Zhang2021] 它也分枝。", "叶子都是绿的，[@Zhang2021] 花不是。[@Zhang2021]"];
+        for (at, text) in held.iter().enumerate() { store.save_section_body(&made.sections[at].id, text).unwrap() }
+        let (places, undo) = settle_cites(&mut store, &made.id).unwrap();
+        assert_eq!((places, undo.len(), body(&store, 0).as_str(), body(&store, 1).as_str()), (3, 2, "根向下长[@Zhang2021]。它也分枝。", "叶子都是绿的[@Zhang2021]，花不是[@Zhang2021]。"));
+        assert_eq!(settle_cites(&mut store, &made.id).unwrap(), (0, vec![]));
+        for one in undo { store.restore_snapshot(one).unwrap(); }
+        assert_eq!([body(&store, 0), body(&store, 1)], held);
     }
 
     #[test]

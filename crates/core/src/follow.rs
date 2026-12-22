@@ -461,7 +461,7 @@ pub fn lacking(units: &[Unit], kept: &[Kept], pairs: &[Option<usize>], terms: &[
 
 /// A translation made of the unit as it stands: kept, a model's, from the source as it is.
 pub fn made(unit: &Unit, text: &str) -> Kept {
-    Kept { id: 0, section: unit.section.clone(), part: unit.part, position: 0, anchor: unit.sent.clone(), source: unit.sent.clone(), text: text.trim().to_string(), cites: unit.cites.clone(), edited: false, assisted: false, gone: String::new() }
+    Kept { id: 0, section: unit.section.clone(), part: unit.part, position: 0, anchor: unit.sent.clone(), source: unit.sent.clone(), text: crate::citeplace::settled(text.trim()), cites: unit.cites.clone(), edited: false, assisted: false, gone: String::new() }
 }
 
 /// Where a block's words stand in its section's text: a picture's caption, else the whole block.
