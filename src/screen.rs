@@ -200,7 +200,9 @@ impl Workspace {
                             // With papers still waiting, the next round is one quiet step away; with none, it is what comes next (below).
                             .when(!screen.running() && uncertain > 0 && pending > 0, |d| d.child(ui::ghost_button("screen-next-round", None, Some(tf!("现在就看不确定的 {uncertain} 篇", "Bring the {uncertain} uncertain back now").into())).on_click(self.on(Cmd::ScreenNextRound, cx))))
                             // The decided papers looked at again against the goal as it is now; only those seen otherwise come back.
-                            .when(!screen.running() && unchecked > 0, |d| d.child(ui::secondary_button("screen-recheck", tf!("复核已判断的 {unchecked} 篇", "Review {unchecked} screened papers")).on_click(self.on(Cmd::ScreenRecheck(false), cx))))
+                            // Where they are all included ones (a library the person brought in, nothing judged yet), that
+                            // is 继续筛 under another name, and one button says it.
+                            .when(!screen.running() && unchecked > narrowing, |d| d.child(ui::secondary_button("screen-recheck", tf!("复核已判断的 {unchecked} 篇", "Review {unchecked} screened papers")).on_click(self.on(Cmd::ScreenRecheck(false), cx))))
                             // The next round of the funnel: only the included papers, against the goal as it is now.
                             .when(!screen.running() && narrowing > 0, |d| d.child(ui::secondary_button("screen-narrow", tf!("在已纳入的 {narrowing} 篇里继续筛", "Screen within {narrowing} included papers")).on_click(self.on(Cmd::ScreenRecheck(true), cx))))
                             .child(if screen.running() {
@@ -223,8 +225,18 @@ impl Workspace {
                 let trash = (unincluded > 0).then(|| ui::secondary_button("screen-trash-rest", tn!("把排除的 {n} 篇移到回收站…", "Move {n} to trash…", unincluded, "excluded paper")).on_click(self.on(Cmd::AskTrashUnincluded, cx)));
                 // Nothing waits: the papers left as 不确定 are the next round.
                 let next = (uncertain > 0).then(|| ui::primary_button("screen-next-round-empty", tn!("开始下一轮：再看不确定的 {n} 篇", "Next round: {n}", uncertain, "uncertain paper")).on_click(self.on(Cmd::ScreenNextRound, cx)));
-                let hint = if uncertain > 0 { t("这一轮看完了。不确定的文献还留在这里，没有进入文献列表：补上全文或把筛选目标写得更清楚之后，再看一轮。") } else { t("新导入的文献会出现在这里。要收得更紧：先改上面的筛选目标，再在已纳入的文献里继续筛。") };
-                div().flex().flex_col().flex_1().items_center().justify_center().gap(px(8.)).child(ui::empty_state("check", t("都判断过了"), hint).flex_none()).children(next).children(trash).into_any_element()
+                // What the person brought in themselves is included by coming in and never stood here. Only they know
+                // when it was a search's results all the same (records downloaded from a database): one quiet step.
+                let taken = if uncertain == 0 { lib.taken().len() } else { 0 };
+                let own = (taken > 0).then(|| ui::secondary_button("screen-own", tn!("把这 {n} 篇放进筛选", "Screen {n}", taken, "paper you added")).on_click(self.on(Cmd::ScreenOwn, cx)));
+                let (title, hint) = if uncertain > 0 {
+                    (t("都判断过了"), t("这一轮看完了。不确定的文献还留在这里，没有进入文献列表：补上全文或把筛选目标写得更清楚之后，再看一轮。"))
+                } else if taken > 0 {
+                    (t("没有待判断的文献"), t("你自己加进来的文献（导入的文库、PDF、DOI）直接算作纳入，检索或共享带来的才先到这里等你判断。加进来的本来就是要筛的检索结果（比如从数据库下载的题录）时，把它们放进筛选。"))
+                } else {
+                    (t("都判断过了"), t("检索或共享带来的新文献会先出现在这里。要收得更紧：先改上面的筛选目标，再在已纳入的文献里继续筛。"))
+                };
+                div().flex().flex_col().flex_1().items_center().justify_center().gap(px(8.)).child(ui::empty_state("check", title, hint).flex_none()).children(next).children(own).children(trash).into_any_element()
             } else {
                 div()
                     .id("screen-queue")

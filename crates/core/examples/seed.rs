@@ -53,6 +53,10 @@ fn main() -> anyhow::Result<()> {
         if i == 0 {
             paper.notes = "编码器和解码器都只用注意力，训练可以并行。\n位置编码用的是正弦函数。".into();
             paper.decide("included", "奠基性工作");
+        } else {
+            // The demo library has papers still to judge, for 筛选 and its steps: said here, since a paper the
+            // person adds themselves comes in included.
+            paper.screening = "pending".into();
         }
         // Spread the added dates out so "newest first" has an order.
         paper.added_at = format!("2026-11-{:02}T08:00:00.000Z", 10 - i);

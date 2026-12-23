@@ -50,8 +50,14 @@ impl Guide {
 /// The ideas' lines of comparison, each under an id of its own (a model gives eight at most).
 const GUIDE_CHECKS: [&str; 8] = ["idea-check-0", "idea-check-1", "idea-check-2", "idea-check-3", "idea-check-4", "idea-check-5", "idea-check-6", "idea-check-7"];
 
-/// One way to start, as a card to click.
-fn choice(id: &'static str, icon: &'static str, title: &'static str, about: &'static str, recommended: bool) -> Stateful<Div> {
+/// The name of a line of work, over the choices that open it.
+fn line(name: &'static str) -> Div {
+    div().w(px(520.)).max_w_full().pt(px(6.)).text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text_secondary()).child(name)
+}
+
+/// One way to start, as a card to click. A `leading` one opens a line of work (bringing in what the person has,
+/// or starting a topic from a search): the two stand alike, neither recommended over the other.
+fn choice(id: &'static str, icon: &'static str, title: &'static str, about: &'static str, leading: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -61,10 +67,10 @@ fn choice(id: &'static str, icon: &'static str, title: &'static str, about: &'st
         .p(px(16.))
         .rounded(px(10.))
         .border_1()
-        .border_color(if recommended { Theme::accent() } else { Theme::line() })
+        .border_color(if leading { Theme::accent() } else { Theme::line() })
         .cursor_pointer()
         .hover(|s| s.bg(Theme::hover()))
-        .child(ui::icon(icon, 22., if recommended { Theme::accent() } else { Theme::text_secondary() }))
+        .child(ui::icon(icon, 22., if leading { Theme::accent() } else { Theme::text_secondary() }))
         .child(
             div()
                 .flex()
@@ -72,7 +78,7 @@ fn choice(id: &'static str, icon: &'static str, title: &'static str, about: &'st
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
-                .child(div().flex().items_center().gap(px(8.)).child(div().font_weight(FontWeight::SEMIBOLD).child(title)).when(recommended, |d| d.child(ui::chip(t("推荐"), Theme::accent(), Theme::accent_soft()))))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(about)),
         )
 }
@@ -94,9 +100,12 @@ impl Workspace {
                 .gap(px(12.))
                 .child(div().text_size(text_px(18.)).font_weight(FontWeight::SEMIBOLD).child(tf!("「{}」建好了，从哪里开始？", "“{}” is ready. Where would you like to start?", lib.info.name)))
                 .child(div().pb(px(8.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("之后随时可以用其他方式继续添加。")))
-                .child(choice("guide-search", "search", t("从检索文献开始"), t("写下主题或关键词，助手为 PubMed 等数据库拟出几条检索式并逐条试检索；你挑出靠谱的，一次导入，之后还能定期运行。"), true).on_click(self.on(Cmd::GuideSearch, cx)).children(self.tour_spot("guide-choice")))
-                .child(choice("guide-import", "folder-open", t("导入已有的文献"), t("从 Zotero、EndNote、谷歌学术、PubMed、知网等导出的题录文件，一批 PDF，或整个文件夹（子文件夹的名字成为标签）。"), false).on_click(self.on(Cmd::ImportReferences, cx)).children(self.tour_spot("guide-choice")))
+                // Two lines of work, each under its name: the papers the person already has, and a topic started from a search.
+                .child(line(t("已经有文献：搬进来")))
+                .child(choice("guide-import", "folder-open", t("导入已有的文献"), t("EndNote 文库（.enl，它存的 PDF 一起带来），从 Zotero、谷歌学术、PubMed、知网等导出的题录文件，一批 PDF，或整个文件夹（子文件夹的名字成为标签）。也可以直接拖进窗口。"), true).on_click(self.on(Cmd::ImportReferences, cx)).children(self.tour_spot("guide-choice")))
                 .child(choice("guide-zotero", "folder-open", t("从 Zotero 导入"), t("读取本机 Zotero 数据库，带入文献信息、标签、笔记和已下载的 PDF。"), false).on_click(self.on(Cmd::ImportZotero, cx)).children(self.tour_spot("guide-choice")))
+                .child(line(t("从头开始一个课题：先检索，再筛选")))
+                .child(choice("guide-search", "search", t("从检索文献开始"), t("写下主题或关键词，助手为 PubMed 等数据库拟出几条检索式并逐条试检索；你挑出靠谱的，一次导入，之后还能定期运行。"), true).on_click(self.on(Cmd::GuideSearch, cx)).children(self.tour_spot("guide-choice")))
                 .child(choice("guide-empty", "plus", t("先空着，自己添加"), t("通过 DOI / PMID 添加，或者手动录入。"), false).on_click(self.on(Cmd::SetPage(Page::Papers), cx)).children(self.tour_spot("guide-choice")))
                 .into_any_element();
         }

@@ -771,6 +771,8 @@ pub enum Cmd {
     AskTrashUnincluded,
     /// 下一轮: the papers left as 不确定 wait for a decision again.
     ScreenNextRound,
+    /// 放进筛选: the papers the person brought in themselves, included by coming in, wait for a decision after all.
+    ScreenOwn,
     /// 归纳: what the decisions tell about the waiting papers (`screen_learn.rs`).
     Learn(crate::screen_learn::Do),
     ScreenStop,
@@ -2839,6 +2841,7 @@ impl Workspace {
                 self.modal = Some(Modal::Confirm { title: tn!("把排除的 {n} 篇移到回收站？", "Move {n} to trash?", ids.len(), "excluded paper"), message: tf!("其中{}。它们的笔记、词条和 PDF 都留着，可以在回收站里恢复。", "Of them: {}. Their notes, fields and PDFs are kept, and they can be restored from the trash.", each.join(" · ")), action: t("移到回收站").into(), cmd: Cmd::TrashPapers(ids) });
             }
             Cmd::ScreenNextRound => self.screen_next_round(cx),
+            Cmd::ScreenOwn => self.screen_own(cx),
             Cmd::ScreenStop => {
                 if let Some(lib) = self.lib.as_mut() {
                     // Answers still on their way belong to a run that is over.

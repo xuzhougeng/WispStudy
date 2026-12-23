@@ -266,7 +266,7 @@ impl Workspace {
                         .child(div().text_color(Theme::text_secondary()).line_height(text_px(21.)).child(tf!("从「{}」里分出一个新的文献库。之后两个库各走各的：各有各的文献、标准和检索式，互不同步。", "A new library out of “{}”. From then on the two are apart: each has its own papers, criteria and searches, and nothing is kept in step.", from)))
                         .child(div().flex().flex_col().gap(px(5.)).child(div().flex().items_center().justify_between().h(text_px(22.)).mb(px(-5.)).child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t("名称"))).child(sparkle)).child(ui::field(&form.name, window, cx)))
                         .child(ui::form_row(t("主题"), ui::field(&form.topic, window, cx)))
-                        .child(ui::form_row(t("带去的文献"), div().flex().flex_col().children(papers).when(form.which != Which::None, |d| d.child(quiet(t("PDF、标注、笔记和各自的对话都复制一份过去；收录状态回到待判断，照新的主题重新判断。").to_string())))))
+                        .child(ui::form_row(t("带去的文献"), div().flex().flex_col().children(papers).when(form.which != Which::None, |d| d.child(quiet(t("PDF、标注、笔记和各自的对话都复制一份过去；在新库里直接算作纳入，要照新主题收窄再到「筛选」里继续筛。").to_string())))))
                         .when(!carried.is_empty(), |d| d.child(ui::form_row(t("一起带上"), div().flex().flex_col().children(carried))))
                         .child(ui::error_line(&self.modal_error)),
                 )

@@ -479,7 +479,7 @@ impl Workspace {
         let round = &lib.screen.round;
         let waiting = lib.screen_queue().len();
         if total == 0 {
-            return div().flex().flex_col().flex_1().items_center().justify_center().child(ui::empty_state("check", t("没有待判断的文献"), t("新导入的文献会出现在队列里，到时再逐篇看。")).flex_none()).into_any_element();
+            return div().flex().flex_col().flex_1().items_center().justify_center().child(ui::empty_state("check", t("没有待判断的文献"), t("检索或共享带来的新文献会出现在队列里，到时再逐篇看。")).flex_none()).into_any_element();
         }
         let first_pending = round.first(|id| lib.paper(id).is_some_and(|p| p.screening == "pending"));
         let chips = SCREENINGS.iter().enumerate().skip(1).filter(|(n, _)| counts[*n] > 0).map(|(n, (key, name))| ui::status_chip(key, &format!("{name} {}", counts[n])));

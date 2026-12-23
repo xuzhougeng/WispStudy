@@ -64,11 +64,11 @@ CREATE TABLE IF NOT EXISTS screening_requests (
 "#;
 
 /// The kinds of write, with the name of the face of 筛选 each is made on.
-pub const KINDS: [(&str, &str); 7] = [("confirm", "确认建议"), ("round", "逐篇"), ("queue", "批量"), ("titles", "过标题"), ("next", "下一轮"), ("phone", "手机"), ("restore", "恢复")];
+pub const KINDS: [(&str, &str); 8] = [("confirm", "确认建议"), ("round", "逐篇"), ("queue", "批量"), ("titles", "过标题"), ("next", "下一轮"), ("phone", "手机"), ("restore", "恢复"), ("own", "放进筛选")];
 
 /// The kinds the first table's CHECK does not take: each is stored as the kind it is a face of, with its own name
 /// in the column `face` (added later). An older build lists such a write as that kind.
-const FACES: [(&str, &str); 4] = [("titles", "queue"), ("next", "queue"), ("phone", "round"), ("restore", "queue")];
+const FACES: [(&str, &str); 5] = [("titles", "queue"), ("next", "queue"), ("phone", "round"), ("restore", "queue"), ("own", "queue")];
 
 /// One decision: the paper as it was, and what it becomes.
 #[derive(Clone, Debug, PartialEq)]
@@ -372,8 +372,9 @@ mod tests {
         Store::in_memory(&dir).unwrap()
     }
 
+    /// A paper waiting to be judged, as a search brings one: the person's own would come in included.
     fn add(store: &mut Store, title: &str) -> Paper {
-        store.add_paper(Paper { title: title.into(), ..Default::default() }).unwrap()
+        store.add_paper(Paper { title: title.into(), screening: "pending".into(), ..Default::default() }).unwrap()
     }
 
     fn decide(store: &Store, id: &str, status: &str, at: &str) -> Decision {

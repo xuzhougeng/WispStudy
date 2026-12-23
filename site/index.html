@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/">
 <title>Wisp Study：本地优先的文献库</title>
-<meta name="description" content="本地优先的文献库。按检索式成批导入，让助手逐篇读过、给出带原文依据的建议，每一篇收不收由你确认；回答带出处，出处能点开。">
+<meta name="description" content="本地优先的文献库，两条线都走得通：把 EndNote、Zotero 里的文献和手头的 PDF 搬进来，或者从一条检索式开始、由助手逐篇给出建议、你来确认；之后在原文旁边读和问，带着出处写稿，导出引用排好的 Word。">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -58,7 +58,7 @@
 
   <div class="hero-cols">
     <div class="hero-pitch">
-      <p class="lead">Wisp Study 把文献和 PDF 留在你的电脑上。按检索式成批导入，让助手逐篇读过，给出带原文依据的建议；每一篇收不收，由你确认。之后向文献库提问，回答里的出处点开就是那一页。</p>
+      <p class="lead">Wisp Study 把文献和 PDF 留在你的电脑上。已经有文献的，把 EndNote、Zotero 里的库和手头的 PDF 搬进来；从头开始一个课题的，按检索式成批取回，助手逐篇给出带原文依据的建议，收不收由你确认。之后是同一段路：在原文旁边读和问，带着出处写稿，导出的 Word 里引用和参考文献已经排好。</p>
       <div class="cta">
         <a class="btn primary" id="hero-download" href="#download">下载</a>
         <a class="btn" href="#case">看一次完整的运行</a>
@@ -71,6 +71,28 @@
       <p class="keywords"><b>关键词</b>　本地优先　鲸吞法　带出处的回答　Rust + GPUI</p>
     </aside>
   </div>
+
+  <figure class="flow" id="path">
+    <ol class="ledger">
+      <li><b>1</b><span><a href="tutorials/migrate.html">搬进来</a><small>EndNote、Zotero、题录文件、一个文件夹的 PDF</small></span></li>
+      <li><b>2</b><span><a href="tutorials/read.html">整理，读</a><small>分区和影响因子，标注，对照译文</small></span></li>
+      <li><b>3</b><span><a href="tutorials/ask.html">问</a><small>回答带出处，点开就是那一页</small></span></li>
+      <li><b>4</b><span><a href="tutorials/write.html">写</a><small>插入引用，为一句话配引用，每处引用的原句</small></span></li>
+      <li class="sum"><b>5</b><span><a href="tutorials/write.html#s9">导出 Word</a><small>引用按期刊的格式排好，EndNote、Zotero 接着用</small></span></li>
+    </ol>
+    <figcaption><b>已经有文献</b>　把手头的文献搬进来，读、问、写。自己搬进来的不用再筛。</figcaption>
+  </figure>
+
+  <figure class="flow" id="path-search">
+    <ol class="ledger">
+      <li><b>1</b><span><a href="tutorials/start.html">检索</a><small>助手拟检索式，逐条试，成批取回</small></span></li>
+      <li><b>2</b><span><a href="tutorials/learn.html">筛选</a><small>助手逐篇给建议和依据，收不收由你确认</small></span></li>
+      <li><b>3</b><span><a href="tutorials/extract.html">提取</a><small>把纳入的文献读成一张表</small></span></li>
+      <li><b>4</b><span><a href="tutorials/review.html">写</a><small>分阶段写综述，每步确认</small></span></li>
+      <li class="sum"><b>5</b><span><a href="tutorials/write.html#s9">导出 Word</a><small>引用按期刊的格式排好，EndNote、Zotero 接着用</small></span></li>
+    </ol>
+    <figcaption><b>从头开始一个课题</b>　只有题目、文献还没找：先检索，再筛选。两条线从「写」起是同一段路，每一步点开是它的教程。</figcaption>
+  </figure>
 
   <figure class="shot" id="fig1">
     <img src="img/library.png" width="2720" height="1720" alt="Wisp Study 的文献库页面：左侧是视图和标签，中间是文献列表，右侧是所选文献的详情和笔记。" fetchpriority="high">

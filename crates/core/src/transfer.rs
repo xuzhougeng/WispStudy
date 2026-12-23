@@ -4,7 +4,8 @@
 //! highlights, boxes, notes and pieces marked on them, its conversations, the figures cut from it and the
 //! methods and introductions kept from it, with their links to those figures. Its custom fields go to the fields of the same name
 //! and kind; the rest are named in the answer. Its screening decision does not go: it was made against the
-//! other library's goal, and the paper waits here. Moved, the library it came from keeps it in its trash, so nothing
+//! other library's goal. Here it is included as any paper the person brings in themselves is (`store::own`), with no
+//! decision's reason or time: putting it here was the choice, and it is no candidate waiting in 筛选. Moved, the library it came from keeps it in its trash, so nothing
 //! is lost by a move; copied, that library keeps it as it was.
 //! A paper this library already holds (the same DOI, PMID or title, or one of the same files) is not added
 //! twice: what comes is joined to it, as the person chose (`Held`). 追加 keeps what is there and adds what comes:
@@ -211,7 +212,7 @@ impl Store {
             }
             None => {
                 let mut moved = paper.clone();
-                (moved.screening, moved.screening_reason, moved.reviewed_at) = ("pending".into(), String::new(), String::new());
+                (moved.screening, moved.screening_reason, moved.reviewed_at) = ("included".into(), String::new(), String::new());
                 moved.fields.clear();
                 moved.updated_at = crate::time::now_iso();
                 if self.db.query_row("SELECT 1 FROM papers WHERE id = ?1", [&moved.id], |_| Ok(())).optional()?.is_some() { moved.id = new_id("P") }
@@ -661,8 +662,8 @@ mod tests {
         assert!(!taken.joined);
         assert_eq!((taken.files, taken.marks, taken.fields_left.clone()), (1, 4, vec!["物种".to_string()]));
         let paper = to.get_paper(&taken.paper).unwrap();
-        // The decision was the other library's; the rest is the paper's own.
-        assert_eq!((paper.screening.as_str(), paper.reading.as_str(), paper.notes.as_str(), paper.doi.as_str()), ("pending", "read", "读过第二节", "10.1234/root"));
+        // The decision was the other library's; here the paper is the person's own, included by being put here.
+        assert_eq!((paper.screening.as_str(), paper.taken_as_it_came(), paper.reading.as_str(), paper.notes.as_str(), paper.doi.as_str()), ("included", true, "read", "读过第二节", "10.1234/root"));
         assert_eq!(paper.fields.get(&field.id), Some(&vec!["单细胞测序".to_string()]));
         let files = to.paper_files(&taken.paper).unwrap();
         assert_eq!(files.len(), 1);
@@ -947,9 +948,9 @@ mod tests {
         let taken = to.copy_papers(&from, std::slice::from_ref(&id), Held::Append).unwrap();
         assert_eq!(taken.len(), 1);
         assert_eq!((taken[0].joined, taken[0].files, taken[0].marks), (false, 1, 4));
-        // Here as a move brings it: its file, its conversation, its figure, and its own decision still to make.
+        // Here as a move brings it: its file, its conversation, its figure, and included as the person's own.
         let here = to.get_paper(&taken[0].paper).unwrap();
-        assert_eq!((here.screening.as_str(), here.notes.as_str()), ("pending", "读过第二节"));
+        assert_eq!((here.screening.as_str(), here.notes.as_str()), ("included", "读过第二节"));
         let files = to.paper_files(&here.id).unwrap();
         assert_eq!(std::fs::read(to.root().join(&files[0].local_path)).unwrap(), b"%PDF-1.4 root hairs");
         assert_eq!((to.list_conversations(&here.id).unwrap().len(), to.list_figures().unwrap().len()), (1, 1));

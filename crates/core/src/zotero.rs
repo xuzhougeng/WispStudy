@@ -727,7 +727,7 @@ pub(crate) mod tests {
         assert_eq!((first.files_added, first.problems.len()), (1, 1));
         let id = first.paper_id.unwrap();
         let mut paper = store.get_paper(&id).unwrap();
-        assert_eq!(paper.screening, "pending");
+        assert_eq!((paper.screening.as_str(), paper.taken_as_it_came()), ("included", true), "the person's own library is no candidate");
         assert_eq!(paper.reading, "unread");
         paper.notes = "Edited in Wisp".into();
         store.save_paper(&mut paper).unwrap();
