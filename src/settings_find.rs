@@ -120,6 +120,7 @@ const ROWS: &[Entry] = &[
     on("正文宽度", Appearance, "text width reading 宽度 版心"),
     on("恢复全部外观设置", Appearance, "reset default 恢复 默认"),
     ai("模型", AiTab::Models, "model provider API Key 密钥 服务 DeepSeek OpenAI Claude Anthropic Gemini Kimi GLM 智谱 添加模型 代理 proxy"),
+    ai("粘贴配置", AiTab::Models, "paste config clipboard 粘贴 剪贴板 配置 curl .env JSON 中转 relay base URL API Key 密钥 地址"),
     ai("默认思考强度", AiTab::Tasks, "thinking effort reasoning 思考 推理"),
     ai("同时阅读的篇数", AiTab::Tasks, "screening workers concurrency parallel 并发 筛选"),
     ai("同时翻译的篇数", AiTab::Tasks, "translation workers concurrency parallel 并发 翻译"),
@@ -413,6 +414,7 @@ mod tests {
         // A page found by its name comes first, and its rows after it.
         let guide = found("新手引导");
         assert_eq!((guide[0].page, guide[0].within), (SettingsPage::Guide, Within::Page));
+        for query in ["粘贴", "curl", ".env", "paste"] { assert!(found(query).iter().any(|entry| entry.label == "粘贴配置"), "{query}") }
         assert!(found("zzzz-nothing").is_empty());
         assert!(found("   ").is_empty());
     }

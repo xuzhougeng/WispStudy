@@ -69,7 +69,7 @@ impl Preset {
 
     /// Whether an address is one of the service's own, for any interface. Another path of its host is not: a plan paid
     /// by the month (`…/api/coding/…`) has addresses of its own, and leaving one for these is paid for by use.
-    fn at(&self, address: &str) -> bool {
+    pub(crate) fn at(&self, address: &str) -> bool {
         let address = address.trim().trim_end_matches('/');
         [Protocol::Anthropic, Protocol::OpenAI, Protocol::Responses].iter().any(|protocol| self.base(*protocol) == Some(address)) || (self.key == "deepseek" && address == "https://api.deepseek.com/v1") || (self.key == "opencode-go" && is_opencode_go(address))
     }

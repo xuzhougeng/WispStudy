@@ -2445,6 +2445,18 @@ impl Workspace {
                     None
                 }
                 "addmodel" => Some(Cmd::AddModel),
+                // `providerpaste:<file>` reads the file's text as 粘贴配置 reads the clipboard's; `providerpaste:url=<file>` (or
+                // `key=`, `name=`, `model=`) pastes it into that field of the provider on show. `providerdraft:save|drop|show`.
+                "providerpaste" => {
+                    let (field, file) = arg.split_once('=').unwrap_or(("", arg));
+                    let text = std::fs::read_to_string(file).unwrap_or_default();
+                    if field.is_empty() { self.read_provider(&text, cx) } else if let Some(view) = self.settings_view.as_ref() {
+                        let input = match field { "url" => &view.fields.base_url, "key" => &view.fields.api_key, "model" => &view.fields.new_model, _ => &view.fields.name }.clone();
+                        input.update(cx, |input, cx| input.paste_asked(text, cx));
+                    }
+                    None
+                }
+                "providerdraft" => Some(Cmd::ProviderDraft(match arg { "save" => crate::provider_draft::Do::Save, "drop" => crate::provider_draft::Do::Drop, _ => crate::provider_draft::Do::Show })),
                 // `palette` opens the command palette; `palette:<text>` with that typed into it.
                 "palette" => {
                     if self.palette.is_none() { self.toggle_palette(window, cx) }

@@ -645,6 +645,12 @@ impl TextInput {
         std::mem::take(&mut self.pasted_text)
     }
 
+    /// Pasted text handed to the owner of a field that `asks_paste`.
+    pub(crate) fn paste_asked(&mut self, text: String, cx: &mut Context<Self>) {
+        self.pasted_text.push(text);
+        cx.emit(InputEvent::Pasted);
+    }
+
     /// Pasted text goes in where the selection is, or to the owner as a very long one.
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.accepts_long_paste && wisp_core::pasted::is_very_long(text) {
@@ -879,10 +885,7 @@ impl TextInput {
             }
         }
         if let Some(t) = item.text() {
-            if self.asks_paste {
-                self.pasted_text.push(t);
-                return cx.emit(InputEvent::Pasted);
-            }
+            if self.asks_paste { return self.paste_asked(t, cx) }
             // Words copied in a word processor come with how they are set, where the field shows such marks.
             let html = if self.markdown { cx.read_html_from_clipboard() } else { None };
             self.paste_copied(&t, html.as_deref(), cx)

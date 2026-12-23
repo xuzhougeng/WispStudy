@@ -21,6 +21,7 @@ use std::time::Duration;
 use wisp_core::ai::{self, Protocol};
 use wisp_core::asr;
 use wisp_core::provider::{self, Provider};
+use wisp_core::provider_text::Field;
 use wisp_core::libraries;
 use wisp_core::ocr;
 use wisp_core::settings::{Language, Spacing, Task, TextWidth};
@@ -132,8 +133,10 @@ pub struct SettingsView {
     pub(crate) scroll: ScrollHandle,
     /// The provider 模型 shows at the right, as an index into `Settings::providers`.
     provider: usize,
-    protocol: Protocol,
-    fields: ProviderFields,
+    /// A service read out of a pasted text, until it is saved or let go of (provider_draft.rs).
+    pub(crate) draft: Option<crate::provider_draft::Draft>,
+    pub(crate) protocol: Protocol,
+    pub(crate) fields: ProviderFields,
     /// The proxy for everything.
     proxy: Entity<TextInput>,
     /// The proxy of the search for full texts: `direct`, nothing for the one above, or an address of its own.
@@ -346,21 +349,21 @@ impl SettingsView {
 
 /// The text fields of one provider and of the candidate model to add. Added models keep their names as stored and are
 /// not editable; fields are made anew for the provider on show, so a change always belongs to that one.
-struct ProviderFields {
-    name: Entity<TextInput>,
-    base_url: Entity<TextInput>,
-    api_key: Entity<TextInput>,
+pub(crate) struct ProviderFields {
+    pub(crate) name: Entity<TextInput>,
+    pub(crate) base_url: Entity<TextInput>,
+    pub(crate) api_key: Entity<TextInput>,
     /// The service's own proxy.
-    proxy: Entity<TextInput>,
+    pub(crate) proxy: Entity<TextInput>,
     /// The name of the model to test and add.
-    new_model: Entity<TextInput>,
+    pub(crate) new_model: Entity<TextInput>,
     /// Explicit kind chosen for `new_model`; `None` guesses from its name (`provider::guessed_kind`).
     new_model_kind: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ProviderFields {
-    fn new(provider: &Provider, cx: &mut Context<Workspace>) -> ProviderFields {
+    pub(crate) fn new(provider: &Provider, cx: &mut Context<Workspace>) -> ProviderFields {
         let mut input = |placeholder: SharedString, text: &str| cx.new(|cx| TextInput::new(placeholder, cx).with_text(text));
         let preset = provider.preset();
         let name = input(preset.map_or_else(|| t("服务名称").into(), |p| p.name.into()), &provider.name);
@@ -370,15 +373,20 @@ impl ProviderFields {
         let example = preset.and_then(|p| p.example()).unwrap_or("gpt-6.2-sol");
         let new_model = input(tf!("添加模型，例如 {example}", "Add a model, e.g. {example}").into(), "");
         api_key.update(cx, |input, _| input.masked = true);
-        let mut subscriptions: Vec<Subscription> = [&name, &base_url, &api_key, &proxy]
+        // A whole configuration pasted into any of them is told apart from the field's own words (provider_draft.rs).
+        for input in [&name, &base_url, &api_key, &proxy, &new_model] { input.update(cx, |input, _| input.asks_paste = true) }
+        let mut subscriptions: Vec<Subscription> = [(&name, Field::Other), (&base_url, Field::Address), (&api_key, Field::Key), (&proxy, Field::Other)]
             .into_iter()
-            .map(|input| {
-                cx.subscribe(input, |this, _, event: &InputEvent, cx| {
-                    if *event == InputEvent::Changed { this.save_provider(cx) }
+            .map(|(input, field)| {
+                cx.subscribe(input, move |this, input, event: &InputEvent, cx| match event {
+                    InputEvent::Changed => this.save_provider(cx),
+                    InputEvent::Pasted => this.pasted_in_provider(input, field, cx),
+                    _ => {}
                 })
             })
             .collect();
-        subscriptions.push(cx.subscribe(&new_model, |this, _, event: &InputEvent, cx| match event {
+        subscriptions.push(cx.subscribe(&new_model, |this, input, event: &InputEvent, cx| match event {
+            InputEvent::Pasted => this.pasted_in_provider(input, Field::Other, cx),
             InputEvent::Submit => this.submit_new_model(cx),
             // The button beside it updates as the name is typed.
             InputEvent::Changed => cx.notify(),
@@ -725,7 +733,7 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, fulltext_proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, memory: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, runtime: None, tex: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, draft: None, protocol: shown.protocol, fields, proxy, fulltext_proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, memory: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, runtime: None, tex: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
@@ -1243,9 +1251,9 @@ impl Workspace {
     }
 
     pub fn pick_protocol(&mut self, protocol: Protocol, cx: &mut Context<Self>) {
+        let preset = self.provider_shown().map(|provider| provider.preset.clone()).unwrap_or_default();
         let Some(view) = self.settings_view.as_mut() else { return };
         if view.protocol == protocol { return }
-        let preset = self.settings.providers.get(view.provider).map(|provider| provider.preset.clone()).unwrap_or_default();
         // A service has an address for each of its interfaces; its models and key stay.
         let url = match provider::moved(&preset, view.fields.base_url.read(cx).text(), protocol) {
             Ok(url) => url,
@@ -1295,10 +1303,13 @@ impl Workspace {
     pub fn select_provider(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.settings.providers.len() { return }
         if let Some(view) = self.settings_view.as_mut() { view.ai_tab = AiTab::Models }
+        // What was pasted for it and not saved yet is what its row shows.
+        if self.draft_place() == Some(index) { return self.provider_draft(crate::provider_draft::Do::Show, cx) }
         self.show_provider(index, cx);
     }
 
-    fn show_provider(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(crate) fn show_provider(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.leave_draft(cx);
         let shown = self.settings.providers.get(index).cloned().unwrap_or_default();
         let fields = ProviderFields::new(&shown, cx);
         if let Some(view) = self.settings_view.as_mut() { (view.provider, view.protocol, view.fields) = (index, shown.protocol, fields) }
@@ -1352,6 +1363,7 @@ impl Workspace {
 
     /// Enter in `new_model`: add the candidate once it draws or has passed its test, otherwise test it first.
     pub fn submit_new_model(&mut self, cx: &mut Context<Self>) {
+        if self.draft_shown() { return self.provider_draft(crate::provider_draft::Do::Save, cx) }
         let proxy = self.settings.global_proxy();
         let Some(view) = self.settings_view.as_ref() else { return };
         let Some(provider) = self.settings.providers.get(view.provider) else { return };
@@ -1370,7 +1382,6 @@ impl Workspace {
         cx.notify();
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn set_new_model_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(view) = &self.settings_view { view.fields.new_model.update(cx, |input, cx| input.set_text(text, cx)) }
     }
@@ -1378,6 +1389,7 @@ impl Workspace {
     /// Add what the field under the models holds as one more model of the provider on show. A model that does not
     /// draw must have passed its connection test under the current provider settings first.
     pub fn add_model(&mut self, cx: &mut Context<Self>) {
+        if self.draft_shown() { return }
         let proxy = self.settings.global_proxy();
         let Some(view) = self.settings_view.as_ref() else { return };
         let (index, candidate, explicit_kind) = (view.provider, view.fields.candidate_model(cx), view.fields.new_model_kind.clone());
@@ -1555,21 +1567,27 @@ impl Workspace {
     pub fn test_model(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(view) = self.settings_view.as_ref() else { return };
         let Some(model) = self.settings.providers.get(view.provider).and_then(|p| p.models.get(index)).cloned() else { return };
-        self.run_model_trial(model.id.clone(), model, cx);
+        self.run_model_trial(model.id.clone(), model, false, cx);
     }
 
     /// Ask the candidate model typed in `new_model` one short question before adding it.
     pub fn test_new_model(&mut self, cx: &mut Context<Self>) {
+        self.try_new_model(false, cx);
+    }
+
+    /// The same; with `take_in`, for a model the person has already said yes to, it is added as soon as it answers.
+    pub(crate) fn try_new_model(&mut self, take_in: bool, cx: &mut Context<Self>) {
+        if self.draft_shown() { return }
         let Some(view) = self.settings_view.as_ref() else { return };
         let candidate = view.fields.candidate_model(cx);
         if candidate.model.is_empty() || candidate.draws() { return }
         if self.settings.providers.get(view.provider).is_some_and(|p| p.models.iter().any(|m| m.model == candidate.model)) {
             return self.fail(tf!("{} 已经在这个服务的模型里了。", "{} is already one of this provider's models.", candidate.model), cx);
         }
-        self.run_model_trial(String::new(), candidate, cx);
+        self.run_model_trial(String::new(), candidate, take_in, cx);
     }
 
-    fn run_model_trial(&mut self, target: String, model: provider::Model, cx: &mut Context<Self>) {
+    fn run_model_trial(&mut self, target: String, model: provider::Model, take_in: bool, cx: &mut Context<Self>) {
         if model.draws() || model.model.trim().is_empty() { return }
         let proxy = self.settings.global_proxy();
         let Some(view) = self.settings_view.as_mut() else { return };
@@ -1585,8 +1603,14 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let reply = reply.await;
             this.update(cx, |this, cx| {
+                // Said yes to before it was asked: it goes in, wherever the person is by now.
+                let taken = if take_in && reply.is_ok() { this.take_in_model(&provider, &model, cx) } else { None };
                 // Another test for this model was begun since, or the settings are closed.
-                let Some(trial) = this.settings_view.as_mut().and_then(|view| view.trials.iter_mut().find(|trial| trial.run == run)) else { return };
+                let Some(trial) = this.settings_view.as_mut().and_then(|view| view.trials.iter_mut().find(|trial| trial.run == run)) else {
+                    if take_in && reply.is_err() { this.fail(tf!("{} 没有回应连接测试，没有添加。", "{} did not answer the connection test and was not added.", model.model), cx) }
+                    return;
+                };
+                if let Some(id) = taken { trial.target = id }
                 trial.tried = match reply {
                     Ok(tested) => Tried::Answered(tested),
                     Err(err) => Tried::Failed(err),
@@ -1617,11 +1641,13 @@ impl Workspace {
         let Some(view) = &self.settings_view else { return };
         let text = |input: &Entity<TextInput>| input.read(cx).text().trim().to_string();
         let (fields, index) = (&view.fields, view.provider);
-        let Some(saved) = self.settings.providers.get(index) else { return };
+        let Some(saved) = self.provider_shown() else { return };
         let mut provider = saved.clone();
         (provider.name, provider.protocol, provider.base_url, provider.api_key, provider.proxy) = (text(&fields.name), view.protocol, text(&fields.base_url), text(&fields.api_key), text(&fields.proxy));
         cx.notify();
         if *saved == provider { return }
+        // What was pasted is kept when the person says so.
+        if self.draft_shown() { return self.set_draft(provider) }
         // Another address or interface is another service: what the one before said of its models' windows is not its word.
         if (saved.protocol, &saved.base_url) != (provider.protocol, &provider.base_url) { provider.models.iter_mut().for_each(|model| model.told = 0) }
         self.settings.providers[index] = provider;
@@ -1984,6 +2010,7 @@ impl Workspace {
         let settings = &self.settings;
         let providers = &settings.providers;
         let shown = view.provider.min(providers.len().saturating_sub(1));
+        let (drafting, draft_at) = (self.draft_shown(), self.draft_place());
         let warn = theme::status_colors("uncertain");
         // Which model each task ends up with, to say beside the providers and models what they do.
         let used: Vec<(Task, String)> = Task::ALL.into_iter().filter_map(|task| settings.profile_for(task).map(|p| (task, p.id))).collect();
@@ -1992,11 +2019,12 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(i, provider)| {
-                let active = i == shown;
-                let missing = provider.key().is_empty();
+                let pasted = draft_at == Some(i);
+                let active = if drafting { pasted } else { i == shown };
+                let missing = pasted || provider.key().is_empty();
                 let busy = used.iter().any(|(_, id)| provider.models.iter().any(|m| m.id == *id));
                 let n = provider.models.len();
-                let about: SharedString = if missing { t("缺 API Key").into() } else if n > 0 && provider.models.iter().all(|m| m.draws()) { tf!("{n} 个生图模型", "{n} image models").into() } else { tf!("{} 个模型", "{} models", n).into() };
+                let about: SharedString = if pasted { t("粘贴的配置，未保存").into() } else if missing { t("缺 API Key").into() } else if n > 0 && provider.models.iter().all(|m| m.draws()) { tf!("{n} 个生图模型", "{n} image models").into() } else { tf!("{} 个模型", "{} models", n).into() };
                 div()
                     .id(("provider", i))
                     .flex()
@@ -2037,7 +2065,8 @@ impl Workspace {
             .border_color(Theme::line())
             .bg(Theme::bg_sunken())
             .children(rows)
-            .child(
+            .children(self.draft_row(cx))
+            .child(crate::settings_find::marked(div().w_full().rounded(px(9.)), t("粘贴配置")).child(
                 div()
                     .id("provider-add")
                     .flex()
@@ -2053,9 +2082,10 @@ impl Workspace {
                     .on_click(self.on_menu(MenuKind::AddProvider, cx))
                     .child(div().flex().flex_none().items_center().justify_center().size(px(32.)).rounded(px(9.)).border_1().border_dashed().border_color(Theme::line_strong()).child(ui::icon("plus", 15., Theme::text_secondary())))
                     .child(t("添加服务")),
-            );
+            ));
 
         let detail = match providers.get(shown) {
+            _ if drafting => self.draft_detail(window, cx),
             Some(provider) => self.provider_detail(provider, &used, window, cx),
             None => div()
                 .flex()
@@ -2076,49 +2106,43 @@ impl Workspace {
             .w_full()
             .gap(px(8.))
             .child(div().flex().w_full().min_h(px(520.)).rounded(px(12.)).border_1().border_color(Theme::line()).overflow_hidden().child(list).child(detail))
-            .child(note(t("一个服务可以提供多个模型，各个任务用哪一个在「任务」里选。修改会自动保存在本机的 settings.json 里。")))
+            .child(note(t("一个服务可以提供多个模型，各个任务用哪一个在「任务」里选。修改会自动保存在本机的 settings.json 里。服务商给的整段配置（地址和 Key、.env、curl）可以直接粘贴到任何一栏里，认出来的分别填好，由你保存。")))
             .into_any_element()
+    }
+
+    /// The settings of the provider on show, a row each. `key_said` stands in for where its key is.
+    pub(crate) fn provider_rows(&self, provider: &Provider, key_said: Option<&'static str>, window: &Window, cx: &mut Context<Self>) -> [Div; 5] {
+        let view = self.settings_view.as_ref().expect("drawn on the page of settings");
+        let fields = &view.fields;
+        let input_w = px(INPUT_W - 40.);
+        let field = |input: &Entity<TextInput>| div().w(input_w).child(ui::field(input, window, cx));
+        let proxy_problem = wisp_core::settings::proxy_problem(fields.proxy.read(cx).text(), true).map(|problem| crate::i18n::phrase(&problem));
+        let proxy_wrong = proxy_problem.is_some();
+        let proxy_detail = proxy_problem.unwrap_or_else(|| t("留空则使用「网络」页的全局代理；填 direct 表示不走代理。").to_string());
+        let key_detail = if let Some(said) = key_said { said.to_string() } else if !provider.api_key.trim().is_empty() { t("已保存在本机。").to_string() } else if provider.key().is_empty() { tf!("还没有填写，环境变量 {} 也是空的。", "Not set, and {} is empty too.", provider.key_env()) } else { tf!("正在使用环境变量 {}。", "Using environment variable {}.", provider.key_env()) };
+        let (name, base_url, api_key, proxy) = (field(&fields.name), field(&fields.base_url), field(&fields.api_key), field_of(&fields.proxy, INPUT_W - 40., proxy_wrong, window, cx));
+        [
+            row(t("名称"), None, name),
+            row(t("接口"), None, segmented("protocol", vec![("Claude API", Cmd::PickProtocol(Protocol::Anthropic)), (t("OpenAI 兼容"), Cmd::PickProtocol(Protocol::OpenAI)), ("Responses", Cmd::PickProtocol(Protocol::Responses))], match view.protocol { Protocol::Anthropic => 0, Protocol::OpenAI => 1, Protocol::Responses => 2 }, self, cx)),
+            row(t("服务地址"), None, base_url),
+            row("API Key", Some(key_detail.into()), api_key),
+            row_said(t("代理"), Some((proxy_detail.into(), if proxy_wrong { Theme::danger() } else { Theme::text_tertiary() })), proxy),
+        ]
     }
 
     /// The right of 模型: one provider's settings and its models.
     fn provider_detail(&self, provider: &Provider, used: &[(Task, String)], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(view) = &self.settings_view else { return div().into_any_element() };
         let fields = &view.fields;
-        let protocol_name = |protocol: Protocol| match protocol {
-            Protocol::Anthropic => "Claude API",
-            Protocol::OpenAI => t("OpenAI 兼容"),
-            Protocol::Responses => "OpenAI Responses",
-        };
         let (privacy, thinking) = match view.protocol {
             Protocol::Anthropic => (t("用到这个服务的模型时，问题和相关文献的记录、笔记、全文页面（筛选时是待判断的文献，翻译时是题目和摘要）会发送给它。API Key 以明文保存在本机的 settings.json 里。"), t("思考：「默认」不发送思考参数，由模型自己决定；其余各档按 effort 发送。「关闭」让模型不思考，适合翻译这样的任务；Claude Opus 5.5 和 Fable 不能关闭思考，对它们改用最低一档。")),
             Protocol::Responses => (t("OpenAI 的 Responses 接口（/responses），地址写到 /v1。对话不会保存在服务端：每次请求带上完整的对话，模型的推理内容以加密形式随之传回。用到这个服务的模型时，问题和相关文献的内容会发送给它。API Key 以明文保存在本机的 settings.json 里。"), t("思考：「默认」不发送推理参数。各档按 reasoning.effort 发送，「极高」「最高」按「高」，「关闭」是 none。模型不认这个参数时服务会报错，改回「默认」即可。")),
             Protocol::OpenAI => (t("适用于任何兼容 chat/completions 的服务，地址写到 /v1。用到这个服务的模型时，问题和相关文献的内容会发送给它。API Key 以明文保存在本机的 settings.json 里。"), t("思考：「默认」不发送思考参数。各档按 reasoning_effort 发送，「极高」「最高」按「高」。「关闭」因服务而异：OpenAI 是 reasoning_effort: none，百炼和硅基流动是 enable_thinking: false，DeepSeek、火山方舟、智谱、Kimi 等是 thinking: disabled。模型不认这个参数时服务会报错，改回「默认」即可。")),
         };
-        let input_w = px(INPUT_W - 40.);
-        let field = |input: &Entity<TextInput>| div().w(input_w).child(ui::field(input, window, cx));
-        let proxy_problem = wisp_core::settings::proxy_problem(fields.proxy.read(cx).text(), true).map(|problem| crate::i18n::phrase(&problem));
-        let proxy_wrong = proxy_problem.is_some();
-        let proxy_detail = proxy_problem.unwrap_or_else(|| t("留空则使用「网络」页的全局代理；填 direct 表示不走代理。").to_string());
-        let key_detail = if !provider.api_key.trim().is_empty() { t("已保存在本机。").to_string() } else if provider.key().is_empty() { tf!("还没有填写，环境变量 {} 也是空的。", "Not set, and {} is empty too.", provider.key_env()) } else { tf!("正在使用环境变量 {}。", "Using environment variable {}.", provider.key_env()) };
-        let (name, base_url, api_key, proxy) = (field(&fields.name), field(&fields.base_url), field(&fields.api_key), field_of(&fields.proxy, INPUT_W - 40., proxy_wrong, window, cx));
         let global_proxy = self.settings.global_proxy();
-        let settings_rows = [
-            row(t("名称"), None, name),
-            row(t("接口"), None, segmented("protocol", vec![("Claude API", Cmd::PickProtocol(Protocol::Anthropic)), (t("OpenAI 兼容"), Cmd::PickProtocol(Protocol::OpenAI)), ("Responses", Cmd::PickProtocol(Protocol::Responses))], match view.protocol { Protocol::Anthropic => 0, Protocol::OpenAI => 1, Protocol::Responses => 2 }, self, cx)),
-            row(t("服务地址"), None, base_url),
-            row("API Key", Some(key_detail.into()), api_key),
-            row_said(t("代理"), Some((proxy_detail.into(), if proxy_wrong { Theme::danger() } else { Theme::text_tertiary() })), proxy),
-        ];
+        let settings_rows = self.provider_rows(provider, None, window, cx);
         let console = provider.preset().map(|p| p.console);
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(px(16.))
-            .pt(px(16.))
-            .pb(px(12.))
-            .child(provider_tile(&provider.preset, 40.))
-            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(1.)).child(div().truncate().text_size(text_px(16.)).line_height(text_px(22.)).font_weight(FontWeight::SEMIBOLD).child(provider.title())).child(div().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(format!("{} · {}", protocol_name(view.protocol), provider.base_url.trim()))))
+        let header = provider_head(provider)
             // What the account holds, where the service says: a click asks again.
             .children(view.balance.as_ref().filter(|(id, _)| *id == provider.id).map(|(_, held)| {
                 let (text, color, tip) = match held {
@@ -2922,8 +2946,30 @@ fn parts_share(bytes: u64, parts: &[u64; 6]) -> f32 {
     if total == 0 { 0. } else { bytes as f32 / total as f32 }
 }
 
+/// What an interface is called.
+pub(crate) fn protocol_name(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Anthropic => "Claude API",
+        Protocol::OpenAI => t("OpenAI 兼容"),
+        Protocol::Responses => "OpenAI Responses",
+    }
+}
+
+/// The head of a provider's page: its mark, its name, and where it is asked.
+pub(crate) fn provider_head(provider: &Provider) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .px(px(16.))
+        .pt(px(16.))
+        .pb(px(12.))
+        .child(provider_tile(&provider.preset, 40.))
+        .child(div().flex().flex_col().flex_1().min_w_0().gap(px(1.)).child(div().truncate().text_size(text_px(16.)).line_height(text_px(22.)).font_weight(FontWeight::SEMIBOLD).child(provider.title())).child(div().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(format!("{} · {}", protocol_name(provider.protocol), provider.base_url.trim()))))
+}
+
 /// A provider's mark: white on a tile of the service's colour.
-fn provider_tile(preset: &str, size: f32) -> Div {
+pub(crate) fn provider_tile(preset: &str, size: f32) -> Div {
     let (top, bottom) = theme::provider_tile(preset);
     let mark = if provider::preset(preset).is_some() { format!("provider-{preset}") } else { "provider-custom".to_string() };
     div()
