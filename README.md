@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey" alt="Windows and macOS">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Built with Rust and GPUI">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/xuzhougeng/WispStudy?color=green" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/status-alpha-orange" alt="Alpha">
+  <a href="https://github.com/xuzhougeng/WispStudy/releases/latest"><img src="https://img.shields.io/github/v/release/xuzhougeng/WispStudy?color=blue" alt="Latest release"></a>
 </p>
 
 <p align="center">
@@ -37,7 +37,11 @@
 </p>
 
 > [!NOTE]
-> Wisp Study is at an early stage and changes fast. The interface comes in English and Chinese; switch in “Settings › General › Interface language” (设置 › 通用 › 界面语言). It takes effect at once and is saved. If this is your first time, follow the [tutorials](https://xuzhougeng.github.io/WispStudy/en/tutorials/) (also in the app: the book at the top right of the home page) and build a library from nothing; the later ones each cover one research task: close reading, asking, extracting, writing a review, writing a paper, revising. If you run into a problem or have an idea, [open an issue](https://github.com/xuzhougeng/WispStudy/issues), or better, send a pull request.
+> Wisp Study is ready for everyday research: importing, reading, asking, writing and exporting to Word all work, from one end to the other. It is still updated often, and libraries made with an earlier version open as before.
+>
+> - **First time here**: follow the [tutorials](https://xuzhougeng.github.io/WispStudy/en/tutorials/) (also in the app: the book at the top right of the home page) and build a library from nothing; the later ones each cover one research task, such as close reading, extracting, writing a review, writing a paper, revising.
+> - **Interface language**: English and Chinese; switch in “Settings › General › Interface language” (设置 › 通用 › 界面语言).
+> - **A problem or an idea**: [open an issue](https://github.com/xuzhougeng/WispStudy/issues), or better, send a pull request.
 
 ## Two lines, both ending in a Word file with citations
 

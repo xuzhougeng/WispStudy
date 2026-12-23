@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey" alt="Windows 和 macOS">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="用 Rust 和 GPUI 构建">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/xuzhougeng/WispStudy?color=green" alt="MIT 许可"></a>
-  <img src="https://img.shields.io/badge/status-alpha-orange" alt="Alpha">
+  <a href="https://github.com/xuzhougeng/WispStudy/releases/latest"><img src="https://img.shields.io/github/v/release/xuzhougeng/WispStudy?color=blue" alt="最新版本"></a>
 </p>
 
 <p align="center">
@@ -37,7 +37,11 @@
 </p>
 
 > [!NOTE]
-> Wisp Study 还在早期，变化很快。支持中文和英文界面，在「设置 › 通用 › 界面语言」中切换（Settings › General › Interface language），立即生效并自动保存。第一次用，可以跟着[教程](https://xuzhougeng.github.io/WispStudy/tutorials/)（应用里也有：首页右上角的书本）从零建一个文献库；之后的几篇各讲一个科研场景：精读、提问、提取、写综述、写论文、改稿。遇到问题或有想法，欢迎[提 issue](https://github.com/xuzhougeng/WispStudy/issues)，更欢迎直接发 pull request。
+> Wisp Study 已经可以用于日常科研：从导入、阅读、提问到写作、导出 Word，整条路都走得通。它还在持续更新，旧版本建的文献库升级后照常打开。
+>
+> - **第一次用**：跟着[教程](https://xuzhougeng.github.io/WispStudy/tutorials/)（应用里也有：首页右上角的书本）从零建一个文献库；之后的几篇各讲一个科研场景，如精读、提取、写综述、写论文、改稿。
+> - **界面语言**：中文和英文，在「设置 › 通用 › 界面语言」中切换（Settings › General › Interface language）。
+> - **遇到问题或有想法**：欢迎[提 issue](https://github.com/xuzhougeng/WispStudy/issues)，更欢迎直接发 pull request。
 
 ## 两条线，都通到一份带引用的 Word
 
