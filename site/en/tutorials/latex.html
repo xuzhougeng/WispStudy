@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/latex.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/latex.html">
+<title>Write a manuscript in LaTeX and set it as a PDF · Wisp Study tutorials</title>
+<meta name="description" content="Start a manuscript in LaTeX and see formulas, tables and citations as you write. Preview it without TeX, or set it as a PDF in the app with the TeX on your computer; errors name the section and the line. Change the layout, have the assistant write the abstract in LaTeX, and export a .zip to go on elsewhere.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/latex.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Write</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 23 · Write</p>
+    <h1>Write a manuscript in LaTeX and set it as a PDF</h1>
+    <p class="lead">A paper full of formulas, or a journal that only takes LaTeX, has to be written in LaTeX. But through a screen of commands it is hard to see how a paragraph reads, and the papers are in another program, so citation keys are copied back and forth. This tutorial writes a short paper in LaTeX on the writing page: citations come straight from the library, you see the result as you write, and the TeX on your own computer sets the PDF. One click on an error takes you to its line.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>A short paper with a formula, a table and a figure: how many cells must be sequenced to see a rare cell type of the root tip.</dd></div>
+      <div><dt>Needs</dt><dd>A little LaTeX, and the papers to cite in a library. The PDF needs a TeX on the computer; only section 7 uses a model provider. v0.43.0 or later.</dd></div>
+      <div><dt>Time</dt><dd>About 15 minutes, not counting the installation of TeX.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>On this page</h2>
+      <ol>
+        <li><a href="#s1">Start a manuscript in LaTeX</a></li>
+        <li><a href="#s2">Write, with the commands out of sight</a></li>
+        <li><a href="#s3">Preview it without TeX</a></li>
+        <li><a href="#s4">Have a TeX on the computer</a></li>
+        <li><a href="#s5">Set the PDF and fix an error</a></li>
+        <li><a href="#s6">Change the layout</a></li>
+        <li><a href="#s7">Have the assistant write the abstract</a></li>
+        <li><a href="#s8">Export it and go on elsewhere</a></li>
+        <li><a href="#s9">Drop in a .tex file and go on writing</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Start a manuscript in LaTeX</h2>
+        <p>Open “Writing” on the left of the library, click “Manuscripts 1” at the bottom of the outline and choose “New manuscript”. Near the bottom of the dialog is a line “Format”: choose “LaTeX”. The grey words beside it say whether this computer can make the PDF. Here they are “Tectonic 0.17.0 sets the PDF”; with no TeX installed they are “No TeX found: you can write and preview, but need TeX for the PDF”. You can start without one and install it in section 4.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-01-new.jpg" width="1372" height="870" loading="lazy" alt="The New manuscript dialog. The templates IMRaD paper and Blank manuscript are on the left, the sections Abstract, Introduction, Methods, Results and Discussion on the right. In the Format line below, LaTeX is chosen, with the words Write LaTeX and see it as you go; Tectonic 0.17.0 sets the PDF. Cancel and Create are at the bottom right.">
+          <figcaption><b>Figure 1.</b> Choose LaTeX in the “Format” line. The templates on the left are the ones Markdown manuscripts use too.</figcaption>
+        </figure>
+
+        <p>Click “Create”. The “PDF” button above the manuscript is the sign of a LaTeX manuscript. If you always write in LaTeX, make it the default under “Settings › Writing › Format of new manuscripts”.</p>
+        <aside class="note warn"><b>Note</b>Once there is text in a manuscript, its format cannot be changed. A LaTeX paper that is already half written needs no new manuscript: drop its <code>.tex</code> file into the window, as in <a href="#s9">section 9</a>.</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Write, with the commands out of sight</h2>
+        <p>The outline on the left is the paper’s <code>\section</code> commands, so the text does not need them. Click a section and write. This is the LaTeX in the Introduction of the example:</p>
+
+        <figure class="code">
+          <figcaption>Introduction (excerpt)</figcaption>
+<pre><code>In 2019 several studies did so for the Arabidopsis root, from some
+three thousand cells \citep{Jean-Baptiste2019} to more than ten
+thousand \citep{Ryu2019,Shulse2019}. The atlas of \citet{Denyer2019} …
+Cells like those of the quiescent center are \textbf{a very small part}</code></pre>
+        </figure>
+
+        <p>On the writing page it looks like Fig. 2 instead: <code>\citep</code> shows as “(Jean-Baptiste et al., 2019)”, <code>\citet</code> as “Denyer et al. (2019)”, and the words in <code>\textbf</code> are bold. The cursor is in the last paragraph, so that paragraph shows its <code>\textbf{…}</code>. Move the cursor away and the command is hidden again.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-02-write.jpg" width="1372" height="870" loading="lazy" alt="The Introduction on the writing page. Five citations show as green author and year; a very small part in the second paragraph is bold, with a grey \textbf{ and } on either side. The outline on the left lists Abstract, Introduction, Methods, Results and Discussion, and the PDF button is above the manuscript.">
+          <figcaption><b>Figure 2.</b> Citations and bold words show as they will look; the paragraph with the cursor shows its commands.</figcaption>
+        </figure>
+
+        <p>You do not have to type everything:</p>
+        <ul>
+          <li><kbd>⌘</kbd> + <kbd>B</kbd>, <kbd>I</kbd> and <kbd>U</kbd> (<kbd>Ctrl</kbd> on Windows) add <code>\textbf</code>, <code>\textit</code> and <code>\underline</code>. Press Enter at the end of an <code>\item</code> line to write the next one.</li>
+          <li>Click “Cite” on a sentence under “Candidates” on the right, or find a paper under “References”, and <code>\citep{…}</code> goes in at the cursor. The library supplies the key in the braces, usually the first author’s family name and the year. When a key is wrong, a red dot appears beside “References” below the outline.</li>
+          <li>Put a picture into the manuscript and a whole <code>\begin{figure}</code> is written, with the places for the caption and the <code>\label</code>. The table icon above the manuscript writes a table for you to fill in.</li>
+        </ul>
+        <p>Formulas are written as always. Methods has a numbered one, and a list:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-03-formula.jpg" width="1372" height="870" loading="lazy" alt="Methods on the writing page. An equation environment on a grey ground holds the formula of the binomial distribution and \label{eq:atleast}; the paragraph below refers to it with \eqref{eq:atleast}. Below that, the three items of an itemize show as a bulleted list: k = 1, k = 10 and k = 30.">
+          <figcaption><b>Figure 3.</b> The formula and its <code>\label</code> stand on a grey ground. Commands such as <code>\begin{itemize}</code> are small and grey, and the list shows as a list.</figcaption>
+        </figure>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Preview it without TeX</h2>
+        <p>Click the eye icon above the manuscript to see the whole text as a reader will. Wisp Study does this itself and needs no TeX. The merged table header (<code>\multicolumn</code>), the pictures and the captions are all there, and <code>\ref</code> and <code>\eqref</code> have become numbers: “Table 1 gives the cells needed for four fractions.”</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-04-preview.jpg" width="1372" height="870" loading="lazy" alt="The preview. In Methods the formula is not set: its source is shown, with the grey line This formula cannot be typeset: Undefined control sequence: \Bin below it. Further down, in Results, the header Cells needed, n of Table 1 spans three columns, above four rows for 1%, 0.5%, 0.2% and 0.1%.">
+          <figcaption><b>Figure 4.</b> The table and the numbers are right. A grey line says that the formula cannot be typeset.</figcaption>
+        </figure>
+
+        <p>The formula in Fig. 4 is not set, and the reason is below it: <code>\Bin</code> is not defined. It is a command of my own for the binomial distribution, and I forgot to define it. Leave it for now; section 5 puts it right.</p>
+        <p>The preview is for a quick look at the content. Of a command it does not know, only the words are kept, and its page breaks and line spacing are not those of the final PDF. To see what really comes out, use the PDF.</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Have a TeX on the computer</h2>
+        <p>The PDF is set by the TeX on your computer. Wisp Study does not include one and does not download it for you. Open “Settings › Writing” and scroll down to “TeX”: if one was found, its name and version stand under “TeX program”. Here it is Tectonic 0.17.0, and there is nothing to set. TeX Live, MacTeX, TinyTeX and MiKTeX work too.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-05-tex.jpg" width="1372" height="870" loading="lazy" alt="The TeX part of Settings › Writing. Under TeX program is a green Tectonic 0.17.0, and the field on the right says Leave empty to find it automatically. The next row, Install TeX, has Show the prompt and Copy prompt. Check again is at the top right of this part, and Citation style follows below.">
+          <figcaption><b>Figure 5.</b> The TeX that was found stands under “TeX program”.</figcaption>
+        </figure>
+
+        <p>If you have none, do it from here:</p>
+        <ol>
+          <li>In the row “Install TeX”, click “Copy prompt” (“Show the prompt” lets you read it first) and give it to an assistant that can run commands on your computer, such as WispTerm or Claude Code. It first looks whether there is a TeX already. If not, it tells you the ways to install one and their sizes, and you choose.</li>
+          <li>When it is done, come back here and click “Check again”.</li>
+          <li>If it is not found by itself, put the full path the assistant gave you into “TeX program”.</li>
+        </ol>
+        <p>Which to choose: to start soon, take Tectonic. It is a single program that downloads the packages a document uses as it sets it, so the first time needs a network and is slower. If you write LaTeX all year or work offline, take a full TeX Live or MacTeX, about 6 GB on macOS. Chinese text needs the <code>ctex</code> package; the prompt already has the assistant try a sample with Chinese in it.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Set the PDF and fix an error</h2>
+        <p>Go back to the manuscript and click “PDF” above it. When it is set, the pages stand in the manuscript’s place; click again to go back to writing. The first time takes longer.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-06-fault.jpg" width="1372" height="870" loading="lazy" alt="After a click on PDF. The set pages stand where the manuscript was, with line numbers on the left. Above them is 4 pages · 1 error, and below it a red triangle with There is no command \Bin. Check its spelling, or load the package it is from in the preamble. On the right, in green, is Methods · line 3.">
+          <figcaption><b>Figure 6.</b> One error, with its section and line. The pages came out all the same; only “Bin” is missing from the formula.</figcaption>
+        </figure>
+
+        <p>The line above the pages says “4 pages · 1 error”. There is no need to read TeX’s log: the error is one sentence, “There is no command \Bin”, and its place is on the right, “Methods · line 3”. Click it to go there, with the command already selected:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-07-jump.jpg" width="1372" height="870" loading="lazy" alt="Methods on the writing page again, with \Bin in the formula selected on a green ground.">
+          <figcaption><b>Figure 7.</b> A click on the place of an error selects the command that caused it.</figcaption>
+        </figure>
+
+        <p>The spelling is right; the definition is missing. Commands of your own and extra packages go into the “Preamble”. Click “PDF” again, click <code>&lt;/&gt;</code> in the row of icons above the pages, write one line and click “Save”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-08-preamble.jpg" width="1372" height="870" loading="lazy" alt="The Preamble dialog. Its text says: Packages and commands of your own, placed before \begin{document} and used by the whole manuscript. The layout supplies the document class and the usual packages. The field holds \newcommand{\Bin}{\mathrm{Bin}}. Cancel and Save are at the bottom right.">
+          <figcaption><b>Figure 8.</b> One line in the preamble. The layout supplies the document class and the usual packages, so leave those out.</figcaption>
+        </figure>
+
+        <p>After a change to the manuscript or the preamble, the line above the pages says “The manuscript has changed: typeset again”. Click “Typeset again”, the first icon in that row. This time there is no error. The preview reads the preamble too, and the formula it could not set before is now right:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-09-fixed.jpg" width="1372" height="870" loading="lazy" alt="The preview from the top: the title, the empty Abstract, the Introduction and Methods. The formula in Methods is set as X ~ Bin(n, f), P(X ≥ k) = 1 minus a sum, numbered (1), and the text below says Eq. (1) is at least 0.95.">
+          <figcaption><b>Figure 9.</b> With <code>\Bin</code> defined, the preview sets the formula as well.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>One brace without its partner often sets off a string of errors. Start with the top one, fix it and set the PDF again: the rest are often gone.</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Change the layout</h2>
+        <p>The document class, the margins, the line spacing and the citation packages all come from the “Layout”. Your text does not change. Click “Layout” in the row of icons above the pages:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-10-layouts.jpg" width="1372" height="870" loading="lazy" alt="The Layout menu open at the top right of the PDF pages: Submission, wide spacing, numbered lines, which is ticked; Reading copy, one column, close lines; Two-column paper, small type, two columns; Elsevier journal, elsarticle, numbered lines; IEEE journal, IEEEtran, two columns. The first page is behind it.">
+          <figcaption><b>Figure 10.</b> Five layouts. The default, “Submission”, has wide spacing and numbered lines for reviewers.</figcaption>
+        </figure>
+
+        <p>Choose “Two-column paper” and it is set anew at once. Four pages have become two:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-11-columns.jpg" width="1372" height="870" loading="lazy" alt="The first page in two columns. The title is centered; the left column holds the Introduction and Methods, the right one Table 1, the figure with its colored curves and the Discussion. Above the pages it says 2 pages.">
+          <figcaption><b>Figure 11.</b> The same manuscript in two columns.</figcaption>
+        </figure>
+
+        <p>Look it over after a change. Here the formula is a little too wide for one column, so its number has dropped to the next line; before submitting, break it into two lines yourself. The icon on the right, “Save as PDF…”, saves the finished file.</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>Have the assistant write the abstract</h2>
+        <p>In a LaTeX manuscript the assistant writes LaTeX as well. Click the star icon beside the outline heading to switch to “Assistant writes”, and type:</p>
+        <blockquote><cite>Instruction</cite><p>Read the whole manuscript and write the Abstract in about 90 words. Use only numbers that are in the text and add no citations.</p></blockquote>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-12-assistant.jpg" width="1372" height="870" loading="lazy" alt="Assistant writes. In the middle is the answer: the Abstract is written, 99 words, with a list of where each number comes from. On the right the Abstract holds the new paragraph with a green line on its left; below it are The assistant made 1 change in this section, Undo all and Keep.">
+          <figcaption><b>Figure 12.</b> The abstract went straight into the manuscript. The line on its left marks what the assistant wrote.</figcaption>
+        </figure>
+
+        <p>In less than a minute there were 99 words in the Abstract. It is LaTeX ready to be set: every percent sign is written <code>\%</code>, so nothing after it is lost as a comment. The answer says where the numbers come from: 1,568 and 15,702 are in Table 1, and 10.1% is in Results. Check them against the text; all of them match. The last sentence does not hold, though: “so such numbers are a lower bound” does not follow from what comes before it. Change that sentence, then click “Keep”.</p>
+        <aside class="note"><b>Tip</b>“Polish” and “Reword” on a selected passage also keep its commands and citations. Numbers and reasoning are still yours to check: in the run above every number was right, and one conclusion was not.</aside>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>Export it and go on elsewhere</h2>
+        <p>Click “Export” at the top right:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-13-export.jpg" width="1372" height="870" loading="lazy" alt="The Export menu: PDF: typeset with this computer’s TeX…; Markdown (.md); Word (.docx); two Word files with citations handed to Zotero or EndNote; LaTeX (.zip); Copy manuscript; Export one section…; the cited papers as BibTeX and EndNote; the manuscript package; and at the bottom Layout… Two-column paper and Citation style… Author–year.">
+          <figcaption><b>Figure 13.</b> To go on in another LaTeX tool, choose “LaTeX (.zip)”.</figcaption>
+        </figure>
+
+        <p>“LaTeX (.zip)” is a complete project. Unpacked, it holds three things:</p>
+        <ul>
+          <li><code>main.tex</code>: the whole text, with the document class and packages of the current layout and your preamble. A manuscript in Chinese uses <code>ctexart</code>, with its references set by GB/T 7714.</li>
+          <li><code>references.bib</code>: the papers the manuscript cites, five here.</li>
+          <li><code>figures/</code>: the pictures in the manuscript.</li>
+        </ul>
+        <p>The first line of the file says which program to compile it with. Put in a folder of its own and set from the command line, the exported project gives a PDF as well:</p>
+
+        <figure class="code">
+          <figcaption>Command line</figcaption>
+<pre><code><span class="p">$</span> tectonic main.tex</code></pre>
+        </figure>
+
+        <p>When a co-author only uses Word, the same manuscript also exports as <code>.docx</code>; formulas, tables and citations are converted first.</p>
+      </section>
+
+      <section id="s9">
+        <h2><i>9</i>Drop in a .tex file and go on writing</h2>
+        <p>A journal’s template, a project from a co-author, or the <code>main.tex</code> of the last section after someone changed it elsewhere: you can go on writing in any of them. Drop the main file into the library’s window, or click “Manuscripts” at the bottom of the outline and choose “Import a Word / Markdown / LaTeX file…”. On the writing page you can also drop the whole folder.</p>
+        <aside class="note"><b>Tip</b>Drop the file from where it is, not a copy of it alone: the files it takes in with <code>\input</code>, the <code>.bib</code>, the pictures and its own <code>.cls</code> and <code>.sty</code> are read from its folder. Unpack a <code>.zip</code> from Overleaf first.</aside>
+        <p>Here it is the <code>main.tex</code> exported in the last section. In a text editor, the wide formula of section 6 was first split into two lines with <code>split</code>. Then the file went back to Wisp Study:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-14-back.jpg" width="1372" height="870" loading="lazy" alt="The writing page after the import. A line above the manuscript says The 5 works the file cites are tied to papers of the library. The outline lists Introduction, Methods, Results and Discussion, with the subsections Cells needed and What the data at hand can show under Results, and Manuscripts 2 at the bottom. The citations in the Introduction show as green author and year.">
+          <figcaption><b>Figure 14.</b> <code>main.tex</code> is now a second manuscript, and its citations are matched to the papers of the library.</figcaption>
+        </figure>
+
+        <p>It becomes a new LaTeX manuscript. The first manuscript and the file itself stay as they were:</p>
+        <ul>
+          <li>Each <code>\section</code> and <code>\subsection</code> becomes a section or subsection of the outline.</li>
+          <li>The line above the manuscript says what became of the citations. The library already has these five papers, so they are matched; papers it does not have are taken in from the <code>.bib</code>. Citation keys and files that were not found are listed here too.</li>
+          <li>The document class, the packages and the title page stay whole in the “Preamble”. The PDF and the export keep the file’s own document class, so a journal’s template is not replaced.</li>
+        </ul>
+        <p>Click “PDF” to set it again, and the formula now fits its column:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/latex-15-split.jpg" width="1372" height="870" loading="lazy" alt="The PDF of the imported manuscript, 2 pages in two columns. The formula in Methods, in the left column, is on two lines with its number (1) at the right, inside the column. Table 1 and the curves are in the right column.">
+          <figcaption><b>Figure 15.</b> On two lines, the formula stays inside the column.</figcaption>
+        </figure>
+
+        <p>Two things do not come over whole. An EPS picture cannot be converted, and the PDF has a box with its file name in its place. A <code>\chapter</code> does not become a section; it stays in the text.</p>
+      </section>
+
+      <section id="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>Choose “LaTeX” in “New manuscript”; once there is text, the format stays.</li>
+          <li>Citations, bold words and lists show as they will look, and commands appear where the cursor is.</li>
+          <li>The preview behind the eye icon needs no TeX. The “PDF” button uses the TeX on your computer, found or installed under “TeX” in “Settings › Writing”.</li>
+          <li>An error names its section and line, and a click takes you there. Commands and packages of your own go into the “Preamble”.</li>
+          <li>A change of “Layout” leaves the text alone. The exported .zip holds <code>main.tex</code>, <code>references.bib</code> and <code>figures/</code>.</li>
+          <li>An existing <code>.tex</code> file dropped into the window becomes a LaTeX manuscript, with its document class and preamble kept.</li>
+          <li>Not there yet: turning a Markdown manuscript into LaTeX, and a translated version beside the original. A document may not run other programs while it is set, so packages such as <code>minted</code> cannot be used.</li>
+          <li>Next: finding candidate sentences, adding citations and checking their sources work the same in a LaTeX manuscript, see <a href="write.html">Write a paper</a>; to have the finished text examined, see <a href="referee.html">Referee a manuscript</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="write.html"><small>Previous · 22</small><strong>Write a paper</strong></a>
+    <a class="next" href="compare-writing.html"><small>Next · 24</small><strong>Writing directly, or in Wisp Study</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#写作用-latex-写稿件">Features: writing in LaTeX (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots and numbers come from real runs on December 22 and 23, 2026 on macOS, with a debug build of v0.43.0, the English interface and Tectonic 0.17.0 as the TeX. Section 7 was done the day before with a debug build of v0.42.0 and the model deepseek-flash, so the bar above the manuscript in Figure 12 has one icon fewer (“Whole manuscript”). The short paper was written for the demo: the numbers in its table and figure are computed from the binomial formula in the text and are not experimental data. The five papers it cites are real, and what the Introduction says of them is in their abstracts. The run was scripted: the text was put in at once, the file of section 9 was handed to the window by the script and not dragged with a mouse, and the system’s own dialogs for choosing and saving files were not used. Tectonic was already on the computer, so the installation prompt was not actually run. pdfLaTeX, Overleaf and Windows were not tried. The text uses the labels of the English interface (Settings › General › Interface language).</p>
+      <p><b>The journal’s template has the last word.</b> “Elsevier journal” and “IEEE journal” use their public document classes; each journal has requirements of its own.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>

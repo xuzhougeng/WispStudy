@@ -20,7 +20,7 @@ macro_rules! pages {
 /// the site is added here too (the test `every_page_of_the_site_is_built_in` says which is missing).
 const PAGES: &[(&str, &str, &str)] = pages!(
     "index", "start", "learn", "home", "explore", "roundtable", "migrate", "pdf", "pages", "files", "read", "mindmap", "compare", "cited", "listen", "slides", "ask",
-    "rank", "extract", "notes", "obsidian", "review", "write", "compare-writing", "revise", "coauthor", "translate", "referee", "follow", "mcp", "outside", "libraries", "share", "memory", "mobile", "phone",
+    "rank", "extract", "notes", "obsidian", "review", "write", "latex", "compare-writing", "revise", "coauthor", "translate", "referee", "follow", "mcp", "outside", "libraries", "share", "memory", "mobile", "phone",
 );
 
 /// The HTML of a page, in the language asked for.
