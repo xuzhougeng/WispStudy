@@ -567,6 +567,22 @@ pub enum Cmd {
     /// Translate the paper kept beside (its id), as 翻译全文 does the paper on show.
     FacingRunPane(String),
     FacingStop,
+    /// 重译这一段: a paragraph of a file's translation, by its place among the file's, asked for anew.
+    FacingRedo(String, usize),
+    /// 修改译文…: the dialog a paragraph's translation is written by hand in (`Modal::FacingEdit`).
+    FacingEdit(String, usize),
+    /// 恢复模型的译文: the person's own words for a paragraph let go of.
+    FacingRestore(String, usize),
+    /// Go to a paragraph of a file's translation: a row of the list of those to look at.
+    FacingGo(String, usize),
+    /// 术语 of the paper a file is of (`Modal::FacingTerms`), with a word of the paper to settle already in its field.
+    FacingTerms(String, String),
+    /// A row of that dialog put into its fields, to be changed: the word and how it is translated.
+    FacingTermPick(String, String),
+    /// One of the paper's own terms taken out, by the word as the paper has it.
+    FacingTermRemove(String),
+    /// 提取术语: ask the model for the paper's own terms.
+    FacingTermsAsk,
     /// The translation of a file (its resource id) kept as a file of its own: Word, else Markdown.
     SaveFacing(String, bool),
     // Custom fields
@@ -2176,6 +2192,10 @@ impl Workspace {
             Cmd::FacingRun => self.run_facing(cx),
             Cmd::FacingRunPane(paper) => self.run_pinned_facing(&paper, cx),
             Cmd::FacingStop => self.stop_facing(cx),
+            Cmd::FacingRedo(file, at) => self.redo_facing(&file, at, cx),
+            Cmd::FacingRestore(file, at) => { self.own_facing(&file, at, "", cx); }
+            Cmd::FacingGo(file, at) => self.go_facing(&file, at, cx),
+            Cmd::FacingEdit(..) | Cmd::FacingTerms(..) | Cmd::FacingTermPick(..) | Cmd::FacingTermRemove(_) | Cmd::FacingTermsAsk => self.run_facing_dialog(cmd, window, cx),
             Cmd::SaveFacing(file, word) => self.save_facing(&file, word, None, cx),
             Cmd::DismissBatchTranslation => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.translation_run.as_ref().is_some_and(|run| !run.batch.running())) { lib.translation_run = None }

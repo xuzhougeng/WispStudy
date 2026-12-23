@@ -63,6 +63,11 @@ pub enum PdfEvent {
     /// A piece of a page to keep in the figure library. The viewer goes back to selecting text, so the page's
     /// words can be copied into the dialog; the owner shows the piece meanwhile (`PdfView::set_figures`).
     Figure(Piece),
+    /// A translated paragraph asked about, by its place among the file's (`FacingPiece::at`): a click on the mark
+    /// beside it or the right button on it. The owner opens what can be done with it (重译这一段, 修改译文…) there.
+    FacingPiece(usize, Point<Pixels>),
+    /// 术语: the selected words are to be translated one way in this paper's translation. The owner asks how.
+    Term(String),
     /// Translate the selected text: the text, and the model service (its id) asked for this once, else the one translation is bound to.
     /// The answer comes back through `PdfView::show_translation`.
     Translate(String, Option<String>),
@@ -331,6 +336,11 @@ pub struct FacingPiece {
     pub text: Option<SharedString>,
     /// Being asked for.
     pub busy: bool,
+    /// Its place among the file's paragraphs: what the owner knows it by (`PdfEvent::FacingPiece`).
+    pub at: usize,
+    /// What is to be looked at in the translation (a number missing, a term not followed, made before a term
+    /// changed), in words: a mark stands beside the paragraph and says it.
+    pub remark: Option<SharedString>,
 }
 
 /// The colour a paragraph stands on, read off the page's picture just outside its box (left, right and
@@ -4059,7 +4069,21 @@ impl PdfView {
             let (taken, laid) = (self.theirs, &mut self.theirs_laid);
             // Until the page's picture is there nothing of it is drawn, and words not drawn stand nowhere.
             if picture.is_none() { laid.retain(|(view, page, _), _| (*view, *page) != (pane, index)) }
-            let pieces: Vec<Div> = facing.get(&index).filter(|_| picture.is_some()).map(Vec::as_slice).unwrap_or_default().iter().enumerate().filter_map(|(n, piece)| {
+            let shown = facing.get(&index).filter(|_| picture.is_some()).map(Vec::as_slice).unwrap_or_default();
+            // What is to be looked at in a paragraph: a mark in the margin beside its first line, which says what and
+            // opens what can be done about it. It takes no room of the words and none where nothing is wrong.
+            let marks: Vec<Stateful<Div>> = shown.iter().filter_map(|piece| {
+                let (remark, at) = (piece.remark.clone()?, piece.at);
+                let [_, y0, x1, _] = on(piece.rect);
+                let side = (piece.size * scale).clamp(10., 15.);
+                Some(div().id(("pdf-facing-mark", at)).absolute().left(px(x1 * scale + 3.)).top(px(y0 * scale)).flex().items_center().justify_center().size(px(side + 2.)).rounded(px(3.)).cursor_pointer().hover(|s| s.bg(Theme::warning().opacity(0.16)))
+                    .child(ui::icon("triangle-alert", side, Theme::warning()))
+                    .tooltip(ui::tip(remark))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| cx.emit(PdfEvent::FacingPiece(at, event.position())))))
+            }).collect();
+            let asked = cx.entity().downgrade();
+            let pieces: Vec<Div> = shown.iter().enumerate().filter_map(|(n, piece)| {
                 let [x0, y0, x1, y1] = on(piece.rect);
                 // The colour the paragraph stands on (a tinted box, a table's band), read off the page beside it.
                 let (paper, ink) = picture.as_ref().and_then(|image| ground(image, whole, [x0 + left, y0 + top, x1 + left, y1 + top])).unwrap_or((gpui::white(), gpui::black()));
@@ -4071,6 +4095,12 @@ impl PdfView {
                         let chosen = taken.and_then(|taken| taken.of(index, n, text)).map(|range| (range, HighlightStyle { background_color: Some(Theme::selection()), ..Default::default() }));
                         let words = StyledText::new(text.clone()).with_highlights(chosen);
                         laid.insert((pane, index, n), words.layout().clone());
+                        // The right button on a paragraph: what can be done with its translation.
+                        let (asked, at) = (asked.clone(), piece.at);
+                        let place = place.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                            cx.stop_propagation();
+                            asked.update(cx, |_, cx| cx.emit(PdfEvent::FacingPiece(at, event.position))).ok();
+                        });
                         Some(place.min_h(px((y1 - y0 + 1.) * scale)).max_h(px((y1 - y0).max(size * wisp_core::translation::LEADING) * scale + size * scale)).overflow_hidden().bg(paper).text_color(ink).text_size(px(size * scale)).line_height(px(size * wisp_core::translation::LEADING * scale)).when(free, |d| d.cursor_text()).child(words))
                     }
                     None if piece.busy => Some(place.h(px((y1 - y0 + 1.) * scale)).rounded(px(2.)).bg(Theme::accent().opacity(0.10))),
@@ -4078,7 +4108,7 @@ impl PdfView {
                 }
             }).collect();
             let sheet = match image {
-                Some((image, _)) => sheet.child(div().absolute().left(px(-left * scale)).top(px(-top * scale)).child(sheet_picture(image, whole.0 * scale, whole.1 * scale, exact, sharp))).children(pieces),
+                Some((image, _)) => sheet.child(div().absolute().left(px(-left * scale)).top(px(-top * scale)).child(sheet_picture(image, whole.0 * scale, whole.1 * scale, exact, sharp))).children(pieces).children(marks),
                 None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(tf!("第 {} 页", "Page {}", index + 1)),
             };
             return div().w_full().flex().pb(px(PAGE_GAP)).child(sheet).into_any_element();
@@ -5402,6 +5432,19 @@ impl PdfView {
         cx.notify();
     }
 
+    /// Whether what is selected can be a term of the translation on show: a word or a few on one line.
+    fn selection_is_term(&self) -> bool {
+        self.facing.is_some() && self.selected().is_some_and(|(_, _, text)| { let text = text.trim(); !text.is_empty() && !text.contains('\n') && text.chars().count() <= 60 })
+    }
+
+    /// 术语 of the selection bar: the owner asks how the selected words are to be translated.
+    fn term_selection(&mut self, cx: &mut Context<Self>) {
+        let Some((_, _, text)) = self.selected() else { return };
+        self.selection = None;
+        cx.emit(PdfEvent::Term(text.trim().to_string()));
+        cx.notify();
+    }
+
     /// Translate the selected text, with the model service `profile` for this once or the usual one.
     pub fn translate(&mut self, profile: Option<String>, cx: &mut Context<Self>) {
         let (Some(selection), Some((_, _, text))) = (self.selection, self.selected()) else { return };
@@ -5612,6 +5655,8 @@ impl PdfView {
                 // Only where the selection cites something (`cites.rs`).
                 .when(!piece && self.selection_cites(), |d| d.child(button("pdf-check-cites", t("引文核查")).text_color(Theme::accent()).tooltip(ui::tip(t("看这句话引用的文献有没有说过它：引用的文献加进文献库，由助手对照全文核对"))).on_click(cx.listener(|this, _, _, cx| this.check_cites(cx)))))
                 .when(!piece, |d| d.child(button("pdf-translate", t("翻译")).on_click(cx.listener(|this, _, _, cx| this.translate(None, cx)))))
+                // Only beside a translation of the pages, and for a word or a few: how it is said there from now on.
+                .when(!piece && self.selection_is_term(), |d| d.child(button("pdf-term", crate::i18n::tc("pdf.term", "术语")).tooltip(ui::tip(t("定下这个词在译文里怎么译：用到它的段落都照着译"))).on_click(cx.listener(|this, _, _, cx| this.term_selection(cx)))))
                 .when(!piece && self.maps, |d| d.child(button("pdf-to-map", t(if self.selection_mapped(cx) { "在导图里查看" } else { "加到导图" })).on_click(cx.listener(|this, _, _, cx| this.map_selection(cx)))))
                 .when(!piece, |d| d.child(button("pdf-to-method", t("收藏为方法")).on_click(cx.listener(|this, _, _, cx| this.excerpt_selection(wisp_core::excerpt::METHOD, cx)))).child(button("pdf-to-intro", t("收藏为导言")).on_click(cx.listener(|this, _, _, cx| this.excerpt_selection(wisp_core::excerpt::INTRO, cx)))))
                 .when(!piece, |d| d.child(button("pdf-read-aloud", t("朗读")).on_click(cx.listener(|this, _, _, cx| this.read_selection_aloud(cx)))))

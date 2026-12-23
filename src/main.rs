@@ -63,6 +63,7 @@ mod detail;
 mod diagram;
 mod extract;
 mod facing;
+mod facing_look;
 mod figures;
 mod pdf_figures;
 mod pdf_mode;

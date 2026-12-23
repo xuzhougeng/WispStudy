@@ -912,6 +912,15 @@ impl Workspace {
             PdfEvent::Copied => self.say(t("已复制"), cx),
             PdfEvent::StepMarks(back) => self.step_marks(&view, *back, cx),
             PdfEvent::Translate(text, profile) => self.translate_passage(text.clone(), profile.clone(), cx),
+            // A translated paragraph asked about, or a word of the page to settle as a term (`facing_look.rs`).
+            PdfEvent::FacingPiece(at, position) => {
+                let file = view.read(cx).resource_id().to_string();
+                self.open_menu(crate::app::MenuKind::FacingPiece(file, *at), *position, cx);
+            }
+            PdfEvent::Term(word) => {
+                let file = view.read(cx).resource_id().to_string();
+                self.open_facing_terms(file, word, cx);
+            }
             PdfEvent::ReadAloud(..) | PdfEvent::Figure(_) if self.lib.as_ref().is_some_and(|lib| lib.apart(&view).is_some()) => self.say(t("朗读和收进图片库只对正在读的那篇：先在列表里选中它。"), cx),
             PdfEvent::ReadAloud(page, text) => self.read_aloud(Some((*page, text.clone())), cx),
             PdfEvent::Figure(piece) => self.collect_piece(piece, cx),

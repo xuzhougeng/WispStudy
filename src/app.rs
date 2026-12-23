@@ -574,6 +574,8 @@ pub struct Library {
     pub facing_run: Option<crate::translate::TranslationRun>,
     /// The file `facing_run` translates: the paper on show's, or one kept beside it.
     pub facing_for: String,
+    /// The file whose paper's own terms are being asked for, before its first paragraph is translated (`settle_terms`).
+    pub facing_terms: Option<String>,
     pub searches: Vec<SavedSearch>,
     /// The latest import batches, newest first.
     pub batches: Vec<ImportBatch>,
@@ -1715,6 +1717,7 @@ impl Workspace {
             facing_start: false,
             facing_run: None,
             facing_for: String::new(),
+            facing_terms: None,
             searches: vec![],
             batches: vec![],
             trial: None,

@@ -75,6 +75,10 @@ pub enum MenuKind {
     PdfMore,
     /// What the translation of a file (its resource id) can be saved as.
     FacingSave(String),
+    /// The paragraphs of a file's translation with something to look at, each a way to it (`facing_look.rs`).
+    FacingRemarks(String),
+    /// What can be done with one translated paragraph of a file, by its place among the file's: 重译这一段, 修改译文….
+    FacingPiece(String, usize),
     /// The papers kept beside that the window has no room for (`+N` on the last pane's bar): one chosen is shown there.
     Panes,
     /// 版面: how the papers on show are read (#194).
@@ -556,6 +560,8 @@ impl Workspace {
             MenuKind::PdfSplit => self.split_items(&mut items, &mut breaks, cx),
             MenuKind::PdfMore => self.more_items(&mut items, &mut breaks, cx),
             MenuKind::FacingSave(file) => items.extend(Self::facing_save_items(&file)),
+            MenuKind::FacingRemarks(file) => items.extend(self.facing_remark_items(&file)),
+            MenuKind::FacingPiece(file, at) => items.extend(self.facing_piece_items(&file, at)),
             MenuKind::Panes => {
                 let Some(lib) = &self.lib else { return };
                 for paper in lib.panes_behind().into_iter().filter_map(|id| lib.paper(&id)) {
