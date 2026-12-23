@@ -1,0 +1,46 @@
+name: CI retry
+
+# GitHub at times has no Mac free: the job is given up after some 15 minutes in
+# the queue ("The job was not acquired by Runner of type hosted even after
+# multiple attempts"), before any step of it ran, and the whole run counts as
+# failed. Such a run is started again here, its missing jobs only, at most three
+# times. A run in which anything really failed is left as it is.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    name: Retry jobs no runner took
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          FROM: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: |
+          set -euo pipefail
+          # Neither passed nor skipped: "lost" had no runner and no step, all else "failed".
+          kinds=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq '
+            .jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+            | if .conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0 then "lost" else "failed" end')
+          if [[ -z "$kinds" ]] || grep -q failed <<< "$kinds"; then echo "Something failed in earnest: left as it is"; exit 0; fi
+          # A run of a pull request cancels the one before it, and one started
+          # again would cancel that of a newer push: only the branch's last commit.
+          if [[ "$EVENT" == pull_request ]]; then
+            now=$(gh api "repos/$FROM/commits?sha=$(jq -rn --arg b "$BRANCH" '$b | @uri')&per_page=1" --jq '.[0].sha') || now=""
+            if [[ "$now" != "$SHA" ]]; then echo "$BRANCH has moved on or is gone: left as it is"; exit 0; fi
+          fi
+          echo "No runner took a job (attempt $ATTEMPT): started again"
+          gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
