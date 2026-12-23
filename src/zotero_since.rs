@@ -12,7 +12,7 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::collections::BTreeSet;
 use wisp_core::store::Store;
-use wisp_core::zotero::since::{self, Changed, Field, Look, PDFS, TAGS, Why};
+use wisp_core::zotero::since::{self, Changed, Field, Look, MARKS, PDFS, TAGS, Why};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
@@ -88,6 +88,7 @@ fn name_of(key: &str) -> &'static str {
     match key {
         TAGS => t("标签"),
         PDFS => t("文件"),
+        MARKS => t("PDF 标注"),
         key => since::FIELDS.iter().find(|(field, _)| *field == key).map_or("", |(_, name)| t(name)),
     }
 }
@@ -218,6 +219,7 @@ impl Workspace {
             changed.fields.retain(|field| on.contains(field.key));
             if !on.contains(TAGS) { changed.tags_added.clear(); changed.tags_removed.clear() }
             if !on.contains(PDFS) { changed.pdfs.clear(); changed.replaced.clear() }
+            if !on.contains(MARKS) { changed.marks.clear() }
         }
         since.found.changed.retain(|changed| !changed.keys().is_empty());
         since.changed.retain(|on| !on.is_empty());
@@ -232,6 +234,7 @@ impl Workspace {
         let mut said = vec![];
         if added > 0 { said.push(tn!("新增的 {n} 篇文献里，还没有处理过的会移出文献库，记录另存在文献库文件夹的 removed 里，PDF 也移到那里；已经做过收录判断、读过、收藏、改过笔记或标签、加过附件或批注、提过问、被稿件引用的会保留。", "Of {n} added, untouched ones leave the library: their records and PDFs are set aside in the library folder under removed. Papers already screened, read, starred, annotated, retagged, given files, asked about or cited in a manuscript are kept.", added, "paper")) }
         if updated > 0 { said.push(tn!("按 Zotero 改动过的 {n} 篇文献回到改动之前；在那之后又改过的字段保留现在的内容。", "Restored to what they were before: {n} updated from Zotero. Fields changed since then keep what they hold now.", updated, "paper")) }
+        if run.marked_here() { said.push(t("放到原有文献的 PDF 上的 Zotero 批注会去掉；在那之后改过的保留。").to_string()) }
         self.modal_error.clear();
         self.modal = Some(Modal::Confirm { title: t("撤销这次导入？").into(), message: said.join("\n\n"), action: t("撤销导入").into(), cmd: Cmd::ZoteroSince(Do::Undo) });
         cx.notify();
@@ -239,20 +242,22 @@ impl Workspace {
 
     fn undo_zotero(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(run) = self.lib.as_ref().and_then(|lib| lib.zotero.as_ref()).filter(|run| run.undoable()) else { return };
-        let (batch, added, done) = (run.batch.clone(), run.added(), run.done.clone());
+        let (batch, taken, done) = (run.batch.clone(), run.added() > 0 || run.marked_here(), run.done.clone());
         let (mut back, mut undone) = (0, wisp_core::store::Undone::default());
         let well = self.change(cx, |lib| {
             back = since::undo(&mut lib.store, &done)?;
-            if added > 0 { undone = lib.store.undo_batch(&batch)? }
+            if taken { undone = lib.store.undo_batch(&batch)? }
             Ok(())
         });
         self.run(Cmd::CloseModal, window, cx);
         if !well { return }
+        self.marks_anew(cx);
         if let Some(lib) = self.lib.as_mut() { lib.zotero = None }
         let mut said = vec![];
         if undone.removed > 0 { said.push(tn!("移出了 {n} 篇", "{n} removed", undone.removed, "paper")) }
         if !undone.kept.is_empty() { said.push(tn!("保留了处理过的 {n} 篇", "{n} kept as worked on", undone.kept.len(), "paper")) }
         if back > 0 { said.push(tn!("{n} 篇回到改动之前", "{n} restored", back, "paper")) }
+        if undone.marks > 0 { said.push(tn!("去掉了 {n} 处标注", "{n} taken off", undone.marks, "annotation")) }
         self.say(format!("{}{}", t("已撤销："), said.join(if crate::i18n::is_english() { ", " } else { "；" })), cx);
         self.look_zotero(false, cx);
     }
@@ -316,6 +321,16 @@ impl Workspace {
                             div().flex().flex_col().min_w_0()
                                 .when(!changed.tags_added.is_empty(), |d| d.child(small(tf!("加上 {}", "Add {}", list(&changed.tags_added)), Theme::text())))
                                 .when(!changed.tags_removed.is_empty(), |d| d.child(small(tf!("去掉 {}", "Remove {}", list(&changed.tags_removed)), Theme::text_secondary())))
+                        }
+                        (MARKS, _) => {
+                            let (new, other) = (changed.marks.iter().map(|news| news.new.len()).sum::<usize>(), changed.marks.iter().map(|news| news.changed.len()).sum::<usize>());
+                            let mut count = vec![];
+                            if new > 0 { count.push(tf!("新增 {new} 处", "{new} new")) }
+                            if other > 0 { count.push(tf!("改过 {other} 处", "{other} changed")) }
+                            let said: Vec<String> = changed.marks.iter().flat_map(|news| news.said()).take(3).map(|said| { let (said, _) = glimpse(said, said, 60); tf!("「{said}」", "“{said}”") }).collect();
+                            div().flex().flex_col().min_w_0()
+                                .child(small(count.join(if crate::i18n::is_english() { ", " } else { "，" }), Theme::text()))
+                                .when(!said.is_empty(), |d| d.child(small(said.join(if crate::i18n::is_english() { " " } else { "" }), Theme::text_secondary())))
                         }
                         _ => {
                             let names = |pdfs: &mut dyn Iterator<Item = &wisp_core::zotero::Pdf>| pdfs.filter_map(|pdf| pdf.file.as_ref().ok()?.file_name().map(|name| name.to_string_lossy().to_string())).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });

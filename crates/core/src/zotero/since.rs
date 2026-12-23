@@ -8,7 +8,9 @@
 //! stand in the way of Zotero starting, and reading a database with a write-ahead log makes a file beside it: `look`
 //! reads a copy, made by reading the files alone and only when they changed since the last look found nothing.
 
-use super::{Entry, Import, Item, Pdf, Row, Scope, Tree, attach, every_item, folder, import_entry, owners, read_items};
+use super::marks::{self, Met, News};
+use super::{Entry, Import, Item, Pdf, Row, Scope, Tree, attach, every_item, folder, import_paper, owners, read_items};
+use crate::annotation::Annotation;
 use crate::complete;
 use crate::model::{Paper, PaperFile, clean_strings, new_id};
 use crate::store::Store;
@@ -65,10 +67,12 @@ const FAILED: &str = "failed";
 const READING: u32 = 2;
 
 /// The fields that are compared, with their names. The tags and the PDFs of a changed paper are chosen under keys of
-/// their own, `TAGS` and `PDFS`.
+/// their own, `TAGS`, `PDFS` and `MARKS`.
 pub const FIELDS: [(&str, &str); 13] = [("title", "题目"), ("authors", "作者"), ("year", "年份"), ("journal", "期刊"), ("volume", "卷"), ("issue", "期"), ("pages", "起止页码"), ("status", "发表状态"), ("doi", "DOI"), ("pmid", "PMID"), ("url", "网址"), ("abstract", "摘要"), ("notes", "笔记")];
 pub const TAGS: &str = "tags";
 pub const PDFS: &str = "pdfs";
+/// The annotations made in Zotero's reader on a PDF that is here (`marks`).
+pub const MARKS: &str = "marks";
 
 fn value(paper: &Paper, key: &str) -> String {
     match key {
@@ -87,7 +91,7 @@ fn copy(paper: &mut Paper, from: &Paper, key: &str) {
 }
 
 /// What a text is known by afterwards: enough to tell that it changed, not to say what it was. Nothing for nothing.
-fn print(text: &str) -> String {
+pub(crate) fn print(text: &str) -> String {
     use sha2::{Digest, Sha256};
     if text.is_empty() { return String::new() }
     Sha256::digest(text).iter().take(8).map(|byte| format!("{byte:02x}")).collect()
@@ -119,8 +123,11 @@ pub struct Seen {
     files: Vec<String>,
     /// Which file here an attachment became, and the `file_stamp` it had: another PDF put in its place in Zotero, or the
     /// same one written in by another program, keeps its key.
-    came: BTreeMap<String, String>,
+    pub(super) came: BTreeMap<String, String>,
     stamps: BTreeMap<String, String>,
+    /// The annotations dealt with, by their keys in Zotero, and those that were in the PDFs themselves.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) marks: BTreeMap<String, Met>,
     /// The items gone from Zotero whose paper this one has taken over (`fold`), as `library/key`.
     merged: Vec<String>,
 }
@@ -217,6 +224,8 @@ pub struct Changed {
     pub pdfs: Vec<Pdf>,
     /// The attachments that hold another file than the one that was taken in.
     pub replaced: Vec<Replaced>,
+    /// The annotations that are new, or that changed there and not here.
+    pub marks: Vec<News>,
     there: Paper,
 }
 
@@ -234,7 +243,7 @@ impl Changed {
     /// Everything that can be chosen, in the order it is shown.
     pub fn keys(&self) -> Vec<&'static str> {
         let tags = (!self.tags_added.is_empty() || !self.tags_removed.is_empty()).then_some(TAGS);
-        self.fields.iter().map(|field| field.key).chain(tags).chain((!self.pdfs.is_empty() || !self.replaced.is_empty()).then_some(PDFS)).collect()
+        self.fields.iter().map(|field| field.key).chain(tags).chain((!self.pdfs.is_empty() || !self.replaced.is_empty()).then_some(PDFS)).chain((!self.marks.is_empty()).then_some(MARKS)).collect()
     }
 
     /// What is chosen until the person says otherwise: all that takes nothing of theirs away and empties no field.
@@ -276,15 +285,27 @@ pub struct Done {
     record: Option<(Paper, Paper)>,
     keys: Vec<&'static str>,
     files: Vec<String>,
-    /// The files put in another's place: the new one, the old one with its record, and where its bytes are now.
-    swapped: Vec<(String, PaperFile, PathBuf)>,
+    swapped: Vec<Swapped>,
+    /// The annotations taken: the key of each, and the marks it was before and became.
+    marks: Vec<marks::Taken>,
     item: Item,
     source: String,
     seen: Seen,
 }
 
+/// A file put in another's place.
+#[derive(Clone)]
+struct Swapped {
+    new: String,
+    old: PaperFile,
+    /// Where the old one's bytes are now, what it was taken in from (`Store::former_of`), and the marks on it.
+    aside: PathBuf,
+    former: Vec<(String, u64)>,
+    marks: Vec<Annotation>,
+}
+
 impl Done {
-    pub fn is_empty(&self) -> bool { self.record.is_none() && self.files.is_empty() && self.swapped.is_empty() }
+    pub fn is_empty(&self) -> bool { self.record.is_none() && self.files.is_empty() && self.swapped.is_empty() && self.marks.is_empty() }
 }
 
 #[derive(Clone)]
@@ -325,12 +346,13 @@ impl Store {
     }
 
     /// Whether a paper the Zotero import `batch` added holds nothing but what it brought: its tags, notes and PDFs are
-    /// Zotero's, and nothing was marked, cut out or kept of it. Such a paper leaves when the import is undone.
+    /// Zotero's, as are its marks, and nothing was marked, cut out or kept of it here. Such a paper leaves when the import is undone.
     pub(crate) fn only_from_zotero(&self, batch: &str, paper: &Paper, files: &[String]) -> Result<bool> {
         let seen: Option<String> = self.db.query_row("SELECT seen FROM zotero_items WHERE paper_id = ?1 AND batch_id = ?2", [paper.id.as_str(), batch], |r| r.get(0)).optional()?;
         let Some(seen) = seen.and_then(|seen| serde_json::from_str::<Seen>(&seen).ok()) else { return Ok(false) };
         if !seen.all_of(paper, files) { return Ok(false) }
-        for table in ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts", "pdf_pictures", "figures", "excerpts", "mind_maps"] {
+        if self.has_own_marks(&paper.id, "")? { return Ok(false) }
+        for table in ["figures", "excerpts", "mind_maps"] {
             if self.db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE paper_id = ?1)"), [&paper.id], |r| r.get::<_, bool>(0))? { return Ok(false) }
         }
         Ok(true)
@@ -382,13 +404,25 @@ pub fn open_batch(store: &mut Store, names: &str) -> Result<String> {
     Ok(batch)
 }
 
-/// `import_entry` for an item of Zotero: what it was then is kept with the paper it became, and the paper with the
-/// import. A paper that was linked to the item already keeps what had been seen, so that a change nobody was shown is
-/// still one after the same database was imported again.
+/// `import_entry` for an item of Zotero, with the annotations on its PDFs: what it was then is kept with the paper it
+/// became, and the paper with the import. A paper that was linked to the item already keeps what had been seen, so that
+/// a change nobody was shown is still one after the same database was imported again.
 pub fn take(store: &mut Store, run: &Run, entry: Entry) -> Row {
     let item = entry.item.clone();
     let mut seen = Seen::of(&normal(&entry.paper), &entry.pdfs);
-    let mut row = import_entry(store, entry);
+    let mut row = import_paper(store, entry.paper);
+    if let Some(id) = row.paper_id.clone() {
+        let result = (|| -> Result<()> {
+            if let Some(before) = store.zotero_link(&run.source, &item)?.filter(|before| before.state == HELD && before.paper_id == id) {
+                let now = std::mem::replace(&mut seen, before.seen);
+                seen.pdfs = clean_strings(seen.pdfs.iter().chain(&now.pdfs));
+                seen.stamps.extend(now.stamps);
+            }
+            let batch = if row.added { "" } else { run.batch.as_str() };
+            attach(store, &id, entry.pdfs, &mut row, Some((&mut seen, batch)))
+        })();
+        if let Err(err) = result { row.problems.push(format!("{err:#}")) }
+    }
     let kept = (|| -> Result<()> {
         store.db.execute("UPDATE import_batches SET fetched = fetched + 1, added = added + ?2, skipped = skipped + ?3 WHERE id = ?1", params![run.batch, row.added as i64, (!row.added && (row.in_trash || row.paper_id.is_some())) as i64])?;
         if row.added && let Some(id) = &row.paper_id {
@@ -400,11 +434,6 @@ pub fn take(store: &mut Store, run: &Run, entry: Entry) -> Row {
             None => FAILED,
         };
         let paper_id = row.paper_id.clone().unwrap_or_default();
-        if let Some(before) = store.zotero_link(&run.source, &item)?.filter(|before| before.state == HELD && before.paper_id == paper_id) {
-            let now = std::mem::replace(&mut seen, before.seen);
-            seen.pdfs = clean_strings(seen.pdfs.iter().chain(&now.pdfs));
-            seen.stamps.extend(now.stamps);
-        }
         seen.came.extend(row.came.iter().cloned());
         seen.files = clean_strings(seen.files.iter().chain(&row.file_ids));
         store.keep_zotero_link(&run.source, &item, &Link { paper_id, state: state.into(), seen }, if row.added { &run.batch } else { "" })
@@ -420,13 +449,17 @@ fn normal(paper: &Paper) -> Paper {
     paper
 }
 
+/// What `look` holds a database against. Raise it when it looks at more: a database it had found nothing in is then
+/// read once more. 2: the annotations.
+const LOOKING: &str = "2";
+
 /// The files of a database as they are: each one's size and the time it was written.
 fn stamp(path: &Path) -> String {
-    ["", "-wal", "-journal"].iter().map(|tail| {
+    std::iter::once(LOOKING.to_string()).chain(["", "-wal", "-journal"].iter().map(|tail| {
         let Ok(meta) = std::fs::metadata(beside(path, tail)) else { return "-".to_string() };
         let at = meta.modified().ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_nanos());
         format!("{}:{at}", meta.len())
-    }).collect::<Vec<_>>().join(" ")
+    })).collect::<Vec<_>>().join(" ")
 }
 
 fn beside(path: &Path, tail: &str) -> PathBuf {
@@ -588,7 +621,7 @@ fn compare(store: &mut Store, source: &Source, now: Now, found: &mut Look) -> Re
                 }
                 seen.reading = READING;
             }
-            _ => seen = Seen { pdfs: seen.pdfs, files: seen.files, ..Seen::of(&there, &[]) },
+            _ => seen = Seen { pdfs: seen.pdfs, files: seen.files, came: seen.came, stamps: seen.stamps, marks: seen.marks, ..Seen::of(&there, &[]) },
         }
         for (item, gone) in left.get(link.paper_id.as_str()).into_iter().flatten() { fold(&mut seen, item, &gone.seen, paper, &there) }
         let changed = differences(store, source, paper, &there, &entry, &mut seen)?;
@@ -638,6 +671,7 @@ fn fold(seen: &mut Seen, item: &Item, gone: &Seen, paper: &Paper, there: &Paper)
     seen.pdfs = clean_strings(seen.pdfs.iter().chain(&gone.pdfs));
     seen.files = clean_strings(seen.files.iter().chain(&gone.files));
     for (key, file) in &gone.came { seen.came.entry(key.clone()).or_insert_with(|| file.clone()); }
+    for (key, met) in &gone.marks { seen.marks.entry(key.clone()).or_insert_with(|| met.clone()); }
     for (key, stamp) in &gone.stamps { seen.stamps.entry(key.clone()).or_insert_with(|| stamp.clone()); }
     seen.merged.push(name);
 }
@@ -686,18 +720,22 @@ fn differences(store: &Store, source: &Source, paper: &Paper, there: &Paper, ent
         match store.paper_holding(path) {
             Ok(Some(holder)) if holder == paper.id => seen.met([pdf]),
             Ok(_) => match became.filter(|_| known) {
-                Some(file) => replaced.push(Replaced { pdf: pdf.clone(), file: file.id.clone(), marked: marked(store, &file.id)? }),
+                Some(file) => replaced.push(Replaced { pdf: pdf.clone(), file: file.id.clone(), marked: marked(store, &paper.id, &file.id)? }),
                 None => pdfs.push(pdf.clone()),
             },
             Err(_) => {}
         }
     }
-    Ok(Changed { source: source.id.clone(), item: entry.item.clone(), paper_id: paper.id.clone(), title: paper.title.clone(), fields, tags_added, tags_removed, pdfs, replaced, there: there.clone() })
+    // Those of a file that is news itself come with it.
+    let coming: HashSet<&str> = pdfs.iter().chain(replaced.iter().map(|one| &one.pdf)).map(|pdf| pdf.key.as_str()).collect();
+    let marks = marks::news(store, &paper.id, &entry.pdfs, &coming, seen)?;
+    Ok(Changed { source: source.id.clone(), item: entry.item.clone(), paper_id: paper.id.clone(), title: paper.title.clone(), fields, tags_added, tags_removed, pdfs, replaced, marks, there: there.clone() })
 }
 
-/// Whether the person wrote in a file or cut something out of it.
-fn marked(store: &Store, file: &str) -> Result<bool> {
-    for table in ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts", "pdf_pictures", "figures", "excerpts"] {
+/// Whether the person wrote in a file or cut something out of it, here: what came from Zotero is there still.
+fn marked(store: &Store, paper: &str, file: &str) -> Result<bool> {
+    if store.has_own_marks(paper, file)? { return Ok(true) }
+    for table in ["figures", "excerpts"] {
         if store.db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE resource_id = ?1)"), [file], |r| r.get::<_, bool>(0))? { return Ok(true) }
     }
     Ok(false)
@@ -740,15 +778,24 @@ pub fn update(store: &mut Store, changed: &Changed, keys: &[&'static str]) -> (R
         }
         if keys.contains(&PDFS) {
             let had: HashSet<String> = store.paper_files(&changed.paper_id)?.into_iter().map(|file| file.id).collect();
-            attach(store, &changed.paper_id, changed.pdfs.clone(), &mut row)?;
+            attach(store, &changed.paper_id, changed.pdfs.clone(), &mut row, Some((&mut seen, "")))?;
             done.files = row.file_ids.iter().filter(|id| !had.contains(*id)).cloned().collect();
-            for one in &changed.replaced { replace(store, &changed.paper_id, one, &mut row, &mut done) }
+            for one in &changed.replaced { replace(store, &changed.paper_id, one, &mut seen, &mut row, &mut done) }
             if !done.files.is_empty() || !done.swapped.is_empty() { row.updated.push(PDFS.into()) }
             // One that could not be copied is still to be had.
             let met = |pdf: &&Pdf| row.came.iter().any(|(key, _)| *key == pdf.key) || pdf.file.is_err();
             seen.met(changed.pdfs.iter().chain(changed.replaced.iter().map(|one| &one.pdf)).filter(met));
             seen.came.extend(row.came.iter().cloned());
             seen.files = clean_strings(seen.files.iter().chain(&row.file_ids));
+        }
+        if keys.contains(&MARKS) {
+            for news in &changed.marks {
+                match marks::take(store, &changed.paper_id, news, &mut seen, &mut done.marks) {
+                    Ok(count) => row.marks_added += count,
+                    Err(err) => row.problems.push(format!("PDF 里的批注没有带过来：{err:#}")),
+                }
+            }
+            if !done.marks.is_empty() { row.updated.push(MARKS.into()) }
         }
         store.keep_zotero_link(&changed.source, &changed.item, &Link { seen, ..link }, "")
     })();
@@ -757,24 +804,32 @@ pub fn update(store: &mut Store, changed: &Changed, keys: &[&'static str]) -> (R
 }
 
 /// The file an attachment holds now in place of the one it became here (`Store::swap_file`), or beside it when the person marked that one.
-fn replace(store: &mut Store, paper: &str, one: &Replaced, row: &mut Row, done: &mut Done) {
+fn replace(store: &mut Store, paper: &str, one: &Replaced, seen: &mut Seen, row: &mut Row, done: &mut Done) {
     let result = (|| -> Result<()> {
         let path = one.pdf.file.clone().map_err(anyhow::Error::msg)?;
         let old = store.paper_files(paper)?.into_iter().find(|file| file.id == one.file);
         // Asked again: it may have been marked since the list was shown.
-        let new = match old.filter(|_| !marked(store, &one.file).unwrap_or(true)) {
+        let mut after = seen.clone();
+        marks::loosen(store, paper, &one.pdf, &mut after)?;
+        let (new, embedded) = match old.filter(|_| !marked(store, paper, &one.file).unwrap_or(true)) {
             Some(old) => {
-                let new = store.swap_file(&old.id, &path)?;
+                let (marks, former) = (store.pdf_annotations(paper, &old.id)?, store.former_of(&old.id)?);
+                let (new, embedded) = marks::swap(store, &old.id, &path)?;
                 let aside = Path::new(&old.local_path).file_name().map(|name| store.root().join("removed").join(name)).unwrap_or_default();
-                done.swapped.push((new.id.clone(), old, aside));
-                new
+                done.swapped.push(Swapped { new: new.id.clone(), old, aside, former, marks });
+                (new, embedded)
             }
             None => {
-                let new = store.import_file(paper, &path, "supplement")?;
+                let (new, embedded) = marks::copy(store, paper, &path, "supplement")?;
                 done.files.push(new.id.clone());
-                new
+                (new, embedded)
             }
         };
+        *seen = after;
+        match marks::put(store, paper, &new, &one.pdf, embedded, seen, "") {
+            Ok(count) => row.marks_added += count,
+            Err(err) => row.problems.push(format!("PDF 里的批注没有带过来：{err:#}")),
+        }
         row.files_added += 1;
         row.came.push((one.pdf.key.clone(), new.id.clone()));
         row.file_ids.push(new.id);
@@ -795,6 +850,7 @@ pub fn ignore(store: &mut Store, new: &[Fresh], changed: &[(Changed, Vec<&'stati
         for key in keys {
             match *key {
                 TAGS => link.seen.tags = changed.there.tags.clone(),
+                MARKS => for news in &changed.marks { news.pass(&mut link.seen) },
                 PDFS => link.seen.met(changed.pdfs.iter().chain(changed.replaced.iter().map(|one| &one.pdf))),
                 key => link.seen.set(key, &value(&changed.there, key)),
             }
@@ -820,18 +876,23 @@ pub fn undo(store: &mut Store, done: &[Done]) -> Result<usize> {
             }
             store.save_paper(&mut paper)?;
         }
+        let link = store.zotero_link(&done.source, &done.item)?;
+        let now = link.as_ref().map(|link| link.seen.clone()).unwrap_or_default();
+        let mut seen = done.seen.clone();
         for file in &done.files {
             // A PDF written in since stays with what was written.
-            if !marked(store, file)? { store.remove_file(file)? }
+            if marked(store, &done.paper_id, file)? { now.keep_marks_of(&mut seen, file, store, &done.paper_id)? } else { store.remove_file(file)? }
         }
-        let mut seen = done.seen.clone();
-        for (new, old, aside) in &done.swapped {
-            if !aside.is_file() || marked(store, new)? || !store.paper_files(&done.paper_id)?.iter().any(|file| file.id == *new) { continue }
+        for Swapped { new, old, aside, former, marks } in &done.swapped {
+            if !aside.is_file() || marked(store, &done.paper_id, new)? || !store.paper_files(&done.paper_id)?.iter().any(|file| file.id == *new) { now.keep_marks_of(&mut seen, new, store, &done.paper_id)?; continue }
             let back = store.swap_file(new, aside)?;
             store.db.execute("UPDATE resources SET title = ?2 WHERE id = ?1", [&back.id, &old.title])?;
+            store.hold_former(&back.id, former)?;
+            for mark in marks { store.restore_pdf_annotation(&Annotation { resource_id: back.id.clone(), ..mark.clone() })? }
             for id in seen.came.values_mut().chain(&mut seen.files) { if *id == old.id { *id = back.id.clone() } }
         }
-        if let Some(link) = store.zotero_link(&done.source, &done.item)? { store.keep_zotero_link(&done.source, &done.item, &Link { seen, ..link }, "")? }
+        marks::give_back(store, &done.paper_id, &done.marks, &now, &mut seen)?;
+        if let Some(link) = link { store.keep_zotero_link(&done.source, &done.item, &Link { seen, ..link }, "")? }
         store.db.execute("UPDATE zotero_sources SET stamp = '' WHERE id = ?1", [&done.source])?;
         back += 1;
     }

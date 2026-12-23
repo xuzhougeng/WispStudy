@@ -407,16 +407,10 @@ impl Store {
     pub fn add_pdf_picture(&mut self, paper: &str, resource: &str, page: usize, rect: [f32; 4], bytes: &[u8]) -> Result<Annotation> {
         if page == 0 || page > i32::MAX as usize { bail!("PDF 标注需要有效的页码。") }
         let rect = valid_rect(Kind::Picture, rect)?;
-        let Some(ext) = crate::figure::picture_kind(bytes) else { bail!("这不是能贴到页面上的图片（支持 PNG、JPEG 和 WebP）。") };
+        if crate::figure::picture_kind(bytes).is_none() { bail!("这不是能贴到页面上的图片（支持 PNG、JPEG 和 WebP）。") }
         if bytes.len() > PICTURE_BYTES { bail!("这张图片太大了（{} MB），贴不上去。", bytes.len() / 1_000_000) }
         self.check_pdf(paper, resource)?;
-        let sha: String = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
-        let file = format!("{PICTURES}/{sha}.{ext}");
-        let path = self.root().join(file.replace('/', std::path::MAIN_SEPARATOR_STR));
-        if std::fs::read(&path).ok().as_deref() != Some(bytes) {
-            std::fs::create_dir_all(self.root().join(PICTURES)).with_context(|| format!("无法创建图片文件夹 {}", self.root().join(PICTURES).display()))?;
-            std::fs::write(&path, bytes).with_context(|| format!("无法保存图片 {}", path.display()))?;
-        }
+        let file = self.keep_picture(bytes)?;
         let now = now_iso();
         let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Picture, quote: String::new(), boxes: vec![rect], note: String::new(), color: String::new(), style: None, picture: file.clone(), created_at: now.clone(), updated_at: now };
         self.db.execute(
@@ -424,6 +418,19 @@ impl Store {
             params![shape.id, paper, resource, page as i64, serde_json::to_string(&rect)?, file, shape.created_at],
         )?;
         Ok(shape)
+    }
+
+    /// The file of a picture on a page, under `PICTURES` and named by its bytes, relative to the library folder.
+    pub(crate) fn keep_picture(&self, bytes: &[u8]) -> Result<String> {
+        let Some(ext) = crate::figure::picture_kind(bytes) else { bail!("这不是能贴到页面上的图片（支持 PNG、JPEG 和 WebP）。") };
+        let sha: String = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let file = format!("{PICTURES}/{sha}.{ext}");
+        let path = self.root().join(file.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if std::fs::read(&path).ok().as_deref() != Some(bytes) {
+            std::fs::create_dir_all(self.root().join(PICTURES)).with_context(|| format!("无法创建图片文件夹 {}", self.root().join(PICTURES).display()))?;
+            std::fs::write(&path, bytes).with_context(|| format!("无法保存图片 {}", path.display()))?;
+        }
+        Ok(file)
     }
 
     /// Where a picture pasted onto a page is kept on disk.
@@ -632,7 +639,7 @@ pub fn picture_place(natural: (u32, u32), page: (f32, f32), at: (f32, f32), turn
 }
 
 /// A shape's place, its corners put in order: a box needs some size, a note is a spot.
-fn valid_rect(kind: Kind, [x0, y0, x1, y1]: [f32; 4]) -> Result<[f32; 4]> {
+pub(crate) fn valid_rect(kind: Kind, [x0, y0, x1, y1]: [f32; 4]) -> Result<[f32; 4]> {
     if [x0, y0, x1, y1].iter().any(|n| !n.is_finite() || n.abs() > 100_000.) { bail!("PDF 标注的位置无效。") }
     match kind {
         Kind::Note => Ok([x0, y0, x0, y0]),

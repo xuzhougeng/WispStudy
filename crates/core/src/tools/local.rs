@@ -124,6 +124,7 @@ pub(super) fn import_zotero(store: &mut Store, args: &Value) -> Result<Value> {
     let mut result = report(&path, rows);
     // Zotero copies attachments here; text is extracted by the reading tools.
     result.as_object_mut().unwrap().remove("textless");
+    result["marksAdded"] = json!(result["results"].as_array().into_iter().flatten().filter_map(|row| row["marksAdded"].as_u64()).sum::<u64>());
     result["otherAttachments"] = json!(imported.other_attachments);
     result["batchId"] = json!(run.batch);
     if let Some(chosen) = listed.iter().find(|l| Some(l.id) == library) { result["zoteroLibrary"] = json!(chosen.name) }
@@ -181,7 +182,7 @@ fn import_one_pdf(store: &mut Store, path: &Path, tags: &[String], target: Optio
         tags: tags.to_vec(),
         ..Default::default()
     });
-    row.record = zotero::import_entry(store, zotero::Entry { item: Default::default(), paper, pdfs: vec![zotero::Pdf { key: String::new(), file: Ok(path.to_path_buf()) }] });
+    row.record = zotero::import_entry(store, zotero::Entry { item: Default::default(), paper, pdfs: vec![zotero::Pdf { key: String::new(), file: Ok(path.to_path_buf()), marks: vec![] }] });
     let Some(id) = row.record.paper_id.as_deref() else { return Ok(()) };
     if !row.record.problems.is_empty() { return Ok(()) }
     let mut paper = store.get_paper(id)?;

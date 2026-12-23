@@ -223,7 +223,7 @@ pub(crate) struct Place {
     /// From points from the top left of the page drawn to the PDF's default user space.
     pub(crate) to_pdf: Affine,
     /// The page's `/Rotate`, in degrees.
-    rotate: i64,
+    pub(crate) rotate: i64,
 }
 
 /// Each page's place, read by hayro as the window reads it.

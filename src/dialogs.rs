@@ -177,8 +177,8 @@ impl Workspace {
                     .child(body()
                         .when(known.is_none(), |d| d.child(div().line_height(text_px(23.)).child(t("1. 在 Zotero 的「设置 › 高级 › 文件和文件夹」中打开数据目录。\n2. 等同步完成，下载需要的 PDF。\n3. 点击下方按钮，选择该目录中的 zotero.sqlite。"))))
                         .children(found)
-                        .child(div().text_color(Theme::text_secondary()).line_height(text_px(21.)).child(t("导入本机个人库（我的文库）和群组库的文献信息、标签、笔记与 PDF；选好文件后可以只导入其中一个文献库，或其中几个分类。分类转为 Zotero/分类路径 标签；原数据库和 PDF 保留。已有文献保留原记录，并补充 PDF。")))
-                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).line_height(text_px(19.)).child(t("这是一次本地复制：以后 Zotero 里有新增或改动，打开这个文献库时会提示，由你决定收不收。暂不迁移独立笔记、PDF 批注、网页快照及 PDF、EPUB 以外的附件。只迁移几篇文献时，可从 Zotero 导出 BibTeX / RIS，再使用对应入口。")))
+                        .child(div().text_color(Theme::text_secondary()).line_height(text_px(21.)).child(t("导入本机个人库（我的文库）和群组库的文献信息、标签、笔记与 PDF；选好文件后可以只导入其中一个文献库，或其中几个分类。分类转为 Zotero/分类路径 标签；原数据库和 PDF 保留。已有文献保留原记录，并补充 PDF。PDF 上的高亮、下划线和便签转成这里的标注，复制过来的 PDF 是干净的。")))
+                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).line_height(text_px(19.)).child(t("这是一次本地复制：以后 Zotero 里有新增或改动，打开这个文献库时会提示，由你决定收不收。暂不迁移独立笔记、网页快照及 PDF、EPUB 以外的附件。只迁移几篇文献时，可从 Zotero 导出 BibTeX / RIS，再使用对应入口。")))
                         .child(error))
                     .child(buttons)
             }
@@ -244,9 +244,10 @@ impl Workspace {
                     let status = if updated { if row.updated.is_empty() { t("没有改动") } else { t("已按 Zotero 更新") } } else if row.in_trash { t("在回收站中，未导入") } else if row.added { t("新增文献") } else if row.paper_id.is_some() { t("已有文献，保留原记录") } else { t("文献未导入") };
                     let added = tn!("新增文件 {n}", "{n} added", row.files_added, "file");
                     let existing = tn!("已有文件 {n}", "{n} already present", row.files_existing, "file");
+                    let marks = if row.marks_added == 0 { String::new() } else { tn!(" · PDF 标注 {n} 处", " · {n} on PDFs", row.marks_added, "annotation") };
                     let issues = if row.problems.is_empty() { String::new() } else { tn!(" · {n} 项待处理", " · {n} to review", row.problems.len(), "issue") };
                     // Of a paper brought up to date it is said in what.
-                    let summary = if updated { let names = crate::zotero_since::names_of(&row.updated); format!("{status}{}{names}{issues}", if names.is_empty() { "" } else if crate::i18n::is_english() { ": " } else { "：" }) } else { format!("{status} · {added} · {existing}{issues}") };
+                    let summary = if updated { let names = crate::zotero_since::names_of(&row.updated); format!("{status}{}{names}{issues}", if names.is_empty() { "" } else if crate::i18n::is_english() { ": " } else { "：" }) } else { format!("{status} · {added} · {existing}{marks}{issues}") };
                     div().id(("zotero-row", i)).flex().flex_none().flex_col().gap(px(4.)).py(px(8.)).border_b_1().border_color(Theme::line())
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(if row.title.is_empty() { t("（无题目）").into() } else { row.title.clone() }))
                         .child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(summary))

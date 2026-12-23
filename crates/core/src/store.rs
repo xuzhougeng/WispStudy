@@ -367,7 +367,8 @@ CREATE TABLE IF NOT EXISTS file_origins (
     fetched_at TEXT NOT NULL
 );
 
--- The bytes a file held before it was made smaller (`Store::replace_file`): the original still knows it.
+-- The bytes a file held before it was made smaller (`Store::replace_file`), or that it was taken in from without the
+-- annotations in them (`Store::import_file_as`; `size_bytes` is 0): the original still knows it.
 CREATE TABLE IF NOT EXISTS former_files (
     resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
     sha256 TEXT NOT NULL,
@@ -627,6 +628,8 @@ pub struct Undone {
     pub set_aside: String,
     /// (id, title) of the papers left in place because someone has worked on them.
     pub kept: Vec<(String, String)>,
+    /// Annotations of Zotero's taken off papers that were here before the import (`zotero::marks`).
+    pub marks: usize,
 }
 
 const BATCH_COLUMNS: &str = "id, search_id, label, started_at, remote_total, fetched, added, skipped, error, undone_at, depth";
@@ -1371,6 +1374,12 @@ impl Store {
     /// names survive a move between systems; the same content attached to
     /// the same paper twice is stored once. A paper of the inbox that is given a file is the library's (`let_in`).
     pub fn import_file(&mut self, paper_id: &str, source: &Path, kind: &str) -> Result<PaperFile> {
+        self.import_file_as(paper_id, source, kind, None)
+    }
+
+    /// `import_file`, keeping `instead` of what `source` holds: the same document written another way (without the
+    /// annotations in it, `annotin::lifted`). `source` is still known as this file.
+    pub fn import_file_as(&mut self, paper_id: &str, source: &Path, kind: &str, instead: Option<&[u8]>) -> Result<PaperFile> {
         if !["fulltext", "supplement", "other"].contains(&kind) { bail!("不支持的附件类型：{kind}") }
         self.db.query_row("SELECT 1 FROM papers WHERE id = ?1", [paper_id], |_| Ok(())).optional()?.ok_or_else(|| anyhow!("文献不存在：{paper_id}"))?;
         let title = source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "附件".into());
@@ -1386,6 +1395,13 @@ impl Store {
             self.let_in(paper_id)?;
             return self.read_files("WHERE id = ?1", [same])?.pop().ok_or_else(|| anyhow!("附件记录丢失"));
         }
+        let (size, sha, former) = match instead {
+            Some(bytes) => {
+                if let Err(err) = std::fs::write(&target, bytes) { let _ = std::fs::remove_file(&target); return Err(anyhow!(err).context(format!("无法写入 {}", target.display()))) }
+                (bytes.len() as u64, crate::update::sha256(bytes), Some(sha))
+            }
+            None => (size, sha, None),
+        };
         // The paper's files are in the order they came (`read_files`): one that comes in the same millisecond as the
         // last still comes after it, so a file put in another's place (`swap_file`, which takes its `added_at`) keeps it.
         let last: Option<String> = self.db.query_row("SELECT max(added_at) FROM resources WHERE paper_id = ?1", [paper_id], |r| r.get(0))?;
@@ -1399,8 +1415,26 @@ impl Store {
             let _ = std::fs::remove_file(&target);
             return Err(err.into());
         }
+        // No size with it: the file was not made smaller (`shrunk_files`).
+        if let Some(former) = former { self.db.execute("INSERT INTO former_files(resource_id, sha256, size_bytes, replaced_at) VALUES (?1, ?2, 0, ?3) ON CONFLICT DO NOTHING", params![file.id, former, file.added_at])?; }
         self.let_in(paper_id)?;
         Ok(file)
+    }
+
+    /// What a file held before (`former_files`): the fingerprints, each with its size.
+    pub(crate) fn former_of(&self, id: &str) -> Result<Vec<(String, u64)>> {
+        Ok(self.db.prepare("SELECT sha256, size_bytes FROM former_files WHERE resource_id = ?1")?.query_map([id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn hold_former(&mut self, id: &str, former: &[(String, u64)]) -> Result<()> {
+        for (sha, size) in former { self.db.execute("INSERT INTO former_files(resource_id, sha256, size_bytes, replaced_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING", params![id, sha, *size as i64, now_iso()])?; }
+        Ok(())
+    }
+
+    /// The file of this paper that is `source`, byte for byte, or was before it was made smaller or taken in clean.
+    pub fn file_of(&self, paper_id: &str, source: &Path) -> Result<Option<PaperFile>> {
+        let sha = file_hash(source).with_context(|| format!("无法读取文件 {}", source.display()))?;
+        Ok(self.read_files(&format!("WHERE paper_id = ?2 AND {HOLDING}"), params![sha, paper_id])?.pop())
     }
 
     /// The paper that already holds this very file, byte for byte, under
@@ -1575,7 +1609,7 @@ impl Store {
 
     /// The files made smaller before (`replace_file`).
     pub fn shrunk_files(&self) -> Result<std::collections::HashSet<String>> {
-        let mut stmt = self.db.prepare("SELECT DISTINCT resource_id FROM former_files")?;
+        let mut stmt = self.db.prepare("SELECT DISTINCT resource_id FROM former_files WHERE size_bytes > 0")?;
         let ids = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(ids)
     }
@@ -1606,7 +1640,10 @@ impl Store {
     /// main text stays the main text and S2 stays S2) and its note. The old one goes as `remove_file` takes it, its
     /// bytes to `removed/`. The very file chosen again is put back when it is gone from disk, keeping all that is its
     /// own, and is nothing to do when it is there. Gives the file now in that place.
-    pub fn swap_file(&mut self, id: &str, source: &Path) -> Result<PaperFile> {
+    pub fn swap_file(&mut self, id: &str, source: &Path) -> Result<PaperFile> { self.swap_file_as(id, source, None) }
+
+    /// `swap_file`, keeping `instead` of what `source` holds (`import_file_as`).
+    pub fn swap_file_as(&mut self, id: &str, source: &Path, instead: Option<&[u8]>) -> Result<PaperFile> {
         let old = self.read_files("WHERE id = ?1", [id])?.pop().ok_or_else(|| anyhow!("附件不存在：{id}"))?;
         let sha = file_hash(source).with_context(|| format!("无法读取文件 {}", source.display()))?;
         let held: Option<(String, String)> = self.db.query_row(&format!("SELECT id, title FROM resources WHERE paper_id = ?2 AND {HOLDING}"), params![sha, old.paper_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -1622,7 +1659,7 @@ impl Store {
             Some((_, title)) => bail!("这篇文献已经有这个文件：{title}。"),
             None => {}
         }
-        let new = self.import_file(&old.paper_id, source, &old.kind)?;
+        let new = self.import_file_as(&old.paper_id, source, &old.kind, instead)?;
         self.db.execute("UPDATE resources SET added_at = ?2, note = ?3 WHERE id = ?1", params![new.id, old.added_at, old.note])?;
         self.remove_file(&old.id)?;
         Ok(PaperFile { added_at: old.added_at, note: old.note, ..new })
@@ -1794,6 +1831,7 @@ impl Store {
             undone.removed = leaving.len();
         }
         self.db.execute("UPDATE import_batches SET undone_at = ?2 WHERE id = ?1", params![id, now_iso()])?;
+        undone.marks = self.take_off_zotero_marks(id)?;
         self.forget_zotero_batch(id)?;
         // What was removed is missing anywhere in the list: the search's next run looks at all of it again.
         self.db.execute("UPDATE import_batches SET depth = 0 WHERE search_id = (SELECT search_id FROM import_batches WHERE id = ?1) AND search_id != ''", [id])?;

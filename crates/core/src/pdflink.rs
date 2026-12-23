@@ -103,7 +103,7 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
 
 /// The words of a page under some boxes: the glyphs a third of whose width is within one of them, on its
 /// line. A box drawn a little short of its words (the first letter of `https` half out) still has them all.
-fn shown_under(marks: &[Mark], boxes: &[[f32; 4]]) -> String {
+pub(crate) fn shown_under(marks: &[Mark], boxes: &[[f32; 4]]) -> String {
     let under: Vec<Mark> = marks
         .iter()
         .filter(|mark| {

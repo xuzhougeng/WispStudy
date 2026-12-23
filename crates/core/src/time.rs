@@ -20,6 +20,11 @@ pub fn year_of(millis: i64) -> i32 {
     DateTime::from_timestamp_millis(millis).map_or(1970, |moment| moment.with_timezone(&Local).year())
 }
 
+/// A moment another program wrote as RFC 3339, in any zone, as timestamps are stored.
+pub fn utc(value: &str) -> Option<String> {
+    parse(value).map(|d| d.to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
 fn parse(value: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value.trim()).ok().map(|d| d.with_timezone(&Utc))
 }

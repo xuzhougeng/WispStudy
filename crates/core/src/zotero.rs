@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+pub mod marks;
 pub mod since;
 
 /// An item as every copy of its Zotero library knows it: `itemID` is the database's own, the key is not.
@@ -24,6 +25,8 @@ pub struct Item {
 pub struct Pdf {
     pub key: String,
     pub file: Result<PathBuf, String>,
+    /// What was written on it in Zotero's own reader.
+    pub marks: Vec<marks::Drawn>,
 }
 
 #[derive(Clone)]
@@ -62,6 +65,9 @@ pub struct Row {
     pub in_trash: bool,
     pub files_added: usize,
     pub files_existing: usize,
+    /// The annotations that became marks here (`marks`), those written into the PDFs themselves among them.
+    #[serde(skip_serializing_if = "none")]
+    pub marks_added: usize,
     pub file_ids: Vec<String>,
     /// Which attachment (its key in Zotero) became which file here.
     #[serde(skip)]
@@ -71,6 +77,8 @@ pub struct Row {
     pub updated: Vec<String>,
     pub problems: Vec<String>,
 }
+
+fn none(count: &usize) -> bool { *count == 0 }
 
 /// One library of a Zotero database that can be imported: 我的文库 or a group.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -390,9 +398,10 @@ fn read_items(db: &Connection, tree: &Tree, root: &Path, library: Option<i64>, o
     let mut creators = db.prepare("SELECT c.firstName, c.lastName, c.fieldMode FROM itemCreators ic JOIN creators c USING(creatorID) JOIN creatorTypes ct USING(creatorTypeID) WHERE ic.itemID = ?1 AND ct.creatorType = 'author' ORDER BY ic.orderIndex")?;
     let mut tags = db.prepare("SELECT t.name FROM itemTags it JOIN tags t USING(tagID) WHERE it.itemID = ?1 ORDER BY t.name")?;
     let mut notes = db.prepare("SELECT n.note FROM itemNotes n WHERE n.parentItemID = ?1 AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = n.itemID) ORDER BY n.itemID")?;
-    let mut attachments = db.prepare("SELECT i.key, a.path, a.contentType, a.linkMode FROM itemAttachments a JOIN items i USING(itemID) WHERE a.parentItemID = ?1 AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = a.itemID) ORDER BY a.itemID")?;
+    let mut attachments = db.prepare("SELECT i.key, a.path, a.contentType, a.linkMode, a.itemID FROM itemAttachments a JOIN items i USING(itemID) WHERE a.parentItemID = ?1 AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = a.itemID) ORDER BY a.itemID")?;
     let mut memberships = db.prepare("SELECT collectionID FROM collectionItems WHERE itemID = ?1 ORDER BY collectionID")?;
     let base = base_folder(root);
+    let mut drawn = marks::read(db)?;
     let mut imported = Import::default();
     for (id, kind, library, key) in items {
         let values = fields.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
@@ -428,11 +437,11 @@ fn read_items(db: &Connection, tree: &Tree, root: &Path, library: Option<i64>, o
             ..Default::default()
         };
         let mut pdfs = vec![];
-        for file in attachments.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default(), r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get::<_, i64>(3)?)))? {
-            let (key, path, mime, mode) = file?;
+        for file in attachments.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default(), r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)))? {
+            let (key, path, mime, mode, id) = file?;
             let is = |kind: &str, tail: &str| mime.eq_ignore_ascii_case(kind) || path.to_lowercase().ends_with(tail);
             if is("application/pdf", ".pdf") || is("application/epub+zip", ".epub") {
-                pdfs.push(Pdf { file: attachment_path(root, base.as_deref(), &key, &path, mode), key });
+                pdfs.push(Pdf { file: attachment_path(root, base.as_deref(), &key, &path, mode), key, marks: drawn.remove(&id).unwrap_or_default() });
             } else { imported.other_attachments += 1 }
         }
         // The first becomes the full text: a PDF before an EPUB of the same.
@@ -530,32 +539,48 @@ fn attachment_path(root: &Path, base: Option<&Path>, key: &str, value: &str, mod
 /// One record at a time: a bad item or a missing PDF does not discard the rest.
 /// Existing papers keep their metadata; missing PDFs can still be filled in.
 pub fn import_entry(store: &mut Store, entry: Entry) -> Row {
-    let mut row = Row { title: entry.paper.title.clone(), ..Default::default() };
-    let result = (|| -> Result<()> {
-        let mut result = store.import_papers(vec![entry.paper])?;
-        let id = if let Some(paper) = result.added.pop() {
+    let mut row = import_paper(store, entry.paper);
+    if let Some(id) = row.paper_id.clone() && let Err(err) = attach(store, &id, entry.pdfs, &mut row, None) { row.problems.push(format!("{err:#}")) }
+    row
+}
+
+/// The record alone, without its files.
+fn import_paper(store: &mut Store, paper: Paper) -> Row {
+    let mut row = Row { title: paper.title.clone(), ..Default::default() };
+    match store.import_papers(vec![paper]) {
+        Ok(mut result) => if let Some(paper) = result.added.pop() {
             row.added = true;
-            paper.id
+            row.paper_id = Some(paper.id);
         } else if let Some(skipped) = result.skipped.pop() {
-            if skipped.in_trash { row.in_trash = true; return Ok(()) }
-            skipped.existing_id
-        } else { bail!("没有返回文献导入结果") };
-        row.paper_id = Some(id.clone());
-        attach(store, &id, entry.pdfs, &mut row)
-    })();
-    if let Err(err) = result { row.problems.push(format!("{err:#}")) }
+            if skipped.in_trash { row.in_trash = true } else { row.paper_id = Some(skipped.existing_id) }
+        } else { row.problems.push("没有返回文献导入结果".into()) },
+        Err(err) => row.problems.push(format!("{err:#}")),
+    }
     row
 }
 
 /// Files copied to a paper: the first is its full text when it has none. What became of each goes into the row.
-fn attach(store: &mut Store, id: &str, pdfs: Vec<Pdf>, row: &mut Row) -> Result<()> {
+/// `keep`, of an import from Zotero: what was seen of the item before, and the import the marks go again with (empty:
+/// none, or the paper does). A PDF is then copied clean, and what was written on it goes on the copy as marks (`marks`).
+fn attach(store: &mut Store, id: &str, pdfs: Vec<Pdf>, row: &mut Row, mut keep: Option<(&mut since::Seen, &str)>) -> Result<()> {
     let files = store.paper_files(id)?;
     let mut known: HashSet<String> = files.iter().map(|f| f.id.clone()).collect();
     let mut fulltext = files.iter().any(|f| f.kind == "fulltext");
     for pdf in pdfs {
-        let saved = pdf.file.map_err(anyhow::Error::msg).and_then(|path| store.import_file(id, &path, if fulltext { "supplement" } else { "fulltext" }));
+        let kind = if fulltext { "supplement" } else { "fulltext" };
+        let saved = pdf.file.clone().map_err(anyhow::Error::msg).and_then(|path| match keep {
+            Some(_) => marks::copy(store, id, &path, kind),
+            None => Ok((store.import_file(id, &path, kind)?, vec![])),
+        });
         match saved {
-            Ok(file) => {
+            Ok((file, embedded)) => {
+                if let Some((seen, batch)) = &mut keep {
+                    if !known.contains(&file.id) { marks::forget_lost(&pdf, seen, &known) }
+                    match marks::put(store, id, &file, &pdf, embedded, seen, batch) {
+                        Ok(count) => row.marks_added += count,
+                        Err(err) => row.problems.push(format!("PDF 里的批注没有带过来：{err:#}")),
+                    }
+                }
                 fulltext |= file.kind == "fulltext";
                 row.came.push((pdf.key, file.id.clone()));
                 row.file_ids.push(file.id.clone());

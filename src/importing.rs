@@ -116,14 +116,18 @@ enum Work {
 impl ZoteroRun {
     pub fn added(&self) -> usize { self.rows.iter().filter(|r| r.added).count() }
 
+    /// Whether it put annotations of Zotero's on papers that were here before.
+    pub fn marked_here(&self) -> bool { self.rows.iter().skip(self.updates).any(|r| !r.added && r.marks_added > 0) }
+
     /// Whether it did anything that can be taken back.
-    pub fn undoable(&self) -> bool { !self.running && (self.added() > 0 || self.done.iter().any(|done| !done.is_empty())) }
+    pub fn undoable(&self) -> bool { !self.running && (self.added() > 0 || self.marked_here() || self.done.iter().any(|done| !done.is_empty())) }
 
     pub fn summary(&self) -> String {
         if self.running { return tf!("正在导入 Zotero · {}/{} · {}", "Importing Zotero · {}/{} · {}", self.rows.len(), self.total, self.current) }
         let pdfs = tn!("新增文件 {n} 个", "{n} added", self.rows.iter().map(|r| r.files_added).sum::<usize>(), "file");
+        let marks = match self.rows.iter().map(|r| r.marks_added).sum::<usize>() { 0 => String::new(), n => tn!(" · PDF 标注 {n} 处", " · {n} on PDFs", n, "annotation") };
         let updated = if self.updates == 0 { String::new() } else { tf!("更新 {} 篇 · ", "{} updated · ", self.rows.iter().take(self.updates).filter(|r| !r.updated.is_empty()).count()) };
-        tf!("{updated}新增 {} 篇 · 已有 {} 篇 · 回收站 {} 篇 · 失败 {} 篇 · {pdfs} · 待处理 {} 项", "{updated}{} added · {} existing · {} in trash · {} failed · {pdfs} · {} pending",
+        tf!("{updated}新增 {} 篇 · 已有 {} 篇 · 回收站 {} 篇 · 失败 {} 篇 · {pdfs}{marks} · 待处理 {} 项", "{updated}{} added · {} existing · {} in trash · {} failed · {pdfs}{marks} · {} pending",
             self.added(),
             self.rows.iter().skip(self.updates).filter(|r| !r.added && r.paper_id.is_some()).count(),
             self.rows.iter().filter(|r| r.in_trash).count(),
@@ -371,6 +375,7 @@ impl Workspace {
             let Some(run) = lib.zotero.as_mut().filter(|r| r.id == run_id) else { return };
             run.running = false;
             if let Err(err) = lib.reload() { this.fail(format!("{err:#}"), cx) }
+            this.marks_anew(cx);
             this.extract_missing(cx);
             this.look_zotero(false, cx);
             cx.notify();
