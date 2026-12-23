@@ -156,17 +156,11 @@ impl Workspace {
             Modal::CiteStyle { .. } => self.render_cite_style_dialog(window, cx)?,
             Modal::FileInto { .. } => self.render_file_into_dialog(cx)?,
             Modal::CompleteMany => self.render_complete_many_dialog(cx)?,
-            Modal::Zotero { open, known } => {
-                // Zotero keeps its database to itself while it runs: said before the steps, not only in one of them.
-                let warning = match (*open, known.is_some()) {
-                    (true, true) => t("Zotero 正在运行，数据库被它占用，现在无法导入。请先在 Zotero 中选择「退出」（只关窗口不够），再导入。"),
-                    (true, false) => t("Zotero 正在运行，数据库被它占用，现在无法导入。请先在 Zotero 中选择「退出」（只关窗口不够），再选择文件。"),
-                    (false, _) => t("导入前请先退出 Zotero（只关窗口不够）：它运行时占用数据库，无法读取。"),
-                };
+            Modal::Zotero { known } => {
                 // A database already known is shown by its whole path, to be imported as it is (#459); the steps to
                 // find one are for when there is none.
                 let found = known.as_ref().map(|(path, last)| div().flex().flex_col().gap(px(6.))
-                    .child(div().line_height(text_px(23.)).child(t("等 Zotero 同步完成、下载好需要的 PDF 并退出后，就可以导入这个数据库；要导入的在别处时，选择其他文件。")))
+                    .child(div().line_height(text_px(23.)).child(t("等 Zotero 同步完成、下载好需要的 PDF，就可以导入这个数据库，不必退出 Zotero；要导入的在别处时，选择其他文件。")))
                     .child(div().flex().flex_col().gap(px(3.)).px(px(10.)).py(px(8.)).rounded(px(8.)).border_1().border_color(Theme::line())
                         .child(ui::caption(if *last { t("上次选择的数据库") } else { t("在 Zotero 默认位置找到的数据库") }))
                         .child(div().line_height(text_px(21.)).child(path.display().to_string()))));
@@ -181,11 +175,10 @@ impl Workspace {
                 ui::dialog(560.)
                     .child(ui::dialog_title(t("从 Zotero 导入")))
                     .child(body()
-                        .child(div().px(px(10.)).py(px(7.)).rounded(px(8.)).bg(Theme::hover()).text_color(Theme::warning()).line_height(text_px(21.)).child(warning))
-                        .when(known.is_none(), |d| d.child(div().line_height(text_px(23.)).child(t("1. 在 Zotero 的「设置 › 高级 › 文件和文件夹」中打开数据目录。\n2. 等同步完成，下载需要的 PDF，然后退出 Zotero。\n3. 点击下方按钮，选择该目录中的 zotero.sqlite。"))))
+                        .when(known.is_none(), |d| d.child(div().line_height(text_px(23.)).child(t("1. 在 Zotero 的「设置 › 高级 › 文件和文件夹」中打开数据目录。\n2. 等同步完成，下载需要的 PDF。\n3. 点击下方按钮，选择该目录中的 zotero.sqlite。"))))
                         .children(found)
                         .child(div().text_color(Theme::text_secondary()).line_height(text_px(21.)).child(t("导入本机个人库（我的文库）和群组库的文献信息、标签、笔记与 PDF；选好文件后可以只导入其中一个文献库，或其中几个分类。分类转为 Zotero/分类路径 标签；原数据库和 PDF 保留。已有文献保留原记录，并补充 PDF。")))
-                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).line_height(text_px(19.)).child(t("这是一次本地复制：以后 Zotero 里有新增或改动，打开这个文献库时会提示，由你决定收不收。暂不迁移独立笔记、PDF 批注、网页快照及其他非 PDF 附件；相对链接附件会在结果中提示手动处理。只迁移几篇文献时，可从 Zotero 导出 BibTeX / RIS，再使用对应入口。")))
+                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).line_height(text_px(19.)).child(t("这是一次本地复制：以后 Zotero 里有新增或改动，打开这个文献库时会提示，由你决定收不收。暂不迁移独立笔记、PDF 批注、网页快照及 PDF、EPUB 以外的附件。只迁移几篇文献时，可从 Zotero 导出 BibTeX / RIS，再使用对应入口。")))
                         .child(error))
                     .child(buttons)
             }
@@ -249,8 +242,8 @@ impl Workspace {
                 let rows = run.rows.iter().enumerate().map(|(i, row)| {
                     let updated = i < run.updates;
                     let status = if updated { if row.updated.is_empty() { t("没有改动") } else { t("已按 Zotero 更新") } } else if row.in_trash { t("在回收站中，未导入") } else if row.added { t("新增文献") } else if row.paper_id.is_some() { t("已有文献，保留原记录") } else { t("文献未导入") };
-                    let added = tn!("新增 PDF {n}", "{n} added", row.files_added, "PDF");
-                    let existing = tn!("已有 PDF {n}", "{n} already present", row.files_existing, "PDF");
+                    let added = tn!("新增文件 {n}", "{n} added", row.files_added, "file");
+                    let existing = tn!("已有文件 {n}", "{n} already present", row.files_existing, "file");
                     let issues = if row.problems.is_empty() { String::new() } else { tn!(" · {n} 项待处理", " · {n} to review", row.problems.len(), "issue") };
                     // Of a paper brought up to date it is said in what.
                     let summary = if updated { let names = crate::zotero_since::names_of(&row.updated); format!("{status}{}{names}{issues}", if names.is_empty() { "" } else if crate::i18n::is_english() { ": " } else { "：" }) } else { format!("{status} · {added} · {existing}{issues}") };

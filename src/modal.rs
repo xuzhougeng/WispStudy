@@ -135,7 +135,7 @@ pub enum Modal {
     ImportReport,
     /// `known`: a database that can be imported without looking for it, and whether it is the one chosen last time
     /// (else the one found where Zotero keeps it). `open`: Zotero holds that database right now.
-    Zotero { open: bool, known: Option<(PathBuf, bool)> },
+    Zotero { known: Option<(PathBuf, bool)> },
     /// The database picked holds more than one library with items, or collections: which library to import (`None`: all),
     /// and which of its collections (`picked`, `zotero::Collection::id`; none: the whole library).
     ZoteroLibraries { path: PathBuf, libraries: Vec<zotero::Library>, chosen: Option<i64>, collections: Vec<zotero::Collection>, picked: Vec<i64> },
@@ -612,7 +612,7 @@ impl Workspace {
                 if form.chosen.is_some() { self.complete_apply(window, cx) } else if form.by_id { self.complete_lookup(cx) } else { self.complete_find(cx) }
             }
             // The database on offer is the one imported; with none, the button looks for one.
-            Modal::Zotero { known, .. } => match known.clone() {
+            Modal::Zotero { known } => match known.clone() {
                 Some((path, _)) => {
                     self.remember_place(Pick::Zotero, &path, cx);
                     self.zotero_picked(path, cx);

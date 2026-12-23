@@ -121,7 +121,7 @@ impl ZoteroRun {
 
     pub fn summary(&self) -> String {
         if self.running { return tf!("正在导入 Zotero · {}/{} · {}", "Importing Zotero · {}/{} · {}", self.rows.len(), self.total, self.current) }
-        let pdfs = tn!("新增 PDF {n} 个", "{n} added", self.rows.iter().map(|r| r.files_added).sum::<usize>(), "PDF");
+        let pdfs = tn!("新增文件 {n} 个", "{n} added", self.rows.iter().map(|r| r.files_added).sum::<usize>(), "file");
         let updated = if self.updates == 0 { String::new() } else { tf!("更新 {} 篇 · ", "{} updated · ", self.rows.iter().take(self.updates).filter(|r| !r.updated.is_empty()).count()) };
         tf!("{updated}新增 {} 篇 · 已有 {} 篇 · 回收站 {} 篇 · 失败 {} 篇 · {pdfs} · 待处理 {} 项", "{updated}{} added · {} existing · {} in trash · {} failed · {pdfs} · {} pending",
             self.added(),
@@ -236,7 +236,7 @@ impl Workspace {
     /// found where Zotero keeps it. Either is imported without looking for it again; the dialog shows the whole path.
     pub(crate) fn zotero_dialog(&self) -> Modal {
         let known = self.settings.place(Pick::Zotero.key()).filter(|path| path.is_file()).map(|path| (path, true)).or_else(|| zotero::default_database().map(|path| (path, false)));
-        Modal::Zotero { open: known.as_ref().is_some_and(|(path, _)| zotero::in_use(path)), known }
+        Modal::Zotero { known }
     }
 
     pub(crate) fn pick_zotero(&mut self, cx: &mut Context<Self>) {
