@@ -4,7 +4,8 @@ name: Pages
 # the screenshots under docs/images (site/build.sh), release.json: the latest
 # release's files, which the download buttons read, and android.json: the
 # newest Android release's (android-v…, never the latest). So it is deployed
-# again after every release of either, not only when the page changes.
+# again after every release of either, not only when the page changes, and once
+# a day for the downloads and stars it shows (site/counts.sh).
 on:
   push:
     branches: [main]
@@ -12,6 +13,8 @@ on:
   workflow_run:
     workflows: [Release, Android release]
     types: [completed]
+  schedule:
+    - cron: "17 20 * * *"
   workflow_dispatch:
 
 permissions:
@@ -48,6 +51,7 @@ jobs:
             --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("android-v"))][0] // {} | {tag: .tag_name, published: .published_at, url: .html_url, assets: [(.assets // [])[] | {name, size, url: .browser_download_url}]}' \
             > _site/android.json || echo '{}' > _site/android.json
           cat _site/android.json
+          sh site/counts.sh _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

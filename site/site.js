@@ -33,6 +33,8 @@
     day: date => date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
     latest: (tag, day) => `Latest version ${tag}${day ? ', released ' + day : ''}. `,
     notes: 'What changed in this version',
+    downloads: n => `${n.toLocaleString('en-US')} downloads`,
+    stars: n => `★ ${n.toLocaleString('en-US')} on GitHub`,
     stop: '.',
     button: (label, kind) => label ? (kind ? `${label} (.${kind})` : label) : (kind ? 'Download .' + kind : 'Download'),
     gap: '\u2003',
@@ -127,6 +129,8 @@
     day: date => date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }),
     latest: (tag, day) => `最新版本 ${tag}${day ? '，' + day + '发布' : ''}。`,
     notes: '这一版改了什么',
+    downloads: n => `累计下载 ${n.toLocaleString('en-US')} 次`,
+    stars: n => `GitHub ★ ${n.toLocaleString('en-US')}`,
     stop: '。',
     button: (label, kind) => (label ? label + ' ' : '') + (kind ? '下载 .' + kind : '下载'),
     gap: '\u3000',
@@ -1613,6 +1617,23 @@
         bar.appendChild(btn);
         faqWrap.parentNode.insertBefore(bar, faqWrap);
       }
+    }
+
+    // Downloads and stars under the buttons, counted once a day by the page's build (site/counts.sh). Without the
+    // file the line stays hidden.
+    const counts = $('[data-counts]');
+    if (counts) {
+      fetch(new URL('counts.json', SITE_ROOT)).then(response => (response.ok ? response.json() : null)).then(found => {
+        if (!found || !(found.downloads > 0) || !(found.stars > 0)) return;
+        const link = (href, text) => {
+          const a = document.createElement('a');
+          a.href = 'https://github.com/xuzhougeng/WispStudy/' + href;
+          a.textContent = text;
+          return a;
+        };
+        counts.append(link('releases', SAY.downloads(found.downloads)), IS_EN ? ' · ' : '　·　', link('stargazers', SAY.stars(found.stars)));
+        counts.hidden = false;
+      }).catch(() => {});
     }
 
     // 7. Downloads: visitor OS highlight & latest release.json

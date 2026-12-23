@@ -18,6 +18,8 @@
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="用 Rust 和 GPUI 构建">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/xuzhougeng/WispStudy?color=green" alt="MIT 许可"></a>
   <a href="https://github.com/xuzhougeng/WispStudy/releases/latest"><img src="https://img.shields.io/github/v/release/xuzhougeng/WispStudy?color=blue" alt="最新版本"></a>
+  <a href="https://github.com/xuzhougeng/WispStudy/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fxuzhougeng.github.io%2FWispStudy%2Fdownloads.json" alt="下载次数"></a>
+  <a href="https://github.com/xuzhougeng/WispStudy/stargazers"><img src="https://img.shields.io/github/stars/xuzhougeng/WispStudy?style=flat&color=yellow" alt="GitHub star 数"></a>
 </p>
 
 <p align="center">

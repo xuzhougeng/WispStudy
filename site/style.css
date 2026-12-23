@@ -198,6 +198,8 @@ h1 {
 .lead { font-size: clamp(1.06rem, 1.5vw, 1.24rem); line-height: 1.85; max-width: 31em; }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
 .fine { margin-top: 18px; font-size: .84rem; color: var(--ink-3); }
+.counts { margin-top: 4px; font-variant-numeric: tabular-nums; }
+.counts a { color: inherit; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: .5em;
