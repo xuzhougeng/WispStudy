@@ -180,6 +180,7 @@ pub mod pdfpages;
 pub mod pdftext;
 pub mod plugin;
 pub mod provider;
+pub mod provider_text;
 pub mod quoting;
 pub mod referee;
 pub mod relay;

@@ -661,6 +661,7 @@ impl Workspace {
                 }
                 breaks.push(items.len());
                 items.push(MenuItem { label: t("其他 OpenAI 兼容服务").into(), checked: false, note: None, cmd: Cmd::AddProvider(String::new()) });
+                items.push(MenuItem { label: t("粘贴配置").into(), checked: false, note: Some(t("地址和 Key、.env、curl").into()), cmd: Cmd::ProviderDraft(crate::provider_draft::Do::Paste) });
             }
             MenuKind::ModelEffort(index) => {
                 let Some(view) = self.settings_view.as_ref() else { return };

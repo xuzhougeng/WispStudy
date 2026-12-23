@@ -267,6 +267,8 @@ pub enum Cmd {
     TestNewModel,
     /// One more provider, from a `provider::Preset` key; empty is a service set up by hand.
     AddProvider(String),
+    /// A service read out of a pasted text, not in the settings yet (provider_draft.rs).
+    ProviderDraft(crate::provider_draft::Do),
     AskRemoveProvider(usize),
     RemoveProvider(usize),
     /// One more model of the provider on show, from what its field holds (once tested, or directly when it draws).
@@ -1390,6 +1392,7 @@ impl Workspace {
             Cmd::TestModel(index) => self.test_model(index, cx),
             Cmd::TestNewModel => self.test_new_model(cx),
             Cmd::AddProvider(preset) => self.add_provider(&preset, cx),
+            Cmd::ProviderDraft(what) => self.provider_draft(what, cx),
             Cmd::AskRemoveProvider(index) => {
                 let Some(provider) = self.settings.providers.get(index) else { return };
                 let serves: Vec<&str> = Task::ALL.into_iter().filter(|task| provider.models.iter().any(|m| m.id == self.settings.tasks.get(*task))).map(|task| t(task.label())).collect();
