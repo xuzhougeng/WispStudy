@@ -1194,12 +1194,8 @@ impl Workspace {
         // A first start is walked through the app; what the person does from then on moves the steps (`tour.rs`).
         if first { this.tour_start() }
         cx.observe_self(|this, cx| this.tour_follow(cx)).detach();
-        // The library's window closed: the papers' own windows go with it (their viewers are this one's).
-        cx.on_release(|this: &mut Workspace, cx| {
-            this.close_reading(cx);
-            if let Some(lib) = this.lib.as_mut() { for open in lib.windows.drain(..) { open.window.update(cx, |_, window, _| window.remove_window()).ok(); } }
-        })
-        .detach();
+        // The library's window closed: the windows papers are read in go with it (their viewers are this one's).
+        cx.on_release(|this: &mut Workspace, cx| this.close_reading(cx)).detach();
         this.apply_appearance(window, cx);
         this.apply_typography(window, cx);
         cx.observe_window_appearance(window, |this, window, cx| this.apply_appearance(window, cx)).detach();
@@ -1248,8 +1244,8 @@ impl Workspace {
     }
 
     /// Write down where the window is whenever that changed, so the next start (after quitting,
-    /// an update or a crash) can be the same place: the library, its page, the paper on show, and the papers read in
-    /// windows of their own. Where the windows stand on the screens is kept with 回到上次的界面 off too (`frames.rs`).
+    /// an update or a crash) can be the same place: the library, its page, the paper on show, and the tabs of the
+    /// reading window. Where the windows stand on the screens is kept with 回到上次的界面 off too (`frames.rs`).
     // ponytail: the scroll positions are not kept; fields of `Session` when they are missed.
     fn keep_session(&mut self, cx: &App) {
         // The session is the first window's: one opened beside it is not come back to.
@@ -1266,6 +1262,13 @@ impl Workspace {
     /// Go back to where `session.json` says the window was. A library or a paper that is gone since is simply not opened.
     pub(crate) fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = Session::load(&session_file());
+        self.restore_library(&session, window, cx);
+        // The papers that were read in the reading window, a tab each: of the library come back to and of others.
+        self.reopen_tabs(&session, window, cx);
+    }
+
+    /// The library of the last session, at its page and its paper.
+    fn restore_library(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) {
         // A hidden library is not come back to: the window may be opened before others.
         if session.library.is_empty() || self.settings.hides(&session.library) { return }
         self.open_library(&session.library, window, cx);
@@ -1276,8 +1279,6 @@ impl Workspace {
             self.run(Cmd::SetTab(Tab::from_key(&session.tab)), window, cx);
             if let Some(lib) = self.lib.as_mut() { (lib.wide, lib.reading) = (session.wide, session.reading) }
         }
-        // The papers that were read in windows of their own, each where its window stood.
-        for kept in &session.readers { self.reopen_paper_window(kept, window, cx) }
     }
 
     pub fn say(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -1368,11 +1369,8 @@ impl Workspace {
         let Some(mut lib) = self.lib.take() else { return };
         lib.keep_places(cx);
         lib.let_pictures_go(cx);
-        // A paper's own window belongs to its library. A tab of the reading window stays, and keeps the library off
-        // screen for as long as it is read there (`reading.rs`).
-        let (tabs, own): (Vec<PaperWindow>, Vec<PaperWindow>) = lib.windows.drain(..).partition(|open| open.tab);
-        for open in own { open.window.update(cx, |_, window, _| window.remove_window()).ok(); }
-        lib.windows = tabs;
+        // A paper read apart (a tab of the reading window, or one moved out to a window of its own) stays, and keeps
+        // the library off screen for as long as it is read there (`reading.rs`).
         if lib.at_work() {
             // Something is going on in it: it stays, whatever comes of that.
             self.left_unshelved(&lib);

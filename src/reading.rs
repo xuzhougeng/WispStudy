@@ -1,11 +1,13 @@
-//! 阅读窗口: a PDF handed over from outside (Finder, Explorer, the command line; `open_file.rs`) is read in a window
-//! apart from the library's, so that what the library's window was at (a list, a conversation, a manuscript, a
-//! dialog) stays as it was. The first opens the window, each one after it is a tab of it, as pages are in a browser.
+//! 阅读窗口: what is read apart from the library's window is read in one window, a tab each, as pages are in a
+//! browser: a paper of the library on show sent there (在阅读窗口中打开, #874: before, each had a window of its
+//! own, and reading five papers was five windows to find one's way among), a PDF handed over from outside (Finder,
+//! Explorer, the command line; `open_file.rs`), so that what the library's window was at (a list, a conversation, a
+//! manuscript, a dialog) stays as it was, and a paper of another library that a conversation cites. The first opens
+//! the window, each one after it is a tab of it.
 //!
 //! A tab is a paper of a library: of the one that holds the file's bytes already, or of a conversation made of the
-//! file, as reading it in the library's window makes one (`glance`). Its viewer is the library's, kept with the
-//! papers' own windows (`Library::windows`, a `PaperWindow` with `tab`), so marks, turned pages and translations go
-//! where they always go. A library that is not the one on show is kept off screen for its tabs (`Workspace::parked`,
+//! file, as reading it in the library's window makes one (`glance`). Its viewer is the library's, kept in
+//! `Library::windows` (a `PaperWindow`), so marks, turned pages and translations go where they always go. A library that is not the one on show is kept off screen for its tabs (`Workspace::parked`,
 //! `stays`) and put in the open library's place for what a viewer asks of it (`in_library`); what needs a dialog, a
 //! conversation or a panel of the library's window is done there, and said so. With its last tab closed it is left
 //! as a library on show is left: a PDF only looked at leaves nothing behind.
@@ -14,7 +16,10 @@
 //! source to its page is no reason for the window to leave the answer.
 //!
 //! From the window a paper goes to the library's window (主窗口: it is read there, and asked about), or, one in no
-//! library yet, into a library (收进文献库: the tab reads on, now of that library's paper).
+//! library yet, into a library (收进文献库: the tab reads on, now of that library's paper), or into a window of its
+//! own (移到单独窗口, `tab_apart`: for a second screen, or two papers side by side). That window is one more
+//! `Reader` with one paper, kept as the tabs are; `Workspace::reading` is the window new tabs gather in. The tabs
+//! of libraries come back at the next start (`tabs_kept`, `reopen_tabs`).
 
 use crate::app::{Cmd, Library, PaperWindow, Workspace};
 use crate::i18n::t;
@@ -26,6 +31,23 @@ use std::path::Path;
 use wisp_core::glance;
 use wisp_core::libraries;
 use wisp_core::lookup;
+use wisp_core::model::Paper;
+use wisp_core::screens::{Frame, TabKept};
+use wisp_core::settings::Session;
+
+/// What a tab says of its paper: the first author's family name and the year, then the title. A tab is narrow and
+/// cuts what it says, and the titles of one library begin alike (「A single-cell atlas of…」), so the title alone,
+/// cut, told two tabs apart by nothing. A paper with neither (a PDF just handed over) goes by its title.
+pub(crate) fn tab_label(paper: &Paper) -> String {
+    let family = wisp_core::model::author_names(&paper.authors).into_iter().next().map(|(family, _)| family).unwrap_or_default();
+    let who = [family, paper.year.map(|year| year.to_string()).unwrap_or_default()].into_iter().filter(|part| !part.trim().is_empty()).collect::<Vec<_>>().join(" ");
+    if who.is_empty() { paper.title.clone() } else { format!("{who} · {}", paper.title) }
+}
+
+/// A paper's title and what its tab says, as a `Leaf` takes them.
+fn titles(paper: Option<&Paper>) -> (SharedString, SharedString) {
+    paper.map_or((SharedString::default(), SharedString::default()), |paper| (paper.title.clone().into(), tab_label(paper).into()))
+}
 
 /// A tab taken off its paper, to be put on the paper where it is now (`shelve.rs`): which paper it was of, how large
 /// and where it was read.
@@ -37,9 +59,9 @@ pub(crate) struct Carried {
 }
 
 impl Workspace {
-    /// Whether a library left stays, off screen: something is going on in it, or a paper of it is read in the reading window.
+    /// Whether a library left stays, off screen: something is going on in it, or a paper of it is read in a window.
     pub(crate) fn stays(lib: &Library) -> bool {
-        lib.at_work() || lib.windows.iter().any(|open| open.tab)
+        lib.at_work() || !lib.windows.is_empty()
     }
 
     /// The library `id` as the window holds it: on show, or off screen.
@@ -94,7 +116,26 @@ impl Workspace {
         if !self.load_aside(library, window, cx) { return }
         self.back_to(library);
         let place = self.reading_opening(window, cx);
-        self.in_library(library, cx, |this, cx| this.open_tab(paper, place, cx));
+        self.in_library(library, cx, |this, cx| this.open_tab(paper, None, place, true, cx));
+        cx.notify();
+    }
+
+    /// 在阅读窗口中打开 (a paper's menu, 阅读窗口 on the PDF's bar; #874): a paper of the library on show is read in
+    /// a tab of the reading window. Of the paper on show, the file being read at the place it is read at, and its
+    /// panel closes: the library's window is free again for the list. A paper read in a window already brings that up.
+    pub(crate) fn open_paper_tab(&mut self, paper: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let already = lib.windows.iter().any(|open| open.paper == paper);
+        let on_show = !already && lib.selected.as_deref() == Some(paper.as_str());
+        let shown = lib.pdf.as_ref().filter(|_| on_show).map(|view| { let view = view.read(cx); (view.resource_id().to_string(), view.place()) });
+        if let Some((file, place)) = &shown { lib.file_places.insert(file.clone(), *place); }
+        let place = self.reading_opening(window, cx);
+        if !self.open_tab(&paper, shown.as_ref().map(|(file, _)| file.as_str()), place, true, cx) { return }
+        // The paper is read there now: the library's window goes back to its list.
+        if on_show {
+            if let Some(lib) = self.lib.as_mut() { lib.reading = false }
+            self.select(None, window, cx);
+        }
         cx.notify();
     }
 
@@ -123,7 +164,7 @@ impl Workspace {
             let lib = this.lib.as_ref()?;
             lib.paper(paper)?;
             if lib.pdf_file(paper).is_none() { return Some(None) }
-            if !this.open_tab(paper, place, cx) { return Some(Some(None)) }
+            if !this.open_tab(paper, None, place, true, cx) { return Some(Some(None)) }
             Some(Some(this.lib.as_ref().and_then(|lib| lib.windows.iter().find(|open| open.paper == paper)).map(|open| open.view.clone())))
         }).flatten();
         match read {
@@ -157,7 +198,7 @@ impl Workspace {
                 let _ = glance::mark(&mut lib.info, &lib.store, path);
                 (lib.handed, lib.naming) = (true, naming);
             }
-            this.open_tab(&paper, place, cx).then_some(paper)
+            this.open_tab(&paper, None, place, true, cx).then_some(paper)
         }).flatten();
         self.libraries = libraries::list(&self.root);
         cx.notify();
@@ -186,37 +227,42 @@ impl Workspace {
     }
 
     /// The paper `paper` of the library in `lib`'s place, in a tab of the reading window: the window is opened for the
-    /// first, and brought up. A paper read in a window already (its own, or a tab) brings that up.
-    fn open_tab(&mut self, paper: &str, place: (WindowBounds, Option<DisplayId>), cx: &mut Context<Self>) -> bool {
-        let scripted = wisp_core::settings::env("DEV").is_some();
+    /// first, and brought up. A paper read in a window already (a tab, or one moved out) brings that up. `file` is
+    /// the one of its PDFs to read (the one on show, the one a session kept), else its main text; `asked` is false
+    /// for a tab that comes back with a start, which takes neither the keyboard nor the front and says nothing of a
+    /// paper that has no PDF any more.
+    fn open_tab(&mut self, paper: &str, file: Option<&str>, place: (WindowBounds, Option<DisplayId>), asked: bool, cx: &mut Context<Self>) -> bool {
+        // A scripted debug start must not take the front from whatever the user is doing.
+        let front = asked && wisp_core::settings::env("DEV").is_none();
         let Some(lib) = self.lib.as_ref() else { return false };
         let library = lib.info.id.clone();
         if let Some(open) = lib.windows.iter().find(|open| open.paper == paper).map(|open| open.window) {
             open.update(cx, |reader, window, cx| {
                 reader.turn_to(&library, paper, window, cx);
-                if !scripted { window.activate_window() }
+                if front { window.activate_window() }
             }).ok();
             return true;
         }
-        let Some(file) = lib.pdf_file(paper).cloned() else {
-            self.fail(t("这篇文献还没有 PDF，没有可以在窗口里读的页面。"), cx);
+        let file = file.and_then(|id| lib.files.iter().find(|f| f.id == id && f.paper_id == paper && f.format == "pdf")).or(lib.pdf_file(paper)).cloned();
+        let Some(file) = file else {
+            if asked { self.fail(t("这篇文献还没有 PDF，没有可以在窗口里读的页面。"), cx) }
             return false;
         };
-        let title: SharedString = lib.paper(paper).map_or(String::new(), |p| p.title.clone()).into();
+        let names = titles(lib.paper(paper));
         let (loose, accent) = (read_alone(lib) == Some(paper), lib.info.color.clone());
         let Some((view, events)) = self.pdf_view(&file, cx) else { return false };
-        let leaf = Leaf::new(library, paper.to_string(), title.clone(), accent, view.clone(), loose);
+        let leaf = Leaf::new(library, paper.to_string(), names.clone(), accent, view.clone(), loose);
         let handle = match self.reading.filter(|open| open.update(cx, |_, _, _| ()).is_ok()) {
             Some(open) => {
                 open.update(cx, |reader, window, cx| {
                     reader.add(leaf, window, cx);
-                    if !scripted { window.activate_window() }
+                    if front { window.activate_window() }
                 }).ok();
                 open
             }
             None => {
                 let workspace = cx.entity().downgrade();
-                match cx.open_window(reader_options(title, place.0, place.1, true), move |window, cx| cx.new(|cx| Reader::new(workspace, leaf, true, window, cx))) {
+                match cx.open_window(reader_options(names.0, place.0, place.1, front), move |window, cx| cx.new(|cx| Reader::new(workspace, leaf, window, cx))) {
                     Ok(handle) => handle,
                     Err(error) => {
                         self.fail(tf!("无法打开新窗口：{error:#}", "Cannot open a new window: {error:#}"), cx);
@@ -227,8 +273,29 @@ impl Workspace {
         };
         self.reading = Some(handle);
         let Some(lib) = self.lib.as_mut() else { return false };
-        lib.windows.push(PaperWindow { paper: paper.to_string(), view, _events: events, window: handle, tab: true });
+        lib.windows.push(PaperWindow { paper: paper.to_string(), view, _events: events, window: handle });
         true
+    }
+
+    /// 移到单独窗口 (`Reader::apart`): a tab taken out of its window is the one paper of a window of its own, its
+    /// viewer as it was. The window opens where such a window last stood (`Frames::reader`), else on another
+    /// screen than the one it came from while there is one, and clear of the window it came from (`from`: that
+    /// window's screen and where it stands). It is kept as a tab is: its library stays off screen for it, 主窗口
+    /// takes it to the library's window, and at the next start it is a tab again.
+    pub(crate) fn tab_apart(&mut self, leaf: Leaf, from: (Option<DisplayId>, Frame), cx: &mut Context<Self>) {
+        let (library, paper, title) = (leaf.library.clone(), leaf.paper.clone(), leaf.title.clone());
+        let (bounds, display) = self.apart_opening(from.0, &[from.1], cx);
+        let workspace = cx.entity().downgrade();
+        let front = wisp_core::settings::env("DEV").is_none();
+        match cx.open_window(reader_options(title, bounds, display, front), move |window, cx| cx.new(|cx| Reader::new(workspace, leaf, window, cx))) {
+            Ok(handle) => if let Some(open) = self.library_at(&library).and_then(|lib| lib.windows.iter_mut().find(|open| open.paper == paper)) { open.window = handle },
+            Err(error) => {
+                // The tab is gone from its window and there is none to put it in: the paper is no longer read apart.
+                self.paper_window_closed(&library, &paper, Sat::default(), cx);
+                self.fail(tf!("无法打开新窗口：{error:#}", "Cannot open a new window: {error:#}"), cx);
+            }
+        }
+        cx.notify();
     }
 
     /// The person closed a paper's window, or its tab: the viewer goes, and where it was read is kept. A library kept
@@ -242,7 +309,6 @@ impl Workspace {
         let _ = lib.store.save_reading_places(&[place]);
         // Read there for long, it was no look.
         lib.sat.join(spent);
-        if !closed.tab { self.frames.readers.remove(paper); }
         drop(closed);
         self.settle_aside(library, cx);
         cx.notify();
@@ -263,16 +329,18 @@ impl Workspace {
         if self.toast.as_ref().is_some_and(|toast| toast.action.as_ref().is_some_and(|(_, cmd)| *cmd == Cmd::Shelve(crate::shelve::Do::Late(library.to_string())))) { self.toast = None }
     }
 
-    /// The reading window is closed.
-    pub(crate) fn reading_gone(&mut self) {
-        self.reading = None;
+    /// A window of papers is closed, or left by its last paper: the reading window is none now, when it was that
+    /// one (a tab moved out has a window of its own, which is nothing to the window tabs gather in).
+    pub(crate) fn reader_gone(&mut self, gone: AnyWindowHandle, cx: &mut Context<Self>) {
+        if self.reading.map(AnyWindowHandle::from) == Some(gone) { self.reading = None }
+        cx.notify();
     }
 
     /// A paper's tab is taken out of the reading window, which goes with its last: the paper is no longer read there.
     pub(crate) fn close_tab(&mut self, library: &str, paper: &str, cx: &mut Context<Self>) {
-        let Some(open) = self.library_at(library).and_then(|lib| lib.windows.iter().find(|open| open.tab && open.paper == paper).map(|open| open.window)) else { return };
+        let Some(open) = self.library_at(library).and_then(|lib| lib.windows.iter().find(|open| open.paper == paper).map(|open| open.window)) else { return };
         let (spent, last) = open.update(cx, |reader, window, cx| reader.take(library, paper, window, cx)).ok().flatten().unwrap_or_default();
-        if last { self.reading = None }
+        if last { self.reader_gone(open.into(), cx) }
         self.paper_window_closed(library, paper, spent, cx);
     }
 
@@ -299,7 +367,7 @@ impl Workspace {
     /// `tabs_on` puts them on the papers there. Their places in the reading window stay.
     pub(crate) fn tabs_off(&mut self, library: &str, paper: Option<&str>, cx: &App) -> Vec<Carried> {
         let Some(lib) = self.library_at(library) else { return vec![] };
-        let (tabs, rest): (Vec<PaperWindow>, Vec<PaperWindow>) = lib.windows.drain(..).partition(|open| open.tab && paper.is_none_or(|paper| open.paper == paper));
+        let (tabs, rest): (Vec<PaperWindow>, Vec<PaperWindow>) = lib.windows.drain(..).partition(|open| paper.is_none_or(|paper| open.paper == paper));
         lib.windows = rest;
         tabs.into_iter().map(|open| { let view = open.view.read(cx); Carried { paper: open.paper.clone(), window: open.window, zoom: view.zoom(), place: view.place() } }).collect()
     }
@@ -312,14 +380,14 @@ impl Workspace {
         let put = loaded.then(|| self.in_library(library, cx, |this, cx| {
             let mut left = vec![];
             for tab in tabs.iter() {
-                let found = this.lib.as_ref().and_then(|lib| Some((lib.pdf_file(paper)?.clone(), lib.paper(paper)?.title.clone(), read_alone(lib) == Some(paper))));
-                let made = found.and_then(|(file, title, loose)| Some((this.pdf_view_at(&file, Some(tab.zoom), Some(tab.place), cx)?, title, loose)));
-                let Some(((view, events), title, loose)) = made else { left.push((tab.window, tab.paper.clone())); continue };
+                let found = this.lib.as_ref().and_then(|lib| Some((lib.pdf_file(paper)?.clone(), titles(Some(lib.paper(paper)?)), read_alone(lib) == Some(paper))));
+                let made = found.and_then(|(file, names, loose)| Some((this.pdf_view_at(&file, Some(tab.zoom), Some(tab.place), cx)?, names, loose)));
+                let Some(((view, events), names, loose)) = made else { left.push((tab.window, tab.paper.clone())); continue };
                 let accent = this.lib.as_ref().map(|lib| lib.info.color.clone()).unwrap_or_default();
-                let leaf = Leaf::new(library.to_string(), paper.to_string(), title.into(), accent, view.clone(), loose);
+                let leaf = Leaf::new(library.to_string(), paper.to_string(), names, accent, view.clone(), loose);
                 tab.window.update(cx, |reader, window, cx| reader.replace(from, &tab.paper, leaf, window, cx)).ok();
                 let Some(lib) = this.lib.as_mut() else { continue };
-                lib.windows.push(PaperWindow { paper: paper.to_string(), view, _events: events, window: tab.window, tab: true });
+                lib.windows.push(PaperWindow { paper: paper.to_string(), view, _events: events, window: tab.window });
                 // In no library still (put back out of one), it is one handed over as it was.
                 if loose { lib.handed = true }
             }
@@ -328,7 +396,7 @@ impl Workspace {
         let left = put.unwrap_or_else(|| tabs.iter().map(|tab| (tab.window, tab.paper.clone())).collect());
         for (open, was) in left {
             let last = open.update(cx, |reader, window, cx| reader.take(from, &was, window, cx)).ok().flatten().is_some_and(|(_, last)| last);
-            if last { self.reading = None }
+            if last { self.reader_gone(open.into(), cx) }
         }
         cx.notify();
     }
@@ -337,29 +405,95 @@ impl Workspace {
     pub(crate) fn tabs_gone(&mut self, library: &str, cx: &mut Context<Self>) {
         for tab in self.tabs_off(library, None, cx) {
             let last = tab.window.update(cx, |reader, window, cx| reader.take(library, &tab.paper, window, cx)).ok().flatten().is_some_and(|(_, last)| last);
-            if last { self.reading = None }
+            if last { self.reader_gone(tab.window.into(), cx) }
         }
     }
 
-    /// The reading window goes, with every tab: the libraries are of another folder now, or the library's window closed.
+    /// The reading window goes, with every tab, and the windows tabs were moved out to: the libraries are of another
+    /// folder now, or the library's window closed.
     pub(crate) fn close_reading(&mut self, cx: &mut App) {
-        for lib in self.lib.iter_mut().chain(self.parked.iter_mut()) { lib.windows.retain(|open| !open.tab) }
-        if let Some(open) = self.reading.take() { open.update(cx, |_, window, _| window.remove_window()).ok(); }
+        let mut open: Vec<AnyWindowHandle> = self.reading.take().into_iter().map(AnyWindowHandle::from).collect();
+        for lib in self.lib.iter_mut().chain(self.parked.iter_mut()) {
+            for gone in lib.windows.drain(..) { if !open.contains(&gone.window.into()) { open.push(gone.window.into()) } }
+        }
+        for window in open { window.update(cx, |_, window, _| window.remove_window()).ok(); }
     }
 
     /// The tab of a paper says its title as it is now, and whether it is in a library.
     pub(crate) fn retitle_tab(&mut self, library: &str, paper: &str, cx: &mut Context<Self>) {
-        let Some((open, title, loose)) = self.library_at(library).and_then(|lib| {
-            let open = lib.windows.iter().find(|open| open.tab && open.paper == paper)?.window;
-            Some((open, lib.paper(paper)?.title.clone(), read_alone(lib) == Some(paper)))
+        let Some((open, names, loose)) = self.library_at(library).and_then(|lib| {
+            let open = lib.windows.iter().find(|open| open.paper == paper)?.window;
+            Some((open, titles(Some(lib.paper(paper)?)), read_alone(lib) == Some(paper)))
         }) else { return };
-        open.update(cx, |reader, window, cx| reader.retitle(library, paper, title.into(), loose, window, cx)).ok();
+        open.update(cx, |reader, window, cx| reader.retitle(library, paper, names, loose, window, cx)).ok();
+    }
+
+    /// The tabs as `session.json` keeps them: those of the reading window in their order, then the ones moved out to
+    /// windows of their own, each with the file read in it; and which of them is read. Only papers of libraries: a
+    /// PDF handed over that is in none is a look, and goes with its tab.
+    pub(crate) fn tabs_kept(&self, cx: &App) -> (Vec<TabKept>, usize) {
+        let file = |library: &str, paper: &str| {
+            let lib = self.lib.iter().chain(self.parked.iter()).find(|lib| lib.info.id == library && !lib.info.draft)?;
+            lib.windows.iter().find(|open| open.paper == paper).map(|open| open.view.read(cx).resource_id().to_string())
+        };
+        let (gathered, on) = self.reading.and_then(|open| open.read(cx).ok()).map(|reader| reader.tabs()).unwrap_or_default();
+        let mut kept: Vec<TabKept> = vec![];
+        let mut read = 0;
+        for (at, (library, paper)) in gathered.iter().enumerate() {
+            let Some(file) = file(library, paper) else { continue };
+            if at == on { read = kept.len() }
+            kept.push(TabKept { library: library.clone(), paper: paper.clone(), file });
+        }
+        for lib in self.lib.iter().chain(self.parked.iter()).filter(|lib| !lib.info.draft) {
+            for open in lib.windows.iter().filter(|open| !gathered.iter().any(|(library, paper)| *library == lib.info.id && *paper == open.paper)) {
+                kept.push(TabKept { library: lib.info.id.clone(), paper: open.paper.clone(), file: open.view.read(cx).resource_id().to_string() });
+            }
+        }
+        (kept, read)
+    }
+
+    /// The tabs of the last session open again, in their order, the one that was read in front: each the file that
+    /// was read in it, at the place it was left at. The keyboard and the front stay with the library's window. A
+    /// library, a paper or a file gone since, and a library hidden now, is passed over without a word. The papers an
+    /// earlier build read in windows of their own (`Session::readers`, of the library it was in) are tabs too.
+    pub(crate) fn reopen_tabs(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) {
+        let earlier = session.readers.iter().map(|kept| TabKept { library: session.library.clone(), paper: kept.paper.clone(), file: kept.file.clone() });
+        let tabs: Vec<TabKept> = session.tab_papers.iter().cloned().chain(earlier).collect();
+        let mut front = None;
+        for (at, tab) in tabs.iter().enumerate() {
+            if tab.library.is_empty() || self.settings.hides(&tab.library) || !self.libraries.iter().any(|info| info.id == tab.library && !info.draft) { continue }
+            if crate::windows::holder(&tab.library, cx.entity_id(), cx).is_some() || !self.load_aside(&tab.library, window, cx) { continue }
+            let place = self.reading_opening(window, cx);
+            let opened = self.in_library(&tab.library, cx, |this, cx| this.lib.as_ref().is_some_and(|lib| lib.paper(&tab.paper).is_some() && lib.pdf_file(&tab.paper).is_some()) && this.open_tab(&tab.paper, Some(&tab.file), place, false, cx)).unwrap_or(false);
+            if opened && at == session.tab_on { front = Some((tab.library.clone(), tab.paper.clone())) }
+        }
+        if let (Some(open), Some((library, paper))) = (self.reading, front) { open.update(cx, |reader, window, cx| reader.turn_to(&library, &paper, window, cx)).ok(); }
+        cx.notify();
     }
 
     /// Where the reading window opens: where it last stood, and never kept, in the middle of another screen than the
-    /// library's window's while there is one.
+    /// library's window's while there is one. (Where a tab moved out opens is `frames::apart_opening`.)
     fn reading_opening(&self, window: &Window, cx: &App) -> (WindowBounds, Option<DisplayId>) {
         let (bounds, display, _) = self.paper_opening_at(&self.frames.reading, window, cx);
         (bounds, display)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: that would bring in gpui's own `test` attribute.
+    use super::tab_label;
+    use wisp_core::model::Paper;
+
+    /// Who and when come first on a tab, so two papers whose titles begin alike are told apart where the tab cuts them.
+    #[test]
+    fn a_tab_says_who_and_when_before_the_title() {
+        let of = |authors: &str, year: Option<i32>, title: &str| Paper { authors: authors.into(), year, title: title.into(), ..Default::default() };
+        assert_eq!(tab_label(&of("Vaswani, Ashish; Shazeer, Noam", Some(2017), "Attention Is All You Need")), "Vaswani 2017 · Attention Is All You Need");
+        assert_eq!(tab_label(&of("Benfey PN; Ohler U", Some(2022), "A single-cell atlas")), "Benfey 2022 · A single-cell atlas");
+        // One of them missing, the other stands alone; neither (a PDF just handed over), the title as it is.
+        assert_eq!(tab_label(&of("Devlin, Jacob", None, "BERT")), "Devlin · BERT");
+        assert_eq!(tab_label(&of("", Some(1997), "Long Short-Term Memory")), "1997 · Long Short-Term Memory");
+        assert_eq!(tab_label(&of("", None, "maize-ligule-MOESM1")), "maize-ligule-MOESM1");
     }
 }

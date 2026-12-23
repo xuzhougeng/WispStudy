@@ -500,7 +500,7 @@ pub enum Cmd {
     KeepPane,
     /// A paper kept beside becomes the paper on show, in the pane where it is (`Workspace::work_in_pane`).
     WorkInPane(String),
-    /// Read this paper in a window of its own (#194).
+    /// Read this paper apart from the library's window, in a tab of the reading window (#194, #874).
     PaperWindow(String),
     /// 版面: one chosen, the window kept as one, those kept looked over (`layouts.rs`).
     Layout(crate::layouts::Do),
@@ -2087,7 +2087,7 @@ impl Workspace {
                 self.room_for_panes(window, cx);
             }
             Cmd::KeepPane => self.keep_pane(window, cx),
-            Cmd::PaperWindow(paper) => self.open_paper_window(paper, window, cx),
+            Cmd::PaperWindow(paper) => self.open_paper_tab(paper, window, cx),
             Cmd::ClosePane(paper) => {
                 // The pane of the paper on show: the one after it is worked in from here on (the one before, when it is the last).
                 if self.lib.as_ref().is_some_and(|lib| lib.selected.as_deref() == Some(paper.as_str())) {

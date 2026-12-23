@@ -550,16 +550,26 @@ pub struct Session {
     /// gone back to (`Settings::restore_session`).
     #[serde(skip_serializing_if = "frame_unkept")]
     pub window: crate::screens::Frame,
-    /// Where a paper's own window last stood: the next one opens there.
+    /// Where a tab moved to a window of its own last stood (移到单独窗口): the next one opens there.
     #[serde(skip_serializing_if = "frame_unkept")]
     pub reader: crate::screens::Frame,
-    /// Where the reading window last stood (the PDFs handed over from outside, a tab each): it opens there.
+    /// Where the reading window last stood (the papers read apart from the library's window, a tab each): it opens there.
     #[serde(skip_serializing_if = "frame_unkept")]
     pub tabs: crate::screens::Frame,
-    /// The papers read in windows of their own, each with the file read and where its window stood: they open
-    /// again with the library.
+    /// The papers an earlier build read in windows of their own (of `library`): they come back as tabs once, and
+    /// are not written again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub readers: Vec<crate::screens::PaperFrame>,
+    /// The tabs of the reading window, in their order, those of libraries only (a PDF handed over and in no library
+    /// is a look, `glance`): they open again at the next start, and `tab_on` is the one that was read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tab_papers: Vec<crate::screens::TabKept>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tab_on: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 fn frame_unkept(frame: &crate::screens::Frame) -> bool {
@@ -1532,9 +1542,12 @@ mod tests {
         // Where the window was is kept beside it; a file that cannot be read is the home page.
         let frame = crate::screens::Frame { screen: "S1".into(), x: -200, y: 40, w: 1200, h: 800, state: "maximized".into() };
         let readers = vec![crate::screens::PaperFrame { paper: "P2".into(), file: "F2".into(), frame: crate::screens::Frame { state: String::new(), ..frame.clone() } }];
-        let session = Session { library: "L1".into(), page: "write".into(), paper: "P1".into(), tab: "pdf".into(), wide: true, reading: false, conversation: "C1".into(), window: frame.clone(), reader: Default::default(), tabs: crate::screens::Frame { state: String::new(), x: 300, ..frame }, readers };
+        let session = Session { library: "L1".into(), page: "write".into(), paper: "P1".into(), tab: "pdf".into(), wide: true, reading: false, conversation: "C1".into(), window: frame.clone(), reader: Default::default(), tabs: crate::screens::Frame { state: String::new(), x: 300, ..frame }, readers, tab_papers: vec![crate::screens::TabKept { library: "L2".into(), paper: "P7".into(), file: "F7".into() }, crate::screens::TabKept { library: "L1".into(), paper: "P1".into(), file: "F1".into() }], tab_on: 1 };
         session.save(&dir.join("session.json")).unwrap();
         assert_eq!(Session::load(&dir.join("session.json")), session);
+        // No tabs, and the first of them read, are not written; one of an earlier build has none.
+        let none = serde_json::to_string(&Session { library: "L1".into(), ..Default::default() }).unwrap();
+        assert!(!none.contains("tabPapers") && !none.contains("tab_papers") && !none.contains("tabOn") && !none.contains("tab_on"), "{none}");
         // A window whose place was never kept is not written, and the home page with nothing kept is as short as it was.
         assert!(!std::fs::read_to_string(dir.join("session.json")).unwrap().contains("\"reader\""));
         assert!(!serde_json::to_string(&Session::default()).unwrap().contains("window"));

@@ -1165,9 +1165,9 @@ impl Workspace {
             let (keep, width) = button("pdf-pin", Some("pin"), "pin", t("留在旁边"), bar.keep, Some(tip.to_string()), named);
             put((keep.on_click(self.on(Cmd::KeepPane, cx)), width));
         }
-        // This paper in a window of its own: the library's window is free for the list (#194).
+        // This paper in a tab of the reading window: the library's window is free for the list (#194, #874).
         if has && tools {
-            let (apart, width) = button("pdf-window", None, "app-window", t("新窗口"), false, Some(t("在新窗口中阅读：文献库的窗口留给列表和别的文献").to_string()), named);
+            let (apart, width) = button("pdf-window", None, "app-window", t("阅读窗口"), false, Some(t("在阅读窗口中打开：每篇一个标签，文献库的窗口留给列表和别的文献").to_string()), named);
             put((apart.on_click(self.on(Cmd::PaperWindow(bar.paper_id.clone()), cx)), width));
         }
         // Floating, the column has it; a file that could not be read keeps it here, the way to read it elsewhere.

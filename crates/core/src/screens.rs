@@ -30,13 +30,23 @@ pub struct Frame {
     pub state: String,
 }
 
-/// A paper read in a window of its own when the app was last seen: the file read there and where the window stood.
+/// A paper read in a window of its own when an earlier build was last seen (#194): the file read there and where the
+/// window stood. Read, so that such a paper comes back, as a tab of the reading window (`TabKept`); no longer written.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PaperFrame {
     pub paper: String,
     pub file: String,
     pub frame: Frame,
+}
+
+/// A tab of the reading window when the app was last seen: a paper of a library, and the file of it that was read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TabKept {
+    pub library: String,
+    pub paper: String,
+    pub file: String,
 }
 
 /// How much of a window's top edge has to lie on its screen, and how far over the screen's lower edge, for the

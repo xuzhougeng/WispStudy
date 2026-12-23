@@ -41,16 +41,15 @@ pub struct Pinned {
     pub facing: Option<crate::facing::Facing>,
 }
 
-/// A paper read in a window of its own (#194, `reader.rs`): the viewer is made and kept here, so what it does
-/// goes where the PDF in the panel's goes.
+/// A paper read apart from the library's window (#194, #874; `reader.rs`, `reading.rs`), in a tab of the reading
+/// window or in a window a tab was moved out to: the viewer is made and kept here, so what it does goes where the
+/// PDF in the panel's goes. It is not closed when its library is left, and keeps the library off screen instead.
 pub struct PaperWindow {
     pub paper: String,
     pub view: Entity<PdfView>,
     pub(crate) _events: Subscription,
+    /// The window it is read in.
     pub window: WindowHandle<crate::reader::Reader>,
-    /// A tab of the reading window (`reading.rs`), which papers of other libraries are read in too: it is not closed
-    /// when its library is left, and keeps the library off screen instead.
-    pub tab: bool,
 }
 
 /// The most papers pinned beside the one on show: a layout has at most `MAX_COLUMNS` panes.
@@ -252,11 +251,10 @@ impl Workspace {
                     let library = lib.info.id.clone();
                     open.window.update(cx, |reader, _, cx| reader.show(&library, &paper, view, cx)).ok();
                 }
-                None if lib.windows[at].tab => {
+                None => {
                     let library = lib.info.id.clone();
                     self.close_tab(&library, &paper, cx);
                 }
-                None => { let closed = lib.windows.remove(at); closed.window.update(cx, |_, window, _| window.remove_window()).ok(); }
             }
         }
         cx.notify();
