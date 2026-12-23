@@ -153,6 +153,9 @@ impl Line {
         }
     }
 
+    /// The look most of its words have.
+    pub fn base(&self) -> usize { self.base }
+
     /// Whether there is something to translate.
     pub fn empty(&self) -> bool {
         self.sent.is_empty()

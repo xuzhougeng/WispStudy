@@ -6,6 +6,8 @@
 //! Whether the glyphs could be taken out is not taken on trust: the file is read again, and a page where one that
 //! should have stayed is gone or stands elsewhere keeps its content, with the words covered instead (`cover`).
 
+pub(super) mod kept;
+
 use super::content::{self, Content, Drawn};
 use super::fonts::{Fonts, Letter, Style};
 use super::tags::{Atom, Line, Node};
@@ -137,6 +139,8 @@ struct Page {
     content: Option<Content>,
     bytes: Vec<u8>,
     drawings: Vec<Drawing>,
+    /// The glyphs as the reader's paragraphs are made of them (`kept`).
+    marks: Vec<Mark>,
 }
 
 /// A formula among words, or a letter that cannot be told: glyphs that are set again as they are.
@@ -169,6 +173,9 @@ struct Passage {
     skip: bool,
 }
 
+/// What is set in a passage's place: as it was said, and as it is set (`run`).
+struct Put { passage: usize, said: String, text: String }
+
 pub(super) struct File {
     doc: Document,
     pages: Vec<Page>,
@@ -194,6 +201,13 @@ pub(super) fn small(text: &str, raised: bool) -> Option<String> {
 }
 
 pub(super) fn read(data: Vec<u8>) -> Result<File> {
+    let (doc, pages) = opened(data)?;
+    let passages = passages(&pages);
+    Ok(File { doc, pages, passages })
+}
+
+/// A file with its pages read, its paragraphs not looked for yet.
+fn opened(data: Vec<u8>) -> Result<(Document, Vec<Page>)> {
     const LOCKED: &str = "这个 PDF 带有密码或权限保护，译文另存一份会去掉它的保护。";
     let pdf = std::panic::catch_unwind(|| Pdf::new(data.clone())).unwrap_or(Err(LoadPdfError::Invalid)).map_err(|err| match err {
         LoadPdfError::Decryption(_) => anyhow::anyhow!(LOCKED),
@@ -208,7 +222,7 @@ pub(super) fn read(data: Vec<u8>) -> Result<File> {
     let decode = |id: ObjectId| pdf.xref().get::<HayroStream<'_>>(ObjectIdentifier::new(id.0, id.1.into()))?.decoded_data().ok().map(|data| data.into_owned());
     let pages: Vec<Page> = pdf.pages().iter().zip(ids).zip(places).map(|((page, id), place)| {
         let read = glyphs(page, &cache);
-        let (_, drawings) = pdftext::page_drawn(page, &cache);
+        let (marks, drawings) = pdftext::page_drawn(page, &cache);
         let bytes = page.page_stream().unwrap_or_default().to_vec();
         let resources = inherited(&doc, id, b"Resources").and_then(|own| content::direct(&doc, &own)).unwrap_or_default();
         let content = content::read(&doc, &decode, bytes.clone(), resources).and_then(|mut content| content.matched(&drawn(&read.all), &read.runs).then_some(content));
@@ -222,13 +236,12 @@ pub(super) fn read(data: Vec<u8>) -> Result<File> {
                 if let Some(serif) = serif_name(&show.face) { glyph.serif = serif }
             });
         }
-        Page { id, size: page.render_dimensions(), to_pdf: place.to_pdf, glyphs, content, bytes, drawings }
+        Page { id, size: page.render_dimensions(), to_pdf: place.to_pdf, glyphs, content, bytes, drawings, marks }
     }).collect();
     let (told, untold) = pages.iter().flat_map(|page| &page.glyphs).fold((0, 0), |(told, untold), glyph| if glyph.text.is_some() { (told + 1, untold) } else { (told, untold + 1) });
     if told + untold == 0 { bail!("这个 PDF 里没有文字，像是扫描件。先对它做「文字识别」，识别出的文字可以在论文的「对照译文」里翻译。") }
     if untold > told { bail!(crate::fulltext::NO_ENCODING) }
-    let passages = passages(&pages);
-    Ok(File { doc, pages, passages })
+    Ok((doc, pages))
 }
 
 fn drawn(glyphs: &[Glyph]) -> Vec<Drawn> { glyphs.iter().map(|glyph| Drawn { code: glyph.code, width: glyph.width }).collect() }
@@ -263,20 +276,34 @@ fn walls(page: &Page) -> Vec<(f32, f32, f32)> {
     }).collect()
 }
 
+/// Whether two neighbours on one line are two texts.
+fn parted(walls: &[(f32, f32, f32)], last: &Mark, next: &Mark) -> bool {
+    let size = last.size.max(next.size);
+    next.x0 - last.x1 > size * CELLS || walls.iter().any(|(x, top, bottom)| *x > last.x1 - size * 0.1 && *x < next.x0 + size * 0.1 && *top < next.y - size * 0.3 && *bottom > next.y)
+}
+
+/// Where the figures of a page are.
+fn figures(page: &Page, marks: &[Mark]) -> Vec<[f32; 4]> {
+    let (shown, alone) = figref::seen(marks, &page.drawings, page.size, None);
+    shown.into_iter().filter(|shown| shown.key.kind != figref::Kind::Table).filter_map(|shown| shown.figure).chain(alone).collect()
+}
+
+/// Whether the middle of a box is in one of these.
+fn inside(boxes: &[[f32; 4]], [x0, y0, x1, y1]: [f32; 4]) -> bool {
+    let (x, y) = ((x0 + x1) / 2., (y0 + y1) / 2.);
+    boxes.iter().any(|[a, b, c, d]| x > *a && x < *c && y > *b && y < *d)
+}
+
 fn passages(pages: &[Page]) -> Vec<Passage> {
     let mut found: Vec<Found> = vec![];
     let mut figures: Vec<Vec<[f32; 4]>> = vec![];
     for (at, page) in pages.iter().enumerate() {
         let (marks, own) = marks(page);
         let walls = walls(page);
-        let parted = |last: &Mark, next: &Mark| {
-            let size = last.size.max(next.size);
-            next.x0 - last.x1 > size * CELLS || walls.iter().any(|(x, top, bottom)| *x > last.x1 - size * 0.1 && *x < next.x0 + size * 0.1 && *top < next.y - size * 0.3 && *bottom > next.y)
-        };
+        let parted = |last: &Mark, next: &Mark| parted(&walls, last, next);
         found.extend(pdftext::paragraphs_of(&marks, Some(&parted)).into_iter().map(|(paragraph, lines)| Found { page: at, paragraph, lines: lines.into_iter().map(|line| own[line].to_vec()).collect() }));
         run_in(pages, &mut found, at);
-        let (shown, alone) = figref::seen(&marks, &page.drawings, page.size, None);
-        figures.push(shown.into_iter().filter(|shown| shown.key.kind != figref::Kind::Table).filter_map(|shown| shown.figure).chain(alone).collect());
+        figures.push(self::figures(page, &marks));
     }
     // What stands at one height on page after page: running heads, page numbers.
     let shape = |found: &Found| (found.paragraph.text.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect::<String>().to_lowercase(), (found.paragraph.rect[1] / 6.).round() as i32);
@@ -295,9 +322,7 @@ fn passages(pages: &[Page]) -> Vec<Passage> {
         let short = one.paragraph.lines <= 2 && text.chars().count() <= 120;
         let heading = short && (one.paragraph.bold || one.paragraph.size > body * 1.12);
         let furniture = seen[&shape(one)].len() >= 3;
-        let [x0, y0, x1, y1] = one.paragraph.rect;
-        let (x, y) = ((x0 + x1) / 2., (y0 + y1) / 2.);
-        let within = figures[one.page].iter().any(|[a, b, c, d]| x > *a && x < *c && y > *b && y < *d);
+        let within = inside(&figures[one.page], one.paragraph.rect);
         // A running head is large too, and is no end of a list that goes on over the page; and a figure may have a
         // label 「Reference」 in it.
         if short && !within && let Some(opens) = reference_heading(text, heading && one.paragraph.size >= body - 0.3).filter(|opens| *opens || !furniture) {
@@ -700,15 +725,23 @@ impl File {
     }
 
     pub fn write(&self, said: &dyn Fn(usize) -> Option<String>, both: bool, to: &str, ground: Ground) -> Result<Written> {
+        let done = (0..self.passages.len()).filter_map(|at| {
+            let line = &self.passages[at].line;
+            let said = said(at).filter(|said| !said.trim().is_empty() && !same(said, &line.sent))?;
+            Some(Put { passage: at, text: line.written(&said, false, &run), said })
+        }).collect();
+        self.set(done, both, to, ground)
+    }
+
+    fn set(&self, done: Vec<Put>, both: bool, to: &str, ground: Ground) -> Result<Written> {
         let wide = matches!(to, "zh" | "ja");
         let mut fonts = Fonts::new(to);
         if !fonts.ready(to) { bail!("这台电脑上没有找到能写译文的字体，PDF 的译文排不出来。") }
-        let done: Vec<(usize, String)> = (0..self.passages.len()).filter_map(|at| Some((at, said(at).filter(|said| !said.trim().is_empty() && !same(said, &self.passages[at].line.sent))?))).collect();
         if done.is_empty() { bail!("没有可以写进文件的译文。") }
 
         // The words taken out, page by page, and the file read again to see that nothing else went.
         let mut gone: Vec<HashSet<usize>> = vec![HashSet::new(); self.pages.len()];
-        for (at, _) in &done { for part in &self.passages[*at].parts { gone[part.page].extend(&part.glyphs) } }
+        for put in &done { for part in &self.passages[put.passage].parts { gone[part.page].extend(&part.glyphs) } }
         let mut doc = self.doc.clone();
         let mut bare: Vec<Option<(Vec<u8>, Dictionary)>> = self.pages.iter().zip(&gone).map(|(page, gone)| {
             if gone.is_empty() { return None }
@@ -720,17 +753,17 @@ impl File {
         let columns: Vec<Vec<[f32; 4]>> = (0..self.pages.len()).map(|page| self.passages.iter().flat_map(|passage| &passage.parts).filter(|part| part.page == page && part.lines >= 3).map(|part| part.rect).collect()).collect();
         struct Set { passage: usize, cells: Vec<Cell>, rooms: Vec<Room>, size: f32 }
         let mut sets: Vec<Set> = vec![];
-        for (at, said) in &done {
-            let passage = &self.passages[*at];
+        for put in &done {
+            let passage = &self.passages[put.passage];
             // A formula is set again with its own glyphs, which only a page that could be read by its operators gives.
             let copy = passage.things.iter().any(|thing| bare[thing.page].is_none() && self.pages[thing.page].content.is_none());
-            let mut text = passage.line.written(said, false, &run);
+            let mut text = put.text.clone();
             if copy { for (nth, thing) in passage.things.iter().enumerate() { text = text.replace(&format!("\u{2}{}", char::from_u32(0x100 + nth as u32).unwrap_or(' ')), &thing.glyphs.iter().filter_map(|glyph| self.pages[thing.page].glyphs[*glyph].text.clone()).collect::<String>()) } }
             let cells = cells(&mut fonts, &text, passage, wide);
             if cells.is_empty() { continue }
             let rooms: Vec<Room> = passage.parts.iter().map(|part| room(&self.pages, passage, part, &columns[part.page])).collect();
             let size = fitted(&cells, passage, &rooms, wide);
-            sets.push(Set { passage: *at, cells, rooms, size });
+            sets.push(Set { passage: put.passage, cells, rooms, size });
         }
         let mut common: HashMap<i32, Vec<f32>> = HashMap::new();
         for set in &sets { if self.passages[set.passage].parts.iter().any(|part| part.lines >= 2) { common.entry((self.passages[set.passage].size * 2.).round() as i32).or_default().push(set.size) } }
@@ -760,7 +793,7 @@ impl File {
         for (at, page) in self.pages.iter().enumerate() {
             if gone[at].is_empty() && !both { continue }
             self.put(&mut doc, page, bare[at].take(), &over[at], &fonts, both)?;
-            if !both { unlinked(&mut doc, page, self.passages.iter().zip(0..).filter(|(_, nth)| done.iter().any(|(at, _)| at == nth)).flat_map(|(passage, _)| &passage.parts).filter(|part| part.page == at)) }
+            if !both { unlinked(&mut doc, page, self.passages.iter().zip(0..).filter(|(_, nth)| done.iter().any(|put| put.passage == *nth)).flat_map(|(passage, _)| &passage.parts).filter(|part| part.page == at)) }
         }
         self.said_elsewhere(&mut doc, &done, to, both);
         for id in crate::shrink::unused(&doc) { doc.objects.remove(&id); }
@@ -890,10 +923,10 @@ impl File {
 
     /// What else of the file says its words: the outline, which is translated where it says what a heading does, and
     /// the tagged text, which would still read the original aloud.
-    fn said_elsewhere(&self, doc: &mut Document, done: &[(usize, String)], to: &str, both: bool) {
+    fn said_elsewhere(&self, doc: &mut Document, done: &[Put], to: &str, both: bool) {
         let plain = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
         if !both {
-            let titles: HashMap<String, String> = done.iter().filter(|(at, _)| self.passages[*at].parts[0].lines <= 3).map(|(at, said)| (plain(&tags::plain(&self.passages[*at].line.sent)), tags::plain(said))).collect();
+            let titles: HashMap<String, String> = done.iter().filter(|put| self.passages[put.passage].parts[0].lines <= 3).map(|put| (plain(&tags::plain(&self.passages[put.passage].line.sent)), tags::plain(&put.said))).collect();
             let root = doc.catalog().ok().and_then(|catalog| catalog.get(b"Outlines").and_then(Object::as_reference).ok());
             let (mut todo, mut seen) = (root.into_iter().collect::<Vec<_>>(), HashSet::new());
             while let Some(id) = todo.pop() {

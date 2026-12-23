@@ -64,6 +64,7 @@ mod detail;
 mod diagram;
 mod extract;
 mod facing;
+mod facing_pdf;
 mod figures;
 mod pdf_figures;
 mod pdf_mode;

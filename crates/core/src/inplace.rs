@@ -6,7 +6,8 @@
 //! - `office`  .docx and .pptx
 //! - `md`      .md
 //! - `epub`    .epub
-//! - `pdf`     .pdf: the words taken out of the page (`content`) and others set in their boxes, in the fonts of `fonts`
+//! - `pdf`     .pdf: the words taken out of the page (`content`) and others set in their boxes, in the fonts of `fonts`;
+//!   `pdf::kept` sets the translations 对照译文 has kept already
 //!
 //! What is common is here: the paragraphs worth asking about (`Document::wanted`), several of them to a request
 //! (`chunks`), what the request says (`instructions`), and the answer read back (`read_answer`). Who sends the
@@ -82,6 +83,23 @@ pub struct Written {
     pub covered: usize,
     /// Paragraphs of a PDF whose words are smaller than can be read well.
     pub small: usize,
+}
+
+/// A PDF written with the translations 对照译文 has kept (`kept_pdf`).
+#[derive(Debug, Default)]
+pub struct Kept {
+    pub written: Written,
+    /// Paragraphs without a translation, in their own words.
+    pub left: usize,
+    /// Which paragraphs have one the page has no place for (`pdf::kept`), in their own words too.
+    pub unplaced: Vec<usize>,
+}
+
+/// A PDF with the translations of the paragraphs the reader found in it (`translation::passages`) set in their places, or
+/// beside the original with `both`. Nothing is asked for: `said` is a paragraph's translation by its place among them,
+/// none where there is none yet.
+pub fn kept_pdf<'a>(data: Vec<u8>, passages: &[crate::translation::Passage], said: &dyn Fn(usize) -> Option<&'a str>, both: bool, ground: Ground) -> Result<Kept> {
+    pdf::kept::write(data, passages, said, both, ground)
 }
 
 /// The colour a page has at a place (points from its top left), for a page whose words can only be covered: the page's

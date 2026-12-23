@@ -573,6 +573,8 @@ pub enum Cmd {
     FacingStop,
     /// The translation of a file (its resource id) kept as a file of its own: Word, else Markdown.
     SaveFacing(String, bool),
+    /// The same as a PDF laid out as the original is, beside it on wider pages when true.
+    SaveFacingPdf(String, bool),
     // Custom fields
     ManageFields,
     EditField(String),
@@ -2183,6 +2185,7 @@ impl Workspace {
             Cmd::FacingRunPane(paper) => self.run_pinned_facing(&paper, cx),
             Cmd::FacingStop => self.stop_facing(cx),
             Cmd::SaveFacing(file, word) => self.save_facing(&file, word, None, cx),
+            Cmd::SaveFacingPdf(file, both) => self.save_facing_pdf(&file, both, None, cx),
             Cmd::DismissBatchTranslation => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.translation_run.as_ref().is_some_and(|run| !run.batch.running())) { lib.translation_run = None }
             }
