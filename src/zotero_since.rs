@@ -87,7 +87,7 @@ impl Since {
 fn name_of(key: &str) -> &'static str {
     match key {
         TAGS => t("标签"),
-        PDFS => "PDF",
+        PDFS => t("文件"),
         key => since::FIELDS.iter().find(|(field, _)| *field == key).map_or("", |(_, name)| t(name)),
     }
 }
@@ -184,6 +184,7 @@ impl Workspace {
             Some((path, Why::Missing)) if path.as_os_str().is_empty() => self.fail(t("还不知道 Zotero 数据库在这台电脑上的哪里。用「从 Zotero 导入…」选一次，之后就能看到更新。"), cx),
             Some((path, Why::Missing)) => { let path = path.display(); self.fail(tf!("Zotero 数据库不在原来的位置了：{path}。用「从 Zotero 导入…」选它现在的位置，之后就从那里看更新。", "The Zotero database is no longer at {path}. Choose where it is now with Import from Zotero…, and updates are read from there."), cx) }
             Some((_, Why::Busy)) => self.fail(t("Zotero 正在写入数据库，等它同步完再看一次。"), cx),
+            Some((_, Why::Held)) => self.fail(t("Zotero 正在运行，占着数据库不让读。退出 Zotero（只关窗口不够）再看一次。"), cx),
             Some((_, Why::Unreadable(error))) => self.fail(tf!("读不了 Zotero 数据库：{error}", "The Zotero database could not be read: {error}"), cx),
             None if gone > 0 => self.say(tn!("Zotero 里没有新增或改动；有 {n} 篇在 Zotero 里已经删除，这里的保留。", "Nothing new or changed in Zotero. Deleted there and kept here: {n}.", gone, "paper"), cx),
             None => self.say(t("Zotero 里没有新增或改动。"), cx),
@@ -216,7 +217,7 @@ impl Workspace {
         for (changed, on) in since.found.changed.iter_mut().zip(&since.changed) {
             changed.fields.retain(|field| on.contains(field.key));
             if !on.contains(TAGS) { changed.tags_added.clear(); changed.tags_removed.clear() }
-            if !on.contains(PDFS) { changed.pdfs.clear() }
+            if !on.contains(PDFS) { changed.pdfs.clear(); changed.replaced.clear() }
         }
         since.found.changed.retain(|changed| !changed.keys().is_empty());
         since.changed.retain(|on| !on.is_empty());
@@ -293,7 +294,7 @@ impl Workspace {
                 if let Some(year) = paper.year { line.push(year.to_string()) }
                 if !paper.journal.is_empty() { line.push(paper.journal.clone()) }
                 let pdfs = fresh.entry.pdfs.iter().filter(|pdf| pdf.file.is_ok()).count();
-                if pdfs > 0 { line.push(tn!("{n} 个 PDF", "{n}", pdfs, "PDF")) }
+                if pdfs > 0 { line.push(tn!("{n} 个文件", "{n}", pdfs, "file")) }
                 listed.push(div().flex().flex_none().items_start().gap(px(12.)).px(px(10.)).py(px(8.)).border_b_1().border_color(Theme::line())
                     .child(tick(SharedString::from(format!("zotero-since-new-{i}")), since.new[i], Do::New(i), cx))
                     .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.))
@@ -317,8 +318,15 @@ impl Workspace {
                                 .when(!changed.tags_removed.is_empty(), |d| d.child(small(tf!("去掉 {}", "Remove {}", list(&changed.tags_removed)), Theme::text_secondary())))
                         }
                         _ => {
-                            let names = changed.pdfs.iter().filter_map(|pdf| pdf.file.as_ref().ok()?.file_name().map(|name| name.to_string_lossy().to_string())).collect::<Vec<_>>();
-                            div().min_w_0().child(small(tf!("新附的 {}", "Newly attached: {}", names.join(if crate::i18n::is_english() { ", " } else { "、" })), Theme::text()))
+                            let names = |pdfs: &mut dyn Iterator<Item = &wisp_core::zotero::Pdf>| pdfs.filter_map(|pdf| pdf.file.as_ref().ok()?.file_name().map(|name| name.to_string_lossy().to_string())).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
+                            let new = names(&mut changed.pdfs.iter());
+                            // One the person marked stays as it is, with the new one beside it; any other gives up its place.
+                            let swapped = names(&mut changed.replaced.iter().filter(|one| !one.marked).map(|one| &one.pdf));
+                            let beside = names(&mut changed.replaced.iter().filter(|one| one.marked).map(|one| &one.pdf));
+                            div().flex().flex_col().min_w_0()
+                                .when(!new.is_empty(), |d| d.child(small(tf!("新附的 {new}", "Newly attached: {new}"), Theme::text())))
+                                .when(!swapped.is_empty(), |d| d.child(small(tf!("{swapped} 在 Zotero 里换了内容：勾选后换成新的，旧文件移到 removed 文件夹。", "{swapped} is another file in Zotero now: when ticked, it takes the old one’s place, which goes to the removed folder."), Theme::text())))
+                                .when(!beside.is_empty(), |d| d.child(small(tf!("{beside} 在 Zotero 里换了内容：你在这里的文件上做过标注或剪过图，它会保留，新的附在旁边。", "{beside} is another file in Zotero now: the one here has your marks or figures cut from it, so it stays and the new one is added beside it."), Theme::text())))
                         }
                     };
                     div().flex().items_start().gap(px(10.))

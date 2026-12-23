@@ -3,8 +3,9 @@
 
 use crate::model::{Paper, clean_strings, normalize_doi, normalize_pmid, strip_markup};
 use crate::store::Store;
-use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use crate::structure::is_cjk;
+use anyhow::{Result, anyhow, bail};
+use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -18,7 +19,7 @@ pub struct Item {
     pub key: String,
 }
 
-/// A PDF of an item: the attachment's key in Zotero, and the file, or why there is none to copy.
+/// A file of an item to be read here, a PDF or an EPUB: the attachment's key in Zotero, and the file, or why there is none to copy.
 #[derive(Clone, Debug)]
 pub struct Pdf {
     pub key: String,
@@ -62,6 +63,9 @@ pub struct Row {
     pub files_added: usize,
     pub files_existing: usize,
     pub file_ids: Vec<String>,
+    /// Which attachment (its key in Zotero) became which file here.
+    #[serde(skip)]
+    pub came: Vec<(String, String)>,
     /// Of a paper already here, the fields brought up to what Zotero has now, the tags and the PDFs among them (`since::update`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub updated: Vec<String>,
@@ -135,20 +139,19 @@ pub const MY_LIBRARY: &str = "我的文库";
 /// annotations or what is in Zotero's trash. `?1` is one `libraryID`, or NULL for all of them.
 const ITEMS: &str = "FROM items i JOIN itemTypes t USING(itemTypeID) JOIN libraries l USING(libraryID) WHERE l.type IN ('user', 'group') AND t.typeName NOT IN ('attachment', 'note', 'annotation') AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = i.itemID) AND (?1 IS NULL OR i.libraryID = ?1)";
 
-/// A read transaction includes committed WAL data and keeps all queries on the
-/// same snapshot. Do not use `immutable=1`, which would ignore Zotero's WAL.
+/// Read from a copy, as every reader here does (`since::copied`), so a Zotero that is running is no obstacle.
 /// `library` is one `Library::id`; `None` reads every library.
 /// `collections` (`Collection::id`) narrows it to the items in them or their subcollections; empty is the whole library.
 pub fn read(path: &Path, library: Option<i64>, collections: &[i64]) -> Result<Import> {
-    explained(snapshot(path).and_then(|db| {
-        let tree = Tree::read(&db)?;
+    explained(path, |db| {
+        let tree = Tree::read(db)?;
         let wanted = (!collections.is_empty()).then(|| tree.items(collections));
-        let mut imported = read_items(&db, &tree, folder(path), library, wanted.as_ref())?;
+        let mut imported = read_items(db, &tree, folder(path), library, wanted.as_ref())?;
         imported.path = path.to_path_buf();
-        imported.scopes = scopes(&db, &tree, library, collections)?;
-        imported.items = every_item(&db)?;
+        imported.scopes = scopes(db, &tree, library, collections)?;
+        imported.items = every_item(db)?;
         Ok(imported)
-    }))
+    })
 }
 
 /// The data folder a database is in, where `storage` lies beside it.
@@ -184,10 +187,10 @@ fn every_item(db: &Connection) -> Result<HashSet<Item>> {
 /// The collections of every library `libraries` lists, a library's after one another as Zotero shows
 /// them: each followed by its subcollections, names in alphabetical order. Collections in Zotero's trash are left out.
 pub fn collections(path: &Path) -> Result<Vec<Collection>> {
-    explained(snapshot(path).and_then(|db| {
-        let tree = Tree::read(&db)?;
-        Ok(list_libraries(&db)?.iter().flat_map(|library| tree.listed(library.id)).collect())
-    }))
+    explained(path, |db| {
+        let tree = Tree::read(db)?;
+        Ok(list_libraries(db)?.iter().flat_map(|library| tree.listed(library.id)).collect())
+    })
 }
 
 /// The collections a caller named, each by its `id`, its path (`植物/根`) or its name when only one has it.
@@ -220,7 +223,7 @@ pub fn choose_collections(collections: &[Collection], wanted: &[String]) -> Resu
 
 /// The libraries `read` can import, the person's own first, then the groups by name.
 pub fn libraries(path: &Path) -> Result<Vec<Library>> {
-    explained(snapshot(path).and_then(|db| list_libraries(&db)))
+    explained(path, list_libraries)
 }
 
 /// The library a caller named: its `id`, a group's id at zotero.org, a group's name, or
@@ -248,18 +251,15 @@ pub fn choose(libraries: &[Library], wanted: &str) -> Result<Option<i64>> {
     }
 }
 
-fn explained<T>(result: Result<T>) -> Result<T> {
-    result.map_err(|error| {
-        if is_locked(&error) {
-            error.context("Zotero 数据库正在被占用。请在 Zotero 中选择「退出」，等待 Zotero 后台进程结束，再重新导入同一个 zotero.sqlite；仅关闭窗口可能仍在后台运行。")
-        } else {
-            error.context("无法读取 Zotero 数据库，请选择 Zotero 6 / 7 数据目录中的 zotero.sqlite（不是导出文件或 Wisp Study 数据库）")
-        }
-    })
-}
-
-fn is_locked(error: &anyhow::Error) -> bool {
-    matches!(error.downcast_ref::<rusqlite::Error>(), Some(rusqlite::Error::SqliteFailure(code, _)) if matches!(code.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked))
+/// What `read` makes of a copy of the database, and in words for the person what stood in the way of one.
+fn explained<T>(path: &Path, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    let (copy, _) = since::copied(path).map_err(|why| match why {
+        since::Why::Missing => anyhow!("找不到 Zotero 数据库：{}", path.display()),
+        since::Why::Busy => anyhow!("Zotero 正在写入数据库。等它同步完，再导入同一个 zotero.sqlite。"),
+        since::Why::Held => anyhow!("Zotero 数据库正在被占用。请在 Zotero 中选择「退出」，等待 Zotero 后台进程结束，再重新导入同一个 zotero.sqlite；仅关闭窗口可能仍在后台运行。"),
+        since::Why::Unreadable(error) => anyhow!("读不了 {}：{error}", path.display()),
+    })?;
+    read(copy.db()).map_err(|error| error.context("无法读取 Zotero 数据库，请选择 Zotero 数据目录中的 zotero.sqlite（不是导出文件或 Wisp Study 数据库）"))
 }
 
 /// Where Zotero keeps its database unless the person moved it.
@@ -268,24 +268,30 @@ pub fn default_database() -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Zotero").join("zotero.sqlite")).filter(|path| path.is_file())
 }
 
-/// Whether another process holds the database, as a running Zotero does for
-/// as long as it is open. Asked without waiting, and nothing is read.
-pub fn in_use(path: &Path) -> bool {
-    let probe = || -> Result<()> {
-        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
-        Ok(())
-    };
-    probe().is_err_and(|error| is_locked(&error))
+/// The folder the paths `attachments:…` of linked files start at (链接附件基础目录): a setting of Zotero's, which it keeps
+/// not in the database but in the profile that uses this data folder.
+fn base_folder(root: &Path) -> Option<PathBuf> {
+    let home = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let profiles = if cfg!(windows) { home("APPDATA")?.join("Zotero/Zotero/Profiles") }
+        else if cfg!(target_os = "macos") { home("HOME")?.join("Library/Application Support/Zotero/Profiles") }
+        else { home("HOME")?.join(".zotero/zotero") };
+    base_among(&profiles, root, default_database().as_deref().map(folder))
 }
 
-/// The database opened read-only in a read transaction, which lasts as long as the connection.
-fn snapshot(path: &Path) -> Result<Connection> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .with_context(|| format!("无法只读打开 {}", path.display()))?;
-    db.busy_timeout(std::time::Duration::from_secs(2))?;
-    db.execute_batch("BEGIN")?;
-    Ok(db)
+/// `usual`: the data folder of a profile that names none.
+fn base_among(profiles: &Path, root: &Path, usual: Option<&Path>) -> Option<PathBuf> {
+    let same = |a: &Path, b: &Path| a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    std::fs::read_dir(profiles).ok()?.flatten().find_map(|profile| {
+        let written = std::fs::read_to_string(profile.path().join("prefs.js")).ok()?;
+        let said = |name: &str| written.lines().find_map(|line| {
+            let pair = line.trim().strip_prefix("user_pref(")?.strip_suffix(");")?;
+            let (key, value) = serde_json::from_str::<(String, serde_json::Value)>(&format!("[{pair}]")).ok()?;
+            (key.strip_prefix("extensions.zotero.") == Some(name)).then_some(value)
+        });
+        let of = said("dataDir").filter(|_| said("useDataDir") != Some(false.into())).and_then(|dir| Some(PathBuf::from(dir.as_str()?))).or_else(|| usual.map(Path::to_path_buf))?;
+        let base = PathBuf::from(said("baseAttachmentPath")?.as_str()?);
+        (same(&of, root) && base.is_absolute()).then_some(base)
+    })
 }
 
 fn list_libraries(db: &Connection) -> Result<Vec<Library>> {
@@ -386,6 +392,7 @@ fn read_items(db: &Connection, tree: &Tree, root: &Path, library: Option<i64>, o
     let mut notes = db.prepare("SELECT n.note FROM itemNotes n WHERE n.parentItemID = ?1 AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = n.itemID) ORDER BY n.itemID")?;
     let mut attachments = db.prepare("SELECT i.key, a.path, a.contentType, a.linkMode FROM itemAttachments a JOIN items i USING(itemID) WHERE a.parentItemID = ?1 AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = a.itemID) ORDER BY a.itemID")?;
     let mut memberships = db.prepare("SELECT collectionID FROM collectionItems WHERE itemID = ?1 ORDER BY collectionID")?;
+    let base = base_folder(root);
     let mut imported = Import::default();
     for (id, kind, library, key) in items {
         let values = fields.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
@@ -393,16 +400,17 @@ fn read_items(db: &Connection, tree: &Tree, root: &Path, library: Option<i64>, o
         let authors = creators.query_map([id], |r| {
             let first = r.get::<_, Option<String>>(0)?.unwrap_or_default();
             let last = r.get::<_, Option<String>>(1)?.unwrap_or_default();
-            Ok(if r.get::<_, i64>(2)? == 1 { last } else { format!("{first} {last}").trim().to_string() })
+            Ok(if r.get::<_, i64>(2)? == 1 { last } else { full_name(first.trim(), last.trim()) })
         })?.collect::<rusqlite::Result<Vec<_>>>()?.join("; ");
         let mut paper_tags = tags.query_map([id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         for collection in memberships.query_map([id], |r| r.get::<_, i64>(0))? {
             if let Some(path) = tree.path(collection?) { paper_tags.push(format!("Zotero/{path}")) }
         }
         let mut paper_notes = notes.query_map([id], |r| r.get::<_, Option<String>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter().flatten().map(|note| strip_markup(&note)).filter(|note| !note.is_empty()).collect::<Vec<_>>();
+            .into_iter().flatten().map(|note| note_text(&note)).filter(|note| !note.is_empty()).collect::<Vec<_>>();
         let extra = get("extra");
-        if !extra.trim().is_empty() { paper_notes.push(format!("Zotero Extra：\n{extra}")) }
+        let said = own_extra(&extra);
+        if !said.is_empty() { paper_notes.push(format!("Zotero Extra：\n{said}")) }
         let extra_field = |key: &str| extra.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.trim().eq_ignore_ascii_case(key)).map(|(_, value)| value.trim().to_string())).unwrap_or_default();
         let doi = get("DOI");
         let date = get("date");
@@ -412,7 +420,7 @@ fn read_items(db: &Connection, tree: &Tree, root: &Path, library: Option<i64>, o
             title: strip_markup(&get("title")), authors, year,
             doi: normalize_doi(&if doi.is_empty() { extra_field("DOI") } else { doi }),
             pmid: normalize_pmid(&extra_field("PMID")),
-            journal: [get("publicationTitle"), get("bookTitle"), get("proceedingsTitle"), get("university"), get("publisher")].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+            journal: [get("publicationTitle"), get("bookTitle"), get("proceedingsTitle"), get("conferenceName"), get("repository"), get("university"), get("institution"), get("publisher")].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
             volume: get("volume"), issue: get("issue"), pages: crate::model::clean_pages(&get("pages")),
             publication_status: match kind.as_str() { "preprint" => "preprint", "journalArticle" | "conferencePaper" | "book" | "bookSection" => "published", _ => "unknown" }.into(),
             url: get("url"), abstract_text: strip_markup(&get("abstractNote")),
@@ -422,17 +430,75 @@ fn read_items(db: &Connection, tree: &Tree, root: &Path, library: Option<i64>, o
         let mut pdfs = vec![];
         for file in attachments.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default(), r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get::<_, i64>(3)?)))? {
             let (key, path, mime, mode) = file?;
-            if mime.eq_ignore_ascii_case("application/pdf") || path.to_lowercase().ends_with(".pdf") {
-                pdfs.push(Pdf { file: attachment_path(root, &key, &path, mode), key });
+            let is = |kind: &str, tail: &str| mime.eq_ignore_ascii_case(kind) || path.to_lowercase().ends_with(tail);
+            if is("application/pdf", ".pdf") || is("application/epub+zip", ".epub") {
+                pdfs.push(Pdf { file: attachment_path(root, base.as_deref(), &key, &path, mode), key });
             } else { imported.other_attachments += 1 }
         }
+        // The first becomes the full text: a PDF before an EPUB of the same.
+        pdfs.sort_by_key(|pdf: &Pdf| pdf.file.as_ref().is_ok_and(|file| crate::epub::is_epub(file)));
         let item = Item { library: owners.get(&library).map(|(owner, _)| owner.clone()).unwrap_or_default(), key };
         imported.entries.push(Entry { item, paper, pdfs });
     }
     Ok(imported)
 }
 
-fn attachment_path(root: &Path, key: &str, value: &str, mode: i64) -> Result<PathBuf, String> {
+/// A person's name in one line, as it is said: a Chinese, Japanese or Korean one has its family name first and no space.
+fn full_name(first: &str, last: &str) -> String {
+    let ours = |name: &str| !name.is_empty() && name.chars().all(is_cjk);
+    if ours(first) && ours(last) { format!("{last}{first}") } else { format!("{first} {last}").trim().to_string() }
+}
+
+/// What Zotero and its translators write into Extra for want of a field, one to a line: `PMID: 123` stands in every
+/// record taken from PubMed. None of it is a note of the person's.
+const EXTRA: [&str; 26] = ["pmid", "pmcid", "doi", "isbn", "issn", "arxiv", "oclc", "lccn", "citation key", "publisher", "publisher-place", "place", "section", "number", "edition", "type", "genre", "medium", "original-date", "page version id", "ads bibcode", "google-books-id", "container-title", "event-place", "issued", "_eprint"];
+
+/// The lines of Extra a person may have written.
+fn own_extra(extra: &str) -> String {
+    let filled = |line: &str| line.split_once(':').is_some_and(|(name, _)| {
+        let name = name.trim().to_lowercase();
+        name.starts_with("tex.") || EXTRA.contains(&name.as_str())
+    });
+    extra.lines().filter(|line| !filled(line)).collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
+/// A note of Zotero's (HTML) as plain text, its paragraphs an empty line apart and each item of a list on a line of its own.
+fn note_text(html: &str) -> String {
+    let mut lines: Vec<String> = vec![];
+    let (mut line, mut item, mut depth) = (String::new(), false, 0usize);
+    // Ends the line under way; `apart`: with an empty line after it.
+    let mut end = |line: &mut String, item: &mut bool, apart: bool| {
+        let text = strip_markup(line);
+        line.clear();
+        if !text.is_empty() { lines.push(if std::mem::take(item) { format!("- {text}") } else { text }) }
+        if apart && lines.last().is_some_and(|last| !last.is_empty()) { lines.push(String::new()) }
+    };
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        line.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let Some(close) = after.find('>') else { line.push_str(&rest[at..]); rest = ""; break };
+        let closing = after.starts_with('/');
+        let name = after[..close].trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("").to_ascii_lowercase();
+        match name.as_str() {
+            "ul" | "ol" => {
+                end(&mut line, &mut item, false);
+                depth = if closing { depth.saturating_sub(1) } else { depth + 1 };
+                if closing && depth == 0 { end(&mut line, &mut item, true) }
+            }
+            "li" => { end(&mut line, &mut item, false); item = !closing }
+            "br" | "tr" => end(&mut line, &mut item, false),
+            "p" | "div" | "blockquote" | "pre" | "table" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => end(&mut line, &mut item, depth == 0),
+            _ => line.push_str(&rest[at..at + close + 2]),
+        }
+        rest = &after[close + 1..];
+    }
+    line.push_str(rest);
+    end(&mut line, &mut item, false);
+    lines.join("\n").trim().to_string()
+}
+
+fn attachment_path(root: &Path, base: Option<&Path>, key: &str, value: &str, mode: i64) -> Result<PathBuf, String> {
     let path = if let Some(name) = value.strip_prefix("storage:") {
         let relative = Path::new(name);
         if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric()) || name.is_empty() || name.contains(['\\', ':']) || relative.components().any(|part| !matches!(part, Component::Normal(_))) {
@@ -445,14 +511,19 @@ fn attachment_path(root: &Path, key: &str, value: &str, mode: i64) -> Result<Pat
             return Err(format!("附件路径超出 Zotero storage 目录：{value}"));
         }
         path
-    } else if value.starts_with("attachments:") {
-        return Err(format!("相对链接附件需要 Zotero 的链接附件基础目录，请在 Zotero 中改用绝对路径或在 Wisp Study 中手动添加：{value}"));
+    } else if let Some(name) = value.strip_prefix("attachments:") {
+        let relative = Path::new(name);
+        if name.is_empty() || relative.components().any(|part| !matches!(part, Component::Normal(_))) { return Err(format!("附件路径无效：{value}")) }
+        match base {
+            Some(base) => base.join(relative),
+            None => return Err(format!("没有找到 Zotero 设置里的链接附件基础目录，请在 Zotero 中改用绝对路径或在 Wisp Study 中手动添加：{value}")),
+        }
     } else if mode == 2 && Path::new(value).is_absolute() {
         PathBuf::from(value)
     } else {
         return Err(format!("附件没有可用的本地路径，请先在 Zotero 中下载：{value}"));
     };
-    if !path.is_file() { return Err(format!("找不到 PDF，请先在 Zotero 中下载或修复路径：{}", path.display())) }
+    if !path.is_file() { return Err(format!("找不到文件，请先在 Zotero 中下载或修复路径：{}", path.display())) }
     Ok(path)
 }
 
@@ -476,7 +547,7 @@ pub fn import_entry(store: &mut Store, entry: Entry) -> Row {
     row
 }
 
-/// PDFs copied to a paper: the first is its full text when it has none. What became of each goes into the row.
+/// Files copied to a paper: the first is its full text when it has none. What became of each goes into the row.
 fn attach(store: &mut Store, id: &str, pdfs: Vec<Pdf>, row: &mut Row) -> Result<()> {
     let files = store.paper_files(id)?;
     let mut known: HashSet<String> = files.iter().map(|f| f.id.clone()).collect();
@@ -486,6 +557,7 @@ fn attach(store: &mut Store, id: &str, pdfs: Vec<Pdf>, row: &mut Row) -> Result<
         match saved {
             Ok(file) => {
                 fulltext |= file.kind == "fulltext";
+                row.came.push((pdf.key, file.id.clone()));
                 row.file_ids.push(file.id.clone());
                 if known.insert(file.id) { row.files_added += 1 } else { row.files_existing += 1 }
             }
@@ -574,7 +646,7 @@ pub(crate) mod tests {
         let args = serde_json::json!({"path": fixture.root.join("zotero.sqlite")});
         let first = call("import_zotero", args.clone());
         assert_eq!((first["total"].as_u64(), first["added"].as_u64(), first["filesAdded"].as_u64(), first["failed"].as_u64(), first["otherAttachments"].as_u64()), (Some(2), Some(2), Some(1), Some(1), Some(1)));
-        assert!(first["results"][0]["problems"][0].as_str().unwrap().contains("找不到 PDF"));
+        assert!(first["results"][0]["problems"][0].as_str().unwrap().contains("找不到文件"));
         let second = call("import_zotero", args);
         assert_eq!((second["added"].as_u64(), second["skipped"].as_u64(), second["filesAdded"].as_u64(), second["filesExisting"].as_u64()), (Some(0), Some(2), Some(0), Some(1)));
         assert_eq!(before, std::fs::read(fixture.root.join("zotero.sqlite")).unwrap());
@@ -711,9 +783,9 @@ pub(crate) mod tests {
         assert_eq!((entry.paper.volume.as_str(), entry.paper.issue.as_str(), entry.paper.pages.as_str()), ("117", "4", "1024-1039"));
         assert_eq!(entry.paper.abstract_text, "Cells & roots");
         assert_eq!(entry.paper.tags, ["单细胞", "Zotero/植物/根"]);
-        assert_eq!(entry.paper.notes, "Keep & compare\n\nZotero Extra：\nPMID: 12345678");
+        assert_eq!(entry.paper.notes, "Keep & compare");
         assert_eq!(entry.pdfs[0].file.as_ref().unwrap(), &fixture.root.join("storage/PDFKEY01/研究.pdf"));
-        assert!(entry.pdfs[1].file.as_ref().unwrap_err().contains("找不到 PDF"));
+        assert!(entry.pdfs[1].file.as_ref().unwrap_err().contains("找不到文件"));
         assert_eq!(imported.entries[1].paper.publication_status, "preprint");
         assert_eq!(before, std::fs::read(fixture.root.join("zotero.sqlite")).unwrap());
     }
@@ -780,33 +852,58 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn locked_database_explains_how_to_release_it_and_can_be_retried() {
+    fn a_running_zotero_is_no_obstacle_and_is_left_as_it_is() {
         let fixture = Fixture::new();
-        fixture.db.execute_batch("BEGIN EXCLUSIVE").unwrap();
-        let error = read(&fixture.path(), None, &[]).err().unwrap();
-        let message = format!("{error:#}");
-        assert!(message.contains("正在被占用"));
-        assert!(message.contains("退出"));
-        assert!(message.contains("同一个 zotero.sqlite"));
-        assert!(!message.contains("请选择 Zotero 6 / 7"));
-        assert!(matches!(error.downcast_ref::<rusqlite::Error>(), Some(rusqlite::Error::SqliteFailure(code, _)) if code.code == ErrorCode::DatabaseBusy));
-        assert!(in_use(&fixture.root.join("zotero.sqlite")));
+        fixture.db.pragma_update(None, "journal_mode", "WAL").unwrap();
+        fixture.db.execute_batch("UPDATE itemDataValues SET value = 'Finished' WHERE valueID = 1; BEGIN EXCLUSIVE; UPDATE itemDataValues SET value = 'Half written' WHERE valueID = 1").unwrap();
+        let names = || { let mut names: Vec<_> = std::fs::read_dir(&fixture.root).unwrap().map(|entry| entry.unwrap().file_name()).collect(); names.sort(); names };
+        let before = names();
+        assert_eq!(fixture.read().entries[0].paper.title, "Finished");
+        assert_eq!((libraries(&fixture.path()).unwrap().len(), collections(&fixture.path()).unwrap().len()), (3, 4));
+        assert_eq!(names(), before);
         fixture.db.execute_batch("ROLLBACK").unwrap();
-        assert!(!in_use(&fixture.root.join("zotero.sqlite")));
-        assert!(!in_use(&fixture.root.join("absent.sqlite")));
-        assert_eq!(fixture.read().entries.len(), 2);
+        assert!(format!("{:#}", read(&fixture.root.join("absent.sqlite"), None, &[]).err().unwrap()).contains("找不到"));
+    }
+
+    #[test]
+    fn a_note_keeps_its_lines_and_extra_only_what_was_written() {
+        let zotero = "<div class=\"zotero-note znv1\" data-schema-version=\"9\"><h1>读后</h1>\n<p>第一段 &amp; <strong>重</strong>点，p &lt; 0.05。<br>接着</p>\n<ul>\n<li>\n甲\n</li>\n<li>\n<p>乙</p>\n<ul><li>丙</li></ul></li>\n</ul>\n<p>第二段</p>\n</div>";
+        assert_eq!(note_text(zotero), "读后\n\n第一段 & 重点，p < 0.05。\n接着\n\n- 甲\n- 乙\n- 丙\n\n第二段");
+        assert_eq!((note_text("plain words"), note_text("<p></p>"), note_text("a < b")), ("plain words".to_string(), String::new(), "a < b".to_string()));
+        assert_eq!(own_extra("PMID: 123\nPMCID: PMC9\ntex.key: doe2023\nCitation Key: doe\n要重读：图 3\nNote: ask Li"), "要重读：图 3\nNote: ask Li");
+        assert_eq!(own_extra("PMID: 123\n"), "");
+        assert_eq!((full_name("三", "张"), full_name("Wei", "张"), full_name("Jane", "Doe"), full_name("", "李四")), ("张三".into(), "Wei 张".into(), "Jane Doe".into(), "李四".into()));
+    }
+
+    #[test]
+    fn linked_files_start_at_the_folder_zotero_is_set_to() {
+        let fixture = Fixture::new();
+        let (profiles, base) = (fixture.root.join("Profiles"), fixture.root.join("网盘"));
+        for name in ["a.default", "b.other"] { std::fs::create_dir_all(profiles.join(name)).unwrap(); }
+        std::fs::create_dir_all(base.join("2024")).unwrap();
+        std::fs::write(base.join("2024/a.pdf"), b"%PDF-1.4 linked").unwrap();
+        let line = |name: &str, value: serde_json::Value| format!("user_pref(\"extensions.zotero.{name}\", {value});\n");
+        std::fs::write(profiles.join("a.default/prefs.js"), line("dataDir", "/elsewhere".into()) + &line("useDataDir", true.into()) + &line("baseAttachmentPath", "/wrong".into())).unwrap();
+        std::fs::write(profiles.join("b.other/prefs.js"), "// Mozilla User Preferences\n".to_string() + &line("dataDir", fixture.root.to_string_lossy().into()) + &line("baseAttachmentPath", base.to_string_lossy().into())).unwrap();
+        assert_eq!(base_among(&profiles, &fixture.root, None), Some(base.clone()));
+        assert_eq!(base_among(&profiles, &fixture.root.join("other"), None), None);
+        assert_eq!(attachment_path(&fixture.root, Some(&base), "KEY", "attachments:2024/a.pdf", 2).unwrap(), base.join("2024/a.pdf"));
+        assert!(attachment_path(&fixture.root, Some(&base), "KEY", "attachments:../a.pdf", 2).is_err());
+        // A profile that names no data folder uses the usual one.
+        std::fs::write(profiles.join("a.default/prefs.js"), line("baseAttachmentPath", base.to_string_lossy().into())).unwrap();
+        assert_eq!(base_among(&profiles, &fixture.root.join("usual"), Some(&fixture.root.join("usual"))), Some(base));
     }
 
     #[test]
     fn resolves_linked_files_and_rejects_escaping_storage_paths() {
         let fixture = Fixture::new();
         let absolute = fixture.root.join("storage/PDFKEY01/研究.pdf");
-        assert_eq!(attachment_path(&fixture.root, "KEY", &absolute.to_string_lossy(), 2).unwrap(), absolute);
-        assert!(attachment_path(&fixture.root, "KEY", "attachments:papers/a.pdf", 2).unwrap_err().contains("基础目录"));
+        assert_eq!(attachment_path(&fixture.root, None, "KEY", &absolute.to_string_lossy(), 2).unwrap(), absolute);
+        assert!(attachment_path(&fixture.root, None, "KEY", "attachments:papers/a.pdf", 2).unwrap_err().contains("基础目录"));
         for path in ["storage:../outside.pdf", "storage:/outside.pdf", "storage:C:\\outside.pdf", "storage:..\\outside.pdf", "storage:"] {
-            assert!(attachment_path(&fixture.root, "KEY", path, 0).is_err(), "{path}");
+            assert!(attachment_path(&fixture.root, None, "KEY", path, 0).is_err(), "{path}");
         }
-        assert!(attachment_path(&fixture.root, "../bad", "storage:paper.pdf", 0).is_err());
+        assert!(attachment_path(&fixture.root, None, "../bad", "storage:paper.pdf", 0).is_err());
         let node = |name: &str, parent| Node { name: name.into(), parent: Some(parent), library: 1, key: String::new() };
         let cycle = Tree { nodes: BTreeMap::from([(1, node("one", 2)), (2, node("two", 1))]), own: BTreeMap::new(), kids: BTreeMap::new() };
         assert!(cycle.path(1).is_none());

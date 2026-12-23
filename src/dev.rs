@@ -1770,7 +1770,7 @@ impl Workspace {
                 // `report` shows what came of the last import.
                 "report" => Some(Cmd::ShowImport),
                 "zotero" => {
-                    self.modal = Some(Modal::Zotero { open: false, known: None });
+                    self.modal = Some(Modal::Zotero { known: None });
                     self.zotero_picked(PathBuf::from(arg), cx);
                     None
                 }

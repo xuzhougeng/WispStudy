@@ -206,9 +206,9 @@ const PHRASES: &[(&str, &str)] = &[
     ("arXiv 没有给出后面的记录：{}", "arXiv gave no further records: {0}"),
     ("检索式不存在：{}", "No such saved search: {0}"),
     // Why a Zotero attachment was not taken in (`zotero::attachment_path`).
-    ("找不到 PDF，请先在 Zotero 中下载或修复路径：{}", "PDF not found; download it in Zotero or fix its path first: {0}"),
+    ("找不到文件，请先在 Zotero 中下载或修复路径：{}", "File not found; download it in Zotero or fix its path first: {0}"),
     ("附件没有可用的本地路径，请先在 Zotero 中下载：{}", "The attachment has no local file; download it in Zotero first: {0}"),
-    ("相对链接附件需要 Zotero 的链接附件基础目录，请在 Zotero 中改用绝对路径或在 Wisp Study 中手动添加：{}", "A relative linked attachment needs Zotero’s base directory for linked files; use an absolute path in Zotero, or add the file in Wisp Study: {0}"),
+    ("没有找到 Zotero 设置里的链接附件基础目录，请在 Zotero 中改用绝对路径或在 Wisp Study 中手动添加：{}", "Zotero’s base directory for linked files was not found in its settings; use an absolute path in Zotero, or add the file in Wisp Study: {0}"),
     ("附件路径超出 Zotero storage 目录：{}", "The attachment path leads outside Zotero’s storage folder: {0}"),
     ("附件路径无效：{}", "Invalid attachment path: {0}"),
     // Why a field Zotero changed was not written (`zotero::since::update`).
@@ -575,7 +575,7 @@ mod tests {
         for (host, (_, name, _)) in podcast::HOSTS.iter().enumerate() { assert_eq!(translate(Language::En, name), podcast::HOSTS_EN[host]) }
         // What a record found by its title has in common with the paper.
         // Why a Zotero attachment was not taken in, and where a paper came from.
-        assert_eq!(english_of("找不到 PDF，请先在 Zotero 中下载或修复路径：/z/storage/AB12/a.pdf").as_deref(), Some("PDF not found; download it in Zotero or fix its path first: /z/storage/AB12/a.pdf"));
+        assert_eq!(english_of("找不到文件，请先在 Zotero 中下载或修复路径：/z/storage/AB12/a.pdf").as_deref(), Some("File not found; download it in Zotero or fix its path first: /z/storage/AB12/a.pdf"));
         // Why a skill was not brought in or shown, and why a paper could not move.
         assert_eq!((english_of("已经有名为 plain 的技能文件夹。").as_deref(), english_of("无法读取 references/a.md：denied").as_deref()), (Some("There is already a skill folder named plain."), Some("references/a.md could not be read: denied")));
         assert_eq!(english_of("「Root hairs」在这个文献库的回收站里：先把它恢复，再移过来。").as_deref(), Some("“Root hairs” is in this library’s trash: restore it first, then move it."));
