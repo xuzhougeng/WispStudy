@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/latex.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/latex.html">
+<title>用 LaTeX 写稿件：边写边看，排成 PDF · Wisp Study 教程</title>
+<meta name="description" content="新建一份 LaTeX 稿件，公式、表格、引用边写边看；不装 TeX 也能预览，装了就在应用里排成 PDF，报错写明在哪一节第几行；换版式、让助手用 LaTeX 写摘要，再导出 .zip 继续改。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/latex.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>写作</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 23　·　写作</p>
+    <h1>用 LaTeX 写稿件：边写边看，排成 PDF</h1>
+    <p class="lead">公式多的论文，或者期刊只收 LaTeX，稿件就得用 LaTeX 写。可是对着满屏的命令，很难看出一段话读起来怎么样；文献又在另一个软件里，引用键要来回抄。这一篇在写作页上用 LaTeX 写一篇短文：引用直接来自文献库，边写边看到样子，再用自己电脑上的 TeX 排成 PDF，出了错点一下就回到那一行。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>写一篇有公式、表格和图的短文：根尖里的稀有细胞，要测多少个细胞才看得到。</dd></div>
+      <div><dt>需要</dt><dd>会一点 LaTeX，文献库里有要引用的文献。排 PDF 要在电脑上装 TeX；只有第 7 节用到模型服务。v0.43.0 或以后的版本。</dd></div>
+      <div><dt>用时</dt><dd>约 15 分钟，不算安装 TeX。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">新建一份 LaTeX 稿件</a></li>
+        <li><a href="#s2">写：命令平时看不见</a></li>
+        <li><a href="#s3">预览：不装 TeX 也能看</a></li>
+        <li><a href="#s4">让电脑上有 TeX</a></li>
+        <li><a href="#s5">排成 PDF，改好报错</a></li>
+        <li><a href="#s6">换一个版式</a></li>
+        <li><a href="#s7">让助手写摘要</a></li>
+        <li><a href="#s8">导出，拿到别处继续改</a></li>
+        <li><a href="#s9">把 .tex 拖进来，接着写</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>新建一份 LaTeX 稿件</h2>
+        <p>在文献库左侧进入「写作」，点大纲底部的「稿件 1」，选「新建稿件」。对话框下方有一行「格式」，选「LaTeX」。旁边的灰字说明这台电脑能不能排 PDF：这里写着「用 Tectonic 0.17.0 排成 PDF」；还没有装 TeX 时写的是「没有找到 TeX：能写、能预览，排成 PDF 前要先装」。没装也可以先建，第 4 节再装。</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-01-new.jpg" width="1372" height="870" loading="lazy" alt="「新建稿件」对话框：左边是模板「研究论文（IMRaD）」和「空白稿件」，右边列着摘要、导言、方法、结果、讨论五节；下面「格式」一行选中了 LaTeX，旁边写着「写 LaTeX，边写边看；用 Tectonic 0.17.0 排成 PDF」；右下角是「取消」和「新建」。">
+          <figcaption><b>图 1</b>　「格式」选 LaTeX。左边的模板和 Markdown 稿件用的是同一套。</figcaption>
+        </figure>
+
+        <p>点「新建」，稿件上方多出一个「PDF」按钮，这就是 LaTeX 稿件。以后总用 LaTeX，可以在「设置 › 写作 › 新建稿件的格式」里把它设成默认。</p>
+        <aside class="note warn"><b>注意</b>稿件写了内容以后就不能换格式了。已经写了一半的 LaTeX 论文不用新建，把 <code>.tex</code> 文件拖进来就行，见<a href="#s9">第 9 节</a>。</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>写：命令平时看不见</h2>
+        <p>左边的大纲就是各节的 <code>\section</code>，正文里不用再写。点一节，直接写。本例的「导言」里写的是这样的 LaTeX：</p>
+
+        <figure class="code">
+          <figcaption>导言（节选）</figcaption>
+<pre><code>2019 年，几项研究各自测了拟南芥的根，规模从三千多个细胞
+\citep{Jean-Baptiste2019} 到一万多个 \citep{Ryu2019,Shulse2019}。
+\citet{Denyer2019} 的图谱里有数量很少的静止中心细胞……
+静止中心这样的细胞在根尖里只占\textbf{很小的一部分}。</code></pre>
+        </figure>
+
+        <p>在写作页上看到的却是图 2 的样子：<code>\citep</code> 显示成「(Jean-Baptiste et al., 2019)」，<code>\citet</code> 显示成「Denyer et al. (2019)」，<code>\textbf</code> 里的字是粗的。光标在最后一段，所以那一段露出了 <code>\textbf{…}</code>；光标移走，命令又收起来。</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-02-write.jpg" width="1372" height="870" loading="lazy" alt="写作页的「导言」：五处引用显示成绿色的作者-年份，第二段「很小的一部分」是粗体，两边露出灰色的 \textbf{ 和 }；左边大纲列着摘要、导言、方法、结果、讨论，稿件上方有「PDF」按钮。">
+          <figcaption><b>图 2</b>　引用和粗体直接显示成样子；光标所在的一段露出原来的命令。</figcaption>
+        </figure>
+
+        <p>不用全靠手打：</p>
+        <ul>
+          <li><kbd>⌘</kbd> + <kbd>B</kbd>、<kbd>I</kbd>、<kbd>U</kbd>（Windows 上用 <kbd>Ctrl</kbd>）加的就是 <code>\textbf</code>、<code>\textit</code>、<code>\underline</code>；在 <code>\item</code> 一行末尾回车，接着写下一条。</li>
+          <li>在右边的「候选句」上点「引用」，或在「参考文献」里找一篇文献，光标处就写入 <code>\citep{…}</code>。括号里的键由文献库给出，一般是第一作者的姓加年份。键写错了，大纲下面的「参考文献」旁会出现红点。</li>
+          <li>把图片放进稿件，写入的是一整段 <code>\begin{figure}</code>，图注和 <code>\label</code> 的位置都留好了；稿件上方的表格图标写入一张可以照着改的表。</li>
+        </ul>
+        <p>公式照常写。「方法」里有一个编了号的公式，和一个列表：</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-03-formula.jpg" width="1372" height="870" loading="lazy" alt="写作页的「方法」：灰底的 equation 环境里是二项分布的公式和 \label{eq:atleast}，下面一段引用它写着 \eqref{eq:atleast}；再下面 itemize 里的三条显示成带圆点的列表，k = 1、k = 10、k = 30。">
+          <figcaption><b>图 3</b>　公式和它的 <code>\label</code> 在灰底里；<code>\begin{itemize}</code> 这样的命令用小号灰字，列表直接显示成列表。</figcaption>
+        </figure>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>预览：不装 TeX 也能看</h2>
+        <p>点稿件上方的眼睛图标，全文按读者看到的样子排出来。这一步由 Wisp Study 自己完成，不需要 TeX。表格的合并表头（<code>\multicolumn</code>）、图片和图注都在，<code>\ref</code> 和 <code>\eqref</code> 换成了编号：「表 1 列出了四种占比各需要多少个细胞」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-04-preview.jpg" width="1372" height="870" loading="lazy" alt="预览页：「方法」一节里的公式没有排出来，显示的是原文，下面一行灰字「这个公式排不出来：Undefined control sequence: \Bin」；再往下「结果」一节里，「表 1」的表头「需要的细胞数 n」横跨三列，下面是 1%、0.5%、0.2%、0.1% 四行。">
+          <figcaption><b>图 4</b>　表格和编号都对了；公式那里有一行灰字，说它排不出来。</figcaption>
+        </figure>
+
+        <p>图 4 里的公式没有排出来，下面写着原因：<code>\Bin</code> 没有定义。这是我想用来表示二项分布的一个命令，写的时候忘了先定义。先不管它，第 5 节一起改。</p>
+        <p>预览是快速看一眼内容用的，它读不懂的命令只留下文字，分页和行距也和最后的 PDF 不同。要看真正排出来的样子，用 PDF。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>让电脑上有 TeX</h2>
+        <p>排 PDF 要用电脑上的 TeX，Wisp Study 不自带，也不替你下载。打开「设置 › 写作」，往下到「TeX」一栏：找到了，「TeX 程序」下面就写着它的名字和版本。这里找到的是 Tectonic 0.17.0，不用再设置。TeX Live、MacTeX、TinyTeX、MiKTeX 也都可以。</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-05-tex.jpg" width="1372" height="870" loading="lazy" alt="「设置 › 写作」里的「TeX」一栏：「TeX 程序」下面是绿色的「Tectonic 0.17.0」，右边的输入框写着「留空则自动查找」；下一行「安装 TeX」的右边是「查看提示词」和「复制提示词」；这一栏的右上角是「重新检测」，再往下是「引用样式」。">
+          <figcaption><b>图 5</b>　「TeX 程序」下面写着找到的那一个。</figcaption>
+        </figure>
+
+        <p>没有装的话，在这一栏里做：</p>
+        <ol>
+          <li>在「安装 TeX」一行点「复制提示词」（想先看内容，点旁边的「查看提示词」），把它交给能在你电脑上运行命令的助手，例如 WispTerm 或 Claude Code。它会先看有没有装过，没有就把几种装法和各自的大小告诉你，由你选。</li>
+          <li>装好后回到这里，点「重新检测」。</li>
+          <li>没有自动找到时，把助手给出的完整路径填进「TeX 程序」。</li>
+        </ol>
+        <p>怎么选：只想尽快用起来，选 Tectonic，它只有一个程序，用到的宏包在排版时自动下载，所以第一次要联网，也慢一些。常年写 LaTeX、要离线用，选完整的 TeX Live 或 MacTeX，macOS 上约 6 GB。写中文要有 <code>ctex</code> 宏包，提示词里已经让助手试排了一份中文样稿。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>排成 PDF，改好报错</h2>
+        <p>回到稿件，点上方的「PDF」。排好以后，页面就在稿件的位置上，再点一下回去写。第一次排会慢一些。</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-06-fault.jpg" width="1372" height="870" loading="lazy" alt="点了「PDF」之后：稿件的位置上是排好的页面，标题、导言、方法都在，左边有行号；页面上方一行写着「3 页 · 1 处错误」，下面是一条红色三角的提示「没有这个命令：\Bin。检查拼写；它属于某个宏包时，在导言区用 \usepackage 载入。」，右边是绿色的「方法 · 第 3 行」。">
+          <figcaption><b>图 6</b>　有一处错误，写明了是哪一节的第几行。页面照样排了出来，只是公式里少了 Bin。</figcaption>
+        </figure>
+
+        <p>上面写着「3 页 · 1 处错误」。TeX 的日志不用自己读，错误已经写成一句话：「没有这个命令：\Bin」，右边是它的位置「方法 · 第 3 行」。点这一行，就回到那里，出错的命令已经选中：</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-07-jump.jpg" width="1372" height="870" loading="lazy" alt="回到写作页的「方法」，公式里的 \Bin 被选中，底色是绿的。">
+          <figcaption><b>图 7</b>　点错误右边的位置，直接选中出错的命令。</figcaption>
+        </figure>
+
+        <p>拼写没有错，是缺了定义。自己的命令和额外的宏包写在「导言区」：再点「PDF」，点页面上方那排图标里的 <code>&lt;/&gt;</code>，写一行，点「保存」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-08-preamble.jpg" width="1372" height="870" loading="lazy" alt="「导言区」对话框：说明是「写在 \begin{document} 之前的宏包和自定义命令，整份稿件都用。文档类和常用宏包由版式给出，不用写」；输入框里写着 \newcommand{\Bin}{\mathrm{Bin}}；右下角是「取消」和「保存」。">
+          <figcaption><b>图 8</b>　导言区里写了一行。文档类和常用宏包由版式给出，不用写。</figcaption>
+        </figure>
+
+        <p>改过稿件或导言区以后，页面上方会提示「稿件改过了，点重新排版」，点那排图标里最左边的「重新排版」。这次没有错误了。预览也认导言区里的命令，刚才排不出的公式现在好了：</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-09-fixed.jpg" width="1372" height="870" loading="lazy" alt="预览页从头开始：题目、空着的摘要、导言、方法，方法里的公式排成了 X ~ Bin(n, f)，P(X ≥ k) = 1 − 求和，右边编号 (1)，下面写着「让式 (1) 不小于 0.95」。">
+          <figcaption><b>图 9</b>　定义了 <code>\Bin</code> 之后，预览里的公式也排出来了。</figcaption>
+        </figure>
+
+        <aside class="note"><b>提示</b>一处没配对的花括号常常会引出一串错误。从最上面一条改起，改好了再排一次，后面的往往就没有了。</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>换一个版式</h2>
+        <p>文档类、页边距、行距、引用用什么宏包，都由「版式」决定，正文一个字不用改。点页面上方那排图标里的「版式」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-10-layouts.jpg" width="1372" height="870" loading="lazy" alt="PDF 页面右上角打开的「版式」菜单：投稿手稿，行距宽，带行号，前面打着勾；阅读稿，单栏，行距紧；双栏论文，小字号，两栏；Elsevier 期刊，elsarticle，带行号；IEEE 期刊，IEEEtran，两栏。后面是排好的第一页。">
+          <figcaption><b>图 10</b>　五种版式。默认的「投稿手稿」行距宽，带行号，方便审稿。</figcaption>
+        </figure>
+
+        <p>选「双栏论文」，马上重新排好，3 页变成了 2 页：</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-11-columns.jpg" width="1372" height="870" loading="lazy" alt="双栏版式的第一页：题目居中，左栏是导言和方法，右栏是表 1、「已有的数据能看到什么」一节和彩色的曲线图；页面上方写着「2 页」。">
+          <figcaption><b>图 11</b>　同一份稿件排成双栏。</figcaption>
+        </figure>
+
+        <p>换完要看一眼。这一份里，公式比一栏略宽，右端伸出了栏边；投稿前要自己把它拆成两行。右边一个图标是「存为 PDF…」，把排好的文件存出来。</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>让助手写摘要</h2>
+        <p>助手写 LaTeX 稿件时用的也是 LaTeX。点大纲标题旁的星形图标，切到「助手写」，输入：</p>
+        <blockquote><cite>交代</cite><p>读一遍全文，给「摘要」写一段中文摘要，150 字左右，数字只用正文里有的，不加引用。</p></blockquote>
+
+        <figure class="shot">
+          <img src="../img/t/latex-12-assistant.jpg" width="1372" height="870" loading="lazy" alt="「助手写」：中间是助手的回答，说摘要已写入，共 132 字，并列出每个数字在正文的哪里；右边「摘要」一节是新写的一段，左侧有绿色竖线，下面写着「助手在这一节改了 1 处」，有「全部撤销」和「保留」。">
+          <figcaption><b>图 12</b>　摘要直接写进了稿件，左侧的竖线标出是助手新写的。</figcaption>
+        </figure>
+
+        <p>不到一分钟，132 个字写进了「摘要」。它写的是能直接排版的 LaTeX，百分号都写成了 <code>\%</code>，没有把后半句当成注释丢掉。回答里列出了每个数字在正文的哪里：1568 和 15702 来自表 1，「一成多」对应「结果」里的 10.1%。对一遍，都对得上，点「保留」。</p>
+        <aside class="note"><b>提示</b>选中一段用「润色」「换个说法」，也会保留里面的命令和引用。数字和推论还是要自己核对：同样的交代在英文稿件上做了一次，数字全对，最后一句却把两件不相干的事写成了因果。</aside>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>导出，拿到别处继续改</h2>
+        <p>点右上角的「导出」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-13-export.jpg" width="1372" height="870" loading="lazy" alt="「导出」菜单：PDF：用本机的 TeX 排版…；Markdown（.md）；Word（.docx）；两种引用交给 Zotero 或 EndNote 的 Word；LaTeX（.zip）；复制全文；只导出一节…；所引文献的 BibTeX 和 EndNote；稿件往返包；最下面是「排版… 双栏论文」和「引用样式… 作者-年份」。">
+          <figcaption><b>图 13</b>　要继续用别的 LaTeX 工具改，选「LaTeX（.zip）」。</figcaption>
+        </figure>
+
+        <p>「LaTeX（.zip）」是一个完整的项目，解压后有三样东西：</p>
+        <ul>
+          <li><code>main.tex</code>：全文，连同当前版式的文档类、宏包和你的导言区。中文稿件用的是 <code>ctexart</code>，参考文献按 GB/T 7714 排。</li>
+          <li><code>references.bib</code>：稿件引用到的文献，这里是 5 篇。</li>
+          <li><code>figures/</code>：稿件里的图片。</li>
+        </ul>
+        <p>第一行写着该用哪个程序编译，这一份是 XeLaTeX。把导出的文件夹单独放到一处，直接用命令行排，也得到了 PDF：</p>
+
+        <figure class="code">
+          <figcaption>命令行</figcaption>
+<pre><code><span class="p">$</span> tectonic main.tex</code></pre>
+        </figure>
+
+        <p>合作者只用 Word 时，同一份稿件也能导出 <code>.docx</code>，公式、表格和引用会先转换过去。</p>
+      </section>
+
+      <section id="s9">
+        <h2><i>9</i>把 .tex 拖进来，接着写</h2>
+        <p>期刊给的模板、合作者发来的项目，或者上一节导出后在别处改过的 <code>main.tex</code>，都能直接接着写：把主文件拖进文献库的窗口，或者点大纲底部的「稿件」，选「导入 Word / Markdown / LaTeX 文件…」。在写作页上也可以拖整个文件夹。</p>
+        <aside class="note"><b>提示</b>从文件原来的位置拖，不要单独拷出来：<code>\input</code> 的文件、<code>.bib</code>、图片和自带的 <code>.cls</code>、<code>.sty</code> 都从它所在的文件夹里读。Overleaf 下载的 <code>.zip</code> 先解压。</aside>
+        <p>这里用上一节导出的 <code>main.tex</code> 试一次。先在文本编辑器里把第 6 节那个伸出栏边的公式用 <code>split</code> 拆成两行，再交回给 Wisp Study：</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-14-back.jpg" width="1372" height="870" loading="lazy" alt="导入以后的写作页：稿件上方一行写着「文件引用的 5 篇文献已关联到文献库。」；左边大纲是导言、方法、结果、讨论，「结果」下面多了「需要的细胞数」和「已有的数据能看到什么」两个小节，底部写着「稿件 2」；正文「导言」里的引用仍显示成绿色的作者-年份。">
+          <figcaption><b>图 14</b>　<code>main.tex</code> 成了第二份稿件，引用都对上了文献库里的文献。</figcaption>
+        </figure>
+
+        <p>它成为一份新的 LaTeX 稿件，原来的稿件和文件都不改：</p>
+        <ul>
+          <li><code>\section</code> 和 <code>\subsection</code> 变成大纲里的各节和小节。</li>
+          <li>稿件上方那一行说引用对得怎样。这 5 篇文献库里都有，直接关联；库里没有的，会从 <code>.bib</code> 收进来。找不到的引用键和文件也列在这里。</li>
+          <li>文档类、宏包和标题页整个留在「导言区」。排 PDF 和导出用的还是文件自己的文档类，期刊的模板不会被换掉。</li>
+        </ul>
+        <p>点「PDF」再排一次，公式已经收进栏里：</p>
+
+        <figure class="shot">
+          <img src="../img/t/latex-15-split.jpg" width="1372" height="870" loading="lazy" alt="导入的稿件排成的 PDF，2 页，双栏：左栏「方法」里的公式分成两行，编号 (1) 在右侧，没有伸出栏边；右栏是表 1 和曲线图。">
+          <figcaption><b>图 15</b>　拆成两行的公式，不再伸出栏边。</figcaption>
+        </figure>
+
+        <p>有两样带不全：EPS 图转不了，排 PDF 时那里是一个写着文件名的框；<code>\chapter</code> 不会单独成为一节，留在正文里。</p>
+      </section>
+
+      <section id="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>「新建稿件」时选「LaTeX」；写了内容以后不能换格式。</li>
+          <li>引用、粗体、列表直接显示成样子，光标到了哪里，哪里露出命令。</li>
+          <li>眼睛图标的预览不需要 TeX；「PDF」按钮用你电脑上的 TeX，在「设置 › 写作」的「TeX」一栏里检测或安装。</li>
+          <li>报错写明在哪一节的第几行，点一下就到。自己的命令和宏包写在「导言区」。</li>
+          <li>换「版式」不动正文；导出的 .zip 里有 <code>main.tex</code>、<code>references.bib</code> 和 <code>figures/</code>。</li>
+          <li>已有的 <code>.tex</code> 拖进来就是一份 LaTeX 稿件，文档类和导言区都留着。</li>
+          <li>还没有的：把 Markdown 稿件改成 LaTeX，对照译稿。排版时不允许文档运行外部命令，所以 <code>minted</code> 这类宏包用不了。</li>
+          <li>下一步：找候选句、配引用、核对出处，在 LaTeX 稿件里也一样用，见<a href="write.html">写论文</a>；写完请人把关，见<a href="referee.html">审一份稿件</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="write.html"><small>上一篇 · 22</small><strong>写论文</strong></a>
+    <a class="next" href="compare-writing.html"><small>下一篇 · 24</small><strong>直接写，还是在 Wisp Study 里写</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#写作用-latex-写稿件">功能详解：用 LaTeX 写稿件</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 22 日和 23 日在 macOS 上的实际操作，用的是 v0.43.0 的调试版，TeX 是 Tectonic 0.17.0。第 7 节是前一天用 v0.42.0 的调试版做的，模型是 deepseek-flash，所以图 12 的稿件栏头比别的图少一个「整篇」图标。短文是为演示写的：表和图里的数由文中的二项分布公式算出，不是实验数据；引用的五篇文献是真实的，导言里关于它们的话都能在各自的摘要里找到。这次操作由脚本完成，正文是一次写进去的，第 9 节的文件也由脚本交给窗口，没有经过系统的选文件和存文件窗口，也没有用鼠标拖。电脑上本来就装了 Tectonic，所以安装提示词没有实际执行。没有试过 pdfLaTeX、Overleaf，也没有在 Windows 上操作过。</p>
+      <p><b>投稿前以期刊的模板为准</b>　「Elsevier 期刊」和「IEEE 期刊」用的是它们公开的文档类，各刊另有自己的要求。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>

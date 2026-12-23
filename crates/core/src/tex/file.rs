@@ -372,7 +372,7 @@ fn by_authors(preamble: &str, styles: &[String]) -> bool {
     if ["numbers", "super", "sort&compress"].iter().any(|word| line("natbib").is_some_and(|line| line.contains(word)) || said.contains(&format!("\\setcitestyle{{{word}"))) { return false }
     if said.contains("authoryear") || said.contains("apacite") { return true }
     let style = styles.last().map(|style| style.to_lowercase()).unwrap_or_default();
-    ["apalike", "plainnat", "abbrvnat", "agsm", "apj", "chicago", "harvard", "authoryear", "elsarticle-harv", "apa}"].iter().any(|name| style.contains(name)) || (line("natbib").is_some() && !["unsrt", "num", "nature", "ieee", "vancouver"].iter().any(|name| style.contains(name)))
+    ["apalike", "plainnat", "abbrvnat", "agsm", "apj", "chicago", "harvard", "authoryear", "author-year", "elsarticle-harv", "apa}"].iter().any(|name| style.contains(name)) || (line("natbib").is_some() && !["unsrt", "num", "nature", "ieee", "vancouver"].iter().any(|name| style.contains(name)))
 }
 
 /// The files a document is set with that lie in its folder, or one folder under it: those it names, and those these name.

@@ -1,5 +1,5 @@
 // Progressive enhancement for Wisp Study's project site (home, tutorial shelf,
-// and all 35 bilingual tutorials). Every page stays completely readable without
+// and all 36 bilingual tutorials). Every page stays completely readable without
 // this file; with it, readers gain full-site ⌘K search with verbatim arrival
 // highlights, a three-column tutorial shelf with ScrollSpy & figure index,
 // screenshot Lightbox, copyable code & section links, shelf/tool filtering,
@@ -46,7 +46,7 @@
     shelfOpen: 'All tutorials',
     shelfClose: 'Close tutorial list',
     // Search palette
-    searchPlaceholder: 'Search 35 tutorials, 290 sections, tools and FAQ…',
+    searchPlaceholder: 'Search 36 tutorials, 298 sections, tools and FAQ…',
     searchClear: 'Clear search',
     searchLoading: 'Loading index…',
     searchFailed: 'Search index is only available on the built site.',
@@ -65,7 +65,7 @@
     ],
     popular: ['Zotero', 'impact factor', 'Word track changes', 'MCP', 'mind map', 'citation check', 'no model', 'shortcuts'],
     // Three-column reading & TOC
-    allTutorials: 'ALL 35 TUTORIALS',
+    allTutorials: 'ALL 36 TUTORIALS',
     railFilter: 'Filter tutorials…',
     railEmpty: 'No matching tutorials',
     focusOn: 'Focus',
@@ -104,7 +104,7 @@
     shelfAll: 'All',
     shelfNoModel: 'No model needed',
     shelfShown: (n, total) => `Showing ${n} of ${total} tutorials`,
-    shelfFullSearch: 'Search inside all 290 sections',
+    shelfFullSearch: 'Search inside all 298 sections',
     shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 276 tutorial sections instead.`,
     shelfReset: 'Reset filter',
     // BYOK Web Assistant entry
@@ -118,8 +118,8 @@
       { num: 'I', name: 'Collect', range: [0, 6] },
       { num: 'II', name: 'Read', range: [6, 16] },
       { num: 'III', name: 'Organise', range: [16, 20] },
-      { num: 'IV', name: 'Write', range: [20, 27] },
-      { num: 'V', name: 'Follow', range: [27, 35] },
+      { num: 'IV', name: 'Write', range: [20, 28] },
+      { num: 'V', name: 'Follow', range: [28, 36] },
     ],
   } : {
     chip: label => '收录：' + label,
@@ -140,7 +140,7 @@
     toLight: '切换到浅色纸面',
     shelfOpen: '全部教程',
     shelfClose: '收起教程目录',
-    searchPlaceholder: '检索 35 篇教程、290 个小节、工具与问答…',
+    searchPlaceholder: '检索 36 篇教程、298 个小节、工具与问答…',
     searchClear: '清空搜索',
     searchLoading: '正在载入索引…',
     searchFailed: '检索索引需在构建后的站点中加载。',
@@ -158,7 +158,7 @@
       ['idea', '理念'],
     ],
     popular: ['Zotero', '影响因子', 'Word 修订', 'MCP', '思维导图', '引文核查', '不需要模型', '快捷键'],
-    allTutorials: '全部 35 篇教程',
+    allTutorials: '全部 36 篇教程',
     railFilter: '筛选教程…',
     railEmpty: '没有匹配的教程',
     focusOn: '专注阅读',
@@ -193,8 +193,8 @@
     shelfAll: '全部',
     shelfNoModel: '无需模型',
     shelfShown: (n, total) => `显示 ${n} / ${total} 篇教程`,
-    shelfFullSearch: '在 290 个小节正文里全文检索',
-    shelfEmptyText: q => `35 篇教程标题和简介里没有找到「${q}」，可以到全部 290 个小节正文里检索。`,
+    shelfFullSearch: '在 298 个小节正文里全文检索',
+    shelfEmptyText: q => `36 篇教程标题和简介里没有找到「${q}」，可以到全部 298 个小节正文里检索。`,
     shelfReset: '显示全部',
     askFab: '助手',
     askFabBusy: '回答中…',
@@ -205,8 +205,8 @@
       { num: '一', name: '收集', range: [0, 6] },
       { num: '二', name: '阅读', range: [6, 16] },
       { num: '三', name: '整理', range: [16, 20] },
-      { num: '四', name: '写作', range: [20, 27] },
-      { num: '五', name: '跟进', range: [27, 35] },
+      { num: '四', name: '写作', range: [20, 28] },
+      { num: '五', name: '跟进', range: [28, 36] },
     ],
   };
 
@@ -215,6 +215,7 @@
     ['zotero', 'endnote', 'bibtex', 'ris', '迁移', '导入', 'migrate', 'import'],
     ['if', 'jcr', '影响因子', '分区', '中科院', '预警', 'impact factor', 'zone', 'rank'],
     ['润色', '改稿', '批注', '修订', 'word', 'docx', 'revise', 'track changes', 'comment'],
+    ['latex', 'tex', 'bibtex', '公式', '排版', '导言区', 'overleaf', 'formula', 'typeset', 'preamble'],
     ['合写', '合作', '署名', '往返包', '共享', '多人', '服务器', 'coauthor', 'share', 'server'],
     ['翻译', '译文', '译稿', '术语', '双语', 'translate', 'translation', 'glossary'],
     ['导图', '思维导图', '大纲', 'mindmap', 'mind map', 'outline'],
@@ -1482,7 +1483,7 @@
       if (box.top < 80 || box.bottom > innerHeight - 40) mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }));
 
-    // 4. Homepage 35 tutorials (.guides) — calm 5-phase tabbed showcase
+    // 4. Homepage 36 tutorials (.guides) — calm 5-phase tabbed showcase
     const guides = $('.guides');
     if (guides) {
       const guideLinks = $$('a', guides);
