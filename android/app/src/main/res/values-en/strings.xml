@@ -424,6 +424,13 @@
     <string name="demo_outbox_site">Plant Science Weekly</string>
     <string name="article_opening">Opening the article…</string>
     <string name="article_check">The page asks for a check first: pass it here, and the article is read.</string>
+    <string name="page_open">Open here and keep what is shown</string>
+    <string name="page_open_note">The computer cannot read a page drawn by scripts, or a dialog opened on it. Open it here, and when what you want is on the screen, tap Keep this page.</string>
+    <string name="page_keep">Keep this page</string>
+    <string name="page_reading">Reading this page…</string>
+    <string name="page_kept">Kept: “%1$s”</string>
+    <string name="page_no_words">There are no words to keep on this page yet. Try again once it shows them.</string>
+    <string name="page_failed">Could not open this page: %1$s</string>
     <string name="outbox_to_read">To be opened on the phone</string>
     <string name="outbox_read_later">The article could not be opened. It is kept on the phone; open the outbox once you are online and it is opened there.</string>
     <plurals name="outbox_from_article_papers">

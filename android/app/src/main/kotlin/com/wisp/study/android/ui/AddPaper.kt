@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
@@ -115,6 +117,9 @@ private class Adding(text: String, files: List<SharedFile>, notes: List<String>,
     /** The chosen library's tags, as the computer said them. */
     var tags by mutableStateOf(emptyList<String>())
     var phase by mutableStateOf<Phase>(Phase.Typing)
+    /** The page open in the app over the sheet (收这一页), and the last item kept there. */
+    var page by mutableStateOf<String?>(null)
+    var kept by mutableStateOf<String?>(null)
     /** The items seen on their way: one of them waiting again means the computer went away meanwhile. */
     val seen = mutableStateListOf<String>()
 }
@@ -178,6 +183,9 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared?
         }
     }
 
+    /** The library's name as the shelf knows it. */
+    fun nameOf(id: String) = libraries.firstOrNull { it.at("id").text == id }?.at("name")?.text ?: libraryName.ifEmpty { id }
+
     fun send() {
         val to = adding.library ?: return
         val typed = adding.text.trim()
@@ -190,9 +198,8 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared?
             }
             return
         }
-        val name = libraries.firstOrNull { it.at("id").text == to }?.at("name")?.text ?: libraryName.ifEmpty { to }
         val keeping = Keeping(adding.whole && Keeping.holdsPage(typed), adding.tag)
-        val (made, notes) = state.addToOutbox(to, name, typed, adding.files.toList(), keeping)
+        val (made, notes) = state.addToOutbox(to, nameOf(to), typed, adding.files.toList(), keeping)
         adding.files.clear()
         adding.notes = notes
         if (made.isEmpty()) return
@@ -201,6 +208,23 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared?
         val unread = made.firstOrNull { it.needsReading }
         if (unread != null) adding.phase = Adding.Phase.Reading(made.map { it.id }, unread.id, WeChat.address(unread.text) ?: unread.text)
         else go(made.map { it.id })
+    }
+
+    adding.page?.let { url ->
+        PageKeeper(
+            url,
+            keep = { page ->
+                val to = adding.library
+                if (to == null) context.getString(R.string.add_no_library)
+                else {
+                    val (item, problem) = state.keepPage(to, nameOf(to), page, adding.tag)
+                    if (item != null) { LastLibrary.set(context, to); adding.kept = item.id; state.sendOutbox() }
+                    problem
+                }
+            },
+            // The sheet follows the last page kept, as it follows any other item.
+            close = { adding.page = null; adding.kept?.let { adding.text = ""; go(listOf(it)) } },
+        )
     }
 
     ModalBottomSheet(onDismissRequest = leave, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = wisp.ground) {
@@ -234,6 +258,16 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared?
                         modifier = Modifier.fillMaxWidth().testTag("add-text"),
                     )
                     Text(stringResource(if (adding.files.isEmpty()) R.string.add_note else R.string.add_files_note), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
+                    if (!peer.isDemo) Keeping.pageToOpen(adding.text)?.let { url ->
+                        Column {
+                            TextButton(onClick = { adding.kept = null; adding.page = url }, enabled = adding.library != null, contentPadding = PaddingValues(horizontal = 0.dp), modifier = Modifier.testTag("open-page")) {
+                                Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.page_open))
+                            }
+                            Text(stringResource(R.string.page_open_note), style = MaterialTheme.typography.bodySmall, color = wisp.muted)
+                        }
+                    }
                     if (adding.text.isNotBlank()) KeepingFields(adding, page = Keeping.holdsPage(adding.text)) { LastWhole.set(context, it) }
                     FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
                         TextButton(onClick = { paste(context)?.let { adding.text = it } }) {
@@ -322,7 +356,7 @@ private fun Sent(state: AppState, adding: Adding, phase: Adding.Phase.Sent, open
             Waiting(stringResource(if (items.any { it.isFile }) R.string.add_sending else R.string.add_waiting))
             if (items.size > 1 || items.any { it.isFile }) for (item in items) OutboxRow(item, again = null, open = null)
         }
-        items.size == 1 && !items[0].isFile -> {
+        items.size == 1 && (!items[0].isFile || items[0].page.isNotEmpty()) -> {
             val item = items[0]
             val added = item.answer
             if (added != null) Outcome(added) else Said(Icons.Outlined.ErrorOutline, wisp.warn, item.error?.let { words(it) } ?: stringResource(R.string.add_failed), null)
@@ -413,13 +447,13 @@ private fun Outcome(added: Added) {
             // An article kept as it is, or one whose papers were added: said as such, with where the papers came from.
             val fromArticle = added.article?.takeIf { added.kind != "article" && added.papers.isNotEmpty() }
             val shown = when {
-                added.whole -> pluralStringResource(if (added.outcome == Added.Outcome.ADDED) R.plurals.add_whole_kept else R.plurals.add_whole_held, added.papers.size, added.papers.size)
+                added.whole && added.papers.isNotEmpty() -> pluralStringResource(if (added.outcome == Added.Outcome.ADDED) R.plurals.add_whole_kept else R.plurals.add_whole_held, added.papers.size, added.papers.size)
                 added.kind == "article" && added.outcome == Added.Outcome.ADDED -> stringResource(R.string.outbox_with_reason, stringResource(R.string.outbox_article), title)
                 fromArticle != null -> added.papers.count { it.inLibrary }.let { n -> pluralStringResource(R.plurals.outbox_from_article_papers, n, n, fromArticle.title) }
                 else -> said
             }
             val under = listOfNotNull(
-                if (fromArticle != null || added.whole) added.papers.joinToString("\n") { "· " + it.title.ifEmpty { it.reason } } else pdf.takeIf { added.kind != "article" },
+                if (fromArticle != null || added.whole) added.papers.joinToString("\n") { "· " + it.title.ifEmpty { it.reason } }.ifEmpty { null } else pdf.takeIf { added.kind != "article" },
                 added.tag.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.add_tagged, it) },
             ).joinToString("\n").ifEmpty { null }
             Said(if (added.outcome == Added.Outcome.ADDED) Icons.Outlined.CheckCircle else Icons.Outlined.Info, wisp.accent, shown, under)

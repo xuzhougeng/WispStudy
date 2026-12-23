@@ -117,6 +117,21 @@ class OutboxRelayTest {
     }
 
     @Test
+    fun aPagesPartsCarryItsAddressAndTag() = runBlocking {
+        withTimeout(30_000) {
+            val peer = peer()
+            val box = Outbox.of(root, peer.keys.room)
+            val html = "<p>" + "字".repeat(RelayPeer.PART_MOST / 3) + "</p>"
+            val item = box.addPage("L-1", "库", ShownPage("https://blog.example.org/a", html, ArticleRead("一页", "博客", "", "字", emptyList())), tag = "综述")
+            assertEquals(listOf(item.id), box.deliver(peer).map { it.id })
+            val puts = relay.heads.filter { it.at("do").text == "put" }
+            assertEquals(3, puts.size)
+            assertTrue(puts.all { it.at("page").at("url").text == "https://blog.example.org/a" && it.at("tag").text == "综述" && it.at("name").text == "一页.html" })
+            assertEquals(html, held[item.id]!!.toString("UTF-8"))
+        }
+    }
+
+    @Test
     fun whatTheComputerTookWhileItsAnswerWasLostIsNotTakenTwice() = runBlocking {
         withTimeout(30_000) {
             val peer = peer()

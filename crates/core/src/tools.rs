@@ -1780,6 +1780,13 @@ pub fn keep_article(root: &Path, library: &str, url: &str, article: &crate::webp
     web::keep_article(&mut store, url, article).map_err(|e| format!("{e:#}"))
 }
 
+/// A web page as a phone showed it (`remote`'s `put` of a page), kept in `library` (`web::keep_page`).
+pub fn keep_page(root: &Path, library: &str, page: &crate::webpage::Article, url: &str, html: &[u8]) -> Result<Value, String> {
+    let info = find_library(root, library)?;
+    let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+    web::keep_page(&mut store, url, page, html).map_err(|e| format!("{e:#}"))
+}
+
 /// The line `said` added once to the notes of `paper` in `library`: where a paper was met.
 pub fn note_met(root: &Path, library: &str, paper: &str, said: &str) -> Result<(), String> {
     let info = find_library(root, library)?;
