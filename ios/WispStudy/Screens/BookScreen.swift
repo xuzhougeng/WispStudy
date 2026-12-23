@@ -343,7 +343,8 @@ struct BookOpen: View {
                     .ignoresSafeArea(.container, edges: .bottom)
                     .opacity(session.drawn ? 1 : 0)
                     .overlay { if !session.drawn { ProgressView() } }
-                    .background(ground.ignoresSafeArea())
+                    // Not under the bar: its title is in the system's light or dark, whatever the page's colour is.
+                    .background(ground.ignoresSafeArea(.container, edges: .bottom))
             case .failed(let error):
                 FailedView(error: error) { await fetch() }
             }
