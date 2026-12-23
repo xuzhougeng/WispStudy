@@ -8,7 +8,7 @@ use crate::markdown::{Marks, Rich};
 use std::path::PathBuf;
 
 /// The project page, where the screenshots are and where a link out of the tutorials goes.
-pub const SITE: &str = "https://xuzhougeng.github.io/WispStudy/";
+pub const SITE: &str = "https://citebox.app/";
 
 macro_rules! pages {
     ($($slug:literal),* $(,)?) => {

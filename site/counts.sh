@@ -14,7 +14,7 @@ set -eu
 
 out=$1
 repo=${GITHUB_REPOSITORY:-xuzhougeng/WispStudy}
-page=https://xuzhougeng.github.io/WispStudy
+page=https://citebox.app
 
 if counted=$(gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].assets[] | select(.name != "SHA256SUMS") | .download_count') \
   && stars=$(gh api "repos/$repo" --jq .stargazers_count) && [ -n "$counted" ] && [ -n "$stars" ]; then
@@ -24,7 +24,7 @@ if counted=$(gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].ass
   printf '{"schemaVersion": 1, "label": "downloads", "message": "%s", "color": "brightgreen"}\n' "$short" > "$out/downloads.json"
 else
   for file in counts.json downloads.json; do
-    curl -fsS "$page/$file" -o "$out/$file" || rm -f "$out/$file"
+    curl -fsSL "$page/$file" -o "$out/$file" || rm -f "$out/$file"
   done
 fi
 cat "$out/counts.json" "$out/downloads.json" 2>/dev/null || true

@@ -211,7 +211,7 @@ pub fn redirect_port(uri: &str) -> Option<u16> {
 pub fn registration(redirect_uri: &str, scope: &str) -> Value {
     let mut body = json!({
         "client_name": "Wisp Study",
-        "client_uri": "https://xuzhougeng.github.io/WispStudy/",
+        "client_uri": "https://citebox.app/",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],

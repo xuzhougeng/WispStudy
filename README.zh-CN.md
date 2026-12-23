@@ -18,16 +18,16 @@
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="用 Rust 和 GPUI 构建">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/xuzhougeng/WispStudy?color=green" alt="MIT 许可"></a>
   <a href="https://github.com/xuzhougeng/WispStudy/releases/latest"><img src="https://img.shields.io/github/v/release/xuzhougeng/WispStudy?color=blue" alt="最新版本"></a>
-  <a href="https://github.com/xuzhougeng/WispStudy/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fxuzhougeng.github.io%2FWispStudy%2Fdownloads.json" alt="下载次数"></a>
+  <a href="https://github.com/xuzhougeng/WispStudy/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fcitebox.app%2Fdownloads.json" alt="下载次数"></a>
   <a href="https://github.com/xuzhougeng/WispStudy/stargazers"><img src="https://img.shields.io/github/stars/xuzhougeng/WispStudy?style=flat&color=yellow" alt="GitHub star 数"></a>
 </p>
 
 <p align="center">
-  <a href="https://xuzhougeng.github.io/WispStudy/"><b>主页</b></a> ·
+  <a href="https://citebox.app/"><b>主页</b></a> ·
   <a href="#安装"><b>安装</b></a> ·
   <a href="#功能">功能</a> ·
   <a href="#常见问题">常见问题</a> ·
-  <a href="https://xuzhougeng.github.io/WispStudy/tutorials/">教程</a> ·
+  <a href="https://citebox.app/tutorials/">教程</a> ·
   <a href="docs/ZOTERO.md">Zotero 导入</a> ·
   <a href="docs/CLI.md">命令行与 MCP</a> ·
   <a href="docs/DATA.md">数据与隐私</a> ·
@@ -41,7 +41,7 @@
 > [!NOTE]
 > Wisp Study 已经可以用于日常科研：从导入、阅读、提问到写作、导出 Word，整条路都走得通。它还在持续更新，旧版本建的文献库升级后照常打开。
 >
-> - **第一次用**：跟着[教程](https://xuzhougeng.github.io/WispStudy/tutorials/)（应用里也有：首页右上角的书本）从零建一个文献库；之后的几篇各讲一个科研场景，如精读、提取、写综述、写论文、改稿。
+> - **第一次用**：跟着[教程](https://citebox.app/tutorials/)（应用里也有：首页右上角的书本）从零建一个文献库；之后的几篇各讲一个科研场景，如精读、提取、写综述、写论文、改稿。
 > - **界面语言**：中文和英文，在「设置 › 通用 › 界面语言」中切换（Settings › General › Interface language）。
 > - **遇到问题或有想法**：欢迎[提 issue](https://github.com/xuzhougeng/WispStudy/issues)，更欢迎直接发 pull request。
 
@@ -51,18 +51,18 @@
 
 **已经有文献：搬进来。** EndNote 或 Zotero 里的一个库，硬盘上的一堆 PDF。
 
-1. **搬进来。** 把 EndNote 的 `.enl` 文库（它存的 PDF 一起）、各处下载的题录文件或一个文件夹的 PDF 拖进窗口，Zotero 的库直接从本机数据库读。题录、标签、笔记和 PDF 都带过来，重复的跳过；只有 PDF 的，题目、作者、期刊自己认出来。你自己搬进来的文献直接在列表里，不用再筛一遍。→ [把已有的文献搬进来](https://xuzhougeng.github.io/WispStudy/tutorials/migrate.html)
-2. **整理，读，问。** 列表里有期刊分区和影响因子，标签在侧栏；PDF 就在旁边读，划重点、记笔记、对照译文。向整个文献库或单篇文献提问，回答里的 `[P3 p.5]` 点开就是 PDF 的那一页。→ [精读一篇文献](https://xuzhougeng.github.io/WispStudy/tutorials/read.html)、[向整个文献库提问](https://xuzhougeng.github.io/WispStudy/tutorials/ask.html)
+1. **搬进来。** 把 EndNote 的 `.enl` 文库（它存的 PDF 一起）、各处下载的题录文件或一个文件夹的 PDF 拖进窗口，Zotero 的库直接从本机数据库读。题录、标签、笔记和 PDF 都带过来，重复的跳过；只有 PDF 的，题目、作者、期刊自己认出来。你自己搬进来的文献直接在列表里，不用再筛一遍。→ [把已有的文献搬进来](https://citebox.app/tutorials/migrate.html)
+2. **整理，读，问。** 列表里有期刊分区和影响因子，标签在侧栏；PDF 就在旁边读，划重点、记笔记、对照译文。向整个文献库或单篇文献提问，回答里的 `[P3 p.5]` 点开就是 PDF 的那一页。→ [精读一篇文献](https://citebox.app/tutorials/read.html)、[向整个文献库提问](https://citebox.app/tutorials/ask.html)
 
 **从头开始一个课题：先检索，再筛选。** 只有一个题目，文献还没找。
 
 1. **检索。** 写下主题，助手为 PubMed、Europe PMC、Crossref、arXiv 拟出几条检索式并逐条试检索，你挑出靠谱的，成批取回，之后还能定期更新。
-2. **筛选。** 取回的文献先在「筛选」里等着：助手逐篇读过，给出建议、理由和一句逐字引自原文的依据，收不收由你确认。结果太多时，判断一部分，用「归纳」处理其余。→ [从一个课题开始](https://xuzhougeng.github.io/WispStudy/tutorials/start.html)、[检索结果太多](https://xuzhougeng.github.io/WispStudy/tutorials/learn.html)
-3. **提取。** 把纳入的文献读成一张表：自定义词条，由助手提取、你来确认。→ [把一批文献读成一张表](https://xuzhougeng.github.io/WispStudy/tutorials/extract.html)
+2. **筛选。** 取回的文献先在「筛选」里等着：助手逐篇读过，给出建议、理由和一句逐字引自原文的依据，收不收由你确认。结果太多时，判断一部分，用「归纳」处理其余。→ [从一个课题开始](https://citebox.app/tutorials/start.html)、[检索结果太多](https://citebox.app/tutorials/learn.html)
+3. **提取。** 把纳入的文献读成一张表：自定义词条，由助手提取、你来确认。→ [把一批文献读成一张表](https://citebox.app/tutorials/extract.html)
 
 **然后是同一段路：写，交出去。**
 
-- **写。** 在「写作」里写稿件：光标处插入文献库里的文献，助手为一句话找可引的文献，每处引用记着它依据的原句；综述可以分阶段让助手起草。→ [写论文](https://xuzhougeng.github.io/WispStudy/tutorials/write.html)、[分阶段写一篇综述](https://xuzhougeng.github.io/WispStudy/tutorials/review.html)
+- **写。** 在「写作」里写稿件：光标处插入文献库里的文献，助手为一句话找可引的文献，每处引用记着它依据的原句；综述可以分阶段让助手起草。→ [写论文](https://citebox.app/tutorials/write.html)、[分阶段写一篇综述](https://citebox.app/tutorials/review.html)
 - **交出去。** 导出 Word：引用按期刊的格式写好，文末列出参考文献；也可以写成 EndNote 或 Zotero 认得的引用，合作者在 Word 里接着用。带 EndNote 引用的 Word 稿件也能连同引用一起搬进来接着写。
 
 ## 为什么是 Wisp Study
@@ -261,7 +261,7 @@ Wisp Study 把这条条件放在文献库上。一个库有主题描述、收录
 
 | | |
 |---|---|
-| [教程](https://xuzhougeng.github.io/WispStudy/tutorials/) | 三十五篇按科研场景写的教程，带截图：建库、检索太多时用归纳筛、先聊后建库、探索一个方向、迁移、只读一个 PDF、合并和拆分 PDF、把文件原版面译成另一种语言、精读、思维导图、对照着读、顺着参考文献读、听论文、组会幻灯片、提问、按影响因子和分区挑文献、提取、把笔记收在一处、把笔记接进 Obsidian、写综述、写论文、直接写与在 Wisp Study 里写、改稿、和合作者合写、把中文稿译成英文稿、审稿、跟进新文献、在别的 AI 客户端里接着谈、几个课题一起推进、几个人合用一个文献库、让助手记住你的习惯、在手机上翻文献和提问、出门在外用手机连到电脑 |
+| [教程](https://citebox.app/tutorials/) | 三十五篇按科研场景写的教程，带截图：建库、检索太多时用归纳筛、先聊后建库、探索一个方向、迁移、只读一个 PDF、合并和拆分 PDF、把文件原版面译成另一种语言、精读、思维导图、对照着读、顺着参考文献读、听论文、组会幻灯片、提问、按影响因子和分区挑文献、提取、把笔记收在一处、把笔记接进 Obsidian、写综述、写论文、直接写与在 Wisp Study 里写、改稿、和合作者合写、把中文稿译成英文稿、审稿、跟进新文献、在别的 AI 客户端里接着谈、几个课题一起推进、几个人合用一个文献库、让助手记住你的习惯、在手机上翻文献和提问、出门在外用手机连到电脑 |
 | [建库案例](docs/TUTORIAL.md) | 从零建一个「植物单细胞转录组」文献库的原始记录（v0.2.0） |
 | [功能详解](docs/FEATURES.md) | 每个页面能做什么 |
 | [数据与隐私](docs/DATA.md) | 文件放在哪里，哪些数据会离开本机 |

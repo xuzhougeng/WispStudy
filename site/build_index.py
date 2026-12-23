@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import urljoin
 from xml.sax.saxutils import escape as xml_escape
 
-BASE_URL = "https://xuzhougeng.github.io/WispStudy/"
+BASE_URL = "https://citebox.app/"
 VOID_TAGS = {
     "area", "base", "br", "col", "embed", "hr", "img", "input",
     "link", "meta", "param", "source", "track", "wbr",

@@ -1,6 +1,6 @@
 name: Pages
 
-# The project page, https://xuzhougeng.github.io/WispStudy/. It is site/ plus
+# The project page, https://citebox.app/. It is site/ plus
 # the screenshots under docs/images (site/build.sh), release.json: the latest
 # release's files, which the download buttons read, and android.json: the
 # newest Android release's (android-v…, never the latest). So it is deployed
