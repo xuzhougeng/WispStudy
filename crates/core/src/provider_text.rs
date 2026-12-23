@@ -491,9 +491,7 @@ fn words(text: &str) -> Vec<Part> {
             let site = ["官网", "网站", "主页", "文档", "教程", "后台", "控制台", "充值", "购买", "注册", "查询", "docs", "website", "console"].iter().any(|word| label.contains(word));
             let score = i32::from(cut.exact) * 4 + i32::from(said == Some(Kind::Address)) * 2 + i32::from(cut.path.contains("/v1") || cut.path.contains("/api") || cut.path.contains("anthropic")) * 2 + i32::from(cut.host.starts_with("api.")) - i32::from(site) * 4;
             addresses.push((score, address));
-        } else if said == Some(Kind::Model) && as_model(word).is_some() && !key_like(word, false) {
-            models.push(word.to_string());
-        } else if model_like(word) {
+        } else if model_like(word) || (said == Some(Kind::Model) && as_model(word).is_some() && !key_like(word, false)) {
             models.push(word.to_string());
         } else if key_like(word, said == Some(Kind::Key)) && !stands_in(word) {
             keys.push(word.to_string());
