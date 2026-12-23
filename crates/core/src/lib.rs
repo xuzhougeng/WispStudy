@@ -74,6 +74,7 @@
 pub mod adjust;
 pub mod ai;
 pub mod annotation;
+pub mod annotin;
 pub mod annotpdf;
 pub mod archive;
 pub mod asr;

@@ -211,6 +211,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("没有找到 Zotero 设置里的链接附件基础目录，请在 Zotero 中改用绝对路径或在 Wisp Study 中手动添加：{}", "Zotero’s base directory for linked files was not found in its settings; use an absolute path in Zotero, or add the file in Wisp Study: {0}"),
     ("附件路径超出 Zotero storage 目录：{}", "The attachment path leads outside Zotero’s storage folder: {0}"),
     ("附件路径无效：{}", "Invalid attachment path: {0}"),
+    ("PDF 里的批注没有带过来：读不出这个 PDF 的页面", "The annotations on the PDF were not brought over: its pages could not be read"),
+    ("PDF 里的批注没有带过来：{}", "The annotations on the PDF were not brought over: {0}"),
     // Why a field Zotero changed was not written (`zotero::since::update`).
     ("{}在查看之后又被改过，没有写入。", "{0} was changed here after the list was made, and was not written."),
     // Where a paper came from (`Paper::source`), as an import of a file names it (`tools::import_references`).

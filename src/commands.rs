@@ -2802,7 +2802,9 @@ impl Workspace {
                 if self.change(cx, |lib| lib.store.undo_batch(&id).map(|done| undone = Some(done)))
                     && let Some(done) = undone
                 {
+                    if done.marks > 0 { self.marks_anew(cx) }
                     let aside = if done.set_aside.is_empty() { String::new() } else { tf!("，记录另存在 {}", "; records set aside in {}", done.set_aside) };
+                    let aside = if done.marks == 0 { aside } else { tn!("{aside}；去掉了 {n} 处标注", "{aside}; {n} taken off", done.marks, "annotation") };
                     self.say(if done.kept.is_empty() { tf!("已撤销：移出了 {} 篇{aside}", "Undone: {} papers removed{aside}", done.removed) } else { tf!("已撤销：移出了 {} 篇{aside}；保留了处理过的 {} 篇", "Undone: {} removed{aside}; {} edited papers kept", done.removed, done.kept.len()) }, cx);
                 }
                 self.run(Cmd::CloseModal, window, cx);

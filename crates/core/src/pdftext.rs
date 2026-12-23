@@ -286,6 +286,21 @@ fn read_marks<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> Marks {
     read_page(page, cache, false)
 }
 
+/// The glyphs of a page read with the page not turned, whatever its `/Rotate`: in the PDF's own space but for `y`, which
+/// runs downwards from 0 (`-y`). What it draws itself, without the annotations on it.
+pub(crate) fn level_marks(page: &Page<'_>) -> Vec<Mark> {
+    let crop = page.intersected_crop_box();
+    let cache = InterpreterCache::new();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut marks = Marks::default();
+        let settings = InterpreterSettings { render_content: hayro_interpret::RenderContent::PAGE, ..InterpreterSettings::default() };
+        let mut context = Context::new(Affine::new([1., 0., 0., -1., 0., 0.]), Rect::new(crop.x0, -crop.y1, crop.x1, -crop.y0), &cache, page.xref(), settings);
+        interpret_page(page, &mut context, &mut marks);
+        marks.marks
+    }))
+    .unwrap_or_default()
+}
+
 /// A page as it is interpreted: its glyphs and, when `shapes` asks, where it draws pictures and paths.
 fn read_page<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>, shapes: bool) -> Marks {
     let (width, height) = page.render_dimensions();

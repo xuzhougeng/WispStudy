@@ -2417,6 +2417,12 @@ impl PdfView {
 
     /// Called only after a successful database write. Failed writes leave the
     /// selection or draft intact, so the user can retry without losing text.
+    /// The marks were written by something else than this view (an import from Zotero): shown as they are now, and
+    /// nothing the person is in the middle of put away when they are the same.
+    pub fn annotations_now(&mut self, annotations: Vec<Annotation>, cx: &mut Context<Self>) {
+        if self.annotations != annotations { self.annotations_saved(annotations, cx) }
+    }
+
     pub fn annotations_saved(&mut self, annotations: Vec<Annotation>, cx: &mut Context<Self>) {
         self.annotations = annotations;
         // One put on a margin cut away brings that much of it back.

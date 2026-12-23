@@ -1067,6 +1067,16 @@ impl Workspace {
         }
     }
 
+    /// The marks of the files on show were written outside their viewers: read again for every one of them.
+    pub(crate) fn marks_anew(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let views: Vec<Entity<PdfView>> = lib.pdf.iter().chain(lib.beside.as_ref().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|w| &w.view)).cloned().collect();
+        for view in views {
+            let file = view.read(cx).resource_id().to_string();
+            if let Ok(annotations) = lib.store.pdf_annotations("", &file) { view.update(cx, |pdf, cx| pdf.annotations_now(annotations, cx)) }
+        }
+    }
+
     /// ⌘Z (`back`) or ⇧⌘Z in a viewer: the last change of the marks of the file it shows is taken back, or done again.
     /// Each file has its own: the key never changes a file out of sight. Every viewer of the file shows the marks
     /// as they now are, and the one the key was pressed in brings the mark into view.
