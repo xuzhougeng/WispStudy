@@ -304,10 +304,15 @@ pub fn article(html: &str, url: &str) -> Article {
     found.year = found.date.get(..4).and_then(|year| year.parse().ok());
     if let Some(body) = body {
         found.text = text_of(body);
-        found.links = hrefs(body).into_iter().map(|href| resolve(url, &href)).filter(|link| is_address(link)).collect();
+        found.links = links(body, url);
     }
     found.blocked = ["环境异常", "完成验证后即可继续访问", "该内容已被发布者删除", "此内容因违规无法查看"].iter().any(|said| html.contains(said)) || (wechat && found.text.trim().is_empty());
     found
+}
+
+/// The addresses the links of a page go to, made absolute.
+pub fn links(html: &str, url: &str) -> Vec<String> {
+    hrefs(html).into_iter().map(|href| resolve(url, &href)).filter(|link| is_address(link)).collect()
 }
 
 /// Every `<meta>` of a page as (its `name` or `property` in lowercase, its `content`).

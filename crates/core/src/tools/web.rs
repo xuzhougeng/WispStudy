@@ -420,6 +420,30 @@ pub(super) fn take_sent_pdf(store: &mut Store, name: &str, bytes: &[u8], fetch: 
 /// or site as the journal, its date and its address, and its words as a Markdown file that is the record's full text,
 /// so the library's search and the assistant read it. The same article again is held, by its title.
 pub(super) fn keep_article(store: &mut Store, url: &str, article: &webpage::Article) -> Result<Value> {
+    let title = if article.title.trim().is_empty() { webpage::file_stem(url) } else { article.title.trim().to_string() };
+    let dated = [article.site.as_str(), article.date.as_str()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
+    // Each line of an article is a paragraph of it.
+    let words = format!("# {title}\n\n{dated}\n\n<{url}>\n\n{}\n", article.text.replace('\n', "\n\n"));
+    keep(store, url, article, words.as_bytes(), "md")
+}
+
+/// A web page as a phone showed it, kept as an article with the page itself as its full text, so that its headings,
+/// tables and pictures are read. An article held with only its words (`keep_article`: the computer's own reading of a
+/// page that fills itself in is a few of them) is given the page: its words go to `removed/`, unless they are marked.
+pub(super) fn keep_page(store: &mut Store, url: &str, page: &webpage::Article, html: &[u8]) -> Result<Value> {
+    let mut row = keep(store, url, page, html, "html")?;
+    let held = row["paperId"].as_str().unwrap_or_default().to_string();
+    if row["outcome"] != "held" || store.get_paper(&held)?.url != url { return Ok(row) }
+    let files: Vec<_> = store.paper_files(&held)?.into_iter().filter(|file| file.kind == "fulltext").collect();
+    if files.iter().any(|file| file.format != "md") { return Ok(row) }
+    for file in files { if store.pdf_annotations(&held, &file.id)?.is_empty() { store.remove_file(&file.id)? } }
+    attach(store, &held, row["title"].as_str().unwrap_or_default(), url, html, "html")?;
+    row["outcome"] = json!("added");
+    Ok(row)
+}
+
+/// The record of an article and its text, a file of `format`; one held or in the trash is left as it is.
+fn keep(store: &mut Store, url: &str, article: &webpage::Article, text: &[u8], format: &str) -> Result<Value> {
     let mut row = json!({"url": url, "kind": "article", "article": {"title": article.title, "site": article.site}});
     let title = if article.title.trim().is_empty() { webpage::file_stem(url) } else { article.title.trim().to_string() };
     let paper = Paper { title: title.clone(), journal: article.site.clone(), year: article.year, url: url.to_string(), source: "网页文章".into(), ..Default::default() };
@@ -440,14 +464,17 @@ pub(super) fn keep_article(store: &mut Store, url: &str, article: &webpage::Arti
         row["outcome"] = json!("held");
         return Ok(row);
     }
-    let dated = [article.site.as_str(), article.date.as_str()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
-    // Each line of an article is a paragraph of it.
-    let words = format!("# {title}\n\n{dated}\n\n<{url}>\n\n{}\n", article.text.replace('\n', "\n\n"));
-    let name: String = title.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { ' ' } else { c }).take(80).collect();
-    let file = store.import_fetched(&id, &format!("{}.md", name.trim()), words.as_bytes(), "fulltext", url, webpage::host(url), "")?;
-    if store.needs_structure(&file.id)? { store.save_fulltext_pages(&file.id, &crate::fulltext::file_pages(&store.file_path(&file)))? }
+    attach(store, &id, &title, url, text, format)?;
     row["outcome"] = json!("added");
     Ok(row)
+}
+
+/// `text` as the full text of the article `id`.
+fn attach(store: &mut Store, id: &str, title: &str, url: &str, text: &[u8], format: &str) -> Result<()> {
+    let name: String = title.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { ' ' } else { c }).take(80).collect();
+    let file = store.import_fetched(id, &format!("{}.{format}", name.trim()), text, "fulltext", url, webpage::host(url), "")?;
+    if store.needs_structure(&file.id)? { store.save_fulltext_pages(&file.id, &crate::fulltext::file_pages(&store.file_path(&file)))? }
+    Ok(())
 }
 
 /// The line `said` added to a paper's notes, once: where it was met (「来自：《…》 …」).

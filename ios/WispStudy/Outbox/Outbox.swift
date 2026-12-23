@@ -102,6 +102,15 @@ final class Outbox {
         return item
     }
 
+    /// A page kept as it was shown.
+    @discardableResult
+    func add(page: ReadPage, library: ShareState.Library, tag: String = "") throws -> OutboxItem {
+        guard let store else { throw OutboxStore.Refusal.unreadable }
+        let item = try store.add(page: page, library: library, tag: tag, at: nextAt)
+        items.append(item)
+        return item
+    }
+
     /// When a new item is added: now, and never at or before the last, so that the order sent is the order added.
     private var nextAt: Date {
         let last = items.map(\.at).max() ?? .distantPast
@@ -287,7 +296,14 @@ enum OutboxSending {
     static func send(_ item: OutboxItem, peer: any Peer, store: OutboxStore, progress: @escaping @Sendable (Int) async -> Void) async -> Result {
         do {
             if item.isFile {
-                return result(of: try await putFile(item, peer: peer, store: store, progress: progress))
+                do {
+                    return result(of: try await putFile(item, peer: peer, store: store, progress: progress))
+                } catch let error as PeerError where error.code == .refused && item.page != nil && item.article != nil {
+                    // A computer that takes no page yet: its words go, as an article's. By an id of their own, the same
+                    // on every attempt, since the computer keeps its refusal by the upload's.
+                    let keeping = Keeping(whole: true, tag: item.keeping?.tag ?? "")
+                    return result(of: try await peer.add(library: item.library, text: item.page ?? "", id: String(item.sendId.reversed()), article: item.article, keeping: keeping))
+                }
             }
             return result(of: try await peer.add(library: item.library, text: item.text ?? "", id: item.sendId, article: item.article, keeping: item.keeping))
         } catch {
@@ -326,7 +342,7 @@ enum OutboxSending {
         do { handle = try FileHandle(forReadingFrom: url) } catch { throw PeerError(code: .refused, message: String(localized: "文件读不出来了。")) }
         defer { try? handle.close() }
         func part(from: Int, last: Bool, bytes: Data) -> PutPart {
-            PutPart(upload: item.sendId, library: item.library, name: name, from: from, total: total, sha256: sum, last: last, bytes: bytes)
+            PutPart(upload: item.sendId, library: item.library, name: name, from: from, total: total, sha256: sum, last: last, bytes: bytes, page: item.page, tag: item.keeping?.tag ?? "")
         }
         var answer = try await peer.put(part(from: 0, last: false, bytes: Data()))
         var have = -1

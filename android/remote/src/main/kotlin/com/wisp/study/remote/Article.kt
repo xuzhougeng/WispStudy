@@ -20,6 +20,31 @@ data class ArticleRead(val title: String, val site: String, val date: String, va
 }
 
 /**
+ * A web page as the app's web view showed it (收这一页, docs/dev/mobile.md, "A page kept as it is shown"): the page, or
+ * the dialog open over it, as a small HTML document for the computer to read. [article] has its title and its words, for
+ * the list and for a computer that takes no page yet.
+ */
+data class ShownPage(val url: String, val html: String, val article: ArticleRead) {
+    /** The file it goes as: its title, else its host, without what a file's name cannot hold. */
+    val name: String get() = article.title.ifEmpty { url.substringAfter("://").substringBefore('/') }
+        .map { if (it.isISOControl() || it in "/\\:*?\"<>|") ' ' else it }.joinToString("").trim().take(60).trim().trimEnd('.').ifEmpty { "page" } + ".html"
+
+    companion object {
+        /** Whether the page's script (`page.js`) asks to be run again in half a second. */
+        fun waits(json: JsonElement?): Boolean = json.at("wait").bool == true
+
+        /** What the script gave, or null for a check to pass and a page with no words yet. */
+        fun of(json: JsonElement?): ShownPage? {
+            if (json.at("check").bool == true) return null
+            val html = json.at("html").text
+            val url = json.at("url").text
+            if (html.isBlank() || url.isEmpty()) return null
+            return ArticleRead.of(json)?.let { ShownPage(url, html, it) }
+        }
+    }
+}
+
+/**
  * What an `add` asks besides the paper (docs/dev/mobile.md, "整篇收进来 and a tag"): [whole], an article kept as a record
  * of its own (its words its full text) even when it names papers, beside them; [tag], put on what came in.
  */
@@ -37,10 +62,16 @@ data class Keeping(val whole: Boolean = false, val tag: String = "") {
         private val PAPER_HOSTS = listOf("doi.org", "ncbi.nlm.nih.gov")
 
         /** Whether [text] is or holds the address of a page that may be an article: a doi.org or PubMed link names a paper. */
-        fun holdsPage(text: String): Boolean = ADDRESS.findAll(text).any { found ->
-            val host = found.value.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore(':').lowercase()
+        fun holdsPage(text: String): Boolean = page(text) != null
+
+        /** The first such address in [text]. */
+        private fun page(text: String): String? = ADDRESS.findAll(text).map { it.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']') }.firstOrNull { address ->
+            val host = address.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore(':').lowercase()
             host.isNotEmpty() && PAPER_HOSTS.none { host == it || host.endsWith(".$it") }
         }
+
+        /** The page of [text] the person may open in the app and keep (收这一页): none for a 公众号 article, which is read its own way. */
+        fun pageToOpen(text: String): String? = if (WeChat.address(text) != null) null else page(text)
     }
 }
 

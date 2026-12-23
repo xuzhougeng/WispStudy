@@ -336,6 +336,18 @@ class AppState(private val context: Context) {
         return made to notes
     }
 
+    /** A page kept as it was shown (收这一页), into the 待发箱: its item, or why not. Off the main thread: it is written and hashed. */
+    suspend fun keepPage(library: String, libraryName: String, page: com.wisp.study.remote.ShownPage, tag: String): Pair<OutboxItem?, String?> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val box = outbox ?: return@withContext null to context.getString(R.string.add_file_unreadable, page.name)
+        try {
+            box.addPage(library, libraryName, page, tag) to null
+        } catch (e: Outbox.FileRefused) {
+            null to context.getString(if (e.tooLarge) R.string.add_file_too_large else R.string.add_file_unreadable, page.name)
+        } catch (e: java.io.IOException) {
+            null to context.getString(R.string.add_file_unreadable, page.name)
+        }
+    }
+
     /**
      * Sends what waits in the 待发箱, in order, one at a time. The run ends by itself when the computer turns out to be
      * away; what is left waits for the presence to come back, or for the job that sends while the app is closed.

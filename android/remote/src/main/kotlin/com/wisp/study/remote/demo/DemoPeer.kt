@@ -143,7 +143,7 @@ class DemoPeer(val fixtures: DemoFixtures, private val computerName: String, pri
         throw PeerError(PeerError.Code.NOT_IN_DEMO)
     }
 
-    override suspend fun put(upload: String, library: String, name: String, part: com.wisp.study.remote.PutPart, bytes: ByteArray): com.wisp.study.remote.Put {
+    override suspend fun put(upload: String, library: String, name: String, part: com.wisp.study.remote.PutPart, bytes: ByteArray, page: String, tag: String): com.wisp.study.remote.Put {
         pause(0.4)
         throw PeerError(PeerError.Code.NOT_IN_DEMO)
     }

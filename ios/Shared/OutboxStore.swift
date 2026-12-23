@@ -59,6 +59,10 @@ struct OutboxItem: Codable, Identifiable, Equatable, Sendable {
     /// 整篇收进来 and the tag chosen with a text, sent with its `add`; nil for neither (and in an item of an earlier build).
     var keeping: Keeping?
 
+    /// The address of a web page kept as it was shown (收这一页, `PageKeeper`): the file is the page, sent with this.
+    /// `article` has its words, for a computer that takes no page yet.
+    var page: String?
+
     /// The `add`'s request id, the `put`'s upload.
     var sendId: String { attempt ?? id }
 
@@ -100,6 +104,29 @@ struct ReadArticle: Codable, Equatable, Sendable {
     var date: String
     var text: String
     var links: [String]
+}
+
+/// A web page as the app's web view showed it (`Web/page.js`): the page, or the dialog open over it, as a small HTML
+/// document for the computer to read. docs/dev/mobile.md, "A page kept as it is shown".
+struct ReadPage: Equatable, Sendable {
+    var url: String
+    var html: String
+    /// Its title, site, date, words and links.
+    var article: ReadArticle
+}
+
+/// The addresses of web pages the app may open for the person.
+enum PageAddress {
+    /// The first address of a page in a text, when it is no 公众号 article (which the app reads its own way).
+    static func first(in text: String) -> URL? {
+        guard WeChat.address(in: text) == nil else { return nil }
+        for word in text.split(whereSeparator: { $0.isWhitespace || "，。；、“”「」<>\"'".contains($0) }) {
+            guard let start = word.range(of: "http", options: .caseInsensitive) else { continue }
+            let candidate = String(word[start.lowerBound...]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?)）】]"))
+            if let url = URL(string: candidate), url.host() != nil, ["http", "https"].contains(url.scheme?.lowercased()) { return url }
+        }
+        return nil
+    }
 }
 
 /// 微信's articles: read only by a browser, so on the phone.
@@ -204,6 +231,32 @@ final class OutboxStore: @unchecked Sendable {
     func add(text: String, library: ShareState.Library, keeping: Keeping? = nil, at: Date = Date()) -> OutboxItem {
         var item = OutboxItem(id: Self.newId(), library: library.id, libraryName: library.name, text: text, at: at)
         item.keeping = keeping?.asked
+        save(item)
+        return item
+    }
+
+    /// A page kept as it was shown: its file, its address and its words.
+    @discardableResult
+    func add(page: ReadPage, library: ShareState.Library, tag: String = "", at: Date = Date()) throws -> OutboxItem {
+        let data = Data(page.html.utf8)
+        if data.isEmpty { throw Refusal.empty }
+        if data.count > Self.largest { throw Refusal.tooLarge }
+        let id = Self.newId()
+        let title = Self.safeName(page.article.title.isEmpty ? (URL(string: page.url)?.host() ?? "page") : page.article.title)
+        let name = String(title.prefix(60)) + ".html"
+        let into = folder.appendingPathComponent(id, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
+            try data.write(to: into.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            try? FileManager.default.removeItem(at: into)
+            throw Refusal.unreadable
+        }
+        var item = OutboxItem(id: id, library: library.id, libraryName: library.name, text: page.url, file: name, size: data.count, at: at)
+        item.title = page.article.title
+        item.article = page.article
+        item.page = page.url
+        item.keeping = Keeping(tag: tag).asked
         save(item)
         return item
     }
