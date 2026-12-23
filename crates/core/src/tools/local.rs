@@ -142,7 +142,7 @@ pub(super) fn import_pdf(store: &mut Store, args: &Value) -> Result<Value> {
     let path = input_path(args)?;
     let paper_id = text(args, "paperId")?;
     let folder = path.is_dir() && !crate::epub::is_epub(&path);
-    if folder && !paper_id.is_empty() { bail!("paperId 只能用于单个 PDF 或 EPUB，不能用于文件夹。") }
+    if folder && !paper_id.is_empty() { bail!("paperId 只能用于单个文件，不能用于文件夹。") }
     // Validate an explicit destination before starting any work.
     let target = if paper_id.is_empty() { None } else { Some(store.get_paper(paper_id)?) };
     let scanned = if folder { import::scan_paper_folder(&path) } else { import::PdfFolder { files: vec![(path.clone(), vec![])], errors: vec![] } };
@@ -157,28 +157,30 @@ pub(super) fn import_pdf(store: &mut Store, args: &Value) -> Result<Value> {
 }
 
 fn import_one_pdf(store: &mut Store, path: &Path, tags: &[String], target: Option<&Paper>, row: &mut Row) -> Result<()> {
-    let book = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(crate::epub::EXTENSION));
-    if !book && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { bail!("请选择 PDF 或 EPUB 文件：{}", path.display()) }
+    let format = crate::flowing::format_of(path);
+    let book = crate::flowing::flows(&format);
+    if !book && format != "pdf" { bail!("请选择 PDF、EPUB、Word（.docx）、Markdown、文本或网页（.html）文件：{}", path.display()) }
     // Reject a missing file or a disguised HTML download before adding a
     // paper. A genuine PDF without readable text is still worth collecting.
     if !path.is_dir() {
         let mut header = vec![];
         std::fs::File::open(path)?.take(1024).read_to_end(&mut header)?;
         if !book && !crate::openaccess::is_pdf(&header) { bail!("文件没有 PDF 标识：{}", path.display()) }
-        if book && !header.starts_with(b"PK") { bail!("文件不是 EPUB：{}", path.display()) }
+        if matches!(format.as_str(), "epub" | "docx") && !header.starts_with(b"PK") { bail!("文件不是 {}：{}", crate::flowing::label(&format), path.display()) }
     }
-    // A book has a record of its own; a PDF has the DOI on its first pages.
-    let (own, pages) = if book { crate::epub::taken(path) } else { (None, fulltext::file_pages(path)) };
+    // A book has a record of its own, and another file of running text its title; a PDF has the DOI on its first pages.
+    let (own, pages) = if book { crate::flowing::taken(path) } else { (None, fulltext::file_pages(path)) };
     // The same file under another name is the paper that holds it, whether or not it names a DOI.
     let held = match target {
         Some(_) => None,
         None => store.paper_holding(path)?.map(|id| store.get_paper(&id)).transpose()?,
     };
-    let own = own.map(|own| Paper { source: "EPUB 导入".into(), tags: tags.to_vec(), ..own });
+    let source = crate::flowing::source(&format);
+    let own = own.map(|own| Paper { source: source.into(), tags: tags.to_vec(), ..own });
     let paper = target.cloned().or(held).or(own).unwrap_or_else(|| Paper {
         title: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
         doi: pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n"))).unwrap_or_default(),
-        source: if book { "EPUB 导入" } else { "PDF 导入" }.into(),
+        source: source.into(),
         tags: tags.to_vec(),
         ..Default::default()
     });

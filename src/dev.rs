@@ -958,8 +958,8 @@ impl Workspace {
                 }
                 "select" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::Select(l.papers[i].id.clone()))),
                 "tab" => Some(Cmd::SetTab(Tab::from_key(arg))),
-                // An EPUB on show (book.rs): `book:contents`, `book:go:<piece>`, `book:page:<n>`, `book:find:<words>`,
-                // `book:next`, `book:back`, `book:quote` (what is selected), `book:cite:<page>;<words>` as a citation leads there.
+                // An EPUB, or another text read here, on show (book.rs): `book:contents`, `book:go:<piece>`, `book:page:<n>`, `book:find:<words>`,
+                // `book:next`, `book:back`, `book:quote` (what is selected), `book:mark:<highlight|underline|note>` (the same), `book:cite:<page>;<words>` as a citation leads there.
                 "book" => {
                     use crate::book::Do;
                     match arg.split_once(':').unwrap_or((arg, "")) {
@@ -971,6 +971,7 @@ impl Workspace {
                             None
                         }
                         ("quote", _) => Some(Cmd::Book(Do::Quote)),
+                        ("mark", kind) => Some(Cmd::Book(Do::Mark(if kind == "underline" { wisp_core::annotation::Kind::Underline } else { wisp_core::annotation::Kind::Highlight }, kind == "note"))),
                         ("next", _) => Some(Cmd::Book(Do::Step(true))),
                         ("back", _) => Some(Cmd::Book(Do::Back)),
                         ("page", n) => { self.book_to(n.parse().unwrap_or(1), "", cx); None }
@@ -2446,6 +2447,18 @@ impl Workspace {
                     None
                 }
                 "addmodel" => Some(Cmd::AddModel),
+                // `providerpaste:<file>` reads the file's text as 粘贴配置 reads the clipboard's; `providerpaste:url=<file>` (or
+                // `key=`, `name=`, `model=`) pastes it into that field of the provider on show. `providerdraft:save|drop|show`.
+                "providerpaste" => {
+                    let (field, file) = arg.split_once('=').unwrap_or(("", arg));
+                    let text = std::fs::read_to_string(file).unwrap_or_default();
+                    if field.is_empty() { self.read_provider(&text, cx) } else if let Some(view) = self.settings_view.as_ref() {
+                        let input = match field { "url" => &view.fields.base_url, "key" => &view.fields.api_key, "model" => &view.fields.new_model, _ => &view.fields.name }.clone();
+                        input.update(cx, |input, cx| input.paste_asked(text, cx));
+                    }
+                    None
+                }
+                "providerdraft" => Some(Cmd::ProviderDraft(match arg { "save" => crate::provider_draft::Do::Save, "drop" => crate::provider_draft::Do::Drop, _ => crate::provider_draft::Do::Show })),
                 // `palette` opens the command palette; `palette:<text>` with that typed into it.
                 "palette" => {
                     if self.palette.is_none() { self.toggle_palette(window, cx) }

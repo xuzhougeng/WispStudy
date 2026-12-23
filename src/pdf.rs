@@ -137,7 +137,7 @@ pub enum PdfEvent {
 }
 
 /// The names of the colours, in the order of `annotation::COLORS`.
-const COLOR_NAMES: [&str; 7] = ["黄色", "绿色", "蓝色", "粉色", "紫色", "红色", "橙色"];
+pub(crate) const COLOR_NAMES: [&str; 7] = ["黄色", "绿色", "蓝色", "粉色", "紫色", "红色", "橙色"];
 
 /// What the pointer does on a page besides selecting text and cutting pieces out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

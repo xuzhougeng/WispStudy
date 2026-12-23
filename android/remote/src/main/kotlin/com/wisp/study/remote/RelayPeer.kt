@@ -276,12 +276,12 @@ class RelayPeer(
      * One part, waited for as a call is; the last as an `add` is, since the computer then takes the file in (a PDF's
      * record looked up). Each part is a request of its own; the upload's id is what the computer keeps it by.
      */
-    override suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray): Put {
+    override suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray, page: String, tag: String): Put {
         require(bytes.size.toLong() == part.size && bytes.size <= PART_MOST)
         val head = mapOf(
             "do" to "put", "upload" to upload, "library" to library, "name" to name,
             "part" to mapOf("from" to part.from, "size" to part.size, "total" to part.total, "sha256" to part.sha256, "last" to part.last),
-        )
+        ) + (if (page.isNotEmpty()) mapOf("page" to mapOf("url" to page)) else emptyMap()) + (if (tag.isNotBlank()) mapOf("tag" to tag) else emptyMap())
         val answer = request(head, silenceMs = if (part.last) timing.streamWaitMs else timing.answerWaitMs, body = bytes)
         return Put.of(answer.json) ?: throw PeerError(PeerError.Code.BROKEN)
     }

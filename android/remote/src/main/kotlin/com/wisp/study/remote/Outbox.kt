@@ -43,6 +43,8 @@ data class OutboxItem(
     val article: ArticleRead? = null,
     /** 整篇收进来 and the tag chosen with the text, sent with its `add`; null for neither. */
     val keeping: Keeping? = null,
+    /** The address of a web page kept as it was shown (收这一页): the file is the page, [article] its words. */
+    val page: String = "",
 ) {
     enum class State(val wire: String) {
         /** 等电脑: not sent yet, or sent and the computer was away. */
@@ -82,7 +84,7 @@ data class OutboxItem(
         "id" to id, "library" to library, "libraryName" to libraryName, "text" to text, "name" to name, "size" to size, "sha256" to sha256,
         "at" to atMs, "state" to state.wire, "sent" to sent, "tries" to tries, "answer" to answerJson,
         "error" to error?.let { mapOf("code" to it.code.name, "said" to it.said) }, "endedAt" to endedAtMs, "article" to article?.json(),
-        "keeping" to keeping?.json(),
+        "keeping" to keeping?.json(), "page" to page,
     )
 
     companion object {
@@ -96,7 +98,7 @@ data class OutboxItem(
                 id, library, json.at("libraryName").text, json.at("text").text, json.at("name").text, json.at("size").long ?: 0, json.at("sha256").text,
                 json.at("at").long ?: 0, State.of(json.at("state").text), json.at("sent").long ?: 0, json.at("tries").int ?: 0,
                 json.at("answer").takeIf { !it.isNull }, error, json.at("endedAt").long ?: 0, ArticleRead.of(json.at("article")),
-                Keeping.of(json.at("keeping")),
+                Keeping.of(json.at("keeping")), json.at("page").text,
             )
         }
     }
@@ -183,7 +185,26 @@ class Outbox(val folder: File?, private val sends: Boolean = true, initial: List
      * A file to send to [library], moved from [source] (a copy the app made when it was shared) into the outbox's own
      * storage. Throws [FileRefused] for one the computer would not take for its size.
      */
-    fun addFile(library: String, libraryName: String, name: String, source: File): OutboxItem {
+    fun addFile(library: String, libraryName: String, name: String, source: File): OutboxItem = keep(source) { id, size, sha256 ->
+        OutboxItem(id, library, libraryName, name = name, size = size, sha256 = sha256, atMs = clock())
+    }
+
+    /** A web page as the phone showed it (收这一页), to be a record of [library] with [tag] put on it. Throws as [addFile] does. */
+    fun addPage(library: String, libraryName: String, page: ShownPage, tag: String = ""): OutboxItem {
+        files?.mkdirs()
+        val source = File.createTempFile("page", null, files)
+        try {
+            source.writeText(page.html)
+            return keep(source) { id, size, sha256 ->
+                OutboxItem(id, library, libraryName, text = page.url, name = page.name, size = size, sha256 = sha256, atMs = clock(), article = page.article, keeping = Keeping(tag = tag).asked, page = page.url)
+            }
+        } finally {
+            source.delete()
+        }
+    }
+
+    /** [source] moved into the outbox's own storage, and the item [make] makes of its id, size and hash. */
+    private fun keep(source: File, make: (id: String, size: Long, sha256: String) -> OutboxItem): OutboxItem {
         val size = source.length()
         if (size == 0L || size > UPLOAD_MOST) {
             source.delete()
@@ -203,7 +224,7 @@ class Outbox(val folder: File?, private val sends: Boolean = true, initial: List
             target.parentFile.mkdirs()
             if (!source.renameTo(target)) { source.copyTo(target, overwrite = true); source.delete() }
         }
-        return add(OutboxItem(id, library, libraryName, name = name, size = size, sha256 = hex(digest.digest()), atMs = clock()))
+        return add(make(id, size, hex(digest.digest())))
     }
 
     private fun add(item: OutboxItem): OutboxItem {
@@ -253,9 +274,11 @@ class Outbox(val folder: File?, private val sends: Boolean = true, initial: List
                 tried += next.id
                 update(next.id) { it.copy(state = OutboxItem.State.SENDING, tries = it.tries + 1, error = null) }
                 try {
-                    val added = if (next.isFile) sendFile(peer, next) else peer.add(next.library, next.text, next.id, next.article, next.keeping)
+                    val added = if (next.page.isNotEmpty()) sendPage(peer, next) else if (next.isFile) sendFile(peer, next) else peer.add(next.library, next.text, next.id, next.article, next.keeping)
                     val state = stateOf(added)
-                    update(next.id) { it.copy(state = state, answerJson = added.json, endedAtMs = if (state == OutboxItem.State.FAILED) 0 else clock(), sent = if (state == OutboxItem.State.DONE) it.size else it.sent) }
+                    update(next.id) { it.copy(state = state, answerJson = added.json, endedAtMs = if (state == OutboxItem.State.FAILED) 0 else clock(), sent = if (state == OutboxItem.State.DONE) it.size else it.sent,
+                        // A page's words are long and wanted no more: the answer has its title.
+                        article = it.article.takeUnless { _ -> it.page.isNotEmpty() && state == OutboxItem.State.DONE && added.title.isNotEmpty() }) }
                     if (state != OutboxItem.State.FAILED) fileOf(next.id)?.delete()
                     if (state == OutboxItem.State.DONE) this[next.id]?.let(done::add)
                 } catch (e: CancellationException) {
@@ -279,13 +302,26 @@ class Outbox(val folder: File?, private val sends: Boolean = true, initial: List
     }
 
     /**
+     * A page kept as it was shown. A computer that takes no page yet refuses the file and is sent its words instead, as
+     * an article to keep whole: by an id of their own, the same on every attempt, since it keeps its refusal by the
+     * upload's.
+     */
+    private suspend fun sendPage(peer: Peer, item: OutboxItem): Added =
+        try {
+            sendFile(peer, item)
+        } catch (e: PeerError) {
+            if (e.code != PeerError.Code.REFUSED || item.article == null) throw e
+            peer.add(item.library, item.page, item.id.reversed(), item.article, Keeping(whole = true, tag = item.keeping?.tag ?: ""))
+        }
+
+    /**
      * A file in `put` parts: first a part of size 0 at 0, which the computer answers with how much it holds; then one
      * part at a time from there, each sent once the one before was answered, until the last is answered with the row.
      */
     private suspend fun sendFile(peer: Peer, item: OutboxItem): Added {
         val file = fileOf(item.id)?.takeIf { it.isFile } ?: throw PeerError(PeerError.Code.NOT_FOUND)
         val total = item.size
-        var answer = peer.put(item.id, item.library, item.name, PutPart(0, 0, total, item.sha256, false), ByteArray(0))
+        var answer = peer.put(item.id, item.library, item.name, PutPart(0, 0, total, item.sha256, false), ByteArray(0), item.page, item.keeping?.tag ?: "")
         var stalls = 0
         RandomAccessFile(file, "r").use { bytes ->
             while (true) {
@@ -299,7 +335,7 @@ class Outbox(val folder: File?, private val sends: Boolean = true, initial: List
                 val part = ByteArray(size)
                 bytes.seek(have)
                 bytes.readFully(part)
-                answer = peer.put(item.id, item.library, item.name, PutPart(have, size.toLong(), total, item.sha256, have + size == total), part)
+                answer = peer.put(item.id, item.library, item.name, PutPart(have, size.toLong(), total, item.sha256, have + size == total), part, item.page, item.keeping?.tag ?: "")
                 // A part that moved nothing on (written nowhere): once is a part lost on the way; again and again, something wrong.
                 val moved = (answer as? Put.Have)?.let { it.have > have } ?: true
                 if (moved) stalls = 0 else if (++stalls >= STALLS_MOST) throw PeerError(PeerError.Code.BROKEN)

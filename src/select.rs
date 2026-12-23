@@ -47,11 +47,13 @@ impl Picked {
     /// that of where it ends, and how high a line is. For a bar of what can be done with it (`chat::beside_selection`).
     pub fn spot(&self) -> impl Fn() -> Option<(Point<Pixels>, Point<Pixels>, Pixels)> + 'static {
         let (layout, range) = (self.layout.clone(), self.range());
-        move || {
-            let layout = layout.borrow().clone();
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Some((layout.position_for_index(range.start)?, layout.position_for_index(range.end)?, layout.line_height())))).ok().flatten()
-        }
+        move || spot_of(&layout.borrow(), &range)
     }
+}
+
+/// Where a stretch of a text stands in the window, as `Picked::spot` says it; nothing of a text not laid out.
+pub(crate) fn spot_of(layout: &TextLayout, range: &Range<usize>) -> Option<(Point<Pixels>, Point<Pixels>, Pixels)> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Some((layout.position_for_index(range.start)?, layout.position_for_index(range.end)?, layout.line_height())))).ok().flatten()
 }
 
 /// The byte of `text` under a point of the window; past an end, that end.
@@ -120,6 +122,12 @@ impl Workspace {
         self.selectable_text(key.into(), text.into(), None, marks, styles, None, cx)
     }
 
+    /// `selectable_styled` with stretches that lead somewhere and are drawn as `styles` has them, not in the accent: the
+    /// marks of a book (`book/marks.rs`). A link among the words marked goes where it leads.
+    pub fn selectable_read(&self, key: SharedString, text: impl Into<SharedString>, styles: &[(Range<usize>, HighlightStyle)], links: Vec<(Range<usize>, Option<Cmd>)>, quiet: Vec<(Range<usize>, Cmd)>, cx: &mut Context<Self>) -> Div {
+        self.selectable_drawn(key, text.into(), None, links, styles, None, quiet, cx)
+    }
+
     /// A single click opens the link; dragging and right clicking still select and copy.
     pub fn selectable_link(&self, key: impl Into<SharedString>, text: impl Into<SharedString>, url: String, cx: &mut Context<Self>) -> Div {
         self.selectable_text(key.into(), text.into(), Some(url), vec![], &[], None, cx).cursor_pointer().text_color(Theme::accent()).hover(|s| s.underline())
@@ -127,10 +135,17 @@ impl Workspace {
 
     #[allow(clippy::too_many_arguments)]
     fn selectable_text(&self, key: SharedString, text: SharedString, url: Option<String>, marks: Vec<(Range<usize>, Option<Cmd>)>, styles: &[(Range<usize>, HighlightStyle)], fallback: Option<Cmd>, cx: &mut Context<Self>) -> Div {
+        self.selectable_drawn(key, text, url, marks, styles, fallback, vec![], cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn selectable_drawn(&self, key: SharedString, text: SharedString, url: Option<String>, mut marks: Vec<(Range<usize>, Option<Cmd>)>, styles: &[(Range<usize>, HighlightStyle)], fallback: Option<Cmd>, quiet: Vec<(Range<usize>, Cmd)>, cx: &mut Context<Self>) -> Div {
         let selected = self.picked.as_ref().filter(|picked| picked.key == key && picked.text == text).map(Picked::range).filter(|range| !range.is_empty());
         let styled = StyledText::new(text.clone()).with_highlights(highlights(selected, marks.iter().map(|(range, _)| range.clone()), styles));
         let layout = styled.layout().clone();
         if let Some(picked) = self.picked.as_ref().filter(|picked| picked.key == key && picked.text == text) { picked.layout.replace(layout.clone()); }
+        if let Some(lib) = &self.lib { lib.book_laid(&key, &layout) }
+        marks.extend(quiet.into_iter().map(|(range, go)| (range, Some(go))));
         // Over a mention that leads somewhere the pointer is a hand, as over a link.
         let clickable: Vec<Range<usize>> = marks.iter().filter(|(_, go)| go.is_some()).map(|(range, _)| range.clone()).collect();
         let over = self.mark_over.as_ref() == Some(&key) || fallback.is_some();

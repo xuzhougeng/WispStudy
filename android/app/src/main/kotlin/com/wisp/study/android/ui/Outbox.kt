@@ -138,7 +138,7 @@ fun OutboxRow(item: OutboxItem, again: (() -> Unit)?, open: (() -> Unit)?, modif
     val (said, tint) = said(item)
     Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp).testTag("outbox-item"), verticalAlignment = Alignment.Top) {
         Icon(
-            when { !item.isFile -> Icons.Outlined.Link; item.name.lowercase().endsWith(".pdf") -> Icons.Outlined.PictureAsPdf; else -> Icons.Outlined.Description },
+            when { !item.isFile || item.page.isNotEmpty() -> Icons.Outlined.Link; item.name.lowercase().endsWith(".pdf") -> Icons.Outlined.PictureAsPdf; else -> Icons.Outlined.Description },
             contentDescription = null, tint = wisp.muted, modifier = Modifier.padding(top = 2.dp).size(22.dp),
         )
         Spacer(Modifier.size(14.dp))
@@ -186,7 +186,7 @@ private fun said(item: OutboxItem): Pair<String, Color> {
 @Composable
 private fun done(answer: Added?): String = when {
     answer == null -> stringResource(R.string.outbox_added)
-    answer.whole -> pluralStringResource(if (answer.outcome == Added.Outcome.ADDED) R.plurals.add_whole_kept else R.plurals.add_whole_held, answer.papers.size, answer.papers.size)
+    answer.whole && answer.papers.isNotEmpty() -> pluralStringResource(if (answer.outcome == Added.Outcome.ADDED) R.plurals.add_whole_kept else R.plurals.add_whole_held, answer.papers.size, answer.papers.size)
     answer.kind == "references" -> pluralStringResource(R.plurals.outbox_references, answer.count + answer.heldCount, answer.count + answer.heldCount) +
         (if (answer.heldCount > 0) stringResource(R.string.outbox_references_held, answer.heldCount) else "")
     answer.kind == "article" && answer.outcome == Added.Outcome.ADDED -> stringResource(R.string.outbox_article)

@@ -123,7 +123,8 @@ pub(super) fn add_files(store: &mut Store, args: &Value) -> Result<Value> {
         if named_pdf && !pdf { bail!("files 的第 {n} 项名为 PDF，内容却不是（多半是登录页或验证页）：{given}") }
         // Every PDF has its pages read, an attachment's as the main text's: what is asked of the library finds them.
         let pages = pdf.then(|| std::fs::read(&path).map_err(|e| format!("无法读取文件：{e}")).and_then(|bytes| crate::fulltext::pdf_pages(&bytes)))
-            .or_else(|| crate::epub::is_epub(&path).then(|| crate::epub::file_pages(&path)));
+            // Another file of running text (Word, Markdown) is read as a main text, and lies as it is as an attachment.
+            .or_else(|| (crate::epub::is_epub(&path) || kind == "fulltext" && crate::flowing::is_flowing(&path)).then(|| crate::fulltext::file_pages(&path)));
         files.push(NewFile { path, kind: kind.into(), name: name.into(), note: text(item, "note")?.into(), url: text(item, "url")?.into(), source: text(item, "source")?.into(), pages });
     }
     let pages: Vec<Option<Result<usize, String>>> = files.iter().map(|f| f.pages.as_ref().map(|p| p.as_ref().map(Vec::len).map_err(String::clone))).collect();

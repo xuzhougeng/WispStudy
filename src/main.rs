@@ -33,6 +33,7 @@ mod plugin_runtime;
 mod tex_page;
 mod write_tex;
 mod plugins;
+mod provider_draft;
 mod screen_run;
 mod roundtrip;
 mod sharing;

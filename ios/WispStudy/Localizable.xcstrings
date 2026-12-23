@@ -4752,6 +4752,86 @@
           }
         }
       }
+    },
+    "后退": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        }
+      }
+    },
+    "在这里打开，收眼前这一页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open here and keep what is shown"
+          }
+        }
+      }
+    },
+    "打不开这个网页：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not open this page: %@"
+          }
+        }
+      }
+    },
+    "收下了：《%@》": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept: “%@”"
+          }
+        }
+      }
+    },
+    "收这一页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep this page"
+          }
+        }
+      }
+    },
+    "正在读这一页…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading this page…"
+          }
+        }
+      }
+    },
+    "这一页还没有能收的文字。等内容显示出来再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no words to keep on this page yet. Try again once it shows them."
+          }
+        }
+      }
+    },
+    "靠脚本显示的网页、点开的弹窗，电脑自己读不到：在这里打开，看到要收的内容后点「收这一页」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer cannot read a page drawn by scripts, or a dialog opened on it. Open it here, and when what you want is on the screen, tap Keep this page."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -460,7 +460,7 @@ impl Workspace {
             MenuKind::ExploreGround(_) | MenuKind::ExploreIdea(_) => (items, breaks) = self.explore_menu(&kind),
             MenuKind::Add => {
                 items.push(item(t("通过 DOI / PMID / 网址添加…"), Cmd::AddById));
-                items.push(item(t("导入 PDF 或 EPUB…"), Cmd::ImportPdfs));
+                items.push(item(t("导入 PDF、EPUB、Word 等文件…"), Cmd::ImportPdfs));
                 items.push(item(t("导入文件夹…"), Cmd::ImportFolder));
                 items.push(item(t("导入题录文件…"), Cmd::ImportReferences));
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));
@@ -672,6 +672,7 @@ impl Workspace {
                 }
                 breaks.push(items.len());
                 items.push(MenuItem { label: t("其他 OpenAI 兼容服务").into(), checked: false, note: None, cmd: Cmd::AddProvider(String::new()) });
+                items.push(MenuItem { label: t("粘贴配置").into(), checked: false, note: Some(t("地址和 Key、.env、curl").into()), cmd: Cmd::ProviderDraft(crate::provider_draft::Do::Paste) });
             }
             MenuKind::ModelEffort(index) => {
                 let Some(view) = self.settings_view.as_ref() else { return };

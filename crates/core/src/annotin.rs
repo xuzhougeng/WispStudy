@@ -487,7 +487,7 @@ impl Store {
             let picture = if kind == Kind::Picture { self.keep_picture(&draft.picture)? } else { String::new() };
             let mark = Annotation {
                 id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page: draft.page, kind, quote: draft.quote.trim().into(), boxes: draft.boxes.clone(),
-                note: draft.note.clone(), color: draft.color.clone(), style: draft.style.clone(), picture, created_at: made.clone(), updated_at: changed.clone(),
+                note: draft.note.clone(), color: draft.color.clone(), style: draft.style.clone(), picture, place: None, created_at: made.clone(), updated_at: changed.clone(),
             };
             self.restore_pdf_annotation(&mark)?;
             out.insert(mark.id, mark.updated_at);
@@ -530,7 +530,7 @@ pub(crate) mod tests {
     fn what_is_written_out_comes_back_as_it_was() {
         let mark = |kind: Kind, rect: [f32; 4], color: &str| Annotation {
             id: format!("A-{}-{color}", kind.key()), paper_id: "P".into(), resource_id: "R".into(), page: 1, kind, quote: if kind.shape() { String::new() } else { "Roots".into() }, boxes: vec![rect], note: "看 α".into(), color: color.into(),
-            style: (kind == Kind::Text).then(|| TextStyle { fill: "none".into(), ink: "red".into(), size: 12., ..TextStyle::default() }), picture: String::new(), created_at: "2026-11-20T08:30:00.000Z".into(), updated_at: "2026-11-24T10:05:09.000Z".into(),
+            style: (kind == Kind::Text).then(|| TextStyle { fill: "none".into(), ink: "red".into(), size: 12., ..TextStyle::default() }), picture: String::new(), place: None, created_at: "2026-11-20T08:30:00.000Z".into(), updated_at: "2026-11-24T10:05:09.000Z".into(),
         };
         for page in ["", "/Rotate 90", "/Rotate 180", "/Rotate 270", "/CropBox [30 25 575 766]", "/Rotate 90 /CropBox [30 25 575 766]"] {
             let clean = sheet(page, &[]);

@@ -327,6 +327,9 @@ struct PutPart: Sendable, Equatable {
     var sha256: String
     var last: Bool
     var bytes: Data
+    /// The file is a web page as the phone showed it: its address, and the tag chosen with it.
+    var page: String? = nil
+    var tag = ""
 
     /// `PART_MOST`: the most bytes a part carries.
     static let most = 256 * 1024

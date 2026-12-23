@@ -313,8 +313,8 @@ impl Workspace {
     pub(crate) fn go_to_hit(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
         let id = hit.paper_id.clone();
-        // The file is a PDF of the paper's; the main text is named by none, as a citation names it.
-        let pdf = lib.paper_files(&id).into_iter().any(|f| f.id == hit.file && f.format == "pdf");
+        // The file is one read in the window; the main text is named by none, as a citation names it.
+        let pdf = lib.paper_files(&id).into_iter().any(|f| f.id == hit.file && crate::book::opens(&f.format));
         let file = (lib.main_file(&id).map(|f| f.id.as_str()) != Some(hit.file.as_str())).then(|| hit.file.clone());
         match hit.place {
             Place::Text if pdf => self.run(Cmd::GotoFile(id, file, Some(hit.page), hit.passage.clone()), window, cx),
@@ -323,6 +323,7 @@ impl Workspace {
                 self.select(Some(id), window, cx);
                 if let Some(lib) = self.lib.as_mut() { lib.tab = Tab::Pdf }
                 self.ensure_pdf(cx);
+                if let Some(mark) = &hit.mark && self.book_to_mark(&mark.id, cx) { return }
                 let mark = hit.mark.clone();
                 // A highlight or an underline is lit line by line; a mark placed on the page is gone to as it is drawn.
                 let lines = mark.as_ref().filter(|m| matches!(m.kind, Kind::Highlight | Kind::Underline)).map(|m| m.boxes.clone()).unwrap_or_default();

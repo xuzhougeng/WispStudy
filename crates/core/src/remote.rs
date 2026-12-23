@@ -606,6 +606,10 @@ pub struct Put {
     /// Of the whole file, in every part.
     pub sha256: String,
     pub body: Vec<u8>,
+    /// The file is a web page as the phone showed it (收这一页): its address. Empty for any other file.
+    pub page: String,
+    /// Put on what a page brought in, as an `add`'s.
+    pub tag: String,
 }
 
 impl Request {
@@ -632,6 +636,7 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
     let id = head["id"].as_str().filter(|id| !id.is_empty() && id.len() <= ID_MOST).ok_or(None)?.to_string();
     let words = |key: &str| head[key].as_str().unwrap_or_default().to_string();
     let named = |key: &str| head[key].as_str().filter(|value| !value.is_empty()).map(String::from);
+    let tag = || crate::model::clean_tag(&words("tag")).chars().take(TAG_CHARS_MOST).collect();
     match head["v"].as_u64() {
         Some(V) => {}
         Some(_) => return Err(Some(error(&id, TOO_NEW, "手机上的应用比这台电脑上的 Wisp Study 新：请把电脑上的 Wisp Study 升级到最新版本。"))),
@@ -651,7 +656,7 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
             Request::Ask(Ask { library: words("library"), paper: named("paper"), conversation: named("conversation"), text: words("text"), quotes, pictures: vec![], id })
         }
         "stop" => Request::Stop { ask: words("ask"), id },
-        "add" => Request::Add { library: words("library"), text: words("text"), article: article_of(&head["article"]), whole: head["whole"].as_bool().unwrap_or(false), tag: crate::model::clean_tag(&words("tag")).chars().take(TAG_CHARS_MOST).collect(), id },
+        "add" => Request::Add { library: words("library"), text: words("text"), article: article_of(&head["article"]), whole: head["whole"].as_bool().unwrap_or(false), tag: tag(), id },
         "podcast" => Request::Podcast { library: words("library"), paper: words("paper"), id },
         "screen" => {
             let decisions: Vec<(String, String)> = match head["decisions"].as_array() {
@@ -665,7 +670,7 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
         "unscreen" => Request::Unscreen { library: words("library"), write: head["write"].as_i64().unwrap_or(0), id },
         "put" => {
             let part = &head["part"];
-            Request::Put(Put { upload: words("upload"), library: words("library"), name: words("name"), from: part["from"].as_u64().unwrap_or(0), size: part["size"].as_u64().unwrap_or(0), total: part["total"].as_u64().unwrap_or(0), sha256: part["sha256"].as_str().unwrap_or_default().to_ascii_lowercase(), body: vec![], id })
+            Request::Put(Put { upload: words("upload"), library: words("library"), name: words("name"), from: part["from"].as_u64().unwrap_or(0), size: part["size"].as_u64().unwrap_or(0), total: part["total"].as_u64().unwrap_or(0), sha256: part["sha256"].as_str().unwrap_or_default().to_ascii_lowercase(), body: vec![], page: head["page"]["url"].as_str().map(str::trim).filter(|url| webpage::is_address(url)).unwrap_or_default().to_string(), tag: tag(), id })
         }
         other => return Err(Some(error(&id, REFUSED, &format!("这台电脑上的 Wisp Study 不认识请求「{other}」：请把它升级到最新版本。")))),
     })
@@ -1065,14 +1070,19 @@ fn add(desk: &Desk, library: &str, text: &str, read: Option<&webpage::Article>, 
             _ => Ok(row),
         }
     }).map_err(|sentence| (FAILED, sentence))?;
-    if !tag.is_empty() {
-        let brought = |row: &Value| (row["outcome"] == "added" || row["outcome"] == "held").then(|| row["paperId"].as_str().map(String::from)).flatten();
-        let mut papers: Vec<String> = std::iter::once(&row).chain(row["papers"].as_array().into_iter().flatten()).filter_map(brought).collect();
-        papers.dedup();
-        if !papers.is_empty() && let Ok(put) = tools::tag_papers(desk.root, &info.id, &papers, tag) && !put.is_empty() { row["tag"] = json!(put) }
-    }
+    put_tag(desk, &info.id, &mut row, tag);
     row["library"] = json!(info.id);
     Ok(row)
+}
+
+/// `tag` put on every record an `add` or a page brought in or found held, and said back in its row.
+fn put_tag(desk: &Desk, library: &str, row: &mut Value, tag: &str) {
+    if !tag.is_empty() {
+        let brought = |row: &Value| (row["outcome"] == "added" || row["outcome"] == "held").then(|| row["paperId"].as_str().map(String::from)).flatten();
+        let mut papers: Vec<String> = std::iter::once(&*row).chain(row["papers"].as_array().into_iter().flatten()).filter_map(brought).collect();
+        papers.dedup();
+        if !papers.is_empty() && let Ok(put) = tools::tag_papers(desk.root, library, &papers, tag) && !put.is_empty() { row["tag"] = json!(put) }
+    }
 }
 
 /// A number or an address added to `library`: the row of `add_identified` or `import_url`.
@@ -1086,6 +1096,13 @@ fn added(desk: &Desk, library: &str, adding: &Adding) -> Result<Value, String> {
 /// The papers an article names, at most `ARTICLE_PAPERS_MOST`, in the order it names them: DOIs in its words, its
 /// links to doi.org, PubMed or arXiv, `PMID: …` and arXiv numbers in its words. A number named twice is one paper.
 pub fn papers_named(article: &webpage::Article) -> Vec<Adding> {
+    let mut named = all_named(article);
+    named.truncate(ARTICLE_PAPERS_MOST);
+    named
+}
+
+/// Every paper an article names (`papers_named`).
+fn all_named(article: &webpage::Article) -> Vec<Adding> {
     let mut named: Vec<(usize, Adding)> = vec![];
     let text = &article.text;
     let put = |at: usize, adding: Adding, named: &mut Vec<(usize, Adding)>| if !named.iter().any(|(_, had)| *had == adding) { named.push((at, adding)) };
@@ -1111,7 +1128,7 @@ pub fn papers_named(article: &webpage::Article) -> Vec<Adding> {
         else if webpage::host(link).ends_with("arxiv.org") && let Some(number) = link.rsplit('/').next().and_then(arxiv_number) { put(place, Adding::Address(format!("https://arxiv.org/abs/{number}")), &mut named) }
     }
     named.sort_by_key(|(at, _)| *at);
-    named.into_iter().map(|(_, adding)| adding).take(ARTICLE_PAPERS_MOST).collect()
+    named.into_iter().map(|(_, adding)| adding).collect()
 }
 
 /// An address whose page names no paper by its tags, read as an article (`webpage::article`): the papers its words
@@ -1147,6 +1164,27 @@ fn from_article(desk: &Desk, library: &str, url: &str, read: webpage::Article, w
     let named = papers_named(&read);
     if named.is_empty() { return tools::keep_article(desk.root, library, url, &read) }
     let kept = if whole { Some(tools::keep_article(desk.root, library, url, &read)?) } else { None };
+    beside(desk, library, url, read, named, kept)
+}
+
+/// A web page as the phone showed it (`Put::page`), read as a file of one is (`flowing`) and kept as an article, with
+/// the papers it names beside it as an article's are. A page that names more than `ARTICLE_PAPERS_MOST` is a list of
+/// papers, and the first few of it are not what the person asked for: it is kept alone.
+fn from_page(desk: &Desk, library: &str, url: &str, html: &[u8]) -> Result<Value, String> {
+    let book = crate::flowing::read(html, "html").ok();
+    let text = book.as_ref().map(|book| book.texts().join("\n\n")).unwrap_or_default();
+    let Some(record) = book.map(|book| book.record).filter(|_| !text.trim().is_empty()) else { return Ok(json!({"url": url, "outcome": "not_recognised", "reason": "发来的网页里没有读到文字。"})) };
+    let html_text = String::from_utf8_lossy(html);
+    let said = webpage::article(&html_text, url);
+    let read = webpage::Article { title: record.title, site: said.site, date: said.date, year: record.year.or(said.year), text, links: webpage::links(&html_text, url), blocked: false };
+    let kept = tools::keep_page(desk.root, library, &read, url, html)?;
+    let named = all_named(&read);
+    beside(desk, library, url, read, if named.len() > ARTICLE_PAPERS_MOST { vec![] } else { named }, Some(kept))
+}
+
+/// The papers `named` by an article added, each noting where it was met, and the row of it all: the article's own when
+/// it was `kept`, else the first paper's.
+fn beside(desk: &Desk, library: &str, url: &str, read: webpage::Article, named: Vec<Adding>, kept: Option<Value>) -> Result<Value, String> {
     let met = format!("来自：《{}》 {url}", if read.title.is_empty() { webpage::host(url) } else { &read.title });
     let mut rows = vec![];
     for adding in &named {
@@ -1208,7 +1246,13 @@ fn put(desk: &Desk, part: &Put) -> Result<Value, (&'static str, String)> {
         let _ = std::fs::create_dir_all(&room);
         let named = room.join(&name);
         std::fs::rename(&path, &named).map_err(|e| (FAILED, format!("电脑上存不下发来的文件：{e}")))?;
-        let row = crate::sources::within(TIME_FOR_ADD, || tools::take_sent_file(desk.root, &info.id, &name, &named, desk.fetch));
+        let row = crate::sources::within(TIME_FOR_ADD, || {
+            if part.page.is_empty() { return tools::take_sent_file(desk.root, &info.id, &name, &named, desk.fetch) }
+            let html = std::fs::read(&named).map_err(|e| format!("读不到发来的文件：{e}"))?;
+            let mut row = from_page(desk, &info.id, &part.page, &html)?;
+            put_tag(desk, &info.id, &mut row, &part.tag);
+            Ok(Some(row))
+        });
         let _ = std::fs::remove_dir_all(&room);
         match row {
             Ok(Some(mut row)) => {
@@ -1932,7 +1976,7 @@ mod tests {
         let bytes = ris.as_bytes();
         let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
         let upload = crate::model::new_id("U").replace('-', "");
-        let part = |id: &str, from: usize, size: usize| Put { id: id.into(), upload: upload.clone(), library: library.clone(), name: "导出.ris".into(), from: from as u64, size: size as u64, total: bytes.len() as u64, sha256: sha.clone(), body: bytes[from..from + size].to_vec() };
+        let part = |id: &str, from: usize, size: usize| Put { id: id.into(), upload: upload.clone(), library: library.clone(), name: "导出.ris".into(), from: from as u64, size: size as u64, total: bytes.len() as u64, sha256: sha.clone(), body: bytes[from..from + size].to_vec(), page: String::new(), tag: String::new() };
         let answer = |part: Put| { let mut said = None; answer(&Request::Put(part), &desk, &mut |frame: Frame| { said = Some(frame.head); true }); said.unwrap() };
         // Asked how far it came: nothing yet. A part out of place is not written.
         assert_eq!(answer(part("p0", 0, 0))["ok"], json!({"have": 0}));
@@ -1950,6 +1994,49 @@ mod tests {
         let broken = Put { upload: "u3".into(), total: 4, size: 4, from: 0, sha256: "00".into(), body: b"TY  ".to_vec(), ..part("p6", 0, 0) };
         assert_eq!(answer(broken)["code"], FAILED);
         assert_eq!(answer(Put { upload: "u4".into(), total: UPLOAD_MOST + 1, ..part("p7", 0, 0) })["code"], REFUSED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_page_the_phone_showed_is_kept_as_it_was() {
+        let (root, library, download) = desk_with(vec![("https://lab.example.org/2026", "<html><head><title>一年综述</title></head><body><main><p>正在加载</p></main></body></html>")]);
+        let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
+        let desk = Desk { room: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        // Asked by its address first: the computer has only the few words that stand in the page's source.
+        let url = "https://lab.example.org/2026";
+        let first = add(&desk, &library, url, None, true, "").unwrap();
+        assert_eq!((first["outcome"].as_str(), first["title"].as_str()), (Some("added"), Some("一年综述")));
+        let send = |upload: &str, title: &str, body: &str, tag: &str| {
+            let html = format!("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{title}</title><meta property=\"og:title\" content=\"{title}\"><meta property=\"og:site_name\" content=\"实验室\"><meta property=\"article:published_time\" content=\"2026-12-17\"></head><body><main>{body}</main></body></html>").into_bytes();
+            let sha: String = Sha256::digest(&html).iter().map(|b| format!("{b:02x}")).collect();
+            let head = json!({"v": 1, "id": upload, "do": "put", "upload": upload, "library": library, "name": format!("{title}.html"), "part": {"from": 0, "size": html.len(), "total": html.len(), "sha256": sha, "last": true}, "page": {"url": url}, "tag": tag});
+            let Ok(Request::Put(mut part)) = request(&head) else { panic!() };
+            part.body = html;
+            let mut said = None;
+            answer(&Request::Put(part), &desk, &mut |frame: Frame| { said = Some(frame.head); true });
+            said.unwrap()["ok"].clone()
+        };
+        // The page as it was shown takes the place of those words, in the same record.
+        let page = send("p1", "一年综述", "<h1>一年综述</h1><h2>先说结论</h2><p>湿实验绕不开。</p><table><tr><th>模型</th></tr><tr><td>A</td></tr></table>", "知识库");
+        assert_eq!((page["outcome"].as_str(), page["kind"].as_str(), page["paperId"].clone(), page["tag"].as_str()), (Some("added"), Some("article"), first["paperId"].clone(), Some("知识库")));
+        let store = Store::open(&tools::find_library(&root, &library).unwrap().dir).unwrap();
+        let files = |id: &Value| store.paper_files(id.as_str().unwrap()).unwrap().into_iter().map(|file| file.format).collect::<Vec<_>>();
+        assert_eq!(files(&page["paperId"]), ["html"]);
+        let text = tools::call(&root, "read_fulltext", &json!({"library": library, "paperId": page["paperId"]}), &fetch, &download).unwrap().to_string();
+        assert!(text.contains("湿实验绕不开") && !text.contains("正在加载"), "{text}");
+        // Again: held, and nothing beside it. A dialog of the same page is a text of its own.
+        assert_eq!((send("p2", "一年综述", "<h1>一年综述</h1><p>湿实验绕不开。</p>", "")["outcome"].as_str(), files(&page["paperId"]).len()), (Some("held"), 1));
+        let dialog = send("p3", "一篇精读", "<h2>一篇精读</h2><p>只读这一篇。</p>", "");
+        let paper = store.get_paper(dialog["paperId"].as_str().unwrap()).unwrap();
+        assert_eq!((dialog["outcome"].as_str(), paper.title.as_str(), paper.journal.as_str(), paper.year, paper.url.as_str()), (Some("added"), "一篇精读", "实验室", Some(2026), url));
+        // A page of many papers is kept alone: the first few of them are not what was asked for.
+        let many: String = (0..8).map(|n| format!("<p>第 {n} 篇 <a href=\"https://doi.org/10.1000/many.{n}\">原文</a></p>")).collect();
+        let list = send("p4", "一百篇", &many, "");
+        assert_eq!((list["outcome"].as_str(), list["papers"].as_array().map(Vec::len)), (Some("added"), Some(0)));
+        // One that names a paper has it looked up beside the page, as an article's are.
+        let one = send("p5", "说一篇", "<p>说的是 <a href=\"https://doi.org/10.1000/one\">它</a>。</p>", "");
+        assert_eq!((one["kind"].as_str(), one["papers"].as_array().map(Vec::len)), (Some("article"), Some(1)));
+        assert_eq!(send("p6", "空的", "<script>1</script>", "")["outcome"], "not_recognised");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -1,8 +1,9 @@
-//! What an EPUB is read as: its record, how many pages and pieces, the first lines of its contents, and what looks
+//! What an EPUB, or another file of running text (`flowing`), is read as: its record, how many pages and pieces, the first lines of its contents, and what looks
 //! wrong. `cargo run -p wisp_core --example epub -- FILE… [--page N]` (a folder of Apple Books is packed first).
 
 use std::path::Path;
 use wisp_core::epub::{Book, Kind, packed};
+use wisp_core::flowing;
 
 fn main() {
     let (mut files, mut page) = (vec![], None);
@@ -11,8 +12,8 @@ fn main() {
     for file in files {
         let path = Path::new(&file);
         let started = std::time::Instant::now();
-        let bytes = if path.is_dir() { packed(path).map_err(|e| e.to_string()) } else { std::fs::read(path).map_err(|e| e.to_string()) };
-        let book = match bytes.and_then(|bytes| Book::read(&bytes).map_err(|e| e.to_string())) { Ok(book) => book, Err(why) => { println!("✗ {file}: {why}"); continue } };
+        let book = if path.is_dir() { packed(path).and_then(|bytes| Book::read(&bytes)) } else { flowing::open(path) };
+        let book = match book { Ok(book) => book, Err(why) => { println!("✗ {file}: {why}"); continue } };
         let texts = book.texts();
         if let Some(n) = page { println!("{}", texts.get(n.saturating_sub(1)).map_or("no such page", String::as_str)); continue }
         let count = |test: fn(&Kind) -> bool| book.pieces.iter().filter(|piece| test(&piece.kind)).count();

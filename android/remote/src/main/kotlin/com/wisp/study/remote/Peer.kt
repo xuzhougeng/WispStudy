@@ -45,9 +45,10 @@ interface Peer {
      * `put`: one part of a file (a PDF, a file of references) sent to [library] on the computer, as the 待发箱 sends it
      * (docs/dev/mobile.md, "待发箱 and what is shared in"). [upload] is the item's id, the same for every part and every
      * attempt; [name] the file's name as it came. A part of size 0 at 0 asks how far the upload came. Answered
-     * [Put.Have] for every part but the last, [Put.Taken] for the last.
+     * [Put.Have] for every part but the last, [Put.Taken] for the last. [page]: the file is a web page as the phone
+     * showed it (收这一页), this its address; [tag] is put on what comes in. Both go with every part.
      */
-    suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray): Put = throw PeerError(PeerError.Code.REFUSED)
+    suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray, page: String = "", tag: String = ""): Put = throw PeerError(PeerError.Code.REFUSED)
 
     /**
      * `podcast` (生成播客): the podcast of a paper made on the computer and kept as two attachments of the paper. The
