@@ -441,10 +441,11 @@ pub(super) fn keep_article(store: &mut Store, url: &str, article: &webpage::Arti
         return Ok(row);
     }
     let dated = [article.site.as_str(), article.date.as_str()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
-    let words = format!("# {title}\n\n{dated}\n\n<{url}>\n\n{}\n", article.text);
+    // Each line of an article is a paragraph of it.
+    let words = format!("# {title}\n\n{dated}\n\n<{url}>\n\n{}\n", article.text.replace('\n', "\n\n"));
     let name: String = title.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { ' ' } else { c }).take(80).collect();
     let file = store.import_fetched(&id, &format!("{}.md", name.trim()), words.as_bytes(), "fulltext", url, webpage::host(url), "")?;
-    if store.needs_structure(&file.id)? { store.save_fulltext_pages(&file.id, &Ok(vec![words]))? }
+    if store.needs_structure(&file.id)? { store.save_fulltext_pages(&file.id, &crate::fulltext::file_pages(&store.file_path(&file)))? }
     row["outcome"] = json!("added");
     Ok(row)
 }

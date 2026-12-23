@@ -93,7 +93,7 @@ fn bar_need(parts: &[(AnyElement, f32)]) -> f32 {
 /// of its own to see the drag. It sits outside a section of 信息 and inside the empty PDF pane.
 fn takes_files(section: Div, paper: &str, kind: &'static str, inset: Pixels, cx: &mut Context<Workspace>) -> Div {
     let (group, sign, words) = if kind == "fulltext" {
-        ("main-takes", "main-dropping", t("松开，添加为正文 PDF"))
+        ("main-takes", "main-dropping", t("松开，添加为正文"))
     } else {
         ("more-takes", "more-dropping", t("松开，添加为这篇的附件"))
     };
@@ -149,7 +149,7 @@ impl Workspace {
         let immersed = self.immersed();
         let in_strip = (asking && (edged || folded) || reading && !window.is_fullscreen()) && ui::custom_titlebar();
         let has_pdf = lib.readable(&p.id);
-        let file_tab = if lib.book_file(&p.id).is_some() { "EPUB" } else if has_pdf { "PDF" } else { t("PDF（无）") };
+        let file_tab = if let Some(file) = lib.book_file(&p.id) { t(wisp_core::flowing::label(&file.format)) } else if has_pdf { "PDF" } else { t("PDF（无）") };
         let title = if lib.show_translation && let Some(Translated::Done(text)) = lib.translations.get(&translation_key(&p.title, ai::translation_prompt(&self.settings.translation_prompt))) { text } else { &p.title };
         // Asking about a paper: the conversation, and the paper's PDF to its right where the panel has room for both
         // (to its left once the reader swapped them, `Settings::pdf_first`).
@@ -512,7 +512,7 @@ impl Workspace {
                     .rounded(px(8.))
                     .border_1()
                     .border_color(Theme::line())
-                    .when(shown.as_deref() == Some(file.id.as_str()) && files.iter().filter(|f| matches!(f.format.as_str(), "pdf" | "epub")).count() > 1, |d| d.border_color(Theme::accent()))
+                    .when(shown.as_deref() == Some(file.id.as_str()) && files.iter().filter(|f| crate::book::opens(&f.format)).count() > 1, |d| d.border_color(Theme::accent()))
                     .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::File(file.id.clone()), cx))
                     .child(
                         div()
@@ -533,7 +533,7 @@ impl Workspace {
                             )
                             // A PDF is read in the viewer here, an attachment as well as the main text.
                             .when(heavy && !shrinking, |d| d.child(small(("file-compress", i), t("压缩")).tooltip(ui::tip(t("把过大的图片缩小，文字、页面和标注不变。原文件移到 removed 文件夹。"))).on_click(self.on(Cmd::CompressFile(file.id.clone()), cx))))
-                            .when(matches!(file.format.as_str(), "pdf" | "epub"), |d| d.child(small(("file-read", i), crate::i18n::tc("阅读·打开文件", "阅读")).on_click(self.on(Cmd::ReadFile(file.id.clone()), cx))))
+                            .when(crate::book::opens(&file.format), |d| d.child(small(("file-read", i), crate::i18n::tc("阅读·打开文件", "阅读")).on_click(self.on(Cmd::ReadFile(file.id.clone()), cx))))
                             .child(ui::ghost_button(("file-open", i), Some("link"), None).tooltip(ui::tip(t("用系统应用打开"))).on_click(self.on(Cmd::OpenFile(file.id.clone()), cx)))
                             // The file's menu, as its right click opens it: 换成另一个文件…, 备注 and the rest (#359).
                             .child(ui::ghost_button(("file-more", i), Some("ellipsis"), None).tooltip(ui::tip(t("更多操作"))).on_click(self.on_menu(MenuKind::File(file.id.clone()), cx)))
@@ -734,7 +734,7 @@ impl Workspace {
             .children(abstract_later)
             .child(div().flex().flex_col().gap(px(6.)).child(notes_head).child(notes_body))
             // The paper itself and what comes with it, each with its own way to add one, and each taking files dragged onto it.
-            .child(takes_files(section(t("正文文件")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文")).tooltip(ui::tip(t("也可以把 PDF 或 EPUB 直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))), &id, "fulltext", px(-6.), cx))
+            .child(takes_files(section(t("正文文件")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文")).tooltip(ui::tip(t("也可以把 PDF、EPUB、Word、Markdown、文本或网页文件直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))), &id, "fulltext", px(-6.), cx))
             .child(takes_files(section(t("附件／补充材料")).child(div().flex().flex_col().gap(px(6.)).children(attachment_rows).when(files.iter().all(|f| f.kind == "fulltext"), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("补图、补表、补充方法等文件放在这里，可以直接拖进来；PDF 附件可以在阅读器里打开，提问时会和正文一起读。")))).child(div().flex().child(ui::secondary_button("attach-more", t("添加附件")).tooltip(ui::tip(t("也可以把文件直接拖到这里"))).on_click(self.on(Cmd::AttachAs(id.clone(), "supplement"), cx))))), &id, "supplement", px(-6.), cx))
             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("来源：{} · 添加于 {}", "Source: {} · Added {}", crate::i18n::phrase(&p.source), time::date_text(&p.added_at))))
             .into_any_element()
@@ -908,7 +908,7 @@ impl Workspace {
             let empty = ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
                 .when((lib.reading || self.asking(window)) && !p.doi.is_empty(), |d| d.child(self.paper_identifier(Identifier::Doi(p.doi.clone()), false, cx)))
                 .child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(take).child(attach).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }).children(by_browser))
-                .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("也可以把 PDF 或 EPUB 直接拖到这里")))
+                .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("也可以把 PDF、EPUB、Word、Markdown、文本或网页文件直接拖到这里")))
                 .when_some(last, |d, detail| d.child(div().max_w(px(420.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(detail)))
                 .size_full();
             return (None, takes_files(empty, &p.id, "fulltext", px(8.), cx).into_any_element());

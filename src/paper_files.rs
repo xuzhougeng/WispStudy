@@ -97,8 +97,8 @@ impl Workspace {
     /// A drop on the empty PDF pane or 正文 PDF is the paper's main text. Only 附件／补充材料 takes other files.
     /// Turn down a mixed drop as a whole so nothing ends up in the wrong place.
     pub(crate) fn attach_dropped(&mut self, paper_id: &str, kind: &'static str, paths: &[PathBuf], cx: &mut Context<Self>) {
-        if kind == "fulltext" && !paths.iter().all(|path| crate::open_file::is_pdf(path) || wisp_core::epub::is_epub(path)) {
-            return self.fail(t("正文只接收 PDF 和 EPUB。其他文件请拖到「信息」页的「附件／补充材料」。"), cx);
+        if kind == "fulltext" && !paths.iter().all(|path| crate::open_file::is_pdf(path) || wisp_core::flowing::is_flowing(path)) {
+            return self.fail(t("正文只接收 PDF、EPUB、Word（.docx）、Markdown、文本和网页文件。其他文件请拖到「信息」页的「附件／补充材料」。"), cx);
         }
         self.attach_files(paper_id, Some(kind), paths, cx)
     }
@@ -116,7 +116,8 @@ impl Workspace {
                     continue;
                 }
                 let is_pdf = book || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-                // The first PDF or EPUB of a paper is its full text; the rest are supplements.
+                // The first PDF or EPUB of a paper is its full text; the rest are supplements, a Word file among them, which
+                // is what journals send supplements as: it is a main text when it is put there as one.
                 let kind = kind.unwrap_or(if is_pdf && !has_fulltext { "fulltext" } else { "supplement" });
                 match lib.store.import_file(paper_id, path, kind) {
                     Ok(_) => {

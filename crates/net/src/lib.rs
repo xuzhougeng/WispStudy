@@ -284,10 +284,10 @@ pub fn recognise_paper(pages: &[String]) -> Option<Paper> {
 }
 
 /// The text of a file about to join a library, and the paper it is, asked of the databases by the DOI it prints: a PDF
-/// (`recognise_paper`), or an EPUB, which has a record of its own (`lookup::recognise_book`).
+/// (`recognise_paper`), or a file of running text (`flowing`: an EPUB, a Word file), which says its own title (`lookup::recognise_book`).
 pub fn read_paper_file(path: &std::path::Path) -> (Result<Vec<String>, String>, Option<Paper>) {
-    if wisp_core::epub::is_epub(path) {
-        let (own, pages) = wisp_core::epub::taken(path);
+    if wisp_core::flowing::is_flowing(path) {
+        let (own, pages) = wisp_core::flowing::taken(path);
         let found = lookup::recognise_book(own, pages.as_deref().unwrap_or_default(), &get_text);
         return (pages, found);
     }

@@ -3049,6 +3049,8 @@ impl Workspace {
             // 历史's search: what is typed goes first, then the list.
             let typed = self.lib.as_ref().is_some_and(|lib| !lib.chat(talk).history_find.read(cx).text().is_empty());
             self.run(if typed { Cmd::ClearHistoryFind(talk) } else { Cmd::ToggleHistory(talk) }, window, cx);
+        } else if self.close_book_card(window, cx) {
+            // The card of a mark in a text read here (`book/marks.rs`).
         } else if self.picked.take().is_some() || self.read_letgo(cx) || self.lib.as_mut().is_some_and(Library::unpick) {
         } else if self.lib.as_ref().is_some_and(|l| [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| l.chat(talk).pastes.iter().any(|p| p.preview_open))) {
             if let Some(lib) = self.lib.as_mut() {

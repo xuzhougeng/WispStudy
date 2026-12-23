@@ -11,6 +11,7 @@
 //! The XHTML is read by a reader of its own that forgives what is not closed: books in the wild are often HTML
 //! with another name.
 
+use crate::annotation::Place;
 use crate::docx::Zip;
 use crate::markdown::{Marks, Rich};
 use crate::model::Paper;
@@ -97,6 +98,7 @@ pub struct Book {
     pub pieces: Vec<Piece>,
     /// The first piece of each page.
     pub pages: Vec<usize>,
+    /// The file it was read from, where its pictures are; for a file that is no archive (`flowing`), the pictures written into it.
     zip: Zip,
 }
 
@@ -118,14 +120,19 @@ impl Book {
             reader.part(part, &text(part));
         }
         if reader.pieces.is_empty() { bail!(BROKEN) }
-        let Reader { mut pieces, places, starts, .. } = reader;
+        let contents = package.contents(&zip).into_iter().filter_map(|(depth, title, to)| Some(Entry { depth, title, piece: place(&reader.places, &to)? })).collect();
+        Ok(Book::of(package.record, contents, reader, zip))
+    }
+
+    /// What was read put together: its links led to the pieces they name, its pages cut. `zip` has its pictures.
+    pub(crate) fn of(record: Paper, contents: Vec<Entry>, read: Reader, zip: Zip) -> Book {
+        let Reader { mut pieces, places, starts, .. } = read;
         for piece in &mut pieces {
             let cells = match &mut piece.kind { Kind::Table { rows, .. } => rows.as_mut_slice(), _ => &mut [] };
             for rich in std::iter::once(&mut piece.text).chain(cells.iter_mut().flatten()) { lead(rich, &places) }
         }
-        let contents = package.contents(&zip).into_iter().filter_map(|(depth, title, to)| Some(Entry { depth, title, piece: place(&places, &to)? })).collect();
         let pages = paged(&pieces, &starts);
-        Ok(Book { record: package.record, contents, pieces, pages, zip })
+        Book { record, contents, pieces, pages, zip }
     }
 
     /// The pieces of the page `n`, counted from 0.
@@ -175,6 +182,24 @@ impl Book {
         }).collect();
         let contents: Vec<Value> = self.contents.iter().map(|entry| json!({"depth": entry.depth, "title": entry.title, "piece": entry.piece})).collect();
         json!({"title": self.record.title, "pages": self.pages, "contents": contents, "pieces": pieces})
+    }
+
+    /// Where words marked stand now: where they were marked, while those are the words there, else in the piece the
+    /// quotation is found in nearest to the page `n` (from 0).
+    pub fn marked(&self, place: Option<&Place>, n: usize, quote: &str) -> Option<Place> {
+        let cell = |piece: usize, cell: usize| match &self.pieces.get(piece)?.kind { Kind::Table { rows, .. } => rows.iter().flatten().nth(cell), _ => (cell == 0).then_some(&self.pieces[piece].text) };
+        if let Some(place) = place && cell(place.piece, place.cell).and_then(|rich| rich.text.get(place.start..place.end)) == Some(quote) { return Some(place.clone()) }
+        let within = |piece: usize| (0..).map_while(|at| Some((at, cell(piece, at)?))).find_map(|(at, rich)| {
+            let range = crate::fulltext::find_text(&rich.text, quote).into_iter().next()?;
+            Some(Place { piece, cell: at, start: range.start, end: range.end })
+        });
+        // A word or two is too little to be looked for as a quotation is: the nearest place that has it.
+        let from = place.map_or_else(|| self.page(n).start, |place| place.piece);
+        self.find(n, quote).and_then(within).or_else(|| {
+            let mut near: Vec<usize> = (0..self.pieces.len()).collect();
+            near.sort_by_key(|piece| piece.abs_diff(from));
+            near.into_iter().find_map(within)
+        })
     }
 
     /// The piece on the page `n` (from 0) a quotation begins in, or the nearest page's that has it.
@@ -351,7 +376,7 @@ impl Package {
 }
 
 /// The year a date says: its first four digits in a row, when a book could be of it.
-fn year(date: &str) -> Option<i32> {
+pub(crate) fn year(date: &str) -> Option<i32> {
     date.split(|c: char| !c.is_ascii_digit()).find(|part| part.len() == 4).and_then(|part| part.parse().ok()).filter(|year| (1400..2100).contains(year))
 }
 
@@ -431,7 +456,7 @@ fn lead(rich: &mut Rich, places: &HashMap<String, usize>) {
     }
 }
 
-fn outside(link: &str) -> bool {
+pub(crate) fn outside(link: &str) -> bool {
     ["http://", "https://", "mailto:"].iter().any(|scheme| link.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
 }
 
@@ -524,7 +549,7 @@ fn elements(xml: &str) -> impl Iterator<Item = (String, Vec<(String, String)>, &
 }
 
 /// The words of a stretch of XML, on one line.
-fn plain(xml: &str) -> String {
+pub(crate) fn plain(xml: &str) -> String {
     // A tag within a line (`<b>`) parts no words; one that ends a line does.
     let parts = |name: &str| !matches!(name, "a" | "b" | "i" | "em" | "strong" | "span" | "sub" | "sup" | "small" | "u" | "font" | "cite" | "code" | "wbr");
     let words: String = tokens(xml).map(|token| match token {
@@ -587,12 +612,12 @@ struct Table {
 
 /// The chapters read one after another into pieces.
 #[derive(Default)]
-struct Reader {
-    pieces: Vec<Piece>,
+pub(crate) struct Reader {
+    pub pieces: Vec<Piece>,
     /// The file, and the file with each `id` in it, by the piece that stands there.
-    places: HashMap<String, usize>,
+    pub places: HashMap<String, usize>,
     /// The first piece of each file.
-    starts: Vec<usize>,
+    pub starts: Vec<usize>,
     file: String,
     open: Vec<Open>,
     text: Rich,
@@ -605,15 +630,27 @@ struct Reader {
     item: Option<String>,
     pre: usize,
     table: Option<Table>,
+    /// A page of the web and no chapter of a book: what stands round its text is left out (`ROUND`), and a picture may
+    /// be on the web or written into the page itself.
+    pub web: bool,
+    /// The pictures written into the page, by the name their pieces have them under.
+    pub held: Vec<(String, Vec<u8>)>,
 }
 
 /// What says nothing to a reader of the words.
 const UNREAD: [&str; 9] = ["head", "script", "style", "template", "audio", "video", "object", "iframe", "rt"];
+/// What stands round the text of a web page, or is there for a program.
+const ROUND: [&str; 9] = ["nav", "footer", "aside", "form", "button", "select", "noscript", "svg", "textarea"];
 const VOID: [&str; 12] = ["br", "hr", "img", "image", "input", "meta", "link", "col", "source", "wbr", "area", "track"];
 const BLOCKS: [&str; 29] = ["p", "div", "section", "article", "aside", "header", "footer", "main", "body", "figure", "figcaption", "blockquote", "ul", "ol", "li", "dl", "dt", "dd", "pre", "table", "caption", "h1", "h2", "h3", "h4", "h5", "h6", "nav", "address"];
 
 impl Reader {
-    fn part(&mut self, file: &str, html: &str) {
+    /// A reader of anything but the chapters of an EPUB (`web`).
+    pub fn web() -> Reader {
+        Reader { web: true, ..Default::default() }
+    }
+
+    pub fn part(&mut self, file: &str, html: &str) {
         self.file = file.to_string();
         let first = self.pieces.len();
         self.places.insert(file.to_string(), first);
@@ -640,6 +677,8 @@ impl Reader {
             }
             match token {
                 Token::Open(name, _, false) if UNREAD.contains(&name.as_str()) => unread = Some((name, 1)),
+                // KaTeX and MathJax write a formula twice: for the eye, hidden from what reads it, and as MathML.
+                Token::Open(name, attrs, false) if self.web && (ROUND.contains(&name.as_str()) || matches!(name.as_str(), "span" | "div") && value(&attrs, "aria-hidden").as_deref() == Some("true")) => unread = Some((name, 1)),
                 Token::Open(name, attrs, false) if name == "math" => {
                     math = Some((0, value(&attrs, "display").is_some_and(|d| d == "block")));
                     // A formula may say itself in TeX.
@@ -672,8 +711,8 @@ impl Reader {
             "br" => self.text.push("\n", Marks::default()),
             "hr" => { self.flush(); self.piece(Kind::Rule, Rich::default()) }
             "img" | "image" => {
-                if let Some(src) = value(&attrs, "src").or_else(|| value(&attrs, "href")) {
-                    let picture = Kind::Picture { file: beside(&self.file, &src), alt: value(&attrs, "alt").unwrap_or_default() };
+                if let Some(src) = self.source_of(&attrs) {
+                    let picture = Kind::Picture { file: self.shown(&src), alt: value(&attrs, "alt").unwrap_or_default() };
                     // One among the words (a letter drawn, an icon) would break the line it is in: it stands after its paragraph's words so far.
                     if self.table.is_none() { self.flush(); self.piece(picture, Rich::default()) }
                 }
@@ -710,6 +749,25 @@ impl Reader {
         }
         if closed || VOID.contains(&name_str) { self.marks = open.marks; if closed && !VOID.contains(&name_str) { self.undo(open.list, open.quote, name_str) } return }
         self.open.push(open);
+    }
+
+    /// Where a picture is. A page that shows its pictures as they come into view names them apart, with a blank in their place.
+    fn source_of(&self, attrs: &[(String, String)]) -> Option<String> {
+        let src = value(attrs, "src").or_else(|| value(attrs, "href")).filter(|src| !src.is_empty());
+        if !self.web || src.as_ref().is_some_and(|src| !src.starts_with("data:image/gif") && !src.starts_with("data:image/svg")) { return src }
+        ["data-src", "data-original", "data-lazy-src"].iter().find_map(|key| value(attrs, key)).filter(|src| !src.is_empty()).or(src)
+    }
+
+    /// The name a picture's piece has it under: its path in the book, its address on the web, or that of the bytes the
+    /// page has it as (`data:`), which are kept in `held`.
+    pub fn shown(&mut self, src: &str) -> String {
+        if !self.web { return beside(&self.file, src) }
+        if let Some(bytes) = src.strip_prefix("data:").and_then(|data| data.split_once(";base64,")).and_then(|(_, data)| crate::imagegen::unbase64(&data.split_whitespace().collect::<String>())) {
+            let name = format!("data-{}", self.held.len() + 1);
+            self.held.push((name.clone(), bytes));
+            return name;
+        }
+        src.to_string()
     }
 
     fn undo(&mut self, list: bool, quote: bool, name: &str) {
@@ -771,11 +829,15 @@ impl Reader {
         self.piece(kind, text);
     }
 
-    fn piece(&mut self, kind: Kind, text: Rich) {
+    pub fn piece(&mut self, kind: Kind, text: Rich) {
         self.pieces.push(Piece { kind, text, indent: self.lists.len(), quote: self.quotes > 0 });
     }
 
     /// A table read. One of a single column is how some books set a box of text or a picture: paragraphs.
+    pub fn table(&mut self, rows: Vec<Vec<Rich>>, head: usize) {
+        self.tabled(Table { rows, head, ..Default::default() })
+    }
+
     fn tabled(&mut self, mut table: Table) {
         table.rows.retain(|row| row.iter().any(|cell| !cell.text.is_empty()));
         let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -809,7 +871,7 @@ fn cut(rich: &Rich, range: std::ops::Range<usize>) -> Rich {
 }
 
 /// Without the space around it. The two wide spaces Chinese books indent by go too: the page indents.
-fn trimmed(rich: Rich) -> Rich {
+pub(crate) fn trimmed(rich: Rich) -> Rich {
     let text = rich.text.trim_end();
     cut(&rich, text.len() - text.trim_start().len()..text.len())
 }
@@ -981,6 +1043,17 @@ pub(crate) mod tests {
     fn a_quotation_is_found_on_its_page_or_near_it() {
         let book = Book::read(&book(&[])).unwrap();
         assert_eq!((book.find(0, "roots grow toward water"), book.find(0, "A note, there"), book.find(1, "nothing of the sort")), (Some(1), Some(12), None));
+    }
+
+    #[test]
+    fn marked_words_are_found_again_when_the_pieces_moved() {
+        let book = Book::read(&book(&[])).unwrap();
+        let place = |piece, cell, start, end| Place { piece, cell, start, end };
+        assert_eq!(book.marked(Some(&place(1, 0, 0, 5)), 0, "Roots"), Some(place(1, 0, 0, 5)));
+        assert_eq!(book.marked(Some(&place(4, 0, 0, 10)), 0, "Roots grow"), Some(place(1, 0, 0, 10)));
+        assert_eq!(book.marked(Some(&place(11, 2, 0, 4)), 1, "WOX5"), Some(place(11, 2, 0, 4)));
+        assert_eq!(book.marked(Some(&place(2, 0, 0, 5)), 0, "Roots"), Some(place(1, 0, 0, 5)), "a word alone, in the nearest piece");
+        assert_eq!(book.marked(None, 0, "not a word of it"), None);
     }
 
     #[test]
