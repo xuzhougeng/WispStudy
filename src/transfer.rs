@@ -329,13 +329,13 @@ impl Workspace {
         let note = match (papers.len() > 1, draft, *copy) {
             _ if shelving => t("PDF、标注、读到的位置和提问都一起过去，收好后接着读。"),
             (false, true, false) => t("PDF、标注、读到的位置和关于它的对话都一起过去；这段对话里不再有它。"),
-            (false, false, false) => t("PDF、标注、读到的位置和关于它的对话都一起过去，收录状态回到待判断；原来的那条留在本库的回收站里。"),
+            (false, false, false) => t("PDF、标注、读到的位置和关于它的对话都一起过去，在那边直接算作纳入；原来的那条留在本库的回收站里。"),
             (true, true, false) => t("PDF、标注、读到的位置和各自的对话都一起过去；这段对话里不再有它们。"),
-            (true, false, false) => t("PDF、标注、读到的位置和各自的对话都一起过去，收录状态回到待判断；原来的条目留在本库的回收站里。"),
+            (true, false, false) => t("PDF、标注、读到的位置和各自的对话都一起过去，在那边直接算作纳入；原来的条目留在本库的回收站里。"),
             (false, true, true) => t("PDF、标注、读到的位置和关于它的对话都复制一份过去；这段对话里仍然有它。"),
-            (false, false, true) => t("PDF、标注、读到的位置和关于它的对话都复制一份过去，在那边收录状态是待判断；这里的这条不变。"),
+            (false, false, true) => t("PDF、标注、读到的位置和关于它的对话都复制一份过去，在那边直接算作纳入；这里的这条不变。"),
             (true, true, true) => t("PDF、标注、读到的位置和各自的对话都复制一份过去；这段对话里仍然有它们。"),
-            (true, false, true) => t("PDF、标注、读到的位置和各自的对话都复制一份过去，在那边收录状态是待判断；这里的条目不变。"),
+            (true, false, true) => t("PDF、标注、读到的位置和各自的对话都复制一份过去，在那边直接算作纳入；这里的条目不变。"),
         };
         // Papers the library chosen holds already: named, and what 追加 and 覆盖 do with them.
         let target = to.as_deref().and_then(|id| self.libraries.iter().find(|info| info.id == id));

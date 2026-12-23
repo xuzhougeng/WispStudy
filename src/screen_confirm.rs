@@ -296,7 +296,7 @@ impl Workspace {
         let leave = ui::secondary_button("confirm-leave", t("回到队列")).on_click(self.on(Cmd::ScreenMode(ScreenMode::Batch), cx));
         let single = (waiting > 0).then(|| ui::primary_button("confirm-single", tf!("逐篇看剩下的 {waiting} 篇", "Screen remaining {waiting} one by one")).on_click(self.on(Cmd::ScreenMode(ScreenMode::Single), cx)));
         let (title, hint) = match &lib.screen.confirmed {
-            Some(_) if waiting == 0 => (t("都确认了"), t("队列里没有待判断的文献了。新导入的文献会再出现在筛选里。").to_string()),
+            Some(_) if waiting == 0 => (t("都确认了"), t("队列里没有待判断的文献了。检索或共享带来的新文献会再出现在筛选里。").to_string()),
             Some(_) => (t("建议都确认了"), tf!("队列里还有 {waiting} 篇：助手没有建议的，或需要你再看一眼的。", "{waiting} papers remain without suggestions or needing another look.")),
             None => (t("没有可以确认的建议"), t("先回到队列，让助手判断待判断的文献；它给出建议后再来这里确认。").to_string()),
         };

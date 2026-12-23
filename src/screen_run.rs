@@ -159,6 +159,12 @@ impl Library {
         self.screenable().filter(|p| p.screening == "uncertain").collect()
     }
 
+    /// The papers of the list that are included by coming in and were never judged: what the person brought in
+    /// themselves (`Paper::taken_as_it_came`). They are no candidates, unless the person says so (`screen_own`).
+    pub fn taken(&self) -> Vec<&Paper> {
+        self.papers.iter().filter(|p| p.taken_as_it_came()).collect()
+    }
+
     /// The part of the queue on show, and its filter. A part that has
     /// emptied (the last of its papers was decided) gives way to the whole queue.
     pub fn screen_view(&self) -> (Vec<&Paper>, &str) {
@@ -243,6 +249,24 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         if let Some(id) = written { lib.screen.steps.push(Step::Confirmation(id)) }
         self.say(tn!("不确定的 {n} 篇回到了待判断。按 Z 撤销。", "{n} back in the queue. Press Z to undo.", decisions.len(), "uncertain paper"), cx);
+    }
+
+    /// 放进筛选: the papers the person brought in themselves wait for a decision after all. A file of records
+    /// downloaded from a database is a search's results, and only the person knows that it was one. A write of the
+    /// record like any other, so Z and 筛选记录 take it back.
+    pub(crate) fn screen_own(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let decisions: Vec<_> = lib.taken().into_iter().map(|paper| crate::screen_record::decision(paper, "pending", "")).collect();
+        if decisions.is_empty() { return }
+        let criteria = lib.info.criteria.clone();
+        let mut written = None;
+        if !self.change(cx, |lib| {
+            written = Some(lib.store.record_screenings(None, "own", &criteria, &decisions)?);
+            Ok(())
+        }) { return }
+        let Some(lib) = self.lib.as_mut() else { return };
+        if let Some(id) = written { lib.screen.steps.push(Step::Confirmation(id)) }
+        self.say(tn!("{n} 篇放进了筛选，等你判断。按 Z 撤销。", "{n} now waiting in screening. Press Z to undo.", decisions.len(), "paper"), cx);
     }
 
     /// Ask about the next paper of the run, and about the one after it once

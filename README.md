@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <b>A local-first literature library: collect, screen and read papers, and ask your library questions.</b><br>
+  <b>A local-first literature library: bring in the papers you have, or start from a search query; read, ask and write, and export a Word file with its citations done.</b><br>
   Drawn natively with Rust + GPUI. Your papers and PDFs stay on your computer, and each library is one folder.
 </p>
 
@@ -38,6 +38,26 @@
 
 > [!NOTE]
 > Wisp Study is at an early stage and changes fast. The interface comes in English and Chinese; switch in “Settings › General › Interface language” (设置 › 通用 › 界面语言). It takes effect at once and is saved. If this is your first time, follow the [tutorials](https://xuzhougeng.github.io/WispStudy/en/tutorials/) (also in the app: the book at the top right of the home page) and build a library from nothing; the later ones each cover one research task: close reading, asking, extracting, writing a review, writing a paper, revising. If you run into a problem or have an idea, [open an issue](https://github.com/xuzhougeng/WispStudy/issues), or better, send a pull request.
+
+## Two lines, both ending in a Word file with citations
+
+People arrive in two ways: with papers of their own, or with a topic and nothing yet. Each line works by itself, and the second half of the road is the same.
+
+**You have papers already: bring them in.** A library in EndNote or Zotero, a pile of PDFs on disk.
+
+1. **Bring them in.** Drop an EndNote `.enl` library (with the PDFs it keeps), reference files downloaded anywhere or a folder of PDFs onto the window; a Zotero library is read straight from its local database. Records, tags, notes and PDFs come along and duplicates are skipped; a bare PDF has its title, authors and journal recognised. What you bring in yourself is in the list at once, with nothing to screen again. → [Bring in the papers you already have](https://xuzhougeng.github.io/WispStudy/en/tutorials/migrate.html)
+2. **Organise, read, ask.** The list shows journal quartiles and impact factors, tags sit in the sidebar; the PDF is read beside it, with highlights, notes and a facing translation. Ask the whole library or one paper: a `[P3 p.5]` in an answer opens the PDF at that page. → [Read one paper closely](https://xuzhougeng.github.io/WispStudy/en/tutorials/read.html), [Ask the whole library](https://xuzhougeng.github.io/WispStudy/en/tutorials/ask.html)
+
+**A topic from scratch: search first, then screen.** You have a question and no papers yet.
+
+1. **Search.** Write down the topic; the assistant drafts queries for PubMed, Europe PMC, Crossref and arXiv and tries each one, you pick the ones that work and fetch in bulk, and they can be run again on a schedule.
+2. **Screen.** What was fetched waits under Screening: the assistant reads every paper and gives a suggestion, a reason and a sentence quoted word for word from the text, and you confirm each one. When there are too many, decide some and let Learn handle the rest. → [Start from a topic](https://xuzhougeng.github.io/WispStudy/en/tutorials/start.html), [Too many results](https://xuzhougeng.github.io/WispStudy/en/tutorials/learn.html)
+3. **Extract.** Read the included papers into a table: custom fields, filled in by the assistant and confirmed by you. → [Read a batch of papers into one table](https://xuzhougeng.github.io/WispStudy/en/tutorials/extract.html)
+
+**Then the same road: write, and hand it over.**
+
+- **Write.** Write the manuscript under Writing: cite a paper of the library at the caret, let the assistant find papers a sentence can cite, and every citation keeps the sentence it rests on; a review can be drafted by the assistant in stages. → [Write a paper](https://xuzhougeng.github.io/WispStudy/en/tutorials/write.html), [Write a review in stages](https://xuzhougeng.github.io/WispStudy/en/tutorials/review.html)
+- **Hand it over.** Export to Word: citations in the journal's style, the reference list at the end; they can also be written as citations EndNote or Zotero recognises, so co-authors go on in Word. A Word manuscript with EndNote citations comes in with its citations too, to be written on here.
 
 ## Why Wisp Study
 

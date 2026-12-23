@@ -5001,7 +5001,7 @@ pub(crate) mod tests {
         // A trial writes nothing and says what the library already holds.
         let trial = online("search_online", json!({"source": "pubmed", "query": "root[Title]", "limit": 5})).unwrap();
         assert_eq!((trial["total"].as_u64(), trial["fetched"].as_u64(), trial["new"].as_u64(), trial["inLibrary"].as_u64()), (Some(88), Some(2), Some(1), Some(1)));
-        assert_eq!((trial["results"][0]["inLibrary"]["id"].as_str(), trial["results"][0]["inLibrary"]["screening"].as_str()), (Some(id.as_str()), Some("pending")));
+        assert_eq!((trial["results"][0]["inLibrary"]["id"].as_str(), trial["results"][0]["inLibrary"]["screening"].as_str()), (Some(id.as_str()), Some("included")));
         assert_eq!((trial["results"][1]["inLibrary"].clone(), trial["results"][1]["abstract"].as_str()), (Value::Null, Some("Cells of the root.")));
         assert_eq!(call(&root, "list_papers", &json!({})).unwrap()["total"], 1);
         assert!(call(&root, "search_online", &json!({"source": "pubmed", "query": "x"})).unwrap_err().contains("不应联网"));
@@ -5011,9 +5011,9 @@ pub(crate) mod tests {
         assert_eq!((checked["total"].as_u64(), checked["looked"].as_u64(), checked["whole"].as_bool(), checked["new"].as_u64()), (Some(88), Some(2), Some(false), Some(2)));
         assert_eq!((checked["waiting"].clone(), checked["included"].clone(), checked["missedCount"].as_u64()), (json!({"found": 0, "of": 0}), json!({"found": 0, "of": 0}), Some(0)));
         assert!(checked["note"].as_str().unwrap().contains("前 2 条"));
-        // Too few decisions tell nothing yet.
+        // Too few decisions tell nothing yet; the library's own paper is included, so nothing waits.
         let signals = call(&root, "screening_signals", &json!({})).unwrap();
-        assert_eq!((signals["waiting"].as_u64(), signals["terms"].as_array().map(Vec::len)), (Some(1), Some(0)));
+        assert_eq!((signals["waiting"].as_u64(), signals["terms"].as_array().map(Vec::len)), (Some(0), Some(0)));
         assert!(signals["note"].as_str().unwrap().contains("3 篇以上"));
 
         assert!(online("save_search", json!({"query": "x"})).unwrap_err().contains("source 和 query"));
@@ -5129,9 +5129,9 @@ pub(crate) mod tests {
     fn suggestions_are_not_decisions() {
         let (root, id) = sample();
         let said = call(&root, "suggest_screening", &json!({"paperId": id, "verdict": "included", "reason": "用了 10x 平台", "excerpt": "prepared with 10x Genomics Chromium", "confidence": 0.8, "author": "codex"})).unwrap();
-        assert_eq!((said["excerptKept"].as_bool(), said["page"].as_u64(), said["screening"].as_str()), (Some(true), Some(2), Some("pending")));
+        assert_eq!((said["excerptKept"].as_bool(), said["page"].as_u64(), said["screening"].as_str()), (Some(true), Some(2), Some("included")));
         let paper = call(&root, "get_paper", &json!({"paperId": id})).unwrap();
-        assert_eq!((paper["screening"].as_str(), paper["suggestion"]["verdict"].as_str(), paper["suggestion"]["author"].as_str(), paper["suggestion"]["basis"].as_str()), (Some("pending"), Some("included"), Some("codex"), Some("fulltext")));
+        assert_eq!((paper["screening"].as_str(), paper["suggestion"]["verdict"].as_str(), paper["suggestion"]["author"].as_str(), paper["suggestion"]["basis"].as_str()), (Some("included"), Some("included"), Some("codex"), Some("fulltext")));
         assert_eq!(call(&root, "list_papers", &json!({})).unwrap()["papers"][0]["suggested"], "included");
         // An invented quotation is dropped, and the caller is told.
         let invented = call(&root, "suggest_screening", &json!({"paperId": id, "verdict": "irrelevant", "reason": "r", "excerpt": "This paper is about leaves only."})).unwrap();
@@ -5511,8 +5511,8 @@ pub(crate) mod tests {
         let paper = &added["paper"];
         assert_eq!((paper["title"].as_str(), paper["journal"].as_str(), paper["year"].as_i64()), (Some("Lateral root founder cells"), Some("Nature"), Some(2020)));
         assert_eq!(paper["url"], "https://example.org/new");
-        // Into the list, not 筛选.
-        assert_eq!((paper["inInbox"].as_bool(), paper["screening"].as_str()), (Some(false), Some("pending")));
+        // Into the list, not 筛选: the person sent it, so it is included and nothing waits to be judged.
+        assert_eq!((paper["inInbox"].as_bool(), paper["screening"].as_str()), (Some(false), Some("included")));
         let id = paper["id"].as_str().unwrap().to_string();
         let store = Store::open(&find_library(&root, "").unwrap().dir).unwrap();
         assert_eq!(store.get_paper(&id).unwrap().abstract_text, "What the page said.");

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <b>本地优先的文献库：收集、筛选、阅读，向你的文献提问。</b><br>
+  <b>本地优先的文献库：把已有的文献搬进来，或者从一条检索式开始；读、问、写，导出带引用的 Word。</b><br>
   用 Rust + GPUI 原生绘制。文献和 PDF 留在你的电脑上，每个文献库就是一个文件夹。
 </p>
 
@@ -38,6 +38,26 @@
 
 > [!NOTE]
 > Wisp Study 还在早期，变化很快。支持中文和英文界面，在「设置 › 通用 › 界面语言」中切换（Settings › General › Interface language），立即生效并自动保存。第一次用，可以跟着[教程](https://xuzhougeng.github.io/WispStudy/tutorials/)（应用里也有：首页右上角的书本）从零建一个文献库；之后的几篇各讲一个科研场景：精读、提问、提取、写综述、写论文、改稿。遇到问题或有想法，欢迎[提 issue](https://github.com/xuzhougeng/WispStudy/issues)，更欢迎直接发 pull request。
+
+## 两条线，都通到一份带引用的 Word
+
+来的人分两种：手头已经有文献的，和要从头开始一个课题的。两条线各自走得通，后半段是同一段路。
+
+**已经有文献：搬进来。** EndNote 或 Zotero 里的一个库，硬盘上的一堆 PDF。
+
+1. **搬进来。** 把 EndNote 的 `.enl` 文库（它存的 PDF 一起）、各处下载的题录文件或一个文件夹的 PDF 拖进窗口，Zotero 的库直接从本机数据库读。题录、标签、笔记和 PDF 都带过来，重复的跳过；只有 PDF 的，题目、作者、期刊自己认出来。你自己搬进来的文献直接在列表里，不用再筛一遍。→ [把已有的文献搬进来](https://xuzhougeng.github.io/WispStudy/tutorials/migrate.html)
+2. **整理，读，问。** 列表里有期刊分区和影响因子，标签在侧栏；PDF 就在旁边读，划重点、记笔记、对照译文。向整个文献库或单篇文献提问，回答里的 `[P3 p.5]` 点开就是 PDF 的那一页。→ [精读一篇文献](https://xuzhougeng.github.io/WispStudy/tutorials/read.html)、[向整个文献库提问](https://xuzhougeng.github.io/WispStudy/tutorials/ask.html)
+
+**从头开始一个课题：先检索，再筛选。** 只有一个题目，文献还没找。
+
+1. **检索。** 写下主题，助手为 PubMed、Europe PMC、Crossref、arXiv 拟出几条检索式并逐条试检索，你挑出靠谱的，成批取回，之后还能定期更新。
+2. **筛选。** 取回的文献先在「筛选」里等着：助手逐篇读过，给出建议、理由和一句逐字引自原文的依据，收不收由你确认。结果太多时，判断一部分，用「归纳」处理其余。→ [从一个课题开始](https://xuzhougeng.github.io/WispStudy/tutorials/start.html)、[检索结果太多](https://xuzhougeng.github.io/WispStudy/tutorials/learn.html)
+3. **提取。** 把纳入的文献读成一张表：自定义词条，由助手提取、你来确认。→ [把一批文献读成一张表](https://xuzhougeng.github.io/WispStudy/tutorials/extract.html)
+
+**然后是同一段路：写，交出去。**
+
+- **写。** 在「写作」里写稿件：光标处插入文献库里的文献，助手为一句话找可引的文献，每处引用记着它依据的原句；综述可以分阶段让助手起草。→ [写论文](https://xuzhougeng.github.io/WispStudy/tutorials/write.html)、[分阶段写一篇综述](https://xuzhougeng.github.io/WispStudy/tutorials/review.html)
+- **交出去。** 导出 Word：引用按期刊的格式写好，文末列出参考文献；也可以写成 EndNote 或 Zotero 认得的引用，合作者在 Word 里接着用。带 EndNote 引用的 Word 稿件也能连同引用一起搬进来接着写。
 
 ## 为什么是 Wisp Study
 

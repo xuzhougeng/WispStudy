@@ -1,7 +1,8 @@
 //! 延伸出新库: a library made out of another one. A topic narrows, or a side question grows into a question of its own:
 //! that is one more library (a library is one topic), and it rarely starts from nothing. The new library takes the
 //! papers the person chose as 复制到文献库 brings them (`Store::copy_papers`: files, marks, notes, conversations; no
-//! screening decision, which was made against the other library's goal), and what the person ticked of the other
+//! screening decision, which was made against the other library's goal: they are included by being chosen, and
+//! 继续筛 narrows them against the new one), and what the person ticked of the other
 //! library's setting-out: its criteria, its saved searches, its custom fields. The tag colours come with the tags.
 //!
 //! What it leaves behind is one line in the new library's file, `LibraryInfo::origin`: which library it was made out
@@ -155,7 +156,7 @@ mod tests {
         let there = Store::open(&made.info.dir).unwrap();
         let papers = there.list_papers().unwrap();
         let new_field = there.list_fields().unwrap().remove(0);
-        assert_eq!((papers.len(), papers[0].title.as_str(), papers[0].screening.as_str(), papers[0].tags.join("")), (1, "Root hairs and ethylene", "pending", "根毛".to_string()));
+        assert_eq!((papers.len(), papers[0].title.as_str(), papers[0].screening.as_str(), papers[0].tags.join("")), (1, "Root hairs and ethylene", "included", "根毛".to_string()));
         assert_eq!((new_field.name.as_str(), papers[0].fields.get(&new_field.id).map(|values| values.join(""))), ("物种", Some("拟南芥".to_string())));
         let searches = there.list_searches().unwrap();
         assert_eq!((searches.len(), searches[0].query.as_str(), searches[0].last_run.is_none()), (1, "root hair", true));

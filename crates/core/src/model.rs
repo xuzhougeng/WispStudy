@@ -420,6 +420,12 @@ impl Paper {
         self.reviewed_at = if status == "pending" { String::new() } else { crate::time::now_iso() };
     }
 
+    /// Included by coming in, not by a decision: the person brought it in themselves (`store::own`) and nobody
+    /// has judged it since. A decision leaves its time (`decide`), so the two are told apart.
+    pub fn taken_as_it_came(&self) -> bool {
+        self.screening == "included" && self.reviewed_at.is_empty()
+    }
+
     /// Where the paper lives on the web: its own URL, else the DOI or PubMed page.
     pub fn link(&self) -> String {
         if self.url.starts_with("http://") || self.url.starts_with("https://") {

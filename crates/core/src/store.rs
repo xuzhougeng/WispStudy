@@ -804,6 +804,15 @@ const COUNTED: &str = "SELECT resource_id, section, count(*) FROM sentences GROU
 /// the window's thread, over every sentence it holds. `Store::catch_up_texts` makes it, off that thread.
 const COUNTED_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_sentences_counted ON sentences(resource_id, section)";
 
+/// A paper the person brings in themselves is one they chose: it is `included` from the start, where a paper a
+/// search brought waits to be judged (`pending`, in the inbox). Their own EndNote library, a folder of PDFs, a DOI
+/// typed in are no candidates, and were shown as 187 papers waiting in 筛选 while every import began as `pending`.
+/// A record that says its status itself keeps it, and no time of a decision is set: nobody judged it
+/// (`Paper::taken_as_it_came`).
+fn own(paper: &mut Paper) {
+    if paper.screening.is_empty() { paper.screening = "included".into() }
+}
+
 impl Store {
     /// Open (creating it when new) the library in `root`.
     pub fn open(root: &Path) -> Result<Store> {
@@ -1052,6 +1061,7 @@ impl Store {
     fn take_records(&mut self, papers: Vec<Paper>, asked: bool) -> Result<ImportResult> {
         let (mut valid, mut invalid) = (vec![], vec![]);
         for (i, mut paper) in papers.into_iter().enumerate() {
+            if asked { own(&mut paper) }
             paper.normalize();
             match paper.validate() {
                 Ok(()) => valid.push(paper),
@@ -1079,6 +1089,7 @@ impl Store {
         let tx = self.db.transaction()?;
         let mut result = ImportResult::default();
         for (i, mut paper) in papers.into_iter().enumerate() {
+            if asked { own(&mut paper) }
             paper.normalize();
             paper.validate().map_err(|e| anyhow!("第 {} 条：{e}", i + 1))?;
             if let Some(existing) = existing_paper(&tx, &paper)? {
@@ -1759,7 +1770,10 @@ impl Store {
             let files: Vec<String> = self.paper_files(&paper_id)?.into_iter().map(|file| file.id).collect();
             // Notes, tags and files are the person's work, but for those the import from Zotero being undone brought itself.
             let worked = !paper.notes.trim().is_empty() || !paper.tags.is_empty() || !files.is_empty();
-            let touched = paper.screening != "pending" || paper.reading != "unread" || paper.starred || !paper.fields.is_empty() || trashed || used || (worked && !self.only_from_zotero(id, &paper, &files)?);
+            // The status an import gave is no decision: a search's papers come waiting, the person's own included,
+            // neither with a time. A decision has one, and the two it can be besides have nobody but the person.
+            let judged = !paper.reviewed_at.is_empty() || !matches!(paper.screening.as_str(), "pending" | "included");
+            let touched = judged || paper.reading != "unread" || paper.starred || !paper.fields.is_empty() || trashed || used || (worked && !self.only_from_zotero(id, &paper, &files)?);
             if touched { undone.kept.push((paper.id, paper.title)) } else { leaving.push(paper) }
         }
         if !leaving.is_empty() {
@@ -3319,7 +3333,7 @@ mod tests {
     fn suggestions_do_not_decide() {
         let dir = temp_dir("suggest");
         let mut store = Store::in_memory(&dir).unwrap();
-        let p = store.add_paper(paper("A paper", "")).unwrap();
+        let p = store.add_paper(Paper { screening: "pending".into(), ..paper("A paper", "") }).unwrap();
         let mut first = Suggestion { paper_id: p.id.clone(), verdict: "irrelevant".into(), reason: " 讲的是叶 ".into(), basis: "abstract".into(), confidence: Some(0.9), author: "mock".into(), ..Default::default() };
         store.save_suggestion(&mut first).unwrap();
         assert_eq!((first.reason.as_str(), store.get_paper(&p.id).unwrap().screening.as_str()), ("讲的是叶", "pending"));
@@ -3881,9 +3895,30 @@ mod tests {
     }
 
     #[test]
+    fn what_the_person_brings_in_is_included_and_what_a_search_brings_waits() {
+        let mut store = Store::in_memory(&temp_dir("own")).unwrap();
+        // One paper, and a file's records: included by coming in, with no decision's time.
+        let own = store.add_paper(paper("Own", "10.1000/own")).unwrap();
+        assert_eq!((own.screening.as_str(), own.reviewed_at.as_str(), own.taken_as_it_came()), ("included", "", true));
+        // A record that says its status keeps it.
+        let listed = store.import_records(vec![paper("Listed", "10.1000/listed"), Paper { screening: "uncertain".into(), ..paper("Said", "10.1000/said") }, Paper { screening: "pending".into(), ..paper("Waiting", "10.1000/waiting") }]).unwrap();
+        assert_eq!(listed.added.iter().map(|p| p.screening.as_str()).collect::<Vec<_>>(), ["included", "uncertain", "pending"]);
+        // A search's papers are candidates: they wait, in the inbox or (asked for the list) in the list.
+        for (n, to_inbox) in [true, false].into_iter().enumerate() {
+            let (_, brought) = store.import_batch("", "PubMed: root[Title]", crate::sources::Found { total: Some(1), papers: vec![paper(&format!("Found {n}"), &format!("10.1000/found{n}"))], ..Default::default() }, 50, to_inbox).unwrap();
+            assert_eq!((brought.added[0].screening.as_str(), store.in_inbox(&brought.added[0].id).unwrap()), ("pending", to_inbox));
+        }
+        // Once the person decides, it is a decision, the same status or not.
+        let mut decided = store.get_paper(&own.id).unwrap();
+        decided.decide("included", "");
+        store.save_paper(&mut decided).unwrap();
+        assert!(!store.get_paper(&own.id).unwrap().taken_as_it_came());
+    }
+
+    #[test]
     fn screening_rounds() {
         let mut store = Store::in_memory(&temp_dir("rounds")).unwrap();
-        store.add_paper(paper("One", "")).unwrap();
+        store.add_paper(Paper { screening: "pending".into(), ..paper("One", "") }).unwrap();
         let mut two = store.add_paper(paper("Two", "")).unwrap();
         two.decide("included", "");
         store.save_paper(&mut two).unwrap();

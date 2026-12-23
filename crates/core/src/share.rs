@@ -1842,7 +1842,7 @@ mod tests {
         let mut record = ben.get_paper(&paper).unwrap();
         record.journal = "Plant Cell".into();
         record.tags = vec!["roots".into()];
-        record.screening = "included".into();
+        record.screening = "uncertain".into();
         ben.save_paper(&mut record).unwrap();
         ben.sync_share().unwrap();
         let synced = ann.sync_share().unwrap();
@@ -1851,7 +1851,7 @@ mod tests {
         assert!(body(&ann, &intro).contains("Ben says"));
         assert_eq!(ann.block_signs(&intro).unwrap()[1].member, "U-ben");
         let here = ann.get_paper(&paper).unwrap();
-        assert_eq!((here.journal.as_str(), here.tags.clone(), here.screening.as_str()), ("Plant Cell", vec!["roots".to_string()], "pending"), "screening stays each person's own");
+        assert_eq!((here.journal.as_str(), here.tags.clone(), here.screening.as_str()), ("Plant Cell", vec!["roots".to_string()], "included"), "screening stays each person's own");
         // Ann writes back.
         ann.save_section_body(&intro, "Roots sense water, Ann adds.\n\nDrought changes branching, Ben says.\n\nThe question is open.").unwrap();
         ann.sync_share().unwrap();

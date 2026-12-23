@@ -1804,6 +1804,7 @@ impl Workspace {
                     "ask" => Cmd::Learn(crate::screen_learn::Do::Ask),
                     "criteria" => Cmd::Learn(crate::screen_learn::Do::UseCriteria),
                     "next" => Cmd::ScreenNextRound,
+                    "own" => Cmd::ScreenOwn,
                     order if order.starts_with("order;") => Cmd::ScreenOrder(order[6..].to_string()),
                     // `screen:proposed;<n>` or `screen:proposed;<words>`: the n-th group, or the first whose words hold these.
                     proposed if proposed.starts_with("proposed;") => {

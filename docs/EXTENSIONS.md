@@ -162,7 +162,7 @@ wisp version
 | `library` | 字符串 | 见上。 |
 
 - **幂等。** 库里已有（认法同 `find_paper`）时原样返回已有的那条（`outcome` 为 `held`），不改它的任何字段，也不联网；在回收站里的只报告（`in_trash`），不恢复，也不能往上挂文件，请用户在回收站里恢复。在「筛选」里等待判断的仍留在那里。
-- **新建的条目直接进文献列表，不进「筛选」**：这是用户在浏览器里亲手点的，和拖进窗口的 PDF 一样。收录判断是 `pending`，由用户在窗口里做。
+- **新建的条目直接进文献列表，不进「筛选」**：这是用户在浏览器里亲手点的，和拖进窗口的 PDF 一样：收录判断直接是 `included`（v0.42.0 及之前是 `pending`）。只有检索带进来的才是 `pending`，等用户在窗口里判断。
 - **联网查到的题录优先，页面题录只填空白**；联网查不到、离线，或 `lookup` 为 `false` 时，用页面题录建条目，这时必须有 `title`。查询失败的原因在 `lookupError` 里。
 - `metadata` 说明新条目的题录来自联网查询（`lookup`）还是页面（`page`）。
 
@@ -182,7 +182,7 @@ wisp add_paper --doi https://doi.org/10.1038/s41586-020-2649-2 --title "Array pr
     "doi": "10.1038/s41586-020-2649-2",
     "pmid": "32939066",
     "url": "https://doi.org/10.1038/s41586-020-2649-2",
-    "screening": "pending",
+    "screening": "included",
     "fulltext": "linked",
     "inInbox": false,
     "inTrash": false

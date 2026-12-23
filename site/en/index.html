@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/">
 <title>Wisp Study: a local-first literature library</title>
-<meta name="description" content="A local-first literature library. Import in bulk from a search query, let the assistant read every paper and give suggestions backed by quotes from the text, and confirm each one yourself. Answers come with sources you can open.">
+<meta name="description" content="A local-first literature library with two ways in: bring in your EndNote or Zotero library and your PDFs, or start from a search query, with the assistant suggesting paper by paper and you deciding. Then read and ask beside the text, write with sources, and export a Word file with its citations done.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -58,7 +58,7 @@
 
   <div class="hero-cols">
     <div class="hero-pitch">
-      <p class="lead">Wisp Study keeps your papers and PDFs on your computer. Import in bulk from a search query, let the assistant read every paper and give suggestions backed by quotes from the text, and confirm each one yourself. Then ask the library questions: a source in an answer opens the very page it came from.</p>
+      <p class="lead">Wisp Study keeps your papers and PDFs on your computer. With papers of your own, bring in your EndNote or Zotero library and the PDFs you have; with a topic and nothing yet, fetch in bulk from a search query, and the assistant gives suggestions backed by quotes from the text while you confirm each one. Then the road is the same: read and ask beside the text, write with sources, and export a Word file whose citations and reference list are already in order.</p>
       <div class="cta">
         <a class="btn primary" id="hero-download" href="#download">Download</a>
         <a class="btn" href="#case">See a complete run</a>
@@ -71,6 +71,28 @@
       <p class="keywords"><b>Keywords.</b> local-first · broad intake · answers with sources · Rust + GPUI</p>
     </aside>
   </div>
+
+  <figure class="flow" id="path">
+    <ol class="ledger">
+      <li><b>1</b><span><a href="tutorials/migrate.html">Bring them in</a><small>EndNote, Zotero, reference files, a folder of PDFs</small></span></li>
+      <li><b>2</b><span><a href="tutorials/read.html">Organise, read</a><small>Quartiles and impact factors, marks, a facing translation</small></span></li>
+      <li><b>3</b><span><a href="tutorials/ask.html">Ask</a><small>Answers with sources that open at the page</small></span></li>
+      <li><b>4</b><span><a href="tutorials/write.html">Write</a><small>Cite at the caret, find papers for a sentence, the sentence behind each citation</small></span></li>
+      <li class="sum"><b>5</b><span><a href="tutorials/write.html#s9">Export to Word</a><small>Citations in the journal's style, ready for EndNote or Zotero</small></span></li>
+    </ol>
+    <figcaption><b>You have papers already</b>　Bring them in, then read, ask and write. What you bring in yourself needs no screening.</figcaption>
+  </figure>
+
+  <figure class="flow" id="path-search">
+    <ol class="ledger">
+      <li><b>1</b><span><a href="tutorials/start.html">Search</a><small>The assistant drafts queries, tries each, fetches in bulk</small></span></li>
+      <li><b>2</b><span><a href="tutorials/learn.html">Screen</a><small>A suggestion and a quote for each paper; you decide</small></span></li>
+      <li><b>3</b><span><a href="tutorials/extract.html">Extract</a><small>Read the included papers into a table</small></span></li>
+      <li><b>4</b><span><a href="tutorials/review.html">Write</a><small>A review in stages, each one confirmed</small></span></li>
+      <li class="sum"><b>5</b><span><a href="tutorials/write.html#s9">Export to Word</a><small>Citations in the journal's style, ready for EndNote or Zotero</small></span></li>
+    </ol>
+    <figcaption><b>A topic from scratch</b>　A question and no papers yet: search first, then screen. From Write on the two lines are one road; each step opens its tutorial.</figcaption>
+  </figure>
 
   <figure class="shot" id="fig1">
     <img src="../img/en/library.png" width="1372" height="870" alt="The Wisp Study Library page: views and tags on the left, the paper list in the middle, and the selected paper's details, tags, custom fields and notes on the right." fetchpriority="high">
