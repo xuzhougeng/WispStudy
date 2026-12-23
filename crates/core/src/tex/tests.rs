@@ -249,6 +249,9 @@ fn a_file_is_taken_apart_as_its_class_has_it() {
     // biblatex reads the library's list; an old Chinese file is read as what it is.
     let latex = taken("\\documentclass{article}\\usepackage[style=authoryear]{biblatex}\\addbibresource{a.bib}\\begin{document}\\section{A}x\\printbibliography[title=R]\\end{document}");
     assert!(latex.file.preamble.contains("\\addbibresource{references.bib}") && !latex.file.preamble.contains("{a.bib}") && latex.file.authors);
+    // What a manuscript in Chinese is exported with (`latex::project`) is read back as it cites.
+    let chinese = |style: &str| taken(&format!("\\documentclass{{ctexart}}\\usepackage{{gbt7714}}\\bibliographystyle{{{style}}}\\begin{{document}}\\section{{A}}x\\end{{document}}")).file.authors;
+    assert!(chinese("gbt7714-author-year") && !chinese("gbt7714-numerical"));
     let (gbk, ..) = encoding_rs::GBK.encode("\\section{引言}根向下生长，\n吸收水分。");
     let old = take(&gbk, none);
     assert!(matches!(&old.text[1..], [Cut::Heading { name, .. }, Cut::Text(text)] if name == "引言" && text == "根向下生长，吸收水分。"));
