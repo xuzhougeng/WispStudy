@@ -180,7 +180,7 @@ pub fn catalog() -> Vec<ToolDef> {
             "path": {"type": "string", "description": "用户指定的 .wispstudy 文件路径；已有文件不会覆盖。"},
             "attachments": {"type": "boolean", "description": "是否包含全文 PDF 和其他附件，默认 true。为 false 时文件小得多，但对方的文献没有全文，PDF 上的标注和读出的全文也不带过去。"},
         }), &["path"]),
-        scoped("import_pdf", "导入本地 PDF", "复制本地 PDF 或 EPUB 到文献库；path 也可以是文件夹，递归导入其中的 PDF 和 EPUB，子文件夹名称转为标签。离线读取 PDF 前两页中的 DOI，未补全的题目使用文件名，EPUB 用书里自带的书目信息；不联网查询元数据。已有文献保留原记录并补附件，回收站条目跳过。返回逐项结果；failed 表示存在导入问题的项数，textless 表示已保存但没有读出全文的项数。", json!({
+        scoped("import_pdf", "导入本地 PDF", "复制本地 PDF 或 EPUB 到文献库；path 也可以是文件夹，递归导入其中的 PDF 和 EPUB，子文件夹名称转为标签。离线读取 PDF 前两页中的 DOI，未补全的题目使用文件名，EPUB 用书里自带的书目信息；单个 Word（.docx）、Markdown、文本、网页（.html）文件也能作为读物导入。不联网查询元数据。已有文献保留原记录并补附件，回收站条目跳过。返回逐项结果；failed 表示存在导入问题的项数，textless 表示已保存但没有读出全文的项数。", json!({
             "path": {"type": "string", "description": "本机 PDF 或文件夹路径，建议使用绝对路径。"},
             "paperId": {"type": "string", "description": "把单个 PDF 附到这篇已有文献；不能与文件夹一起使用。"},
         }), &["path"]),
@@ -255,7 +255,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_book",
             "EPUB 的正文",
-            "一篇文献的 EPUB 读成一段一段的正文，给手机读书用：title 是书里写的书名；pieces 按阅读顺序，每段有 kind（text 正文，heading 标题带 level，item 列表项带前面的符号 mark，code 代码，table 表格带 rows 和表头行数 head，picture 插图带书里的路径 file、说明 alt 和像素 width、height，math 单独成行的公式带 tex，rule 分隔线），text 是文字，一截一项 [文字, 记号, 链接]，记号是 b 粗 i 斜 s 删除线 u 下划线 c 代码 m 公式 ^ 上标 _ 下标，链接以 # 开头的是书里的第几段；indent 是缩进层数，quote 表示引文。pages 是每一页从第几段开始（EPUB 没有固定的页，按字数划，和引用里的页码一致），contents 是目录（depth、title、piece）。这里的段和页都从 0 数。只读。",
+            "一篇文献的 EPUB（或 Word、Markdown、文本、网页文件）读成一段一段的正文，给手机读书用：title 是书里写的书名；pieces 按阅读顺序，每段有 kind（text 正文，heading 标题带 level，item 列表项带前面的符号 mark，code 代码，table 表格带 rows 和表头行数 head，picture 插图带书里的路径 file、说明 alt 和像素 width、height，math 单独成行的公式带 tex，rule 分隔线），text 是文字，一截一项 [文字, 记号, 链接]，记号是 b 粗 i 斜 s 删除线 u 下划线 c 代码 m 公式 ^ 上标 _ 下标，链接以 # 开头的是书里的第几段；indent 是缩进层数，quote 表示引文。pages 是每一页从第几段开始（EPUB 没有固定的页，按字数划，和引用里的页码一致），contents 是目录（depth、title、piece）。这里的段和页都从 0 数。只读。",
             json!({
                 "paperId": {"type": "string", "description": "文献 ID。"},
                 "resourceId": {"type": "string", "description": "哪个 EPUB 附件；省略时是正文。"},
@@ -4103,7 +4103,10 @@ pub(crate) mod tests {
         let (root, paper) = sample();
         let info = find_library(&root, "").unwrap();
         let mut store = Store::open(&info.dir).unwrap();
-        assert!(call(&root, "read_book", &json!({"paperId": paper})).unwrap_err().contains("没有 EPUB"));
+        // Its text kept as a file of plain text is read so too, until there is an EPUB.
+        assert_eq!(call(&root, "read_book", &json!({"paperId": paper})).unwrap()["pieces"][0], json!({"kind": "text", "text": [["placeholder"]]}));
+        let bare = store.add_paper(Paper { title: "Bare".into(), ..Default::default() }).unwrap();
+        assert!(call(&root, "read_book", &json!({"paperId": bare.id})).unwrap_err().contains("没有 EPUB"));
         let (pdf, book) = (root.join("a.pdf"), root.join("a.epub"));
         std::fs::write(&pdf, crate::fulltext::text_pdf(&["Roots."])).unwrap();
         std::fs::write(&book, crate::epub::tests::book(&[])).unwrap();
@@ -4112,7 +4115,7 @@ pub(crate) mod tests {
         let read = call(&root, "read_book", &json!({"paperId": paper})).unwrap();
         assert_eq!((&read["resourceId"], &read["title"], &read["pieces"][0]["kind"]), (&json!(book.id), &json!("Roots & Water"), &json!("heading")));
         assert_eq!(call(&root, "read_book", &json!({"paperId": paper, "resourceId": book.id})).unwrap(), read);
-        assert!(call(&root, "read_book", &json!({"paperId": paper, "resourceId": pdf.id})).unwrap_err().contains("不是 EPUB"));
+        assert!(call(&root, "read_book", &json!({"paperId": paper, "resourceId": pdf.id})).unwrap_err().contains("是 PDF"));
         assert!(catalog().iter().any(|t| t.name == "read_book" && !t.writes && !t.confirm));
         assert!(!library_catalog().iter().any(|t| t.name == "read_book") && !draft_catalog().iter().any(|t| t.name == "read_book"));
         std::fs::remove_dir_all(root).ok();

@@ -700,6 +700,7 @@ impl Workspace {
             let (change, history) = (Change::between(&before, &after), lib.mark_history.entry(file.clone()).or_default());
             if back { history.take_back(change) } else { history.record(change) }
             for view in lib.views_of(file, cx) { view.update(cx, |pdf, cx| pdf.annotations_saved(after.clone(), cx)) }
+            lib.book_marked(file, &after);
         }
         self.change(cx, |_| Ok(()));
         Some(done)

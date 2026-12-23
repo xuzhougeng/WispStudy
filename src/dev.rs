@@ -958,8 +958,8 @@ impl Workspace {
                 }
                 "select" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::Select(l.papers[i].id.clone()))),
                 "tab" => Some(Cmd::SetTab(Tab::from_key(arg))),
-                // An EPUB on show (book.rs): `book:contents`, `book:go:<piece>`, `book:page:<n>`, `book:find:<words>`,
-                // `book:next`, `book:back`, `book:quote` (what is selected), `book:cite:<page>;<words>` as a citation leads there.
+                // An EPUB, or another text read here, on show (book.rs): `book:contents`, `book:go:<piece>`, `book:page:<n>`, `book:find:<words>`,
+                // `book:next`, `book:back`, `book:quote` (what is selected), `book:mark:<highlight|underline|note>` (the same), `book:cite:<page>;<words>` as a citation leads there.
                 "book" => {
                     use crate::book::Do;
                     match arg.split_once(':').unwrap_or((arg, "")) {
@@ -971,6 +971,7 @@ impl Workspace {
                             None
                         }
                         ("quote", _) => Some(Cmd::Book(Do::Quote)),
+                        ("mark", kind) => Some(Cmd::Book(Do::Mark(if kind == "underline" { wisp_core::annotation::Kind::Underline } else { wisp_core::annotation::Kind::Highlight }, kind == "note"))),
                         ("next", _) => Some(Cmd::Book(Do::Step(true))),
                         ("back", _) => Some(Cmd::Book(Do::Back)),
                         ("page", n) => { self.book_to(n.parse().unwrap_or(1), "", cx); None }

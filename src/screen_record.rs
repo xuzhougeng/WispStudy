@@ -137,7 +137,7 @@ impl Workspace {
     pub(crate) fn undo_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pdf_mode_shown() && self.modal.is_none() { return self.run(crate::app::Cmd::PdfMode(crate::pdf_mode::Do::Undo), window, cx) }
         if self.audit_has_page() && self.modal.is_none() { return self.audit_key("undo", window, cx) }
-        if self.lib.as_ref().is_some_and(|lib| lib.page == Page::Screen) { self.screen_key("z", window, cx) } else { cx.propagate() }
+        if self.lib.as_ref().is_some_and(|lib| lib.page == Page::Screen) { self.screen_key("z", window, cx) } else if !self.step_book_marks(true, cx) { cx.propagate() }
     }
 
     /// Whether 撤销上一个判断 has a decision to take back: the last step of this visit is one.

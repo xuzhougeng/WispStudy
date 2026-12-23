@@ -124,6 +124,7 @@ pub mod figure;
 pub mod filter;
 pub mod find;
 pub mod floating;
+pub mod flowing;
 pub mod fulltext;
 pub mod glance;
 pub mod glossary;

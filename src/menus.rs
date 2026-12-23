@@ -451,7 +451,7 @@ impl Workspace {
             MenuKind::ExploreGround(_) | MenuKind::ExploreIdea(_) => (items, breaks) = self.explore_menu(&kind),
             MenuKind::Add => {
                 items.push(item(t("通过 DOI / PMID / 网址添加…"), Cmd::AddById));
-                items.push(item(t("导入 PDF 或 EPUB…"), Cmd::ImportPdfs));
+                items.push(item(t("导入 PDF、EPUB、Word 等文件…"), Cmd::ImportPdfs));
                 items.push(item(t("导入文件夹…"), Cmd::ImportFolder));
                 items.push(item(t("导入题录文件…"), Cmd::ImportReferences));
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));

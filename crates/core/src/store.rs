@@ -695,6 +695,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("manuscript_comments", "blocks", "TEXT NOT NULL DEFAULT ''"),
     ("import_batches", "depth", "INTEGER NOT NULL DEFAULT 0"),
     ("pdf_annotations", "color", "TEXT NOT NULL DEFAULT ''"),
+    // Where the words of a mark stand in a file without pages of its own (`annotation::Place`, JSON; empty on a PDF).
+    ("pdf_annotations", "place", "TEXT NOT NULL DEFAULT ''"),
     ("papers", "volume", "TEXT NOT NULL DEFAULT ''"),
     ("papers", "issue", "TEXT NOT NULL DEFAULT ''"),
     ("papers", "pages", "TEXT NOT NULL DEFAULT ''"),

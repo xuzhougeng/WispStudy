@@ -251,7 +251,7 @@ impl Workspace {
                 ("notebook-text", "笔记", "", Cmd::SetPage(Page::Notes)),
                 ("bin", "回收站", "", Cmd::SetPage(Page::Trash)),
                 ("plus", "通过 DOI / PMID / 网址添加…", "add", Cmd::AddById),
-                ("plus", "导入 PDF 或 EPUB…", "import-pdf", Cmd::ImportPdfs),
+                ("plus", "导入 PDF、EPUB、Word 等文件…", "import-pdf", Cmd::ImportPdfs),
                 ("plus", "导入文件夹…", "", Cmd::ImportFolder),
                 ("plus", "导入题录文件…", "", Cmd::ImportReferences),
                 ("plus", "从 Zotero 导入…", "", Cmd::ImportZotero),

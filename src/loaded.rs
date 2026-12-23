@@ -87,7 +87,7 @@ pub fn within(key: impl Hash, read: impl Fn() -> Option<Vec<u8>> + Send + Sync +
     }))
 }
 
-fn format_of(bytes: &[u8]) -> Result<ImageFormat, String> {
+pub(crate) fn format_of(bytes: &[u8]) -> Result<ImageFormat, String> {
     let svg = || { let start = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start(); start.starts_with(b"<").then_some(ImageFormat::Svg) };
     image::guess_format(bytes).ok().and_then(|format| ImageFormat::from_mime_type(format.to_mime_type())).or_else(svg).ok_or_else(|| "不认识的图片格式".to_string())
 }

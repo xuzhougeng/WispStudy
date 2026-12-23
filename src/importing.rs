@@ -183,6 +183,11 @@ impl ImportRun {
     }
 }
 
+/// Whether a plain text file holds references (a database's export is often named `.txt`), and is no text to read.
+fn is_reference_text(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) && std::fs::read(path).is_ok_and(|bytes| import::parse_reference_file(&bytes, "").is_ok_and(|papers| !papers.is_empty()))
+}
+
 /// What an import says after its own sentence when tags were chosen in the sidebar as it began (#411): the papers
 /// it took in, the ones the library held already among them, hold those tags now. Nothing without tags or papers.
 pub(crate) fn under_tags(tags: &[String], papers: usize) -> String {
@@ -383,17 +388,17 @@ impl Workspace {
     }
 
     pub(crate) fn pick_files(&mut self, prompt: &'static str, pdfs: bool, cx: &mut Context<Self>) {
-        let extensions: Vec<SharedString> = if pdfs { vec!["pdf".into(), wisp_core::epub::EXTENSION.into()] } else { import::EXTENSIONS.iter().map(|&extension| extension.into()).collect() };
+        let extensions: Vec<SharedString> = if pdfs { std::iter::once("pdf").chain(wisp_core::flowing::EXTENSIONS).map(SharedString::from).collect() } else { import::EXTENSIONS.iter().map(|&extension| extension.into()).collect() };
         let picked = self.pick_paths(if pdfs { Pick::Pdfs } else { Pick::References }, Choose::Files, prompt, Some(extensions), cx);
-        self.import_picked(picked, cx);
+        self.import_picked(picked, pdfs, cx);
     }
 
-    /// What a file picker gave goes to the import; a picker that failed says so instead of doing nothing.
-    fn import_picked<E: std::fmt::Display + 'static>(&mut self, picked: impl Future<Output = Result<anyhow::Result<Option<Vec<PathBuf>>>, E>> + 'static, cx: &mut Context<Self>) {
+    /// What a file picker gave goes to the import (`reading`: `import_as`); a picker that failed says so instead of doing nothing.
+    fn import_picked<E: std::fmt::Display + 'static>(&mut self, picked: impl Future<Output = Result<anyhow::Result<Option<Vec<PathBuf>>>, E>> + 'static, reading: bool, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let result = picked.await;
             this.update(cx, |this, cx| match result {
-                Ok(Ok(Some(paths))) => this.import_paths(paths, cx),
+                Ok(Ok(Some(paths))) => this.import_as(paths, reading, cx),
                 Ok(Ok(None)) => {}
                 Ok(Err(err)) => this.fail(tf!("无法打开文件选择器：{err:#}", "Cannot open file picker: {err:#}"), cx),
                 Err(err) => this.fail(tf!("文件选择器未能返回结果：{err}", "File picker returned no result: {err}"), cx),
@@ -405,13 +410,21 @@ impl Workspace {
     /// Folders picked: every PDF and EPUB under them, tagged with the folders it lies in.
     pub(crate) fn pick_folders(&mut self, cx: &mut Context<Self>) {
         let picked = self.pick_paths(Pick::PdfFolders, Choose::Folders, t("导入"), None, cx);
-        self.import_picked(picked, cx);
+        self.import_picked(picked, false, cx);
     }
 
     /// Files picked or dropped: PDFs and EPUBs become papers, reference files are
     /// imported, and a folder gives every PDF and EPUB under it, tagged with the
     /// folders between it and the file (`import::scan_paper_folder`).
     pub fn import_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        // What is dropped on the list of papers is one of them. A Word file dropped anywhere else is a manuscript.
+        let listed = self.lib.as_ref().is_some_and(|lib| lib.page == Page::Papers && !lib.info.draft);
+        self.import_as(paths, listed, cx)
+    }
+
+    /// `import_paths`, `reading` when a Word file among them is to be read, as a paper of the library, and is no
+    /// manuscript: picked to be imported, or dropped on the list of papers.
+    fn import_as(&mut self, paths: Vec<PathBuf>, reading: bool, cx: &mut Context<Self>) {
         // A library from another Wisp Study becomes a library of its own, wherever it is dropped.
         let (archives, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && archive::is_archive_name(path));
         for path in archives { self.import_library(path, cx) }
@@ -456,8 +469,8 @@ impl Workspace {
         let (documents, paths) = wisp_core::tex::file::sorted(paths);
         if !documents.is_empty() { self.import_manuscript_files(documents, cx) }
         if paths.is_empty() { return }
-        // Elsewhere a Word file is a manuscript to go on with; Markdown and plain text are, on the writing page.
-        let (drafts, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && (path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) || (writing && (crate::comments::is_manuscript_file(path) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"))))));
+        // Elsewhere a Word file is a manuscript to go on with, unless it is taken in to be read; Markdown and plain text are, on the writing page.
+        let (drafts, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && ((crate::comments::is_word(path) && !reading) || (writing && (crate::comments::is_manuscript_file(path) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"))))));
         if !drafts.is_empty() { self.import_manuscript_files(drafts, cx) }
         if paths.is_empty() { return }
         // The tags chosen in the sidebar as this begins (#411): what is taken in holds them, whatever is chosen later.
@@ -473,7 +486,7 @@ impl Workspace {
                 let found = import::scan_paper_folder(&path).files;
                 if found.is_empty() { empty_folders.push(path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()) }
                 pdfs.extend(found.into_iter().map(|(path, tags)| Coming { path, tags, owner: None }));
-            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) || (wisp_core::flowing::is_flowing(&path) && !is_reference_text(&path)) {
                 pdfs.push(Coming { path, tags: vec![], owner: None });
             } else {
                 others.push(path);
@@ -690,8 +703,9 @@ impl Workspace {
         let stem = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| t("未命名文献").into());
         let recognised = found.is_some();
         let mut paper = found.unwrap_or_else(|| Paper { title: stem.clone(), ..Default::default() });
-        let book = wisp_core::epub::is_epub(path);
-        paper.source = if book { t("EPUB 导入") } else { t("PDF 导入") }.into();
+        let format = wisp_core::flowing::format_of(path);
+        let (book, kind) = (wisp_core::flowing::flows(&format), t(wisp_core::flowing::label(&format)));
+        paper.source = t(wisp_core::flowing::source(&format)).into();
         paper.tags = clean_strings(paper.tags.iter().chain(tags));
         let mut row = ImportRow { name: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| stem.clone()), outcome: Imported::Added, paper_id: None, unrecognised: false, textless: String::new(), no_pdf: String::new() };
         let stored = (|| -> anyhow::Result<()> {
@@ -738,18 +752,23 @@ impl Workspace {
         // One file says the tags it was taken in under after its sentence, which then ends in a full stop.
         let under = if matches!(row.outcome, Imported::Added | Imported::Attached) { under_tags(tags, 1) } else { String::new() };
         let said = match &row.outcome {
-            Imported::Added if row.unrecognised && book => tf!("已添加「{stem}」。书里没有写明题目，用的是文件名。", "Added “{stem}”. The book does not state its title, so the file name is used."),
+            Imported::Added if row.unrecognised && book => tf!("已添加「{stem}」。文件里没有写明题目，用的是文件名。", "Added “{stem}”. The file does not state its title, so its name is used."),
             Imported::Added if row.unrecognised => tf!("已添加「{stem}」。没有识别出 DOI：可以在文献详情里「按题目补全」。", "Added “{stem}”. DOI not detected; use “Look up by title” in paper details."),
             Imported::Added if !under.is_empty() && row.textless.is_empty() => tf!("已添加「{title}」。", "Added “{title}”."),
             Imported::Added => tf!("已添加：{title}", "Added: {title}"),
-            Imported::Attached | Imported::Brought if book => tf!("「{stem}」已在文献库中，EPUB 已附到原条目。", "“{stem}” is already in this library. EPUB attached to existing record."),
+            Imported::Attached | Imported::Brought if book => tf!("「{stem}」已在文献库中，{kind} 文件已附到原条目。", "“{stem}” is already in this library. {kind} file attached to existing record."),
             Imported::Attached | Imported::Brought => tf!("「{stem}」已在文献库中，PDF 已附到原条目。", "“{stem}” is already in this library. PDF attached to existing record."),
             Imported::InTrash => tf!("「{stem}」对应的文献在回收站中，未导入。", "“{stem}” is in trash and was not imported."),
             Imported::Held => tf!("「{stem}」已在文献库中。", "“{stem}” is already in this library."),
             Imported::Failed(err) => tf!("「{stem}」没有导入：{}", "“{stem}” not imported: {}", crate::i18n::reasons(err)),
         };
         let said = if row.textless.is_empty() { said } else { tf!("{said} 但没有读出文字（{}），全文暂时不能用于提问。", "{said} But no text was extracted ({}); full text is unavailable for chat.", t(fulltext::failure_brief(&row.textless))) };
-        let said = format!("{said}{under}");
+        let mut said = format!("{said}{under}");
+        // The other thing a Word file can be here is said once it is read: dropped on 写作 it is a manuscript.
+        if format == "docx" && matches!(row.outcome, Imported::Added) {
+            if !said.ends_with(['。', '.']) { said.push_str(t("。")) }
+            said.push_str(t("它作为读物收进来了；要接着写，请拖到「写作」页。"));
+        }
         self.imported(row, said, cx);
     }
 

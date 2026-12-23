@@ -28,7 +28,7 @@ pub fn failure_kind(message: &str) -> &'static str {
         "locked"
     } else if message == NO_ENCODING || message.starts_with("这个 PDF 的字体没有给出文字编码") {
         "encoding"
-    } else if message == NO_TEXT_LAYER || message.starts_with("页面上没有文字层") || message.starts_with("文件里没有可提取的文字") || message == crate::epub::NO_WORDS {
+    } else if message == NO_TEXT_LAYER || message.starts_with("页面上没有文字层") || crate::flowing::wordless(message) {
         "no_text"
     } else if message == crate::epub::PROTECTED {
         "protected"
@@ -60,15 +60,13 @@ pub fn readable_by_eye(message: &str) -> bool {
     matches!(failure_kind(message), "encoding" | "no_text" | "parser")
 }
 
-/// The text of a file, page by page. A plain-text or Markdown file is one
-/// page. A PDF that cannot be read is an error, never an empty text: an
+/// The text of a file, page by page: a PDF's own, or those a file of running text is cut into (`flowing`). A PDF that cannot be read is an error, never an empty text: an
 /// answer should not silently rest on less than the reader thinks.
 pub fn file_pages(path: &Path) -> Result<Vec<String>, String> {
     let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let pages = match extension.as_str() {
-        "txt" | "md" | "markdown" => vec![std::fs::read_to_string(path).map_err(|e| format!("无法读取文件：{e}"))?],
-        // Its pages are counted by `epub::paged`; what it says of a book it cannot read is kept as it is.
-        "epub" => return kept_pages(crate::epub::file_pages(path)?),
+        // The pages are counted by `epub::paged`; what is said of a file that cannot be read is kept as it is.
+        flowing if crate::flowing::flows(flowing) => return kept_pages(crate::flowing::taken(path).1?),
         "pdf" => pdf_text(std::fs::read(path).map_err(|e| format!("无法读取文件：{e}"))?)?,
         other => return Err(format!("不支持提取 .{other} 文件的文字。")),
     };
@@ -660,7 +658,8 @@ mod tests {
         let failure = file_pages(&bad).unwrap_err();
         assert_eq!((failure_kind(&failure), readable_by_eye(&failure)), ("parser", true));
         assert!(!failure.contains("可能是扫描件"));
-        assert_eq!(failure_kind(&file_pages(&dir.join("x.docx")).unwrap_err()), "unsupported");
+        assert_eq!(failure_kind(&file_pages(&dir.join("x.xlsx")).unwrap_err()), "unsupported");
+        assert_eq!(failure_kind(&file_pages(&dir.join("gone.docx")).unwrap_err()), "file");
         assert_eq!(failure_kind(&file_pages(&dir.join("gone.pdf")).unwrap_err()), "file");
         assert_eq!((failure_kind(LOCKED), readable_by_eye(LOCKED), failure_brief(LOCKED)), ("locked", false, "有打开密码"));
         assert_eq!((failure_kind(NO_ENCODING), failure_kind(NO_TEXT_LAYER)), ("encoding", "no_text"));
