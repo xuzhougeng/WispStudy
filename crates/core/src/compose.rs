@@ -83,7 +83,7 @@ pub fn keyed(text: &str, index: &Index) -> String {
 }
 
 /// Words a caller gave for a section as the section takes them: its papers by their keys, each citation before the
-/// Chinese mark it was written after (`citeplace`), in the form the manuscript cites in.
+/// mark it was written after (`citeplace`), in the form the manuscript cites in.
 fn worded(section: &Section, words: &str, index: &Index) -> String {
     section.format.cited(crate::citeplace::settled(&keyed(words, index)))
 }
@@ -136,7 +136,7 @@ pub const LINKED: &str = "link";
 /// Why a section's snapshot was taken by `settle_cites`.
 pub const SETTLED: &str = "settle";
 
-/// The citations of a manuscript that stand after a Chinese mark put before it (`citeplace`), in every section, each
+/// The citations of a manuscript that stand after the mark that ends their sentence put before it (`citeplace`), in every section, each
 /// section it changes kept first as a snapshot (`SETTLED`): how many places, and the snapshots that put them back.
 pub fn settle_cites(store: &mut Store, manuscript: &str) -> Result<(usize, Vec<i64>)> {
     let manuscript = find_manuscript(store, manuscript)?;
@@ -1073,6 +1073,26 @@ mod tests {
         assert_eq!(settle_cites(&mut store, &made.id).unwrap(), (0, vec![]));
         for one in undo { store.restore_snapshot(one).unwrap(); }
         assert_eq!([body(&store, 0), body(&store, 1)], held);
+    }
+
+    #[test]
+    fn a_citation_left_between_two_english_sentences_is_kept_before_the_stop() {
+        let (mut store, made, paper) = library();
+        let section = made.sections[1].id.clone();
+        let sources = vec![Source { label: "P1".into(), paper_id: paper.id.clone(), title: paper.title.clone(), ..Default::default() }];
+        let info = crate::libraries::LibraryInfo::default();
+        let nothing = |_: &str| -> Result<String, String> { Err("no network".into()) };
+        let none = |_: &str| -> Result<Vec<u8>, String> { Err("no network".into()) };
+        let body = |store: &Store| store.manuscript(&made.id).unwrap().unwrap().sections[1].body.clone();
+        // As the models that cite like an answer write a section in English (#855): after the stop, a blank on either side.
+        let done = call(&mut store, &info, "write_section", &json!({"section": section, "text": "WOX5 maintains the quiescent centre. [P1 \"WOX5 maintains the quiescent centre of the root.\"] Stem cells surround it. [P1]\n\nIts loss lets them differentiate [P1]."}), &sources, &nothing, &none).unwrap();
+        assert_eq!(body(&store), "WOX5 maintains the quiescent centre [@Zhang2021]. Stem cells surround it [@Zhang2021].\n\nIts loss lets them differentiate [@Zhang2021].");
+        let kept = store.passages(&made.id).unwrap();
+        assert_eq!((done["passagesKept"].as_u64(), kept.len(), kept[0].claim.as_str()), (Some(1), 1, "WOX5 maintains the quiescent centre."));
+        // One the next words go on from is where it was written.
+        edit(&mut store, &json!({"section": section, "edits": [{"old": "Its loss lets them differentiate [@Zhang2021].", "new": format!("Its loss lets them differentiate. [@{}] showed this in rice.", paper.id)}]})).unwrap();
+        assert!(body(&store).ends_with("Its loss lets them differentiate. [@Zhang2021] showed this in rice."));
+        assert_eq!(settle_cites(&mut store, &made.id).unwrap(), (0, vec![]));
     }
 
     #[test]

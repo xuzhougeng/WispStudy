@@ -105,7 +105,7 @@ pub struct Quoted {
 /// in the brackets (`[P1; P2 p.7 "…"]`) the sentence is the last one's,
 /// the paper it was written after, as an answer's is (`ai::citation_spans`).
 /// Conversion is not verification of the claim or page. A citation written
-/// after a Chinese full stop or comma goes before it (`citeplace`).
+/// after the mark that ends its sentence goes before it (`citeplace`).
 ///
 /// Nothing but such a sentence leaves the text. A sentence is what
 /// `ai::bracketed` reads as one: it runs to the closing bracket. A model
@@ -195,7 +195,7 @@ pub fn convert_ai_citations(answer: &str, sources: &[crate::ai::Source], index: 
     }
     left.extend(open(&answer[after..]));
     text.push_str(&answer[end..]);
-    // An answer cites after the full stop as often as before it; a Chinese manuscript cites before it.
+    // An answer cites after the full stop as often as before it; a manuscript cites before it.
     let text = crate::citeplace::settled_at(&text, &mut quoted.iter_mut().map(|one: &mut Quoted| &mut one.at).collect::<Vec<_>>());
     AiCitationConversion { text, keys, quoted, dropped, left }
 }
@@ -1102,14 +1102,21 @@ impl Formatter {
 
     /// `text` with each citation group that names papers written in the
     /// style, the rest as it was; with what the style sets apart, and
-    /// which words cite which paper.
+    /// which words cite which paper. A group the style raises stands against
+    /// what it follows, whatever blank the text has between the two: a raised
+    /// number is set so by every journal, while the same words cited in
+    /// brackets want the blank (`effect [1].`, `effect¹.`), and a manuscript
+    /// is not typed anew when its style changes (#855).
     pub fn rich(&self, text: &str, index: &Index) -> Rich {
         let (mut out, mut at) = (Rich::default(), 0);
         for group in written_groups(text, index) {
             let Some(first) = group.first() else { continue };
             let Some(ids) = cited_ids(&group, |id| self.numbers.contains_key(id)) else { continue };
             let Some(written) = self.narrated(&text[first.group.clone()], &ids, index) else { continue };
-            out.push(&text[at..first.group.start]);
+            let before = &text[at..first.group.start];
+            let against = before.trim_end_matches([' ', '\u{a0}']);
+            // At the head of a line there is nothing to stand against.
+            out.push(if raised(&written) && !against.is_empty() && !against.ends_with('\n') { against } else { before });
             let start = out.text.len();
             out.append(&written);
             out.cites.push((start..out.text.len(), ids.iter().map(|id| id.to_string()).collect()));
@@ -1206,16 +1213,16 @@ pub fn sample(style: &Style) -> Sample {
     ];
     let index = Index::new(&papers, [], &BTreeMap::new());
     let key = |id: &str| index.key(id).unwrap_or_default().to_string();
-    let written = |gap: &str| format!("Root hairs take up most of the water{gap}[@{}], as later work confirmed{gap}[@{}; @{}].", key("1"), key("2"), key("3"));
-    let text = written(" ");
+    let text = format!("Root hairs take up most of the water [@{}], as later work confirmed [@{}; @{}].", key("1"), key("2"), key("3"));
     let format = Formatter::new(&[&text], &index, style, "en");
-    let mut sentence = format.rich(&text, &index);
-    // A raised number stands against the word it follows, as a person writing for such a journal sets it.
-    if sentence.looks.iter().any(|(_, look)| look.sup) {
-        let text = written("");
-        sentence = Formatter::new(&[&text], &index, style, "en").rich(&text, &index);
-    }
-    Sample { sentence, list: format.references().iter().map(|(_, entry)| entry.clone()).collect() }
+    // A raised number stands against the word it follows (`rich`).
+    Sample { sentence: format.rich(&text, &index), list: format.references().iter().map(|(_, entry)| entry.clone()).collect() }
+}
+
+/// Whether a citation as a style writes it is raised from its first character on: one that names its authors in
+/// the sentence (`\citet`) begins with words on the line, and keeps the blank before them.
+fn raised(written: &Rich) -> bool {
+    written.looks.iter().any(|(range, look)| look.sup && range.contains(&0))
 }
 
 /// The stretch `within` of `text` as a reader reads it: each of `labels` (`Formatter::labels` of that text) that
@@ -1799,14 +1806,19 @@ mod tests {
         let nature = Style::Csl(std::sync::Arc::new(crate::csl::load("csl:nature", std::path::Path::new("/nowhere")).unwrap()));
         let format = Formatter::new(&[one, two], &index, &nature, "en");
         let rich = format.rich(one, &index);
-        assert_eq!(rich.text, "Roots 1 and shoots 2,3 [@Gone2000].");
+        // A raised number stands against the word before it, though the text has a blank there.
+        assert_eq!(rich.text, "Roots1 and shoots2,3 [@Gone2000].");
         assert_eq!(linked(rich.clone()), [pair("1", "Zhang2024"), pair("2", "Smith2019"), pair("3", "Zhang2024b")]);
         assert!(rich.looks.iter().all(|(_, look)| look.sup) && !rich.looks.is_empty());
         // For a text read as Markdown again, the carets that raise it are written about the same words.
         let marked = format.apply_marked(one, &index);
         assert_eq!(marked.replace('^', ""), rich.text);
         assert!(rich.looks.iter().all(|(range, _)| marked.contains(&format!("^{}^", &rich.text[range.clone()]))), "{marked}");
-        assert_eq!(format.apply(two, &index), "Again 1–4 (Zhang et al., 2024).");
+        assert_eq!(format.apply(two, &index), "Again1–4 (Zhang et al., 2024).");
+        // Against the stop it was left after too, and not at the head of a line, where there is nothing to stand against.
+        assert_eq!(format.apply("Roots differ. [@Zhang2024] Shoots too.\n [@Zhang2024] says so.", &index), "Roots differ.1 Shoots too.\n 1 says so.");
+        // Authors named in the sentence are words on the line.
+        assert!(format.apply("As \\citet{Zhang2024} showed.", &index).starts_with("As Zhang"), "{}", format.apply("As \\citet{Zhang2024} showed.", &index));
         assert_eq!(format.references().len(), 4);
         assert!(format.references()[0].1.text.starts_with("1. Zhang, W., Li, Q. & Wang, F."), "{:?}", format.references()[0]);
     }

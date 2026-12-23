@@ -1,22 +1,38 @@
-//! Where a citation stands beside the marks of a Chinese sentence: against the words it supports, before the mark
-//! that ends them (`这一现象[1]。`), as every example in 10.1 of GB/T 7714—2015 has it. A model often writes it after the mark,
-//! as an answer in a conversation is cited (`这一现象。[1]`), and there the number reads as the next sentence's and
-//! is carried to the next line alone (#855).
+//! Where a citation stands beside the mark that ends a sentence: against the words it supports, before the mark
+//! (`这一现象[1]。`, `this effect [1].`), as every example in 10.1 of GB/T 7714—2015 has it and as English is cited in
+//! brackets or by author and year. A model often writes it after the mark, as an answer in a conversation is cited
+//! (`这一现象。[1]`, `this effect. [1] Later work`), and there the number reads as the next sentence's and is carried
+//! to the next line alone (#855).
 //!
 //! The words of a manuscript are what the page, the preview and every export are made of, so it is put right in the
 //! words, when they are written into the manuscript, and nowhere else: what is seen is what is kept. Only words an
 //! assistant wrote are put right by themselves (`settled`); what stands in a manuscript already is the person's, and
 //! is changed when they ask (`compose::settle_cites`).
 //!
-//! Only the full-width marks are looked at: an English journal may well set a raised number after the stop. And a
-//! citation that begins what follows (`此外，[1]指出…`) stays where it is, as does one that cannot be told apart from
-//! that: left alone it is where it was written, moved wrongly it says another thing.
+//! In Chinese every full-width mark is looked at. In English only a citation left loose between two sentences is
+//! (`STOPS`: after a full stop and a blank, a new sentence or the line's end after it): no journal sets that, while one
+//! right against the stop (`effect.[1]`) is how a journal with raised numbers may want it, and one after a comma may
+//! be the subject of what follows. A citation that begins what follows (`此外，[1]指出…`, `effect. [1] showed that…`)
+//! stays where it is, as does one that cannot be told apart from that: left alone it is where it was written, moved
+//! wrongly it says another thing.
 
 use crate::tex::{self, Cite};
 use std::ops::Range;
 
 /// The marks a citation goes before. A colon and a `、` lead on to what follows them, a citation too.
 const MARKS: [char; 5] = ['。', '，', '；', '？', '！'];
+
+/// The marks that close an English sentence. A comma is not among them: a citation that slipped behind one cannot
+/// be told from `However, [1] showed…`, and of eight models asked for a section in English none wrote that slip, nor
+/// a citation right against the stop, while three of them (GPT 5.6, GPT 6, Grok 4.7) wrote `effect. [1] Later` for
+/// 31 of their 65 citations (2026-12-23).
+const STOPS: [char; 3] = ['.', '?', '!'];
+
+/// Words a full stop shortens and does not end a sentence after: `Smith et al. [1]`, `see ref. [1]`.
+const SHORTENED: [&str; 16] = ["al", "e.g", "i.e", "cf", "vs", "viz", "ca", "approx", "ref", "refs", "fig", "figs", "eq", "eqs", "no", "nos"];
+
+/// What may stand before the first letter of a sentence: Markdown's marks of emphasis, a quotation mark, a bracket.
+const OPENS: [char; 8] = ['*', '_', '"', '\'', '“', '‘', '(', '['];
 
 /// What a sentence whose subject is the citation goes on with.
 const GOES_ON: [&str; 15] = ["等", "的", "中的", "指出", "认为", "报道", "发现", "证明", "证实", "提出", "表明", "显示", "描述", "所述", "一文"];
@@ -30,7 +46,8 @@ struct Late {
     marks: Range<usize>,
     /// One citation or several side by side, which go together.
     cites: Range<usize>,
-    /// Where the text goes on: the blanks after the citations are of no use after a full-width mark.
+    /// Where the text goes on: the blanks after the citations are of no use after a full-width mark, and those
+    /// between a mark and its citations of none after any.
     after: usize,
 }
 
@@ -38,10 +55,23 @@ fn blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\u{a0}' | '\u{3000}')
 }
 
+/// Whether a citation that stands after `words`, a stop and a blank, with `next` after it, was left loose between two
+/// sentences: a sentence of the same line is closed before it, and a new one or nothing follows on the line.
+fn loose(words: &str, next: &str, apart: bool) -> bool {
+    // An ellipsis and `?!` are not looked into.
+    if !words.chars().last().is_some_and(|c| !c.is_whitespace() && !STOPS.contains(&c)) { return false }
+    let line = words.rsplit('\n').next().unwrap_or("");
+    // A line of a quotation set apart cites after its stop; `1. [@A]` is an item of a list, not a sentence.
+    if line.trim_start().starts_with('>') || line.split_whitespace().count() < 2 { return false }
+    let last = line.rsplit(|c: char| !(c.is_alphabetic() || c == '.')).next().unwrap_or("");
+    if SHORTENED.iter().any(|short| last.eq_ignore_ascii_case(short)) { return false }
+    next.is_empty() || next.starts_with(['\n', '\r']) || (apart && next.trim_start_matches(OPENS).chars().next().is_some_and(char::is_uppercase))
+}
+
 /// The citations written late, and where every citation of the text ends.
 fn late(text: &str) -> (Vec<Late>, Vec<usize>) {
-    // Most texts looked at have no such mark, or cite nothing.
-    if !text.contains(MARKS) || !text.contains(['@', '\\']) { return (vec![], vec![]) }
+    // Most texts looked at cite nothing.
+    if !text.contains(['@', '\\']) || !(text.contains(MARKS) || text.contains(STOPS)) { return (vec![], vec![]) }
     let mut groups: Vec<Range<usize>> = vec![];
     for (group, _) in crate::cite::keys_and_groups(text) {
         if groups.last() != Some(&group) { groups.push(group) }
@@ -62,12 +92,19 @@ fn late(text: &str) -> (Vec<Late>, Vec<usize>) {
         if !beside { continue }
         let marked = text[..cites.start].trim_end_matches(blank);
         let words = marked.trim_end_matches(MARKS);
-        let marks = words.len()..marked.len();
-        // Against words of the same line.
-        if marks.is_empty() || !words.chars().last().is_some_and(|c| !c.is_whitespace()) { continue }
         let rest = &text[cites.end..];
         let after = cites.end + rest.len() - rest.trim_start_matches(blank).len();
         let next = &text[after..];
+        if words.len() == marked.len() {
+            // No Chinese mark: an English stop, with a blank between it and the citation.
+            let Some(words) = marked.strip_suffix(STOPS).filter(|_| marked.len() < cites.start) else { continue };
+            // The blank after the citation stays: it parts the two sentences.
+            if loose(words, next, after > cites.end) { out.push(Late { marks: words.len()..marked.len(), after: cites.end, cites }) }
+            continue;
+        }
+        let marks = words.len()..marked.len();
+        // Against words of the same line.
+        if !words.chars().last().is_some_and(|c| !c.is_whitespace()) { continue }
         // With a mark of its own after it, it is no slip of one place.
         if next.starts_with(MARKS) || GOES_ON.iter().any(|goes| next.starts_with(goes)) { continue }
         if text[marks.clone()].ends_with('，') || text[marks.clone()].ends_with('；') {
@@ -158,12 +195,37 @@ mod tests {
     }
 
     #[test]
+    fn a_citation_loose_between_english_sentences_goes_before_the_stop() {
+        // As the models that cite like an answer wrote it: before the next sentence, at a paragraph's end, several together.
+        assert_eq!(settled("Roots sense it. [@A2020] Ethylene builds up."), "Roots sense it [@A2020]. Ethylene builds up.");
+        assert_eq!(settled("Thickening can constrain penetration. [@A2020]\n\nMore broadly, it varies. [@A2020][@B2020]"), "Thickening can constrain penetration [@A2020].\n\nMore broadly, it varies [@A2020][@B2020].");
+        assert_eq!(settled("Does it hold in rice?  [@A2020; @B2020, p. 5] **Maize** differs (see above)! [@C2020]  \nNext line."), "Does it hold in rice [@A2020; @B2020, p. 5]? **Maize** differs (see above) [@C2020]!  \nNext line.");
+        // One before the stop already, LaTeX's command, a sentence in a text that is Chinese otherwise.
+        assert_eq!(settled("Roots sense it [@A2020]. [@B2020] Ethylene builds up."), "Roots sense it [@A2020][@B2020]. Ethylene builds up.");
+        assert_eq!(settled("Roots sense it. \\citep{A2020} Ethylene builds up."), "Roots sense it \\citep{A2020}. Ethylene builds up.");
+        assert_eq!(settled("原文是 Roots sense it. [@A2020]\n译文在下。[@B2020]"), "原文是 Roots sense it [@A2020].\n译文在下[@B2020]。");
+        let once = settled("Roots sense it. [@A2020] Ethylene builds up. [@B2020]");
+        assert_eq!((once.as_str(), settled(&once), count(&once)), ("Roots sense it [@A2020]. Ethylene builds up [@B2020].", once.clone(), 0));
+    }
+
+    #[test]
     fn what_is_no_slip_stays_as_written() {
         for text in [
             "这一现象[@A2020]。后续",
-            // English journals differ in this.
-            "Roots sense it. [@A2020] Ethylene builds up.",
+            // Against the stop, as a journal with raised numbers may set it; after a comma.
             "Roots sense it.[@A2020]",
+            "Roots sense it.[@A2020] Ethylene builds up.",
+            "Roots sense it, [@A2020] and ethylene builds up.",
+            "However, [@A2020] Showed otherwise.",
+            // The citation begins what follows, or what stands before it is no sentence closed.
+            "Roots sense it. [@A2020] showed that ethylene builds up.",
+            "Roots sense it. [@A2020], [@B2020] and others agree.",
+            "It was shown by Smith et al. [@A2020]",
+            "For the method see ref. [@A2020] Ethylene was measured as there.",
+            "Roots sense it... [@A2020] Ethylene builds up.",
+            "Sources:\n1. [@A2020]\n2. [@B2020] Science.",
+            "> Roots sense what the soil withholds. [@A2020]",
+            "He wrote: \"Roots grow down.\" [@A2020] Nobody disagreed.",
             // The citation begins what follows.
             "此外，[@A2020]在水稻里也看到了。",
             "根尖有干细胞微环境，[@A2020]指出它由静止中心维持。",
@@ -197,7 +259,11 @@ mod tests {
         assert_eq!(at("这一现象。|后续研究"), Some("这一现象".len()));
         assert_eq!(at("这一现象|。后续研究"), None);
         assert_eq!(at("此外，|"), None);
+        // In English at the caret, unless a blank was typed after the stop: there it would stand loose.
         assert_eq!(at("Roots sense it.|"), None);
+        assert_eq!(at("Roots sense it.| Ethylene builds up."), None);
+        assert_eq!(at("Roots sense it. |"), Some("Roots sense it".len()));
+        assert_eq!(at("Roots sense it. | Ethylene builds up."), Some("Roots sense it".len()));
         assert_eq!(at("上一段。\n|"), None);
     }
 }

@@ -317,7 +317,12 @@ impl Workspace {
         let answer = sections.iter().map(|(_, body)| body.as_str()).collect::<Vec<_>>().join("\n\n");
         let labels = answer_source_labels(&answer, &sources, &lib.papers);
         if !labels.is_empty() { sections.push((t("来源标签（请核对）").into(), labels)) }
-        let language = lib.writing.language().to_string();
+        // In the language the text is in, not the one of the manuscript that happens to be open: a review written in
+        // Chinese was kept as a manuscript in English, which is what 助手写, the candidates and its version in another
+        // language then went by (#855). Among the languages of Latin letters the letters do not tell: the one chosen
+        // for new manuscripts, else the open manuscript's.
+        let written = if self.settings.write_language.is_empty() { lib.writing.language() } else { self.settings.default_write_language() };
+        let language = wisp_core::glossary::text_language(&answer, written).to_string();
         // Creating all sections and pinning keys are a single database transaction.
         let made = match lib.store.create_manuscript_from_sections(&title, &language, &sections, &keys) {
             Ok(made) => made,
