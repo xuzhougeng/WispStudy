@@ -1724,9 +1724,11 @@ impl Workspace {
                     if let Some(Modal::FileNote { text, .. }) = &self.modal && !words.is_empty() { text.update(cx, |input, cx| input.set_text(words, cx)) }
                     return;
                 }
-                // `facingsave:<path>` writes the translation of the file on show there without the save dialog, as Word when the path ends in .docx, else as Markdown.
+                // `facingsave:<path>` writes the translation of the file on show there without the save dialog: a PDF laid out as the original when the path ends in .pdf (`facingsave:both:<path>` with the original beside it), Word when in .docx, else Markdown.
                 "facingsave" => {
                     let Some(file) = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map(|view| view.read(cx).resource_id().to_string()) else { return };
+                    let (both, arg) = arg.strip_prefix("both:").map_or((false, arg), |arg| (true, arg));
+                    if arg.ends_with(".pdf") { return self.save_facing_pdf(&file, both, Some(PathBuf::from(arg)), cx) }
                     return self.save_facing(&file, arg.ends_with(".docx"), Some(PathBuf::from(arg)), cx);
                 }
                 // The file on show with its marks, written to a path without the save dialog.
@@ -2478,7 +2480,7 @@ impl Workspace {
                     return;
                 }
                 "menu" => {
-                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pagecolor" => MenuKind::PdfColor, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "exportparts" => MenuKind::ExportParts, "manuscriptlayout" => MenuKind::ManuscriptLayout, "table" => MenuKind::InsertTable, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
+                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pagecolor" => MenuKind::PdfColor, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "exportparts" => MenuKind::ExportParts, "manuscriptlayout" => MenuKind::ManuscriptLayout, "table" => MenuKind::InsertTable, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, "facingsave" => MenuKind::FacingSave(self.facing_kept().unwrap_or_default()), _ => MenuKind::Add };
                     self.open_menu(kind, point(px(if matches!(arg, "zoom" | "pagecolor" | "manuscripts" | "export" | "table" | "retry" | "listexport" | "citedexport") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
                     return;
                 }

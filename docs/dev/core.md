@@ -1080,6 +1080,13 @@ Pure pieces the window uses: `positions` (「3-5, 9」), `moved` (a drag), `writ
 
 `pdftext::page_paragraphs`, what 对照译文 sends, must not change by what is done here: its texts are the key kept translations are found by.
 
+**The reader's translations written as a PDF** (`inplace::kept_pdf`, `pdf/kept.rs`; 对照译文's 保存译文 › PDF). The paragraphs of `translation::passages` are not the units above: no cells are parted, one broken over a column is two, no signs stand in the text, a letter whose font does not say what it is is not there. So neither set is held against the other by place. The page is cut once more as the reader cut it, by `paragraphs_of` over the same marks (`Page::marks`, matched one by one with the glyphs `inplace` writes with), and a paragraph is its own when its words and its box are the same; it then knows its glyphs exactly, and the rest is `File::set`, as for 翻译文档.
+
+- What stays in its own words is counted: `Kept::left` has no translation, `Kept::unplaced` has one and no place. That is a paragraph that did not come out the same, one that is an annotation's words and not the page's, and a table, whose cells the reader runs together (gaps as `CELLS` or rules within the lines, a third as many as lines and two at least), and the words in a figure that name something in it (`names`: a line by itself, or fewer than three words to a line, within a box `figref::seen` gives). One whose translation says the same as the original is not counted, and is not set anew.
+- The reader's text is plain (`CO2`), so `dressed` gives a translation back what it kept word for word: raised and lowered letters, a formula in its own glyphs, a name in italics. Only where the original sets the word one way every time and it does not stand more often in the translation; otherwise it stays plain. A formula the translation does not have is not put at the paragraph's end, as a lost `<x/>` is: nothing says it was lost.
+- `line_of` leaves raised numbers that cite out of what is sent, so most of them are not in the translation nor in the PDF. Sending them would change the texts, and with them the keys of all that is kept.
+- The language is read off the translations (`glossary::text_language`), since the reader's prompt may ask for any.
+
 Look at it with the example `inplace_probe` (`docs/dev/debugging.md`).
 
 ## The headings of a PDF (`pdfnav.rs`)

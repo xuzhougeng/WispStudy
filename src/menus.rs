@@ -329,8 +329,9 @@ impl Workspace {
     }
 
     /// The translation of a file as a file of its own (#554).
-    fn facing_save_items(file: &str) -> [MenuItem; 2] {
-        [(t("保存译文（Word）…"), true), (t("保存译文（Markdown）…"), false)].map(|(label, word)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::SaveFacing(file.to_string(), word) })
+    fn facing_save_items(file: &str) -> [MenuItem; 4] {
+        let file = || file.to_string();
+        [(t("保存译文（PDF）…"), Cmd::SaveFacingPdf(file(), false)), (t("保存双语对照（PDF）…"), Cmd::SaveFacingPdf(file(), true)), (t("保存译文（Word）…"), Cmd::SaveFacing(file(), true)), (t("保存译文（Markdown）…"), Cmd::SaveFacing(file(), false))].map(|(label, cmd)| MenuItem { label: label.into(), checked: false, note: None, cmd })
     }
 
     /// 页面颜色 as one row, with the one chosen; its menu has them all.

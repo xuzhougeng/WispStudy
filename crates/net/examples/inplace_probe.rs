@@ -3,12 +3,13 @@
 //!
 //!     cargo run -p wisp_net --example inplace_probe -- --to zh|auto --out <folder> [--both] <file>…
 //!         [--base <address> --model <model>] [--protocol openai|anthropic|responses]
-//!         [--key …] [--effort off] [--workers 6] [--usual <what 设置 › 任务 asks of translations>] [--pages] [--show] [--terms]
+//!         [--key …] [--effort off] [--workers 6] [--usual <what 设置 › 任务 asks of translations>] [--pages] [--show] [--terms] [--facing]
 //!
 //! Without `--model` nothing is sent: every paragraph is "translated" into a text of about the length a translation
 //! has, which is enough to look at the layout. `--show` prints the paragraphs with their signs, and what came back of
 //! each and where a term is not as the table has it; `--terms` stops once the files' terms are settled;
-//! `--pages` writes the first pages of a PDF made as PNGs beside it. A translation is kept in `<out>/said.json`, so the same file can be written again after a change to the layout without asking again.
+//! `--facing` writes a PDF as 对照译文's 保存译文 does, of the reader's own paragraphs, with such a text for each and no model:
+//! which of them have their place on the page, and how it looks. `--pages` writes the first pages of a PDF made as PNGs beside it. A translation is kept in `<out>/said.json`, so the same file can be written again after a change to the layout without asking again.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // No address and no model until they are named: a default profile has both, and a file that was only to be laid out
     // would be sent.
     let mut profile = Profile { base_url: String::new(), protocol: Protocol::OpenAI, api_key: String::new(), model: String::new(), ..Profile::default() };
-    let (mut usual, mut only_terms) = (String::new(), false);
+    let (mut usual, mut only_terms, mut facing) = (String::new(), false, false);
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
         let mut value = || words.next().unwrap_or_default();
@@ -34,6 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--show" => show = true,
             "--pages" => pages = true,
             "--terms" => only_terms = true,
+            "--facing" => facing = true,
             "--workers" => workers = value().parse()?,
             "--base" => profile.base_url = value(),
             "--model" => profile.model = value(),
@@ -71,6 +73,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let started = Instant::now();
         let kind = Kind::of(&path).ok_or("not a file of a kind that is read")?;
         let data = if kind == Kind::Epub { wisp_core::epub::bytes(&path)? } else { std::fs::read(&path)? };
+        if facing {
+            let marks = wisp_core::pdftext::file_marks(data.clone()).ok_or("the pages could not be read")?;
+            let passages = wisp_core::translation::passages(&marks);
+            let said: Vec<String> = passages.iter().map(|passage| stand_in(&passage.text, if auto { "zh" } else { &to })).collect();
+            if show { for (at, passage) in passages.iter().enumerate() { println!("  [{at} p{}] {}", passage.page, passage.text) } }
+            let grounds = Grounds::new(data.clone());
+            let made = match wisp_core::inplace::kept_pdf(data, &passages, &|at| Some(said[at].as_str()), both, &|page, rect| grounds.at(page, rect)) { Ok(made) => made, Err(error) => { println!("{}: {error:#}", path.display()); continue } };
+            let name = format!("{}.facing{}", path.file_stem().unwrap_or_default().to_string_lossy(), if both { ".both" } else { "" });
+            println!("{}: {} paragraphs, {} without a place, {} pages covered, {} set small, in {:.1?}", path.display(), passages.len(), made.unplaced.len(), made.written.covered, made.written.small, started.elapsed());
+            for at in &made.unplaced { println!("  no place, page {}: {}", passages[*at].page, passages[*at].text.chars().take(120).collect::<String>()) }
+            std::fs::write(out.join(format!("{name}.pdf")), &made.written.bytes)?;
+            if pages { wisp_net::pages::draw(made.written.bytes, |_| true, 12, |_, _| 1.6, &mut |at, drawn| std::fs::write(out.join(format!("{name}-{}.png", at + 1)), wisp_net::pages::png(drawn)?).map_err(|error| error.to_string()))?; }
+            continue;
+        }
         let file = match Document::read(kind, data.clone()) { Ok(file) => file, Err(error) => { println!("{}: {error:#}", path.display()); continue } };
         let to = into(&file, &to, auto);
         let mut job = Job::new(&file, &to, profile.clone(), &usual, workers);
