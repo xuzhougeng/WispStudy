@@ -625,6 +625,13 @@ impl Index {
         &self.loose
     }
 
+    /// Where a 0-based page shows its figures, with the large pieces no caption takes, a table aside: what keeps its own
+    /// colours when the page is read on a dark ground (`page_color`).
+    pub fn pictures(&self, page: usize) -> Vec<[f32; 4]> {
+        let figures = self.places.iter().filter(|place| place.shown.key.kind != Kind::Table).filter_map(|place| place.apart.or(place.shown.figure.map(|figure| (place.page, figure))));
+        figures.chain(self.loose.iter().copied()).filter(|(at, _)| *at == page).map(|(_, rect)| rect).collect()
+    }
+
     /// Once every page is in: give the captions that have no figure by them the figures that have no
     /// caption. A figure and its legend on two pages follow each other: the legend on the page after
     /// its figure, or on the page before it, and where two legends share a page the upper is of the

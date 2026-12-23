@@ -165,6 +165,7 @@ pub mod omml;
 pub mod oauth;
 pub mod openaccess;
 pub mod openlink;
+pub mod page_color;
 pub mod pagemap;
 pub mod panes;
 pub mod organise;

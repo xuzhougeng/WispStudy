@@ -1198,9 +1198,9 @@ impl Workspace {
             if let Some(lib) = this.lib.as_mut() { for open in lib.windows.drain(..) { open.window.update(cx, |_, window, _| window.remove_window()).ok(); } }
         })
         .detach();
-        this.apply_appearance(window);
+        this.apply_appearance(window, cx);
         this.apply_typography(window, cx);
-        cx.observe_window_appearance(window, |this, window, _| this.apply_appearance(window)).detach();
+        cx.observe_window_appearance(window, |this, window, cx| this.apply_appearance(window, cx)).detach();
         // What had the keyboard is no longer drawn (助手's box once another page is chosen, a closed dialog's field):
         // keys would then be heard above the workspace, and none of its shortcuts would answer until something was
         // clicked. The workspace takes the keyboard back.

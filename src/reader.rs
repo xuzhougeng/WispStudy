@@ -18,6 +18,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use wisp_core::page_color::PageColor;
 use wisp_core::screens::PaperFrame;
 
 // The keys of the reading window's tabs (`shortcuts::rebuild`): the one read is closed, the next and the one before.
@@ -420,6 +421,8 @@ impl Render for Reader {
         let (view, loose) = (leaf.view.clone(), leaf.loose);
         view.update(cx, |pdf, _| pdf.set_width(width));
         let (page, count, percent, zoom, overview, finding, turned, trimmed) = { let view = view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.overview_open(), view.finding(), view.page_turned(), view.trimmed()) };
+        // Asked of the pages: the workspace may be in the middle of its own update while this window is drawn.
+        let color = view.read(cx).color();
         let find_tip = if finding { t("收起查找").to_string() } else { tf!("在 PDF 里查找 {}", "Find in PDF {}", crate::shortcuts::shown("search", cx)).trim_end().to_string() };
         let many = self.tabbed && self.leaves.len() > 1;
         // The paper, or the tabs once there are two.
@@ -452,6 +455,7 @@ impl Render for Reader {
                     .child(tool("reader-zoom-in", "plus").on_click(on(ZoomTo::In)))
                     .child(ui::ghost_button("reader-zoom-page", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("scan", 16., if zoom == Zoom::FitPage { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("适应整页"))).on_click(on(ZoomTo::Set(Zoom::FitPage))))
                     .child(ui::ghost_button("reader-trim", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("crop", 16., if trimmed { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("裁去白边：不显示页面四周的空白，正文更大"))).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| { let _ = this.workspace.update(cx, |workspace, cx| workspace.set_trim(!trimmed, cx)); })))
+                    .child(ui::ghost_button("reader-color", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("palette", 16., if color == PageColor::Plain { Theme::text_secondary() } else { Theme::accent() })).tooltip(ui::tip(tf!("页面颜色：{}。点一下换下一种", "Page color: {}. Click for the next one", t(color.name())))).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| { let _ = this.workspace.update(cx, |workspace, cx| workspace.next_page_color(cx)); })))
                     .child(ui::ghost_button("reader-turn", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("rotate-cw-square", 16., if turned { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if turned { t("本页已旋转：再点继续顺时针旋转，转满一圈复原") } else { t("顺时针旋转本页") })).on_click(pdf(|view, _, cx| view.turn_page(None, cx))))
             })
             // Where the file lies, a PDF that cannot be read among them.

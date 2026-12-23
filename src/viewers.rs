@@ -13,6 +13,7 @@ use gpui::*;
 use wisp_core::excerpt::PassageMatch;
 use wisp_core::mindmap::Anchor;
 use wisp_core::model::*;
+use wisp_core::page_color::PageColor;
 use wisp_core::pdfnav;
 use wisp_core::store::Store;
 
@@ -283,6 +284,7 @@ impl Workspace {
             Err(error) => { self.fail(format!("{error:#}"), cx); return None }
         };
         let (zoom, trim) = (zoom.unwrap_or(lib.zoom), self.settings.pdf_trim);
+        let color = PageColor::of(&self.settings.pdf_color, crate::theme::dark());
         let place = place.or_else(|| lib.file_places.get(&file.id).copied());
         let turns = lib.store.page_turns(&file.id).unwrap_or_default();
         let root = lib.store.root().to_path_buf();
@@ -292,6 +294,7 @@ impl Workspace {
             // A file read before, of this paper, opens where it was left, its pages turned as they were.
             pdf.set_turns(turns, cx);
             pdf.set_trim(trim, cx);
+            pdf.set_color(color, cx);
             if let Some(place) = place { pdf.resume(place, cx) }
             pdf
         });
@@ -559,9 +562,35 @@ impl Workspace {
     pub(crate) fn set_trim(&mut self, on: bool, cx: &mut Context<Self>) {
         self.settings.pdf_trim = on;
         self.save_settings(cx);
-        let viewers: Vec<Entity<PdfView>> = self.lib.iter().chain(&self.parked).flat_map(|lib| lib.pdf.iter().chain(lib.beside.iter().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|window| &window.view))).cloned().collect();
-        for view in viewers { view.update(cx, |pdf, cx| pdf.set_trim(on, cx)) }
+        for view in self.pdf_views() { view.update(cx, |pdf, cx| pdf.set_trim(on, cx)) }
         cx.notify();
+    }
+
+    /// Every PDF viewer of this window: the paper's on show, those beside it and kept beside it, the papers' own windows
+    /// and the reading window's tabs, of the library on show and of those at work off screen.
+    fn pdf_views(&self) -> Vec<Entity<PdfView>> {
+        self.lib.iter().chain(&self.parked).flat_map(|lib| lib.pdf.iter().chain(lib.beside.iter().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|window| &window.view))).cloned().collect()
+    }
+
+    /// 页面颜色 chosen: a habit of reading, for every PDF in every window.
+    pub(crate) fn set_page_color(&mut self, choice: String, cx: &mut Context<Self>) {
+        self.settings.pdf_color = choice;
+        self.save_settings(cx);
+        self.sync_page_color(cx);
+        cx.notify();
+    }
+
+    /// The colour after the one the pages are in, for the reading window's one button (it has no menu): 原色, 护眼, 夜间 and
+    /// round again. 跟随外观 goes on from what it comes to, so that a press always shows.
+    pub(crate) fn next_page_color(&mut self, cx: &mut Context<Self>) {
+        let next = match PageColor::of(&self.settings.pdf_color, crate::theme::dark()) { PageColor::Plain => "sepia", PageColor::Sepia => "dark", PageColor::Night => "" };
+        self.set_page_color(next.to_string(), cx);
+    }
+
+    /// The pages are in the colour chosen, as the window's own colours settle it (`PageColor::of`).
+    pub(crate) fn sync_page_color(&self, cx: &mut Context<Self>) {
+        let color = PageColor::of(&self.settings.pdf_color, crate::theme::dark());
+        for view in self.pdf_views() { view.update(cx, |pdf, cx| pdf.set_color(color, cx)) }
     }
 
     /// The map is to come as a column of the viewer worked in: under 分屏 自由 a file split on itself is two viewers,
