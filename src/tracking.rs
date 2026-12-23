@@ -119,6 +119,7 @@ impl Workspace {
     /// Before the frame: what is in 修订模式 read when not known, and the section on show compared with its baseline
     /// when either changed since the last comparison.
     pub(crate) fn track_tend(&mut self, cx: &App) {
+        let whole = self.settings.write_whole;
         let Some(lib) = self.lib.as_mut() else { return };
         let writing = &mut lib.writing;
         let tracking = &mut writing.tracking;
@@ -160,7 +161,8 @@ impl Workspace {
         // Another section, or a change that was not ours: the one looked at may be another now.
         if tracking.seen.as_ref().is_none_or(|seen| seen.section != writing.section_id) { tracking.at = None }
         tracking.at = tracking.at.filter(|at| *at < changes.len());
-        let cites = changes.iter().any(|change| change.removed(&base).contains("[@") || change.removed(&base).contains("[-@"));
+        // In 整篇 the changes of every section are drawn (`track_marks_in`).
+        let cites = whole && tracking.baselines.values().any(|base| base.contains("[@") || base.contains("[-@")) || changes.iter().any(|change| change.removed(&base).contains("[@") || change.removed(&base).contains("[-@"));
         tracking.seen = Some(Seen { section: writing.section_id.clone(), text: text.to_string(), base, changes });
         // A citation that went is read as the manuscript read before: by a formatter made from the baselines.
         if !cites { return }
@@ -198,6 +200,26 @@ impl Workspace {
     /// where they stood, and a bar in the left margin beside each change (bytes of the text).
     pub(crate) fn track_marks(&self) -> (Vec<(Range<usize>, Hsla)>, Vec<Ghost>, Vec<Bar>) {
         let Some((changes, text, base, at)) = self.track_seen() else { return (vec![], vec![], vec![]) };
+        self.track_marks_of(changes, text, base, at)
+    }
+
+    /// The same of a section that rests on the page of 整篇 (write_whole.rs), without the bars.
+    pub(crate) fn track_marks_in(&self, section: &wisp_core::manuscript::Section) -> (Vec<(Range<usize>, Hsla)>, Vec<Ghost>) {
+        let Some(tracking) = self.lib.as_ref().map(|lib| &lib.writing.tracking).filter(|_| self.tracking_on()) else { return (vec![], vec![]) };
+        let (base, text) = (tracking.base_of(&section.id), section.body.as_str());
+        if base == text { return (vec![], vec![]) }
+        crate::memo!(CHANGES: std::rc::Rc<Vec<Change>>, 128);
+        let changes = CHANGES.with(|memo| memo.get(crate::memo::key((base, text)), || std::rc::Rc::new(tracking::compare(base, text).into_iter().filter(|change| change.shows(base, text)).collect())));
+        let (tints, ghosts, _) = self.track_marks_of(&changes, text, base, None);
+        (tints, ghosts)
+    }
+
+    /// A number standing for what `track_marks_in` draws in a section besides its text: 0 while nothing is tracked.
+    pub(crate) fn track_print(&self, section: &str) -> u64 {
+        self.lib.as_ref().filter(|_| self.tracking_on()).map_or(0, |lib| crate::memo::key((lib.writing.tracking.base_of(section), lib.writing.tracking.before.as_ref().map_or(0, |(made, _)| *made))))
+    }
+
+    fn track_marks_of(&self, changes: &[Change], text: &str, base: &str, at: Option<usize>) -> (Vec<(Range<usize>, Hsla)>, Vec<Ghost>, Vec<Bar>) {
         let (mut tints, mut ghosts, mut bars) = (vec![], vec![], vec![]);
         for (n, change) in changes.iter().enumerate() {
             let pointed = at == Some(n);
@@ -450,7 +472,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         lib.writing.tracking.at = Some(n);
         let writing = &lib.writing;
-        let Some(top) = writing.editor.read(cx).top_of(at) else { return };
+        let Some(top) = writing.editor_top_of(at, cx) else { return };
         let (seen, height) = (-writing.editor_scroll.offset().y, writing.editor_scroll.bounds().size.height);
         // A few lines above it stay in view, and room under it.
         if top < seen || top + px(120.) > seen + height { writing.editor_scroll.set_offset(point(px(0.), -(top - px(70.)).max(px(0.)))) }

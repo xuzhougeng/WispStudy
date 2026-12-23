@@ -22,7 +22,7 @@ use wisp_core::structure::SECTIONS;
 const NARROWING_TAGS: usize = 24;
 
 /// The manuscript's right margin while comments mark it: room for their markers.
-const MARGIN: f32 = 36.;
+pub(crate) const MARGIN: f32 = 36.;
 /// Room between the frame of the sheet being written and its text, at each side.
 const SHEET_MARGIN: f32 = 40.;
 /// A page narrower than this has no room for the manuscript and the panel side by side.
@@ -32,6 +32,9 @@ const DRAWER_SHARE: f32 = 0.46;
 
 /// What the empty manuscript says: to the person who writes it, and beside the conversation in which the assistant does.
 pub(crate) const PLACEHOLDER: &str = "在这里写，中文或别的语言都可以，先写下想表达的意思。写好一段，选中它：旁边出现「找句子」「配引用」「润色」这些工具。";
+/// In a section of 整篇 nothing is written in, and in one whose own text comes before its subsections.
+pub(crate) const PLACEHOLDER_REST: &str = "这一节还没有写。";
+pub(crate) const PLACEHOLDER_REST_OVER: &str = "小节之前的概述，可以空着。";
 const PLACEHOLDER_AGENT: &str = "这一节还是空的。在对话里告诉助手要写什么，它会写在这里；也可以自己动笔。";
 /// Over a section that has subsections: its own text is what comes before them.
 const PLACEHOLDER_OVER: &str = "这里写小节之前的概述，也可以空着。它的各个小节在下面，点一个单独写。";
@@ -115,6 +118,7 @@ impl Workspace {
                 .child(self.render_tex(cx));
         }
         self.track_tend(cx);
+        self.whole_tend(window, cx);
         self.comment_reveal(window, cx);
         self.seek_reveal(window, cx);
         self.read_tend(window, cx);
@@ -154,7 +158,8 @@ impl Workspace {
         // What the search over the manuscript found here, last: a click on words is a comment's before it is anything else.
         let found = self.seek_marks(&text, cx);
         // The pictures the text shows (write_figures.rs): those of the section being written, or of every section read through.
-        let shown: Vec<String> = match self.lib.as_ref().filter(|lib| lib.writing.reading).and_then(|lib| lib.writing.current()) {
+        let whole = self.whole_on();
+        let shown: Vec<String> = match self.lib.as_ref().filter(|lib| lib.writing.reading || whole).and_then(|lib| lib.writing.current()) {
             Some(manuscript) => pictures_used(manuscript),
             None => match format { Format::Markdown => wisp_core::manuscript::picture_lines(&text), Format::Tex => wisp_core::tex::pictures(&text) }.into_iter().map(|picture| picture.address).collect(),
         };
@@ -165,15 +170,18 @@ impl Workspace {
             let at = m.sections.iter().position(|s| s.id == lib.writing.section_id)?;
             Some(m.sections[wisp_core::manuscript::under(&m.sections, at)].iter().filter(|s| s.level == m.sections[at].level + 1).count())
         }).unwrap_or(0);
+        let blank = lib.writing.current().is_some_and(|m| m.sections.iter().all(|s| s.body.trim().is_empty()));
+        let every = if whole { pictures.clone() } else { vec![] };
         lib.writing.editor.update(cx, |input, _| {
             input.set_marks(noted.into_iter().chain(tracked).chain(changed).chain(found).collect());
             input.set_ghosts(ghosts);
             input.set_links(links);
             input.set_folds(folds);
             input.set_pictures(pictures);
-            input.set_placeholder(if subsections > 0 { PLACEHOLDER_OVER } else if agent { PLACEHOLDER_AGENT } else { PLACEHOLDER });
+            // In 整篇 it says what it said while it rested, so nothing moves under the press; a manuscript with nothing in it yet has the longer word.
+            input.set_placeholder(if whole && !blank { if subsections > 0 { PLACEHOLDER_REST_OVER } else { PLACEHOLDER_REST } } else if subsections > 0 && !whole { PLACEHOLDER_OVER } else if agent { PLACEHOLDER_AGENT } else { PLACEHOLDER });
             // Over its subsections a section's own text is a few lines: they follow it, not a page left blank.
-            input.min_lines = if subsections > 0 { 3 } else { 14 };
+            input.min_lines = if whole { 1 } else if subsections > 0 { 3 } else { 14 };
         });
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
@@ -204,6 +212,9 @@ impl Workspace {
             t("这是早先的一版，不能在这里改；恢复它，或回到现在的文字").to_string()
         } else if picked > 0 {
             tf!("{length} · 已选中 {picked} 字 · 点旁边的「引用到对话」带给助手", "{length} · {picked} selected · Click Quote in chat beside it to take it to the assistant")
+        } else if whole {
+            let all = self.whole_length(text);
+            if characters == 0 { tf!("全文 {all} · 已保存", "Manuscript: {all} · Saved") } else { tf!("这一节 {length} · 全文 {all} · 已保存", "This section: {length} · Manuscript: {all} · Saved") }
         } else if subsections > 0 && characters == 0 {
             tf!("下面是它的 {subsections} 个小节，点一个单独写", "Its {subsections} subsections are below: click one to write it alone")
         } else if subsections > 0 {
@@ -248,10 +259,13 @@ impl Workspace {
             .children(note)
             .children(seek)
             .child(
-                div().relative().flex().flex_col().flex_1().min_h_0().px(px(16.)).pb(px(8.)).when(version.is_some() || proposal.is_some(), |d| d.pt(px(12.))).when(editing || facing_section, |d| d.child(Self::turn_listener(cx))).child(if translating { self.render_translating(inner - 32., window, cx) } else if facing { self.render_manuscript_facing(inner - 32., window, cx) } else if writing.reading { self.render_manuscript_reading(inner - 32., window, cx) } else if let Some(proposal) = proposal { self.render_proposal(proposal, inner - 32., cx) } else if let Some(version) = version { self.render_version(version, inner - 32., cx) } else {
+                div().relative().flex().flex_col().flex_1().min_h_0().px(px(16.)).pb(px(8.)).when(version.is_some() || proposal.is_some(), |d| d.pt(px(12.))).when((editing && !whole) || facing_section, |d| d.child(Self::turn_listener(cx))).child(if translating { self.render_translating(inner - 32., window, cx) } else if facing { self.render_manuscript_facing(inner - 32., window, cx) } else if writing.reading { self.render_manuscript_reading(inner - 32., window, cx) } else if let Some(proposal) = proposal { self.render_proposal(proposal, inner - 32., cx) } else if let Some(version) = version { self.render_version(version, inner - 32., cx) } else {
                     // A width in pixels: as `w_full().max_w(…)` in the wider sheet the words were measured at the sheet's width and drawn
                     // at the page's, in more lines than were counted, and the scroll stopped short of a long section's last paragraphs.
-                    let page = div().relative().w(px((inner - 32.).min(f32::from(theme::manuscript_width())).max(0.))).mx_auto().pl(px(18.)).pr(px(if markers.is_empty() { 18. } else { MARGIN })).py(px(14.)).text_size(text_px(15.)).line_height(theme::body_line(26.)).text_color(Theme::text());
+                    let measure = (inner - 32.).min(f32::from(theme::manuscript_width())).max(0.);
+                    let margin = if whole { self.whole_margin(&writing.section_id) } else if markers.is_empty() { 18. } else { MARGIN };
+                    let page = crate::write_whole::section_page(measure, margin).mx_auto().child(crate::input::with_selection_toolbar(&writing.editor, if agent { self.render_quote_bar(cx) } else { self.render_assist_bar(cx) })).children(markers).children(signed).children(bars).children(track_bars);
+                    if whole { self.render_manuscript_whole(measure, page.into_any_element(), &every, cx) } else {
                     // What is under the section, after its own text in the same scroll: the results of 结果, each opened alone with a click.
                     let under = self.render_under_section(window, cx);
                     let writing = &self.lib.as_ref().unwrap().writing;
@@ -264,8 +278,9 @@ impl Workspace {
                         // No frame of its own: the column's lines already say where the manuscript is. One line under it, where the text scrolls away.
                         .border_b_1()
                         .border_color(Theme::line())
-                        .child(div().flex().flex_col().w_full().child(page.child(crate::input::with_selection_toolbar(&writing.editor, if agent { self.render_quote_bar(cx) } else { self.render_assist_bar(cx) })).children(markers).children(signed).children(bars).children(track_bars)).children(under).children(self.render_turn(f32::from(theme::manuscript_width()) - 36., cx)))
+                        .child(div().flex().flex_col().w_full().child(page).children(under).children(self.render_turn(f32::from(theme::manuscript_width()) - 36., cx)))
                         .into_any_element()
+                    }
                 }),
             )
             // The citation the pointer is on: what it names and rests on, in a card under its line.

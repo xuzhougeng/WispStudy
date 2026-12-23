@@ -279,10 +279,15 @@ impl Workspace {
 
     /// The words comments are about, in the section being written: where they stand now, with the tint each is drawn on, and the comment.
     pub(crate) fn comment_marks(&self, text: &str) -> Vec<(Range<usize>, Hsla, &Comment)> {
+        self.lib.as_ref().map_or(vec![], |lib| self.comment_marks_in(&lib.writing.section_id, text))
+    }
+
+    /// The same of any section of the manuscript, whose text is `text`.
+    pub(crate) fn comment_marks_in(&self, section: &str, text: &str) -> Vec<(Range<usize>, Hsla, &Comment)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         let writing = &lib.writing;
-        let ids = self.comment_blocks(&writing.section_id, text);
-        writing.comments.list.iter().filter(|comment| comment.section_id == writing.section_id && comment.state != comment::DONE).filter_map(|comment| Some((roundtrip::standing(text, comment, ids)?, if comment.proposes() { Theme::note_strong() } else { Theme::note() }, comment))).collect()
+        let ids = self.comment_blocks(section, text);
+        writing.comments.list.iter().filter(|comment| comment.section_id == section && comment.state != comment::DONE).filter_map(|comment| Some((roundtrip::standing(text, comment, ids)?, if comment.proposes() { Theme::note_strong() } else { Theme::note() }, comment))).collect()
     }
 
     /// The block ids a section's text was read with (`Commenting::blocks`), when `text` is that text; else none.
@@ -516,7 +521,8 @@ impl Workspace {
         }
         let text = writing.editor.read(cx).text().to_string();
         let Some(range) = roundtrip::standing(&text, found, writing.comments.blocks_for(&writing.section_id, &text)) else { return };
-        let top = writing.editor.read(cx).top_of(range.start).filter(|_| !reading);
+        writing.whole.stay();
+        let top = writing.editor_top_of(range.start, cx).filter(|_| !reading);
         writing.editor.update(cx, |input, cx| input.select_range(range.clone(), cx));
         writing.editor.read(cx).focus(window);
         // A few lines above it stay in view, so it is read in its place.

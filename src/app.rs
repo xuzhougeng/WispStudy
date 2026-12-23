@@ -278,6 +278,10 @@ pub struct Writing {
     /// Counts the changes typed, so a pause is the timer of the last one still being the last.
     pub(crate) typed: u64,
     pub editor: Entity<TextInput>,
+    /// What hears the editor (`Workspace::section_field`).
+    pub(crate) editor_heard: Vec<Subscription>,
+    /// 整篇: the sections not being written, on the page with the one that is (`write_whole.rs`).
+    pub whole: crate::write_whole::Whole,
     /// Words to look for, instead of what is being written.
     pub find: Entity<TextInput>,
     /// The candidates: what was asked for, what was found (write_find.rs).
@@ -1570,38 +1574,16 @@ impl Workspace {
         subscriptions.push(cx.subscribe(&title, |this, input, event: &InputEvent, cx| {
             if *event == InputEvent::Changed { this.write_title_typed(input.read(cx).text().to_string(), cx) }
         }));
-        let editor = cx.new(|cx| {
-            let mut input = TextInput::new(crate::write::PLACEHOLDER, cx).multiline(14).markdown().with_text(&draft);
-            // A picture pasted into the manuscript is kept in 资料库 and put in at the caret (write_figures.rs).
-            input.accepts_images = true;
-            input
-        });
+        let (editor, editor_heard) = Self::section_field(&draft, window, cx);
+        let whole = crate::write_whole::Whole::new(&section_id);
         let find = cx.new(|cx| TextInput::new("找句子：输入词或短语，例如 remains unclear", cx));
-        subscriptions.push(cx.subscribe(&editor, |this, input, event: &InputEvent, cx| {
-            // Words a comment is about before words that came in 修订模式 (tracking.rs).
-            if let InputEvent::MarkClicked(n) = *event { return if !this.comment_mark_clicked(n, cx) { this.track_clicked(cx) } }
-            if let InputEvent::GhostClicked(n) = *event { return this.track_ghost_clicked(n, cx) }
-            if *event == InputEvent::Images {
-                let pasted = input.update(cx, |input, _| input.take_images());
-                return this.manuscript_pasted(pasted, cx);
-            }
-            if *event != InputEvent::Changed { return }
-            let text = input.read(cx).text().to_string();
-            this.write_typed(text, cx);
-        }));
-        // A citation pointed at says what it rests on; ⌘ or Ctrl with a click opens that sentence in its paper (write_source.rs).
-        subscriptions.push(cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| match *event {
-            InputEvent::LinkHovered => cx.notify(),
-            InputEvent::LinkClicked(n, at) => this.citation_follow(n, at, window, cx),
-            _ => {}
-        }));
         // Candidates are asked for: the find box on Enter, the manuscript by the shortcut.
         subscriptions.push(cx.subscribe(&find, |this, _, event: &InputEvent, cx| if *event == InputEvent::Submit { this.write_find(true, cx) }));
         let (comments, heard) = crate::comments::Commenting::new(store.comments(&manuscript).unwrap_or_default(), store.manuscript_source(&manuscript).ok().flatten(), cx);
         subscriptions.extend(heard);
         let seek = crate::write_seek::Seek::new(&mut subscriptions, cx);
         let translate = crate::write_translate::Translating::new(&mut subscriptions, cx);
-        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, flow: Default::default(), facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, about: None, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), cite_notes: HashMap::new(), tex: Default::default(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), turn: Default::default(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false, others_seen: store.others_mark().unwrap_or_default() };
+        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, flow: Default::default(), facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, about: None, typed: 0, editor, editor_heard, whole, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), cite_notes: HashMap::new(), tex: Default::default(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), turn: Default::default(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false, others_seen: store.others_mark().unwrap_or_default() };
         let citing = crate::cite::Citing::new(&store, &writing.manuscript, &mut subscriptions, cx);
         let glossary = crate::glossary::Glossary::new(&mut subscriptions, window, cx);
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);

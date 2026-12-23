@@ -852,6 +852,8 @@ pub enum Cmd {
     Unmerge(wisp_core::manuscript::Unmerge),
     /// The whole manuscript to read (true), or one section to write.
     WriteReading(bool),
+    /// 整篇: every section on one page to write on (true), or one at a time (`Settings::write_whole`).
+    WriteWhole(bool),
     /// 译文对照: what is on show read with each paragraph's translation beside it (true): the section being written, or
     /// from 预览 the whole manuscript; put away (false), the section is written again, the whole manuscript stays in 预览.
     WriteFacing(bool),
@@ -1667,6 +1669,7 @@ impl Workspace {
                 self.settings.citation_cards_hidden = !on;
                 self.save_settings(cx);
             }
+            Cmd::WriteWhole(on) => self.write_whole(on, window, cx),
             Cmd::OpenMenu(kind) => self.open_menu(kind, window.mouse_position(), cx),
             Cmd::WriteOnly(tag, starred) => self.write_narrow(tag, starred, cx),
             Cmd::WriteUnfold(card) => {

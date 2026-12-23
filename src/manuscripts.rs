@@ -407,12 +407,15 @@ impl Workspace {
     pub(crate) fn write_show(&mut self, manuscript_id: String, section_id: String, cx: &mut Context<Self>) {
         let leaving = self.lib.as_ref().is_some_and(|l| l.writing.manuscript != manuscript_id || l.writing.section_id != section_id);
         if leaving { self.write_snapshot("leave") }
+        let whole = self.settings.write_whole;
         let Some(lib) = self.lib.as_mut() else { return };
         let writing = &mut lib.writing;
         let Some(manuscript) = writing.manuscripts.iter().find(|m| m.id == manuscript_id).or(writing.manuscripts.first()) else { return };
         let section = manuscript.section(&section_id).or(manuscript.sections.first());
         let (body, title) = (section.map(|s| s.body.clone()).unwrap_or_default(), manuscript.title.clone());
         writing.section_id = section.map(|s| s.id.clone()).unwrap_or_default();
+        // In 整篇 every section of the manuscript has a field of its own already (write_whole.rs).
+        let whole = whole && writing.manuscript == manuscript.id;
         writing.manuscript = manuscript.id.clone();
         let tex = manuscript.format == manuscript::Format::Tex;
         // A manuscript shown is on show: one closed beside a draft's conversation comes back (a menu, a new one, comments arriving).
@@ -421,12 +424,18 @@ impl Workspace {
         writing.revise.leave();
         // A section asked for is written, not the pages it is set on.
         writing.tex.shown = false;
-        writing.editor.update(cx, |input, cx| { input.set_tex(tex, cx); input.set_text(&body, cx) });
         writing.title.update(cx, |input, cx| input.set_text(&title, cx));
         // A comment being written was about the section left.
         writing.comments.drafting = None;
         writing.comments.focused = None;
-        writing.editor_scroll.set_offset(point(px(0.), px(0.)));
+        let section = writing.section_id.clone();
+        let taken = whole && lib.whole_take(&section, &body, cx);
+        let writing = &mut lib.writing;
+        if !taken { writing.editor.update(cx, |input, cx| { input.set_tex(tex, cx); input.set_text(&body, cx) }) }
+        if !whole {
+            writing.whole = crate::write_whole::Whole::new(&section);
+            writing.editor_scroll.set_offset(point(px(0.), px(0.)));
+        }
         self.comments_load();
         self.sources_load();
         self.write_openers(cx);
@@ -458,9 +467,9 @@ impl Workspace {
         let Some(manuscript) = lib.writing.current() else { return };
         let Some(section) = manuscript.section(&wanted).or_else(|| manuscript.sections.iter().find(|s| s.kind == wanted)).map(|s| s.id.clone()) else { return };
         let id = manuscript.id.clone();
-        lib.writing.editor.read(cx).focus(window);
         if let Some(lib) = self.lib.as_mut() { lib.writing.reading = false }
         self.write_show(id, section, cx);
+        if let Some(lib) = self.lib.as_ref() { lib.writing.editor.read(cx).focus(window) }
     }
 
     /// A section chosen in the pills or the outline: written, or while 译文对照 is on, read beside its translation
@@ -1204,6 +1213,8 @@ impl Workspace {
                 }
                 let cards = !self.settings.citation_cards_hidden;
                 items.push(item(t("引用卡片").into(), cards, Cmd::CitationCards(!cards)));
+                let whole = self.whole_on();
+                items.push(item(t("整篇").into(), whole, Cmd::WriteWhole(!whole)));
                 let reading = writing.reading_whole();
                 items.push(item(t("预览").into(), reading, Cmd::WriteReading(!reading)));
                 let fill = self.settings.reading_appearance.width == wisp_core::settings::TextWidth::Fill;
@@ -1460,7 +1471,7 @@ impl Workspace {
                 if tools {
                     if !outlined { parts.push(button(t("资料库"))) }
                     if !outlined { parts.push(button(t("创作流程"))) }
-                    parts.extend([scaled(26.); 3]);
+                    parts.extend([scaled(26.); 4]);
                     parts.push(39. + wide(&languages(short)) + if named { wide(t("写作：")) } else { 0. });
                 }
                 // 译稿, or of one in LaTeX, which has none, PDF in its place.
@@ -1542,6 +1553,23 @@ impl Workspace {
             .on_click(self.on(Cmd::WriteReading(!reading), cx))
             .tooltip(move |_, cx| cx.new(|_| crate::write_assist::Tip(preview_tip.to_string())).into())
             .child(ui::icon("eye", 14., if reading { Theme::accent() } else { Theme::text_secondary() }));
+        // 整篇: every section on one page to write on, or one at a time (write_whole.rs). Lit while the page on show is that one.
+        let whole = self.whole_on();
+        let whole_tip = if whole { t("整篇：开。各节连成一页，点到哪里就在哪里写；点击回到一次只看一节。") } else { t("整篇：关。现在一次只看一节；点击把各节连成一页，从头到尾滚着看，点到哪里就在哪里写。") };
+        let whole_button = div()
+            .id("write-whole")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(text_px(26.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .when(whole, |d| d.bg(Theme::accent_soft()))
+            .when(!whole, |d| d.hover(|s| s.bg(Theme::hover())))
+            .on_click(self.on(Cmd::WriteWhole(!whole), cx))
+            .tooltip(move |_, cx| cx.new(|_| crate::write_assist::Tip(whole_tip.to_string())).into())
+            .child(ui::icon("scroll-text", 14., if whole { Theme::accent() } else { Theme::text_secondary() }));
         // 语言配置（主稿写作语言 → 目标译文语言）+ 一键译稿开关: paired side-by-side so the writer sees what language
         // they are drafting in, what language it translates into, and can configure both in one popover.
         let has_version = writing.translate.versions.get(&manuscript.id).is_some_and(|list| !list.is_empty());
@@ -1665,6 +1693,7 @@ impl Workspace {
                     .when(!outlined && tools, |d| d.child(tool("write-materials", "image", Some(t("资料库").into())).on_click(self.on(Cmd::WriteFigures(crate::write_figures::Do::Open), cx))))
                     .when(!outlined && tools, |d| d.child(tool("write-flow-toggle", "waypoints", Some(t("创作流程").into())).on_click(self.on(Cmd::Flow(crate::write_flow::Do::Open(!writing.flow.open)), cx))))
                     .when(tools, |d| d.child(cards_button))
+                    .when(tools, |d| d.child(whole_button))
                     // 预览 shows the whole manuscript as it reads, Markdown drawn; lit while it does, a click goes back to writing.
                     .when(tools, |d| d.child(preview))
                     .when(tools, |d| d.child(fill_button))
@@ -1681,7 +1710,7 @@ impl Workspace {
                     .when(tools, |d| d.child(tool("write-table", "table", None).tooltip(ui::tip(t("插入表格"))).on_click(self.on_menu(MenuKind::InsertTable, cx))))
                     .when(tools, |d| d.child(tool("write-export", "export", Some(t("导出").into())).on_click(self.on_menu(MenuKind::ManuscriptExport, cx))))
                     // What the bar has no room for, under the same names; the way of looking in force is ticked there.
-                    .when(!tools, |d| d.child(tool("write-more", "ellipsis", None).tooltip(ui::tip(t("更多：引用卡片、预览、铺满、写作语言、插入表格、历史、导出"))).on_click(self.on_menu(MenuKind::ManuscriptMore, cx))))
+                    .when(!tools, |d| d.child(tool("write-more", "ellipsis", None).tooltip(ui::tip(t("更多：引用卡片、整篇、预览、铺满、写作语言、插入表格、历史、导出"))).on_click(self.on_menu(MenuKind::ManuscriptMore, cx))))
                     // Beside a draft's conversation the manuscript can be closed: the conversation has the page, 稿件 in its header brings it back.
                     .when(self.in_draft(), |d| d.child(ui::ghost_button("draft-manuscript-close", Some("x"), None).h(text_px(26.)).px(px(7.)).tooltip(ui::tip(t("关闭稿件：对话占满页面，稿件留在对话里，点对话上方的「稿件」再打开"))).on_click(self.on(Cmd::Draft(crate::draft::Do::Manuscript(false)), cx)))),
             )
