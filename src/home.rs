@@ -299,7 +299,13 @@ impl Workspace {
             rows.push(ui::menu_row(("menu", i), item.label.clone(), item.checked, item.note.clone()).flex_none().when(menu.active == Some(i), |d| d.bg(Theme::hover())).on_click(self.on(item.cmd.clone(), cx)).into_any_element());
         }
         // Opened by a button or a row, it stands by that (as tall as its rows, a line between groups, the shell's edge); by a right click, under the pointer.
-        let height = (text_px(30.) * menu.items.len() as f32 + px(9. * menu.breaks.len() as f32 + 10.)).min(px(520.));
+        // A menu under the pointer is as tall as its rows while the window has the room: what is done least and taken
+        // back least easily stands last in it (移到回收站), and a card that ended at 520 px kept that row under its edge
+        // with nothing to say there was more (#866). One by a button keeps to 520 px, to stay by its button. Either
+        // way a menu that scrolls shows its bar.
+        let (rows_tall, room) = (text_px(30.) * menu.items.len() as f32 + px(9. * menu.breaks.len() as f32 + 10.), window.viewport_size().height - px(16.));
+        let most = crate::menus::menu_most(menu.from.is_some(), room);
+        let (height, scrolls) = (rows_tall.min(most), rows_tall > most);
         let (corner, at) = menu.from.map_or((Corner::TopLeft, menu.at), |(from, side)| crate::app::menu_place(from, side, height, window.viewport_size().height));
         let close = |this: &mut Self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
             // A tag of a paper opens its menu with a click, so the second press of a double click on it lands here: the tag is edited (#709).
@@ -321,7 +327,15 @@ impl Workspace {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(close))
                 .on_mouse_down(MouseButton::Right, cx.listener(close))
-                .child(anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(ui::popover().id("menu").max_h(px(520.)).when(wide, |d| d.max_w(px(crate::asked::WIDTH))).overflow_y_scroll().track_scroll(&scroll).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()).children(rows)))
+                .child(anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(
+                    ui::popover()
+                        .max_h(most)
+                        .when(wide, |d| d.max_w(px(crate::asked::WIDTH)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        // The rows scroll inside the card's edge, their bar over their right end: they make room for it, so it covers no key's name.
+                        .child(div().relative().flex().flex_col().min_h_0().child(div().id("menu").flex().flex_col().min_h_0().when(scrolls, |d| d.pr(px(crate::scrollbar::STRIP - 2.))).overflow_y_scroll().track_scroll(&scroll).children(rows)).child(crate::scrollbar::scrollbar("menu-bar", scroll))),
+                ))
                 .into_any_element(),
         )
     }

@@ -4,6 +4,7 @@
 //! (`src/screen.rs`, `screen_single.rs`, `screen_confirm.rs`) draws these and
 //! writes what the person decided.
 
+use crate::journals;
 use crate::model::{Paper, SCREENINGS};
 use crate::store::{ScreeningRound, Suggestion};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -46,17 +47,24 @@ pub fn tally<'a>(statuses: impl Iterator<Item = &'a str>) -> [usize; 4] {
 }
 
 /// The orders 筛选's queue can be in (`LibraryInfo::screen_order`): the key kept and its label. The first is the
-/// queue as it is made, the suggested papers first; the others are by the year of publication, which is all a
-/// library keeps of a paper's date.
-pub const ORDERS: [(&str, &str); 3] = [("", "按助手的建议"), ("year-desc", "发表年份 ↓"), ("year-asc", "发表年份 ↑")];
+/// queue as it is made, the suggested papers first; then by the year of publication, which is all a library keeps
+/// of a paper's date, and by the impact factor of the paper's journal (`journals`), the highest first: with some
+/// hundreds waiting, where to begin (#866).
+pub const ORDERS: [(&str, &str); 4] = [("", "按助手的建议"), ("year-desc", "发表年份 ↓"), ("year-asc", "发表年份 ↑"), ("impact-desc", "影响因子 ↓")];
 
-/// The queue in the order asked for. By year, the papers of one year stay as the queue had them (the
-/// suggested ones first), and a paper without a year comes last either way: it is not the newest, nor the
-/// oldest. A key no build knows leaves the queue as it is.
-fn in_order<T>(mut queue: Vec<T>, order: &str, year: impl Fn(&T) -> Option<i32>) -> Vec<T> {
+/// The queue in the order asked for. By year or by impact factor, the papers that are alike in it stay as the queue
+/// had them (the suggested ones first), and a paper without a year, or of a journal the table does not know, comes
+/// last: it is not the newest, nor the oldest, nor the least. A key no build knows leaves the queue as it is.
+fn in_order<'a, T>(mut queue: Vec<T>, order: &str, paper: impl Fn(&T) -> &'a Paper) -> Vec<T> {
+    let year = |p: &T| paper(p).year;
     match order {
         "year-desc" => queue.sort_by_key(|p| (year(p).is_none(), std::cmp::Reverse(year(p)))),
         "year-asc" => queue.sort_by_key(|p| (year(p).is_none(), year(p))),
+        // The journal is looked up once for each paper, not with every comparison; in thousandths, since an `f64` has no order of its own.
+        "impact-desc" => queue.sort_by_cached_key(|p| {
+            let impact = journals::find(&paper(p).journal).and_then(|j| j.impact).map(|impact| (impact * 1000.).round() as i64);
+            (impact.is_none(), std::cmp::Reverse(impact))
+        }),
         _ => {}
     }
     queue
@@ -80,7 +88,7 @@ pub fn rechecking(paper: &Paper, suggestion: Option<&Suggestion>, goal: &str) ->
 /// The papers waiting for a decision, and the decided ones back for another look: the suggested ones first, by
 /// verdict and then by how sure the assistant was, then those it disagreed with the person on, those suggested for an
 /// earlier goal, and the ones without a suggestion. That is the queue as it is made; the person may have it by year
-/// instead (`order`, `LibraryInfo::screen_order`). Every face of 筛选 follows it, and so does a phone's
+/// or by the journal's impact factor instead (`order`, `LibraryInfo::screen_order`). Every face of 筛选 follows it, and so does a phone's
 /// (`tools::screening_queue`). `papers` is what 筛选 decides on: the library's and those waiting in the inbox.
 pub fn queue<'a>(papers: impl Iterator<Item = &'a Paper>, suggestions: &HashMap<String, Suggestion>, goal: &str, order: &str) -> Vec<&'a Paper> {
     let papers: Vec<&Paper> = papers.collect();
@@ -103,7 +111,7 @@ fn places(papers: &[&Paper], suggestions: &HashMap<String, Suggestion>, goal: &s
     let mut queue: Vec<((usize, f64), usize)> = papers.iter().enumerate().filter(|(_, p)| p.screening == "pending" || rechecking(p, suggestions.get(&p.id), goal)).map(|(at, p)| (rank(p), at)).collect();
     // Stable: within a group the library's own order holds.
     queue.sort_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    in_order(queue.into_iter().map(|(_, at)| at).collect(), order, |at| papers[*at].year)
+    in_order(queue.into_iter().map(|(_, at)| at).collect(), order, |at| papers[*at])
 }
 
 /// 筛选's queue and what its page counts, worked out together in one pass: the window keeps it until the papers, the
@@ -377,11 +385,24 @@ mod tests {
     fn the_queue_by_year_keeps_its_own_order_within_one() {
         let year = |id: &str, year: Option<i32>| Paper { year, ..paper(id, "pending") };
         let papers = [year("a", Some(2021)), year("b", None), year("c", Some(2024)), year("d", Some(2021)), year("e", Some(2019))];
-        let ids = |order: &str| in_order(papers.iter().collect(), order, |p: &&Paper| p.year).iter().map(|p| p.id.as_str()).collect::<String>();
-        assert_eq!((ids(""), ids("year-desc"), ids("year-asc"), ids("impact-desc")), ("abcde".into(), "cadeb".into(), "eadcb".into(), "abcde".into()));
+        let ids = |order: &str| in_order(papers.iter().collect(), order, |p: &&Paper| *p).iter().map(|p| p.id.as_str()).collect::<String>();
+        assert_eq!((ids(""), ids("year-desc"), ids("year-asc"), ids("title-asc")), ("abcde".into(), "cadeb".into(), "eadcb".into(), "abcde".into()));
         // Every order has a key of its own, and the first is the queue as it is made.
         assert_eq!(ORDERS[0].0, "");
         assert_eq!(ORDERS.iter().map(|(key, _)| *key).collect::<BTreeSet<_>>().len(), ORDERS.len());
+    }
+
+    /// By impact factor the journals the table knows come first, the highest first; the papers of one journal, and
+    /// those of journals it does not know (or of none), stay as the queue had them.
+    #[test]
+    fn the_queue_by_impact_factor_keeps_its_own_order_within_one() {
+        let of = |id: &str, journal: &str, year: i32| Paper { journal: journal.into(), year: Some(year), ..paper(id, "pending") };
+        let papers = [of("a", "PLoS One", 2021), of("b", "No Such Journal Anywhere", 2020), of("c", "Nature", 2022), of("d", "", 2023), of("e", "PLOS ONE", 2019), of("f", "Nature", 2018)];
+        let ids = |order: &str| in_order(papers.iter().collect(), order, |p: &&Paper| *p).iter().map(|p| p.id.as_str()).collect::<String>();
+        assert_eq!(ids("impact-desc"), "cfaebd");
+        // The queue itself follows it, and every order the page offers is one `in_order` knows.
+        assert_eq!(queue(papers.iter(), &HashMap::new(), "", "impact-desc").iter().map(|p| p.id.as_str()).collect::<String>(), "cfaebd");
+        assert!(ORDERS.iter().skip(1).all(|(key, _)| ids(key) != "abcdef"));
     }
 
     /// What the page counts is what going through the queue says, whatever the papers and the suggestions are.
@@ -400,7 +421,7 @@ mod tests {
         }
         let all: Vec<&Paper> = papers.iter().collect();
         let now = |p: &Paper| suggestions.get(&p.id).filter(|s| s.made_for(goal));
-        for order in ["", "year-desc", "year-asc"] {
+        for order in ORDERS.map(|(key, _)| key) {
             let standing = Standing::of(&all, &suggestions, goal, order);
             let queue = queue(papers.iter(), &suggestions, goal, order);
             assert_eq!(standing.queue.iter().map(|&at| &papers[at].id).collect::<Vec<_>>(), queue.iter().map(|p| &p.id).collect::<Vec<_>>());

@@ -246,6 +246,17 @@ pub fn menu_place(from: Bounds<Pixels>, side: MenuSide, height: Pixels, window: 
     }
 }
 
+/// How tall a menu may be in a window with `room` for one: by a button (`by_opener`) no more than `MENU_MOST`, so that
+/// it stays by the button and a long list of things to pick from is a card, not a wall; under the pointer all the
+/// room there is, since a right click's menu is commands, each one row, and the last of them is as much a part of
+/// it as the first. Never more than the room.
+pub fn menu_most(by_opener: bool, room: Pixels) -> Pixels {
+    if by_opener { px(MENU_MOST).min(room) } else { room }
+}
+
+/// The most a menu by a button is tall.
+const MENU_MOST: f32 = 520.;
+
 /// How much a model takes in, as a menu offers it: left to the program, with what that comes to, or one of the usual windows.
 fn context_items(profile: &ai::Profile, cmd: impl Fn(usize) -> Cmd, items: &mut Vec<MenuItem>) {
     let guessed = compact::window(&ai::Profile { context: 0, ..profile.clone() });
@@ -859,8 +870,16 @@ impl Workspace {
 #[cfg(test)]
 mod menu_tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{Menu, MenuKind, MenuSide, menu_place};
+    use super::{Menu, MenuKind, MenuSide, menu_most, menu_place};
     use gpui::{Bounds, Corner, ScrollHandle, point, px, size};
+
+    /// A right click's menu may take the window's whole room, so that its last row is in sight with the first; one
+    /// by a button ends at 520 px, and neither is taller than the window has room for.
+    #[test]
+    fn a_menu_under_the_pointer_is_as_tall_as_the_window_lets_it() {
+        assert_eq!((menu_most(false, px(844.)), menu_most(true, px(844.))), (px(844.), px(520.)));
+        assert_eq!((menu_most(false, px(400.)), menu_most(true, px(400.))), (px(400.), px(400.)));
+    }
 
     #[test]
     fn an_item_stands_under_the_lines_drawn_over_it() {

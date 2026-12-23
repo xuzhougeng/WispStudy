@@ -419,6 +419,7 @@ impl Workspace {
         let titles = &lib.screen.titles;
         let rows = lib.title_rows(&words);
         let prompt = ai::translation_prompt(&self.settings.translation_prompt);
+        let order = crate::screen::order_now(&lib.info.screen_order);
         range
             .filter_map(|i| {
                 let paper = rows.get(i)?;
@@ -437,7 +438,7 @@ impl Workspace {
                         move |this, ev: &ClickEvent, window, cx| this.run(Cmd::Titles(Do::Tick(id.clone(), ev.modifiers().shift)), window, cx)
                     }))
                     .child(crate::extract::tick_box(ticked, true));
-                let mut about: Vec<String> = vec![paper.journal.clone(), paper.year.map(|y| y.to_string()).unwrap_or_default()];
+                let mut about: Vec<String> = vec![crate::screen::journal_said(paper, order), paper.year.map(|y| y.to_string()).unwrap_or_default()];
                 about.retain(|part| !part.is_empty());
                 // What the assistant suggested, where it has: the title pass may follow it or not.
                 let advice = lib.current_suggestion(&paper.id).map(|s| ui::status_chip(&s.verdict, &tf!("建议{}", "Suggests {}", label(&SCREENINGS, &s.verdict))));
