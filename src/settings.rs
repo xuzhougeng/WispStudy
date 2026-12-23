@@ -24,6 +24,7 @@ use wisp_core::provider::{self, Provider};
 use wisp_core::provider_text::Field;
 use wisp_core::libraries;
 use wisp_core::ocr;
+use wisp_core::page_color;
 use wisp_core::settings::{Language, Spacing, Task, TextWidth};
 use wisp_core::storage;
 use wisp_core::update::{self, Release};
@@ -1146,7 +1147,7 @@ impl Workspace {
     }
 
     /// Use the light or the dark colours: the chosen one, else the system's.
-    pub fn apply_appearance(&mut self, window: &mut Window) {
+    pub fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = match self.settings.appearance.as_str() {
             "light" => false,
             "dark" => true,
@@ -1155,6 +1156,8 @@ impl Workspace {
         theme::set_dark(dark);
         theme::set_high_contrast(self.settings.high_contrast);
         theme::set_work_animation(self.settings.work_animation);
+        // 页面颜色 may follow the window's.
+        self.sync_page_color(cx);
         window.refresh();
     }
 
@@ -1828,6 +1831,7 @@ impl Workspace {
             None,
             [
                 row(crate::i18n::tc("appearance.theme", "主题"), Some(t("跟随系统时，随系统的浅色 / 深色模式切换。").into()), segmented("appearance", vec![(t("跟随系统"), set("")), (t("浅色"), set("light")), (t("深色"), set("dark"))], mode, self, cx)).into_any_element(),
+                row(t("PDF 页面颜色"), Some(t("夜间是深色纸面、浅色字，图和照片保持原来的颜色；跟随外观时，深色外观下用夜间。只改变读的时候，截图、导出和发给模型的页面不变。").into()), segmented("pdf-color", page_color::CHOICES.into_iter().map(|(key, label)| (t(label), Cmd::PdfColor(key.to_string()))).collect(), page_color::CHOICES.iter().position(|(key, _)| *key == self.settings.pdf_color).unwrap_or(0), self, cx)).into_any_element(),
                 row(t("文献列表"), Some(t("紧凑显示更多文献，舒适增加行间留白。").into()), segmented("density", vec![(t("紧凑"), density("compact")), (t("标准"), density("")), (t("舒适"), density("comfortable"))], density_index, self, cx)).into_any_element(),
                 row(t("期刊分区"), Some(tf!("文献列表的「分区」列显示哪一种分区。数据随应用附带：{}。", "Which partition the list's Zone column shows. The data comes with the app: {}.", t(wisp_core::journals::EDITIONS)).into()), segmented("journal-zone", vec![(t("中科院"), zone("")), (t("新锐"), zone("xr")), (t("JCR"), zone("jcr"))], zone_index, self, cx)).into_any_element(),
                 row(t("收起长摘要和笔记"), Some(t("文献详情里只显示它们的开头三行，正文 PDF 和附件不用往下翻；点标题展开。").into()), switch("fold-long", self.settings.fold_long).on_click(self.on(Cmd::ToggleFoldLong, cx))).into_any_element(),
@@ -1899,7 +1903,7 @@ impl Workspace {
                 .child(note(t("仅调整应用内显示，PDF 页面和导出文档的排版保持原样。")).flex_1().min_w(px(200.)).max_w_full())
                 .child(link_button("font-reset", t("恢复默认字体与字号")).on_click(self.on(Cmd::ResetTypography, cx))))
             .child(self.reading_appearance_page(cx))
-            .child(group(None, vec![row(t("恢复全部外观设置"), Some(t("恢复主题、字体、对比度、列表密度和阅读排版。").into()), button("appearance-reset", t("恢复默认")).on_click(self.on(Cmd::ResetAppearance, cx))).into_any_element()]))
+            .child(group(None, vec![row(t("恢复全部外观设置"), Some(t("恢复主题、PDF 页面颜色、字体、对比度、列表密度和阅读排版。").into()), button("appearance-reset", t("恢复默认")).on_click(self.on(Cmd::ResetAppearance, cx))).into_any_element()]))
             .into_any_element()
     }
 

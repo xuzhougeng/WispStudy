@@ -5,6 +5,7 @@
 use gpui::{BoxShadow, Font, FontFallbacks, Hsla, Pixels, Rgba, SharedString, hsla, point, px, rgb};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use wisp_core::page_color::{Inks, PageColor};
 use wisp_core::settings::{self, DEFAULT_FONT_SIZE, ReadingAppearance};
 
 pub const UI_FONT: &str = if cfg!(target_os = "linux") { "Noto Sans" } else { ".SystemUIFont" };
@@ -232,19 +233,47 @@ impl Theme {
     pub fn removed_ground() -> Hsla { if dark() { hsla(5. / 360., 0.75, 0.6, 0.18) } else { hsla(5. / 360., 0.8, 0.5, 0.1) } }
     pub fn found() -> Hsla { if dark() { hsla(0.15, 0.9, 0.55, 0.26) } else { hsla(0.15, 1., 0.5, 0.3) } }
     pub fn found_current() -> Hsla { if dark() { hsla(0.07, 0.95, 0.55, 0.5) } else { hsla(0.07, 1., 0.55, 0.5) } }
+    /// 页面颜色: what white and black of a PDF's page are drawn as (`page_color::tint`), the same as on the phones
+    /// (`ios/WispStudy/Screens/PDFFollow.swift`) and the same in either set: the page is the reader's choice, not the window's.
+    pub fn page_inks(color: PageColor) -> Inks {
+        match color {
+            PageColor::Plain => Inks { ground: [255; 3], ink: [0; 3] },
+            PageColor::Sepia => Inks { ground: [0xF4, 0xEC, 0xD8], ink: [0; 3] },
+            PageColor::Night => Inks { ground: [0x1E; 3], ink: [0xE0; 3] },
+        }
+    }
+    /// The page itself where nothing is drawn on it, and words set on it.
+    pub fn page_ground(color: PageColor) -> Hsla { let [r, g, b] = Self::page_inks(color).ground.map(u32::from); c(r << 16 | g << 8 | b) }
+    pub fn page_ink(color: PageColor) -> Hsla { let [r, g, b] = Self::page_inks(color).ink.map(u32::from); c(r << 16 | g << 8 | b) }
+    /// What the pages lie on: the window's own, but where that is light round a coloured page it would be the
+    /// brightest thing in sight, so there it follows the page.
+    pub fn page_surround(color: PageColor) -> Hsla {
+        match color {
+            PageColor::Sepia if !dark() => c(0xE6DECB),
+            PageColor::Night if !dark() => c(0x0F0F0F),
+            _ => Self::bg_sunken(),
+        }
+    }
+    /// The edge of a page: round a dark one a light window's line would be a bright frame.
+    pub fn page_line(color: PageColor) -> Hsla { if color == PageColor::Night && !dark() { c(0x3A3A3A) } else { Self::line() } }
     /// The sentence being read aloud on a PDF page: a rule of neutral ink under each of its lines over a
     /// faint wash of it. Not a fill of the accent (a selection's), of a highlight's colours or a search
     /// hit's yellow, so what is read and what is selected, marked or found tell apart where they meet.
-    /// The page is white in either set, so the same in both.
-    pub fn spoken() -> Hsla { hsla(220. / 360., 0.18, 0.28, 0.08) }
-    pub fn spoken_line() -> Hsla { hsla(220. / 360., 0.18, 0.28, 0.62) }
+    /// What is marked on a page goes by the page's own colour, whichever set the window is in.
+    pub fn spoken(page: PageColor) -> Hsla { if page == PageColor::Night { hsla(220. / 360., 0.3, 0.8, 0.14) } else { hsla(220. / 360., 0.18, 0.28, 0.08) } }
+    pub fn spoken_line(page: PageColor) -> Hsla { if page == PageColor::Night { hsla(220. / 360., 0.3, 0.8, 0.7) } else { hsla(220. / 360., 0.18, 0.28, 0.62) } }
+    /// Words selected on a page: on a dark one the accent's bright tone, in a light window too.
+    pub fn page_selection(page: PageColor) -> Hsla { if page == PageColor::Night { c(accent_now().bright).opacity(0.36) } else { Self::selection() } }
     pub fn selection() -> Hsla { Self::accent().opacity(if dark() { 0.36 } else { 0.22 }) }
-    /// A highlight on a PDF page, by a key of `annotation::COLORS` (anything else as the first): the page is white in either set, so the same in both.
+    /// A highlight laid over words, by a key of `annotation::COLORS` (anything else as the first), the same in both sets.
     pub fn highlight(key: &str) -> Hsla { let (h, s, l) = highlight_hue(key); hsla(h / 360., s, l, 0.32) }
+    /// The same on a PDF page.
+    pub fn page_highlight(key: &str, page: PageColor) -> Hsla { let ink = Self::highlight(key); if page == PageColor::Night { Hsla { a: 0.38, ..ink } } else { ink } }
     /// The same colour as a swatch to choose it by, solid on the menu's own background.
     pub fn highlight_swatch(key: &str) -> Hsla { let (h, s, l) = highlight_hue(key); hsla(h / 360., s, l + if dark() { 0.04 } else { 0. }, 1.) }
     /// An underline on a PDF page.
     pub fn underline_mark() -> Hsla { hsla(215. / 360., 0.85, 0.48, 0.9) }
+    pub fn page_underline(page: PageColor) -> Hsla { if page == PageColor::Night { hsla(215. / 360., 0.9, 0.66, 0.95) } else { Self::underline_mark() } }
     /// Words a manuscript writes in a colour (`[words]{color=red}`, a key of `tint::INKS` or `#rrggbb`): on the light
     /// set what a Word file has (`tint::ink`, a text box's ink), lifted on the dark one so they read there.
     pub fn written_ink(key: &str) -> Hsla {
@@ -264,17 +293,17 @@ impl Theme {
         if key == "gray" { return hsla(0., 0., 0.62, 1.) }
         Self::highlight_swatch(key)
     }
-    /// A sticky note folded on a PDF page: soft paper, a darker edge and mark. The page is white in either set.
+    /// A sticky note folded on a PDF page: soft paper, a darker edge and mark, on a page of any colour.
     pub fn note_paper() -> Hsla { hsla(46. / 360., 0.95, 0.78, 1.) }
     pub fn note_edge() -> Hsla { hsla(40. / 360., 0.6, 0.45, 0.55) }
     pub fn note_ink() -> Hsla { hsla(35. / 360., 0.7, 0.25, 1.) }
     /// The handles of a box chosen on a PDF page: white squares ringed in the accent, which stand out from
-    /// the page and from the box's own colour, whatever it is. The page is white in either set.
+    /// the page and from the box's own colour, whatever either is.
     pub fn handle_fill() -> Hsla { hsla(0., 0., 1., 1.) }
     pub fn handle_ring() -> Hsla { Self::accent() }
     /// A text box on a PDF page, by keys of `annotation::TEXT_FILLS` / `TEXT_BORDERS` / `TEXT_INKS` (anything else
     /// as the default's): a pale fill the words read on, an edge in the highlight's tone, words dark enough for
-    /// the page. The page is white in either set, so the same in both; `none` is no colour at all.
+    /// it. The same in both sets; `none` is no colour at all (on a page of another colour: `page_text_ink`).
     pub fn text_fill(key: &str) -> Hsla {
         match key {
             "none" => hsla(0., 0., 1., 0.),
@@ -296,6 +325,13 @@ impl Theme {
             "red" | "orange" | "green" | "blue" | "purple" => { let (h, s, _) = highlight_hue(key); hsla(h / 360., s.min(0.85), 0.38, 1.) }
             _ => hsla(0., 0., 0.1, 1.),
         }
+    }
+    /// A text box's edge and words on a page of this colour: at night a black edge, and words with no fill of their own
+    /// under them, would go into the ground, so they are light there. On a fill they stay as they are chosen.
+    pub fn page_text_border(key: &str, page: PageColor) -> Hsla { if page == PageColor::Night && key == "black" { hsla(0., 0., 0.78, 1.) } else { Self::text_border(key) } }
+    pub fn page_text_ink(key: &str, fill: &str, page: PageColor) -> Hsla {
+        let ink = Self::text_ink(key);
+        if page == PageColor::Night && fill == "none" { hsla(ink.h, ink.s, if ink.s > 0. { 0.7 } else if ink.l < 0.3 { 0.88 } else { 0.62 }, 1.) } else { ink }
     }
     /// The off state of a switch and the groove of a segmented control.
     /// A QR code's modules and its ground: dark on light in either appearance, since that is what a scanner reads.

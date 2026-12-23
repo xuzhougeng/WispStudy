@@ -330,6 +330,7 @@ impl Workspace {
             }
         }
         for (label, also, value) in [("跟随系统", "system", ""), ("浅色", "light", "light"), ("深色", "dark", "dark")] { made("palette", tf!("外观：{}", "Appearance: {}", t(label)), &format!("外观 主题 {label} appearance theme {also}"), "", Cmd::SetAppearance(value.into())) }
+        for (key, label) in wisp_core::page_color::CHOICES { made("palette", tf!("PDF 页面颜色：{}", "PDF page color: {}", t(label)), &format!("页面颜色 底色 背景 护眼 夜间 深色 反色 {label} page color background sepia night dark invert {key}"), "", Cmd::PdfColor(key.into())) }
         made("compass", t("新手引导").to_string(), "新手引导 教程 上手 tour getting started onboarding", "", Cmd::Tour(crate::tour::Do::Begin));
         for page in SettingsPage::shown() { made(page.icon(), tf!("设置 › {}", "Settings › {}", page.title()), "设置 settings", if page == SettingsPage::General { "settings" } else { "" }, Cmd::OpenSettings(page)) }
         // A setting itself, by its name or a word it is known by (`settings_find.rs`): its page opens with the row marked.

@@ -116,7 +116,7 @@ impl Workspace {
         // Who writes here is this installation's, kept beside the file (`Workspace::new`).
         read.device = self.settings.device.clone();
         let before = std::mem::replace(&mut self.settings, read);
-        self.apply_appearance(window);
+        self.apply_appearance(window, cx);
         self.apply_typography(window, cx);
         if before.obsidian != self.settings.obsidian { self.watch_vault(cx) }
         if before.connectors != self.settings.connectors { self.connect_all(cx) }

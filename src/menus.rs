@@ -69,6 +69,8 @@ pub enum MenuKind {
     PdfPages,
     /// How large the PDF's pages are drawn.
     PdfZoom,
+    /// 页面颜色 of the PDFs (`page_color::CHOICES`), from the zoom's menu and ⋯.
+    PdfColor,
     /// Whether the PDF is shown twice, side by side or one over the other.
     PdfSplit,
     /// The tools the PDF's bar had no room for on its one line (`Workspace::more_items`).
@@ -331,6 +333,12 @@ impl Workspace {
         [(t("保存译文（Word）…"), true), (t("保存译文（Markdown）…"), false)].map(|(label, word)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::SaveFacing(file.to_string(), word) })
     }
 
+    /// 页面颜色 as one row, with the one chosen; its menu has them all.
+    fn color_item(&self) -> MenuItem {
+        let chosen = wisp_core::page_color::CHOICES.into_iter().find(|(key, _)| self.settings.pdf_color == *key).map(|(_, label)| t(label).into());
+        MenuItem { label: t("页面颜色…").into(), checked: false, note: chosen, cmd: Cmd::OpenMenu(MenuKind::PdfColor) }
+    }
+
     /// What the PDF's bar had no room for (`Library::bar_level`, a level of `detail::BAR_NO_TOOLS` …), under its ⋯:
     /// the same things by the same names, the ones in use ticked.
     fn more_items(&self, items: &mut Vec<MenuItem>, breaks: &mut Vec<usize>, cx: &App) {
@@ -356,6 +364,7 @@ impl Workspace {
             items.push(ticked(t("适应整页"), view.zoom() == Zoom::FitPage, Cmd::PdfZoom(ZoomTo::Set(Zoom::FitPage))));
             items.push(ticked(t("裁去白边"), self.settings.pdf_trim, Cmd::PdfTrim));
             items.push(ticked(t("顺时针旋转本页"), view.page_turned(), Cmd::PdfTurn));
+            items.push(self.color_item());
         }
         if level >= crate::detail::BAR_NO_TOOLS {
             // Floating, the tools are in their column at the page's edge already.
@@ -548,6 +557,7 @@ impl Workspace {
                 }
                 breaks.push(items.len());
                 items.push(MenuItem { label: t("裁去白边").into(), checked: self.settings.pdf_trim, note: None, cmd: Cmd::PdfTrim });
+                items.push(self.color_item());
                 breaks.push(items.len());
                 // Any size between, typed.
                 items.push(MenuItem { label: t("自定义缩放…").into(), checked: false, note: None, cmd: Cmd::AskPdfZoom });
@@ -570,6 +580,7 @@ impl Workspace {
                 if kept.0.is_some() { items.push(MenuItem { label: t("保存播客音频（WAV）…").into(), checked: false, note: None, cmd: Cmd::SavePodcast(paper.clone(), true) }) }
                 if kept.1.is_some() { items.push(MenuItem { label: t("保存播客稿子（Markdown）…").into(), checked: false, note: None, cmd: Cmd::SavePodcast(paper.clone(), false) }) }
             }
+            MenuKind::PdfColor => items.extend(wisp_core::page_color::CHOICES.map(|(key, label)| MenuItem { label: t(label).into(), checked: self.settings.pdf_color == key, note: None, cmd: Cmd::PdfColor(key.to_string()) })),
             MenuKind::PlaySpeed => {
                 let speed = wisp_core::playback::speed(self.settings.play_speed);
                 for (index, each) in wisp_core::playback::SPEEDS.into_iter().enumerate() {

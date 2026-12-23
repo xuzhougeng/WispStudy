@@ -481,6 +481,8 @@ pub enum Cmd {
     AskPdfZoom,
     /// 裁白边 on or off, for every PDF.
     PdfTrim,
+    /// 页面颜色 of every PDF: a key of `page_color::CHOICES`.
+    PdfColor(String),
     /// 页面总览 of the PDF on show, on or off: all its pages small, to go to one.
     PdfOverview,
     /// The find bar of the PDF on show: opened with the keyboard in it, or put away.
@@ -1269,7 +1271,7 @@ impl Workspace {
             Cmd::SetAppearance(value) => {
                 self.settings.appearance = value;
                 self.save_settings(cx);
-                self.apply_appearance(window);
+                self.apply_appearance(window, cx);
             }
             Cmd::SetFontFamily(slot, value) => self.set_font_family(slot, value, window, cx),
             Cmd::SetFontSize(value) => {
@@ -1307,12 +1309,12 @@ impl Workspace {
             Cmd::ToggleHighContrast => {
                 self.settings.high_contrast = !self.settings.high_contrast;
                 self.save_settings(cx);
-                self.apply_appearance(window);
+                self.apply_appearance(window, cx);
             }
             Cmd::ToggleWorkAnimation => {
                 self.settings.work_animation = !self.settings.work_animation;
                 self.save_settings(cx);
-                self.apply_appearance(window);
+                self.apply_appearance(window, cx);
             }
             Cmd::TogglePetTalk => {
                 self.settings.pet_talk = !self.settings.pet_talk;
@@ -1326,7 +1328,7 @@ impl Workspace {
                 self.dismiss_font_picker(window, cx);
                 self.save_settings(cx);
                 self.apply_typography(window, cx);
-                self.apply_appearance(window);
+                self.apply_appearance(window, cx);
             }
             Cmd::SetDensity(value) => {
                 self.settings.density = value;
@@ -2142,6 +2144,7 @@ impl Workspace {
                 self.modal = Some(Modal::PdfZoom(percent));
             }
             Cmd::PdfTrim => self.set_trim(!self.settings.pdf_trim, cx),
+            Cmd::PdfColor(choice) => self.set_page_color(choice, cx),
             Cmd::PdfZoom(to) => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.tab == Tab::Pdf || lib.split) && let Some(pdf) = lib.pdf.clone() {
                     // A fit chosen is the one the next paper opens at; a percentage stays with this paper.

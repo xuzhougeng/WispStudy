@@ -106,6 +106,7 @@ const ROWS: &[Entry] = &[
     on("自动检查更新", General, "update version 更新 版本"),
     on("自动下载更新", General, "update download 更新 下载"),
     Entry { label: "主题", context: Some("appearance.theme"), page: Appearance, within: Within::Page, words: "theme dark light 深色 浅色 夜间 暗色 dark mode 跟随系统" },
+    on("PDF 页面颜色", Appearance, "page color background sepia night dark invert 底色 背景 护眼 夜间 反色 原色 跟随外观"),
     on("文献列表", Appearance, "density compact comfortable 紧凑 舒适 密度 行距"),
     on("期刊分区", Appearance, "journal zone partition 分区 中科院 JCR 新锐"),
     on("收起长摘要和笔记", Appearance, "fold abstract notes 摘要 折叠"),
