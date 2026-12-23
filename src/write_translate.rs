@@ -831,7 +831,7 @@ impl Workspace {
             if name { names.insert(key.clone()); }
             if prompts.insert(key.clone(), prompt).is_some() { continue }
             batch.total += 1;
-            batch.jobs.push_back(Job { key, text: text.to_string(), papers: 1 });
+            batch.jobs.push_back(Job { key, text: text.to_string(), papers: 1, prompt: String::new() });
         }
         let prompt = bilingual::prompt(language);
         lib.writing.translate.run = Some(Run { manuscript: id.to_string(), language: language.to_string(), prompts, names, run: TranslationRun { batch, model: profile.labelled(), profile, prompt, workers }, again });
@@ -1628,7 +1628,7 @@ impl Workspace {
                         run.prompts.insert(key.clone(), Self::translate_prompt(language, sent, name, &rules));
                         if name { run.names.insert(key.clone()); }
                         run.run.batch.total += 1;
-                        Job { key, text: sent.trim().to_string(), papers: 1 }
+                        Job { key, text: sent.trim().to_string(), papers: 1, prompt: String::new() }
                     }
                 };
                 run.run.batch.jobs.push_front(job);

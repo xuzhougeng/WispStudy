@@ -102,7 +102,8 @@ impl Workspace {
             let Some(run) = self.lib.as_mut().and_then(|lib| match which { Run::Papers => lib.translation_run.as_mut(), Run::Facing => lib.facing_run.as_mut() }) else { return };
             if run.batch.working.len() >= run.workers { return }
             let Some(job) = run.batch.take() else { return };
-            let (profile, prompt) = (run.profile.clone(), run.prompt.clone());
+            // A paragraph with terms of its own is asked under them (`Batch::under`).
+            let (profile, prompt) = (run.profile.clone(), if job.prompt.is_empty() { run.prompt.clone() } else { job.prompt.clone() });
             self.translate_text(&job.text, &profile, &prompt, true, false, cx);
             let lib = self.lib.as_mut().unwrap();
             let run = match which { Run::Papers => lib.translation_run.as_mut(), Run::Facing => lib.facing_run.as_mut() }.unwrap();

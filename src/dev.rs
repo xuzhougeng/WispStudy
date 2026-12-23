@@ -2436,8 +2436,49 @@ impl Workspace {
                 }
                 "translate" if arg == "stop" => Some(Cmd::StopBatchTranslation),
                 // `facing` shows the pages with their paragraphs translated beside the PDF and starts translating (or puts
-                // it away), `facing:run` translates what is not translated yet, `facing:stop` stops.
-                "facing" => Some(match arg { "run" => Cmd::FacingRun, "stop" => Cmd::FacingStop, "inplace" => Cmd::FacingPlace(true), "beside" => Cmd::FacingPlace(false), _ => Cmd::ToggleFacing }),
+                // it away), `facing:run` translates what is not translated yet, `facing:stop` stops. Of the file on show:
+                // `facing:redo;<n>` translates its n-th paragraph anew, `facing:edit;<n>` opens 修改译文 on it and
+                // `facing:own;<n>;<words>` writes those as its translation (none: the model's again), `facing:go;<n>` goes
+                // to it, `facing:piece;<n>` opens its menu and `facing:remarks` the list of those to look at;
+                // `facing:terms` opens 术语 (`facing:terms;<word>` with that word to settle), `facing:term;<word>;<said>`
+                // settles one without the dialog, `facing:ask` asks the model for the paper's own and `facing:close` closes
+                // either dialog.
+                "facing" => {
+                    let file = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map(|view| view.read(cx).resource_id().to_string()).unwrap_or_default();
+                    let mut parts = arg.splitn(3, ';');
+                    let (what, first, second) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+                    let at = first.parse().unwrap_or(0);
+                    match what {
+                        "run" => Some(Cmd::FacingRun),
+                        "stop" => Some(Cmd::FacingStop),
+                        "inplace" => Some(Cmd::FacingPlace(true)),
+                        "beside" => Some(Cmd::FacingPlace(false)),
+                        "redo" => Some(Cmd::FacingRedo(file, at)),
+                        "edit" => Some(Cmd::FacingEdit(file, at)),
+                        "go" => Some(Cmd::FacingGo(file, at)),
+                        "own" => {
+                            self.own_facing(&file, at, second, cx);
+                            None
+                        }
+                        "piece" | "remarks" => {
+                            self.open_menu(if what == "piece" { MenuKind::FacingPiece(file, at) } else { MenuKind::FacingRemarks(file) }, point(px(700.), px(160.)), cx);
+                            return;
+                        }
+                        "terms" => Some(Cmd::FacingTerms(file, first.to_string())),
+                        "close" => Some(Cmd::CloseModal),
+                        "term" => {
+                            self.open_facing_terms(file, first, cx);
+                            if let Some(Modal::FacingTerms { said, .. }) = self.modal.as_ref() { said.clone().update(cx, |input, cx| input.set_text(second, cx)) }
+                            self.submit_facing_term(cx);
+                            Some(Cmd::CloseModal)
+                        }
+                        "ask" => {
+                            self.settle_terms(&file, false, cx);
+                            None
+                        }
+                        _ => Some(Cmd::ToggleFacing),
+                    }
+                }
                 "translate" => Some(Cmd::ToggleTranslation),
                 // `profile:1` shows the second provider on 设置 › AI › 模型.
                 "profile" => Some(Cmd::SelectProvider(arg.parse().unwrap_or(0))),

@@ -2,7 +2,7 @@
 //! the original's place, or beside the original on pages twice as wide. What is written is what the library has kept;
 //! nothing is asked of a model (`wisp_core::inplace::kept_pdf`).
 
-use crate::app::{Cmd, Pick, Translated, Workspace};
+use crate::app::{Cmd, Pick, Workspace};
 use crate::i18n::t;
 use crate::ui;
 use gpui::Context;
@@ -20,7 +20,8 @@ impl Workspace {
         let Some(resource) = lib.files.iter().find(|f| f.id == file) else { return };
         let Some(paper) = lib.paper(&resource.paper_id) else { return };
         let passages = facing.passages.clone();
-        let said: Vec<Option<String>> = (0..passages.len()).map(|at| match lib.translations.get(facing.keys.get(at)?) { Some(Translated::Done(text)) => Some(text.clone()), _ => None }).collect();
+        // What each paragraph shows (`Facing::said`): the person's own words for it before a model's.
+        let said: Vec<Option<String>> = (0..passages.len()).map(|at| facing.said(at, &lib.translations).map(|(text, _)| text.to_string())).collect();
         if said.iter().all(Option::is_none) { return self.say(t("这篇还没有译好的段落，没有可保存的译文。"), cx) }
         let source = lib.store.file_path(resource);
         let stem = wisp_core::archive::file_stem(&paper.title.chars().take(80).collect::<String>(), "paper");

@@ -170,7 +170,7 @@ impl Workspace {
     }
 
     /// Write the glossary and read it again; a failure is said.
-    fn glossary_write(&mut self, cx: &mut Context<Self>, write: impl FnOnce(&mut wisp_core::store::Store) -> anyhow::Result<()>) -> bool {
+    pub(crate) fn glossary_write(&mut self, cx: &mut Context<Self>, write: impl FnOnce(&mut wisp_core::store::Store) -> anyhow::Result<()>) -> bool {
         let Some(lib) = self.lib.as_mut() else { return false };
         let result = write(&mut lib.store).and_then(|_| lib.store.glossary());
         cx.notify();

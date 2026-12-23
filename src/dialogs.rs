@@ -117,6 +117,7 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        self.focus_facing_terms(window, cx);
         let modal = self.modal.as_ref()?;
         let error = ui::error_line(&self.modal_error);
         let footer = |confirm: &str, danger: bool, this: &Self, cx: &mut Context<Self>| {
@@ -490,6 +491,9 @@ impl Workspace {
                 .child(ui::dialog_title(t("我的版面")))
                 .child(body().child(self.render_own_layouts(rows, window, cx)).child(error))
                 .child(footer(t("保存"), false, self, cx)),
+
+            Modal::FacingEdit { source, words, .. } => self.render_facing_edit(source, words, window, cx),
+            Modal::FacingTerms { file, word, said, rows, .. } => self.render_facing_terms(file, word, said, rows, window, cx),
 
             Modal::Range { key, low, high } => {
                 let impact = *key == FilterKey::Impact;

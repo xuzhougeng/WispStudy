@@ -117,6 +117,12 @@ pub enum Modal {
     PaperTag { id: String, tag: String, name: Entity<TextInput> },
     /// The two ends of a filter by year or by impact factor (`FilterKey::Year`, `FilterKey::Impact`); either may be left empty.
     Range { key: FilterKey, low: Entity<TextInput>, high: Entity<TextInput> },
+    /// 修改译文 (`facing_look.rs`): a paragraph of a file's translation, by its place among the file's, as the
+    /// paper has it, and its translation to write by hand.
+    FacingEdit { file: String, at: usize, source: String, words: Entity<TextInput> },
+    /// 术语 of the paper a file is of: a word of the paper and how it is translated, to set, over the terms the
+    /// paper holds. `focus` until the field to type in was focused.
+    FacingTerms { file: String, word: Entity<TextInput>, said: Entity<TextInput>, rows: Vec<crate::facing_look::TermRow>, focus: bool },
     /// 跳到第几页: the page of the PDF on show to go to, of `count`.
     PdfPage { page: Entity<TextInput>, count: usize },
     /// 自定义缩放: the percentage the PDF on show is drawn at.
@@ -729,6 +735,8 @@ impl Workspace {
                 let (id, tag, name) = (id.clone(), tag.clone(), text(name, cx));
                 self.retag_paper(id, tag, name, window, cx);
             }
+            Modal::FacingEdit { .. } => self.submit_facing_edit(window, cx),
+            Modal::FacingTerms { .. } => self.submit_facing_term(cx),
             Modal::PdfPage { page, count } => {
                 let (typed, count) = (text(page, cx), *count);
                 match crate::library::page_typed(&typed, count) {
