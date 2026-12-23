@@ -405,7 +405,7 @@ impl Workspace {
                 if kept.1.is_some() { items.push(plain(t("保存播客稿子（Markdown）…"), Cmd::SavePodcast(paper.clone(), false))) }
             }
             part(items, breaks);
-            items.push(plain(t("在新窗口中阅读"), Cmd::PaperWindow(paper.clone())));
+            items.push(plain(t("在阅读窗口中打开"), Cmd::PaperWindow(paper.clone())));
             if !self.settings.pdf_tools_floating {
                 items.push(plain(t("用系统应用打开"), Cmd::OpenFile(view.resource_id().to_string())));
                 items.push(plain(crate::ui::reveal_label(), Cmd::RevealFile(view.resource_id().to_string())));

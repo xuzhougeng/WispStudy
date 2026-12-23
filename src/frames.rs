@@ -1,13 +1,12 @@
-//! Where the windows stand on the screens: the library's window and the papers' own (`reader.rs`) open where they
-//! stood, on the screen they stood on, and where they are moved to is kept in `session.json`. What is read of the
+//! Where the windows stand on the screens: the library's window and the windows papers are read in (`reader.rs`)
+//! open where they stood, on the screen they stood on, and where they are moved to is kept in `session.json`. What is read of the
 //! system is here; on which screen a window opens and where on it is `wisp_core::screens`.
 
 use crate::app::Workspace;
 use gpui::*;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
-use wisp_core::screens::{self, Frame, PaperFrame, Screen};
+use wisp_core::screens::{self, Frame, Screen};
 use wisp_core::settings::Session;
 
 /// The library's window when its place was never kept, and the least it can be.
@@ -25,10 +24,8 @@ const AT_REST: Duration = Duration::from_millis(400);
 pub struct Frames {
     /// The library's window.
     pub window: Frame,
-    /// The paper's window moved last, as a window among others: the next one opens there.
+    /// The window of a tab moved out (移到单独窗口) that was moved last, as a window among others: the next one opens there.
     pub reader: Frame,
-    /// The papers' windows, by paper. One that closed may still be here; the windows that are open say which count.
-    pub readers: HashMap<String, Frame>,
     /// The reading window (`reading.rs`): it opens where it last stood.
     pub reading: Frame,
     /// The write that waits for a moved window to come to rest.
@@ -104,27 +101,25 @@ impl Workspace {
         (self.frames.window, self.frames.reader, self.frames.reading) = (kept.window, kept.reader, kept.tabs);
         cx.observe_window_bounds(window, |this, window, cx| {
             let frame = frame_of(window, cx);
-            this.frame_moved(None, frame, cx);
+            this.frame_moved(frame, cx);
         })
         .detach();
     }
 
-    /// A window was moved, sized, or made to fill its screen: the library's, or a paper's.
-    pub(crate) fn frame_moved(&mut self, paper: Option<&str>, frame: Frame, cx: &mut Context<Self>) {
-        match paper {
-            None => self.frames.window = self.frames.window.moved(frame),
-            Some(paper) => {
-                let frame = self.frames.readers.get(paper).map_or(frame.clone(), |before| before.moved(frame));
-                if frame.kept() { self.frames.reader = Frame { state: String::new(), ..frame.clone() } }
-                self.frames.readers.insert(paper.to_string(), frame);
-            }
-        }
+    /// The library's window was moved, sized, or made to fill its screen.
+    pub(crate) fn frame_moved(&mut self, frame: Frame, cx: &mut Context<Self>) {
+        self.frames.window = self.frames.window.moved(frame);
         self.frame_due(cx);
     }
 
-    /// The reading window was moved or sized.
-    pub(crate) fn reading_moved(&mut self, frame: Frame, cx: &mut Context<Self>) {
-        self.frames.reading = self.frames.reading.moved(frame);
+    /// A window of papers was moved or sized: the reading window, which opens there again, or one a tab was moved
+    /// out to, where the next such window opens (as a window among others, whatever this one fills now).
+    pub(crate) fn reader_moved(&mut self, moved: AnyWindowHandle, frame: Frame, cx: &mut Context<Self>) {
+        if self.reading.map(AnyWindowHandle::from) == Some(moved) {
+            self.frames.reading = self.frames.reading.moved(frame);
+        } else if frame.kept() {
+            self.frames.reader = Frame { state: String::new(), ..frame };
+        }
         self.frame_due(cx);
     }
 
@@ -136,19 +131,13 @@ impl Workspace {
         }));
     }
 
-    /// Where a paper's window opens. One of the last session's: where it stood. A new one: where such a window was
-    /// last moved to, a step aside from one that stands there still, and with no place kept in the middle of
-    /// another screen than this window's while there is one, so the paper is read beside the library.
-    pub(crate) fn paper_opening(&self, kept: Option<&Frame>, window: &Window, cx: &App) -> (WindowBounds, Option<DisplayId>, Frame) {
-        match kept {
-            Some(kept) => opening(kept, READER_SIZE, READER_LEAST, None, &[], cx),
-            None if scripted() => opening(&Frame::default(), READER_SIZE, READER_LEAST, None, &[], cx),
-            None => {
-                let open = self.lib.iter().flat_map(|lib| &lib.windows).filter(|open| !open.tab);
-                let taken: Vec<Frame> = open.filter_map(|open| self.frames.readers.get(&open.paper).cloned()).collect();
-                opening(&self.frames.reader, READER_SIZE, READER_LEAST, window.display(cx).map(|display| display.id()), &taken, cx)
-            }
-        }
+    /// Where the window of a tab moved out opens (`Workspace::tab_apart`): where such a window was last moved to, a
+    /// step aside from the windows that stand there (`taken`: the one it was moved out of), and with no place kept
+    /// in the middle of another screen than `away_from` (that window's) while there is one, so the two are read
+    /// side by side.
+    pub(crate) fn apart_opening(&self, away_from: Option<DisplayId>, taken: &[Frame], cx: &App) -> (WindowBounds, Option<DisplayId>) {
+        let (bounds, display, _) = if scripted() { opening(&Frame::default(), READER_SIZE, READER_LEAST, None, taken, cx) } else { opening(&self.frames.reader, READER_SIZE, READER_LEAST, away_from, taken, cx) };
+        (bounds, display)
     }
 
     /// Where a window of papers opens that is not one paper's: where `kept` says it stood, and never kept, in the
@@ -158,12 +147,10 @@ impl Workspace {
         opening(kept, READER_SIZE, READER_LEAST, window.display(cx).map(|display| display.id()), &[], cx)
     }
 
-    /// The windows as `session.json` keeps them. The library's window and where a paper's opens are kept whatever
-    /// the settings say; the papers read in windows of their own belong to where the window was (`restore`).
+    /// The windows as `session.json` keeps them. Where the library's window and the windows of papers stand is kept
+    /// whatever the settings say; the tabs of the reading window belong to where the window was (`restore`).
     pub(crate) fn frames_into(&self, session: &mut Session, restore: bool, cx: &App) {
         (session.window, session.reader, session.tabs) = (self.frames.window.clone(), self.frames.reader.clone(), self.frames.reading.clone());
-        let Some(lib) = self.lib.as_ref().filter(|_| restore) else { return };
-        // A tab of the reading window is a file handed over, not a window of this library's: it does not come back.
-        session.readers = lib.windows.iter().filter(|open| !open.tab).map(|open| PaperFrame { paper: open.paper.clone(), file: open.view.read(cx).resource_id().to_string(), frame: self.frames.readers.get(&open.paper).cloned().unwrap_or_default() }).collect();
+        if restore { (session.tab_papers, session.tab_on) = self.tabs_kept(cx) }
     }
 }

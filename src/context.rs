@@ -242,8 +242,8 @@ impl Workspace {
                 } else if let Some(file) = lib.book_file(id) {
                     items.push(item(&tf!("打开 {}", "Open {}", t(wisp_core::flowing::label(&file.format))), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
                 }
-                // Its PDF in a window of its own, the library's window left free (#194).
-                if pdf.is_some() { items.push(item(t("在新窗口中阅读"), Cmd::PaperWindow(id.clone()))) }
+                // Its PDF in a tab of the reading window, the library's window left free (#194, #874).
+                if pdf.is_some() { items.push(item(t("在阅读窗口中打开"), Cmd::PaperWindow(id.clone()))) }
                 items.push(item(t("查看信息"), Cmd::OpenPaper(id.clone(), Tab::Info)));
                 items.push(item(t("就这篇提问"), Cmd::OpenPaper(id.clone(), Tab::Ask)));
                 items.push(item(t("从这篇出发探索…"), Cmd::Explore(crate::explore::Do::Start(vec![id.clone()]))));

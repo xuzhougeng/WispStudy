@@ -1311,7 +1311,8 @@ impl Workspace {
                 }
                 // `shot:<file.png>` writes the window as it is drawn to a picture, without the screen:
                 // the frame is rendered off it. macOS only.
-                // `window` reads the paper on show in a window of its own, `window:<n>` the n-th paper of the list; `windowshot:<file.png>` draws the last such window.
+                // `window` reads the paper on show in a tab of the reading window, `window:<n>` the n-th paper of the list; `windowshot:<file.png>` draws
+                // the window the last of them is read in, `windowshot:apart;<file.png>` the window of the last tab moved out (`tabs:apart;<n>`).
                 "window" if arg.is_empty() => self.lib.as_ref().and_then(|l| l.selected.clone()).map(Cmd::PaperWindow),
                 "window" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::PaperWindow(l.papers[i].id.clone()))),
                 // `windowkey:cmd-f`: a key as the last paper window hears it.
@@ -1347,7 +1348,8 @@ impl Workspace {
                     return;
                 }
                 // The reading window (reading.rs), which `openfile:<path>` opens: `tabs:turn;<n>` reads its n-th tab,
-                // `tabs:close;<n>` closes it, `tabs:main` shows the paper read in this window, `tabs:shelve` opens
+                // `tabs:close;<n>` closes it, `tabs:apart;<n>` moves it out to a window of its own, `tabs:menu;<n>` opens its menu (a right click),
+                // `tabs:main` shows the paper read in this window, `tabs:shelve` opens
                 // 收进文献库's menu and `tabs:into;<name>` takes the library of that name in it (`tabs:new` 新建文献库…),
                 // `tabs:sat;<minutes>` has the tab read for that much longer; `tabs:say` prints its tabs. In the tab read,
                 // `tabs:pick;<from>;<to>` selects glyphs of its first page (after a `windowshot:` has drawn it), `tabs:mark`
@@ -1372,6 +1374,8 @@ impl Workspace {
                         open.update(cx, |reader, window, cx| match what.as_str() {
                             "turn" => reader.turn(arg.parse().unwrap_or(0), window, cx),
                             "close" => reader.close(arg.parse().unwrap_or(0), window, cx),
+                            "apart" => reader.apart(arg.parse().unwrap_or(0), window, cx),
+                            "menu" => reader.open_menu(arg.parse().unwrap_or(0), point(px(120.), px(40.)), cx),
                             "main" => reader.show_in_main(window, cx),
                             "reveal" => reader.reveal(window, cx),
                             "shelve" => reader.shelve(window, cx),
@@ -1402,9 +1406,13 @@ impl Workspace {
                 // that is not scripted (`frames::scripted` reads it before there is a window). Nothing to do here.
                 "stand" => return,
                 "windowshot" => {
+                    let (apart, arg) = arg.strip_prefix("apart;").map_or((false, arg), |rest| (true, rest));
                     let path = PathBuf::from(arg);
                     // Untyped: a typed handle would hold the window's root view, which drawing it needs.
-                    let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)).or(self.reading.map(AnyWindowHandle::from)) else { eprintln!("windowshot: no paper window"); return };
+                    let gathered = self.reading.map(AnyWindowHandle::from);
+                    let moved_out = self.lib.iter().chain(self.parked.iter()).flat_map(|l| l.windows.iter()).map(|w| AnyWindowHandle::from(w.window)).rfind(|w| Some(*w) != gathered);
+                    let handle = if apart { moved_out } else { self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)).or(gathered) };
+                    let Some(handle) = handle else { eprintln!("windowshot: no paper window"); return };
                     cx.defer(move |cx| {
                         handle.update(cx, |_, window, cx| {
                             let Some((width, height, mut pixels)) = window.render_offscreen(cx) else { return eprintln!("windowshot: this platform cannot render off the screen") };
