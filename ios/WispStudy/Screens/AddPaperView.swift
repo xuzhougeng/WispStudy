@@ -30,7 +30,15 @@ struct AddPaperSheet: View {
     @State private var tag = ""
     /// The chosen library's tags, as the computer said them (or as kept for the extension).
     @State private var tags: [String] = []
+    /// 收这一页: the address open in the app's web view, and the last page kept there.
+    @State private var opened: OpenedPage?
+    @State private var lastKept: String?
     @FocusState private var focused: Bool
+
+    struct OpenedPage: Identifiable {
+        let url: URL
+        var id: String { url.absoluteString }
+    }
 
     enum Phase: Equatable {
         case editing
@@ -54,11 +62,23 @@ struct AddPaperSheet: View {
             Form {
                 librarySection
                 inputSection
+                if editable, file == nil, !peer.isDemo, KeepingFields.holdsPage(text), let url = PageAddress.first(in: text) {
+                    Section {
+                        Button { focused = false; lastKept = nil; opened = OpenedPage(url: url) } label: { Label("在这里打开，收眼前这一页", systemImage: "doc.viewfinder") }
+                            .disabled(!ready)
+                            .accessibilityIdentifier("open-page")
+                    } footer: {
+                        Text("靠脚本显示的网页、点开的弹窗，电脑自己读不到：在这里打开，看到要收的内容后点「收这一页」。")
+                    }
+                }
                 if file == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     KeepingFields(whole: $whole, tag: $tag, tags: tags, page: KeepingFields.holdsPage(text))
                         .disabled(!editable)
                 }
                 progress
+            }
+            .fullScreenCover(item: $opened, onDismiss: followKept) { page in
+                PageKeeper(url: page.url, keep: keepPage)
             }
             .navigationTitle(Text("添加文献"))
             .navigationBarTitleDisplayMode(.inline)
@@ -361,6 +381,27 @@ struct AddPaperSheet: View {
         if item.unread { phase = .reading(item.id); return }
         phase = .following(item.id, sent: false)
         model.deliverOutbox()
+        follow()
+    }
+
+    /// A page kept in the web view: an item of the outbox, sent at once when the computer is there. A sentence when not.
+    private func keepPage(_ page: ReadPage) -> String? {
+        guard let target else { return Self.words(.unreadable) }
+        do {
+            let item = try model.outbox.add(page: page, library: target, tag: tag)
+            model.lastAdded = target.id
+            lastKept = item.id
+            model.deliverOutbox()
+            return nil
+        } catch {
+            return Self.words(error as? OutboxStore.Refusal ?? .unreadable)
+        }
+    }
+
+    /// The web view closed: the sheet follows the last page kept in it.
+    private func followKept() {
+        guard let lastKept, let item = model.outbox.item(lastKept) else { return }
+        phase = .following(lastKept, sent: item.state != .waiting)
         follow()
     }
 

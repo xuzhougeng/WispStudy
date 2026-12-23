@@ -313,6 +313,43 @@ final class OutboxTests: XCTestCase {
         withExtendedLifetime(peer) {}
     }
 
+    private let shown = ReadPage(url: "https://lab.example.org/2026", html: "<!DOCTYPE html><html><body><main><h1>一年综述</h1><p>湿实验绕不开。</p></main></body></html>",
+                                 article: ReadArticle(title: "一年/综述", site: "实验室", date: "2026-12-17", text: "一年综述\n湿实验绕不开。", links: ["https://doi.org/10.1000/one"]))
+
+    @MainActor
+    func testAPageKeptAsItWasShownIsSentAsAFileWithItsAddress() async throws {
+        let peer = try peer()
+        let outbox = outbox()
+        let item = try outbox.add(page: shown, library: roots, tag: " 知识库 ")
+        XCTAssertFalse(item.unread, "read already")
+        XCTAssertEqual(OutboxStore(room: "room-a", root: root).item(item.id), item, "kept as it is")
+        XCTAssertEqual([item.file, item.shownName], ["一年-综述.html", "一年/综述"])
+        await outbox.deliverNow(peer: peer)
+        XCTAssertEqual(outbox.item(item.id)?.state, .done)
+        let heads = relay.heads.filter { $0["do"].text == "put" }
+        XCTAssertFalse(heads.isEmpty)
+        XCTAssertTrue(heads.allSatisfy { $0["page"]["url"].text == shown.url && $0["tag"].text == "知识库" }, "every part names the page")
+        XCTAssertEqual(desk.bytes[item.id], Data(shown.html.utf8))
+        XCTAssertTrue(desk.added.isEmpty)
+        withExtendedLifetime(peer) {}
+    }
+
+    @MainActor
+    func testAComputerThatTakesNoPageIsSentItsWords() async throws {
+        let peer = try peer()
+        let outbox = outbox()
+        desk.refusePuts = true
+        let item = try outbox.add(page: shown, library: roots, tag: "知识库")
+        await outbox.deliverNow(peer: peer)
+        XCTAssertEqual(outbox.item(item.id)?.state, .done)
+        XCTAssertEqual(desk.added.map(\.text), [shown.url])
+        XCTAssertNotEqual(desk.added.first?.id, item.id, "the computer keeps its refusal by the upload's id")
+        let head = try XCTUnwrap(relay.heads.first { $0["do"].text == "add" })
+        XCTAssertEqual([head["article"]["title"].text, head["article"]["text"].text, head["tag"].text], [shown.article.title, shown.article.text, "知识库"])
+        XCTAssertEqual(head["whole"].bool, true)
+        withExtendedLifetime(peer) {}
+    }
+
     @MainActor
     func testAFileTheComputerHoldsWholeIsAskedForWhatBecameOfIt() async throws {
         let peer = try peer()

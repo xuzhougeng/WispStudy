@@ -23,7 +23,7 @@ wisp import_zotero -l L-实际ID --path /path/to/Zotero/zotero.sqlite --zotero-l
 wisp import_zotero -l L-实际ID --path /path/to/Zotero/zotero.sqlite --zotero-collections "植物/根"
 ```
 
-`import_pdf` 支持递归导入文件夹，子文件夹名称转为标签；EPUB 也用它导入，题目、作者等取自书里自带的信息；`--paper-id` 可将单个 PDF 附到已有文献。离线提取 DOI 和全文，未补全的题目用文件名，不自动联网查询元数据。已有记录保留，回收站条目跳过，相同条目的相同附件内容只保存一次；内容完全相同的文件换了名字再导入，算作已持有它的那篇文献，不新建记录。
+`import_pdf` 支持递归导入文件夹，子文件夹名称转为标签；EPUB 也用它导入，题目、作者等取自书里自带的信息；单个 Word（.docx）、Markdown、文本和网页（.html）文件同样可以导入，文件夹里只收 PDF 和 EPUB；`--paper-id` 可将单个文件附到已有文献。离线提取 DOI 和全文，未补全的题目用文件名，不自动联网查询元数据。已有记录保留，回收站条目跳过，相同条目的相同附件内容只保存一次；内容完全相同的文件换了名字再导入，算作已持有它的那篇文献，不新建记录。
 
 `import_references` 按内容识别题录文件的格式（BibTeX、RIS、EndNote 的文库 `.enl`、`.enw` 和 XML、PubMed 的 `.nbib`、Web of Science、RefWorks、NoteExpress、CSL JSON）。EndNote 的 `.enl` 文库和 XML 旁边有 `.Data` 文件夹时，EndNote 为各条题录存的 PDF 一起复制进来、附到各自的文献上，结果里的 `pdfs` 写着新增和已有的数目，`missing` 列出 EndNote 记着但找不到的文件；文件夹不在旁边时有 `folderMissing`，放在一起再导入一次即可。其余格式只收题录。`import_zotero` 复用桌面的只读迁移流程，复制可访问的本地 PDF；默认导入个人库和所有群组库，`--zotero-library` 只导入其中一个（「我的文库」、群组名称，或 `list_zotero_libraries` 列出的 `id`；名称对不上时报错并列出有哪些），`--zotero-collections` 只导入其中几个分类（分类路径如 `植物/根`、名称或分类 `id`，几个时写 JSON 数组；每个含其子分类）。建议先退出 Zotero，详见 [Zotero 导入](ZOTERO.md)。这些本地导入不联网、不移动源文件。
 
@@ -97,13 +97,13 @@ wisp search_fulltext --help             # 一个工具的参数
 | `list_notes` | 只读列出一个文献库的笔记，和电脑上「笔记」页一样是一张表：文献自己的笔记，以及 PDF 上写了东西的标注（批注、高亮、下划线；没写字的方框和截图标记不算）。可按 `--paper-id`、`--kind`（`notes`、`comments`、`highlights`、`underlines`）、`--query` 筛选，用 `--limit`（默认 100，最多 500）、`--offset` 分页；返回每条的类型、文献、附件、页码、原文 `quote`、笔记 `note`、颜色和时间，以及筛类型之前各类的条数 `counts`。手机的「笔记」读的就是它；内置助手不用它（标注用 `list_pdf_annotations` 读） |
 | `list_podcasts` | 只读列出一个文献库里做好的播客，最近做的在前，每篇文献一档（最新的那档）：文献的 `paperId`、题目、作者、期刊、年份，声音附件 `sound`（附件 ID `file`、字节数 `bytes`、时长 `seconds`、做好的时间 `at`）和对话稿附件的 ID `script`。可按 `--paper-id` 筛选，`--limit`（默认 100，最多 500；0 只要 `total`）、`--offset` 分页。声音是 WAV（16 位单声道 PCM，24000 Hz）。手机的「播客」读的就是它；内置助手不用它 |
 | `read_podcast` | 只读：一篇文献（`--paper-id`）最新一档播客的对话稿，一轮一条：`host`（0 女主持小星，1 男主持阿潮）、`name`、`text`，以及这一轮在声音里大约从第几秒到第几秒（`start`、`end`；声音里没有标记，按字数和换人时的停顿估出来）；也带着 `list_podcasts` 的那些字段。手机播放时用它让对话稿跟着声音走 |
-| `read_book` | 只读：一篇文献的 EPUB 读成的内容（`--paper-id`，几个 EPUB 时用 `--resource-id` 指定），手机上读书用的就是它：每一段的文字和样式、目录、每一页从第几段开始。整本书一次给出，可能有几 MB；只要文字用 `read_fulltext` |
+| `read_book` | 只读：一篇文献的 EPUB（没有时是 Word、Markdown、文本或网页正文）读成的内容（`--paper-id`，几个 EPUB 时用 `--resource-id` 指定），手机上读书用的就是它：每一段的文字和样式、目录、每一页从第几段开始。整本书一次给出，可能有几 MB；只要文字用 `read_fulltext` |
 | `read_pdf_translation` | 只读：电脑上「对照译文」已经译好的一份 PDF（`--paper-id`，`--file-id` 省略时是这篇的全文 PDF）的译文，一段一条：页码 `page`、这段在页上的位置 `rect`（`[左, 上, 右, 下]`，从页的左上角量起，单位是点）、原文的字号 `size`、是不是标题 `heading`、译文 `text`；还有一共几段 `paragraphs`、译好了几段 `translated`。没译过的段不在里面，这里也不会去译。手机的「对照译文」读的就是它；内置助手不用它 |
 | `create_citing_library` | 把引用一篇文献的文献建成新文献库（`--library`、`--paperId`）：按 `list_citing` 的办法取 `--limit` 篇（默认 100，最多 1000，`--order cited|newest`），连同这篇文献本身放进新库的文献列表，只有题录。`--name` 省略时是「引用：题目」。返回新库 ID；原来的文献库不变 |
 | `create_library` | 新建文献库；`--name` 必填，`--topic`、`--color` 可选（`blue`、`green` 等自带的颜色，或 `#RRGGBB`），返回新库 ID（会创建文件和数据库） |
 | `export_library` | 把整个文献库导出为 `.wispstudy` 文件，`--path` 必填，已有文件不覆盖；`--attachments false` 不带 PDF 等附件 |
 | `import_library` | 把另一个 Wisp Study 导出的 `.wispstudy` 文件（或改名前的 `.wisppaper` 文件）导入为新文献库，`--path` 必填（会创建文件和数据库） |
-| `import_pdf` | 复制本地 PDF、EPUB 或递归导入文件夹，`--path` 必填；单文件可用 `--paper-id` 附到已有条目（会改动文献库） |
+| `import_pdf` | 复制本地 PDF、EPUB、Word、Markdown、文本、网页文件，或递归导入文件夹（只收其中的 PDF 和 EPUB），`--path` 必填；单文件可用 `--paper-id` 附到已有条目（会改动文献库） |
 | `import_references` | 导入本地的题录文件（BibTeX、RIS、EndNote、PubMed 等），`--path` 必填，按内容识别格式（会改动文献库） |
 | `import_zotero` | 从本机 `zotero.sqlite` 迁移文献、笔记、标签和 PDF，`--path` 必填；`--zotero-library` 只导入其中一个文献库，`--zotero-collections` 只导入其中几个分类（会改动目标文献库） |
 | `list_zotero_libraries` | 列出本机 `zotero.sqlite` 里的个人库和群组库，各有 `id`、名称和会导入的条目数；以及各文献库的分类（`collections`：`id`、`path`、所属文献库 `library` 和含子分类的条目数），`--path` 必填（只读） |

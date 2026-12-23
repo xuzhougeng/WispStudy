@@ -257,6 +257,17 @@ impl TextStyle {
     }
 }
 
+/// Where marked words stand in a file of running text: the piece of the book it is read into, the cell of a table (0
+/// for any other piece), and the bytes. What they say is kept beside it (`Annotation::quote`), and is what they are
+/// found by when a later build reads the file into other pieces (`epub::Book::marked`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Place {
+    pub piece: usize,
+    pub cell: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Annotation {
@@ -281,6 +292,9 @@ pub struct Annotation {
     /// A picture's file, relative to the library folder (`/` separated); empty for every other mark.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub picture: String,
+    /// Where the words stand in a file of running text (`flowing`), which has no page to measure `boxes` on; `None` on a PDF.
+    #[serde(skip)]
+    pub place: Option<Place>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -290,16 +304,16 @@ impl Store {
     /// library; trashed papers retain their marks but are not exposed here.
     pub fn pdf_annotations(&self, paper: &str, resource: &str) -> Result<Vec<Annotation>> {
         let mut stmt = self.db.prepare(
-            "SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, fill, border, ink, size, file FROM (
-               SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, '' AS fill, '' AS border, '' AS ink, 0.0 AS size, '' AS file FROM pdf_annotations
+            "SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, fill, border, ink, size, file, place FROM (
+               SELECT id, paper_id, resource_id, page, kind, quote, boxes_json, note, created_at, updated_at, color, '' AS fill, '' AS border, '' AS ink, 0.0 AS size, '' AS file, place FROM pdf_annotations
                UNION ALL
-               SELECT id, paper_id, resource_id, page, kind, '', '[' || rect_json || ']', note, created_at, updated_at, color, '', '', '', 0.0, '' FROM pdf_shapes
+               SELECT id, paper_id, resource_id, page, kind, '', '[' || rect_json || ']', note, created_at, updated_at, color, '', '', '', 0.0, '', '' FROM pdf_shapes
                UNION ALL
-               SELECT id, paper_id, resource_id, page, 'cut', '', '[' || rect_json || ']', note, created_at, updated_at, '', '', '', '', 0.0, '' FROM pdf_cuts
+               SELECT id, paper_id, resource_id, page, 'cut', '', '[' || rect_json || ']', note, created_at, updated_at, '', '', '', '', 0.0, '', '' FROM pdf_cuts
                UNION ALL
-               SELECT id, paper_id, resource_id, page, 'text', '', '[' || rect_json || ']', note, created_at, updated_at, '', fill, border, ink, size, '' FROM pdf_texts
+               SELECT id, paper_id, resource_id, page, 'text', '', '[' || rect_json || ']', note, created_at, updated_at, '', fill, border, ink, size, '', '' FROM pdf_texts
                UNION ALL
-               SELECT id, paper_id, resource_id, page, 'picture', '', '[' || rect_json || ']', '', created_at, updated_at, '', '', '', '', 0.0, file FROM pdf_pictures)
+               SELECT id, paper_id, resource_id, page, 'picture', '', '[' || rect_json || ']', '', created_at, updated_at, '', '', '', '', 0.0, file, '' FROM pdf_pictures)
              WHERE (?1 = '' OR paper_id = ?1) AND (?2 = '' OR resource_id = ?2)
              AND paper_id NOT IN (SELECT paper_id FROM trashed_papers)
              ORDER BY paper_id, resource_id, page, created_at, id",
@@ -320,7 +334,7 @@ impl Store {
             Ok(Annotation {
                 id: r.get(0)?, paper_id: r.get(1)?, resource_id: r.get(2)?, page: r.get::<_, i64>(3)? as usize, kind,
                 quote: r.get(5)?, boxes: serde_json::from_str(&boxes).map_err(|e| invalid(6, e))?,
-                note: r.get(7)?, color, style, picture: r.get(15)?, created_at: r.get(8)?, updated_at: r.get(9)?,
+                note: r.get(7)?, color, style, picture: r.get(15)?, place: serde_json::from_str(&r.get::<_, String>(16)?).ok(), created_at: r.get(8)?, updated_at: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -336,7 +350,7 @@ impl Store {
         if let Some(existing) = self.pdf_annotations(paper, resource)?.into_iter().find(|a| a.page == page && a.kind == kind && a.quote == quote && a.boxes == boxes) { return Ok(existing) }
         let now = now_iso();
         let color = if kind == Kind::Highlight { COLORS[0] } else { "" };
-        let annotation = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: quote.into(), boxes: boxes.to_vec(), note: String::new(), color: color.into(), style: None, picture: String::new(), created_at: now.clone(), updated_at: now };
+        let annotation = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: quote.into(), boxes: boxes.to_vec(), note: String::new(), color: color.into(), style: None, picture: String::new(), place: None, created_at: now.clone(), updated_at: now };
         self.db.execute(
             "INSERT INTO pdf_annotations (id, paper_id, resource_id, page, kind, quote, boxes_json, note, color, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', ?8, ?9, ?9)",
@@ -345,13 +359,37 @@ impl Store {
         Ok(annotation)
     }
 
+    /// Words marked in a file of running text (`flowing`): highlighted or underlined, `quote` what they say and `place`
+    /// where they stand. `page` counts the pages the file is cut into, as a citation does.
+    pub fn add_text_mark(&mut self, paper: &str, resource: &str, page: usize, kind: Kind, quote: &str, place: &Place) -> Result<Annotation> {
+        let quote = quote.trim();
+        if kind.shape() { bail!("在正文上只能高亮和加下划线。") }
+        if page == 0 || page > i32::MAX as usize || quote.is_empty() || quote.len() > 100_000 || place.end <= place.start { bail!("标注需要选中的文字。") }
+        self.check_flowing(paper, resource)?;
+        if let Some(existing) = self.pdf_annotations(paper, resource)?.into_iter().find(|a| a.kind == kind && a.place.as_ref() == Some(place)) { return Ok(existing) }
+        let now = now_iso();
+        let color = if kind == Kind::Highlight { COLORS[0] } else { "" };
+        let mark = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: quote.into(), boxes: vec![], note: String::new(), color: color.into(), style: None, picture: String::new(), place: Some(place.clone()), created_at: now.clone(), updated_at: now };
+        self.restore_pdf_annotation(&mark)?;
+        Ok(mark)
+    }
+
     fn check_pdf(&self, paper: &str, resource: &str) -> Result<()> {
-        let valid: bool = self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM resources WHERE id = ?1 AND paper_id = ?2 AND lower(format) = 'pdf'
-             AND paper_id NOT IN (SELECT paper_id FROM trashed_papers))", params![resource, paper], |r| r.get(0),
-        )?;
-        if !valid { bail!("PDF 附件不存在或不属于这篇文献。") }
+        if self.format_here(paper, resource)?.as_deref() != Some("pdf") { bail!("PDF 附件不存在或不属于这篇文献。") }
         Ok(())
+    }
+
+    fn check_flowing(&self, paper: &str, resource: &str) -> Result<()> {
+        if !self.format_here(paper, resource)?.is_some_and(|format| crate::flowing::flows(&format)) { bail!("附件不存在、不属于这篇文献，或者不能标注。") }
+        Ok(())
+    }
+
+    /// The format of a file of a paper outside the trash, in lowercase.
+    fn format_here(&self, paper: &str, resource: &str) -> Result<Option<String>> {
+        Ok(self.db.query_row(
+            "SELECT lower(format) FROM resources WHERE id = ?1 AND paper_id = ?2 AND paper_id NOT IN (SELECT paper_id FROM trashed_papers)",
+            params![resource, paper], |r| r.get(0),
+        ).optional()?)
     }
 
     /// A box drawn round part of a page (`rect` its edges), or a sticky note at a spot of it (`rect` that spot twice,
@@ -368,7 +406,7 @@ impl Store {
         let now = now_iso();
         let color = if kind == Kind::Box { BOX_COLOR } else { "" };
         if kind == Kind::Cut && let Some(existing) = self.pdf_annotations(paper, resource)?.into_iter().find(|a| a.kind == kind && a.page == page && a.boxes == [rect]) { return Ok(existing) }
-        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: String::new(), boxes: vec![rect], note: note.trim().into(), color: color.into(), style: None, picture: String::new(), created_at: now.clone(), updated_at: now };
+        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind, quote: String::new(), boxes: vec![rect], note: note.trim().into(), color: color.into(), style: None, picture: String::new(), place: None, created_at: now.clone(), updated_at: now };
         if kind == Kind::Cut {
             self.db.execute(
                 "INSERT INTO pdf_cuts (id, paper_id, resource_id, page, rect_json, note, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
@@ -394,7 +432,7 @@ impl Store {
         style.check()?;
         self.check_pdf(paper, resource)?;
         let now = now_iso();
-        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Text, quote: String::new(), boxes: vec![rect], note: text.into(), color: String::new(), style: Some(style.clone()), picture: String::new(), created_at: now.clone(), updated_at: now };
+        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Text, quote: String::new(), boxes: vec![rect], note: text.into(), color: String::new(), style: Some(style.clone()), picture: String::new(), place: None, created_at: now.clone(), updated_at: now };
         self.db.execute(
             "INSERT INTO pdf_texts (id, paper_id, resource_id, page, rect_json, note, fill, border, ink, size, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
             params![shape.id, paper, resource, page as i64, serde_json::to_string(&rect)?, text, style.fill, style.border, style.ink, style.size as f64, shape.created_at],
@@ -412,7 +450,7 @@ impl Store {
         self.check_pdf(paper, resource)?;
         let file = self.keep_picture(bytes)?;
         let now = now_iso();
-        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Picture, quote: String::new(), boxes: vec![rect], note: String::new(), color: String::new(), style: None, picture: file.clone(), created_at: now.clone(), updated_at: now };
+        let shape = Annotation { id: new_id("A"), paper_id: paper.into(), resource_id: resource.into(), page, kind: Kind::Picture, quote: String::new(), boxes: vec![rect], note: String::new(), color: String::new(), style: None, picture: file.clone(), place: None, created_at: now.clone(), updated_at: now };
         self.db.execute(
             "INSERT INTO pdf_pictures (id, paper_id, resource_id, page, rect_json, file, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
             params![shape.id, paper, resource, page as i64, serde_json::to_string(&rect)?, file, shape.created_at],
@@ -500,13 +538,13 @@ impl Store {
     /// goes back to this. What undo and redo write (`step_pdf_marks`).
     pub fn restore_pdf_annotation(&mut self, mark: &Annotation) -> Result<()> {
         if mark.page == 0 || mark.page > i32::MAX as usize { bail!("PDF 标注需要有效的页码。") }
-        self.check_pdf(&mark.paper_id, &mark.resource_id)?;
+        if mark.place.is_some() { self.check_flowing(&mark.paper_id, &mark.resource_id)? } else { self.check_pdf(&mark.paper_id, &mark.resource_id)? }
         let (id, paper, resource, page, note, made, changed) = (&mark.id, &mark.paper_id, &mark.resource_id, mark.page as i64, &mark.note, &mark.created_at, &mark.updated_at);
         if !mark.kind.shape() {
-            if mark.boxes.is_empty() || mark.quote.trim().is_empty() { bail!("PDF 标注的位置无效。") }
+            if (mark.boxes.is_empty() && mark.place.is_none()) || mark.quote.trim().is_empty() { bail!("PDF 标注的位置无效。") }
             self.db.execute(
-                "INSERT OR REPLACE INTO pdf_annotations (id, paper_id, resource_id, page, kind, quote, boxes_json, note, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![id, paper, resource, page, mark.kind.key(), mark.quote, serde_json::to_string(&mark.boxes)?, note, mark.color, made, changed],
+                "INSERT OR REPLACE INTO pdf_annotations (id, paper_id, resource_id, page, kind, quote, boxes_json, note, color, created_at, updated_at, place) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![id, paper, resource, page, mark.kind.key(), mark.quote, serde_json::to_string(&mark.boxes)?, note, mark.color, made, changed, mark.place.as_ref().map(serde_json::to_string).transpose()?.unwrap_or_default()],
             )?;
             return Ok(());
         }
@@ -1033,8 +1071,36 @@ mod tests {
     }
 
     #[test]
+    fn words_of_a_file_without_pages_are_marked_where_they_stand() {
+        let root = std::env::temp_dir().join(format!("wisp-marks-text-{}", new_id("T")));
+        let mut store = Store::open(&root).unwrap();
+        let paper = store.add_paper(crate::model::Paper { title: "Notes".into(), ..Default::default() }).unwrap();
+        let path = root.join("notes.md");
+        std::fs::write(&path, "# Roots\n\nRoots take up water.").unwrap();
+        let file = store.import_file(&paper.id, &path, "fulltext").unwrap();
+        let place = Place { piece: 1, cell: 0, start: 0, end: 5 };
+        let mut history = History::default();
+        let mark = store.add_text_mark(&paper.id, &file.id, 1, Kind::Highlight, "Roots", &place).unwrap();
+        history.record(Change::between(&[], std::slice::from_ref(&mark)));
+        assert_eq!(store.add_text_mark(&paper.id, &file.id, 1, Kind::Highlight, "Roots", &place).unwrap(), mark, "marked once");
+        store.recolor_pdf_annotation(&file.id, &mark.id, "green").unwrap();
+        store.update_pdf_annotation_note(&file.id, &mark.id, "why").unwrap();
+        let read = store.pdf_annotations(&paper.id, &file.id).unwrap().remove(0);
+        assert_eq!((read.place.as_ref(), read.color.as_str(), read.note.as_str(), read.boxes.len()), (Some(&place), "green", "why", 0));
+        store.step_pdf_marks(&file.id, &mut history, true).unwrap();
+        assert!(store.pdf_annotations("", "").unwrap().is_empty());
+        store.step_pdf_marks(&file.id, &mut history, false).unwrap();
+        assert_eq!(store.pdf_annotations("", "").unwrap(), [mark]);
+        // What is placed on a page has none here.
+        assert!(store.add_pdf_annotation(&paper.id, &file.id, 1, Kind::Highlight, "Roots", &[[0., 0., 1., 1.]]).is_err());
+        assert!(store.add_text_mark(&paper.id, &file.id, 1, Kind::Note, "Roots", &place).is_err());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn what_came_back_is_not_taken_away_by_the_next_undo() {
-        let mark = |id: &str| Annotation { id: id.into(), paper_id: "P".into(), resource_id: "R".into(), page: 1, kind: Kind::Underline, quote: "q".into(), boxes: vec![[0., 0., 1., 1.]], note: String::new(), color: String::new(), style: None, picture: String::new(), created_at: String::new(), updated_at: String::new() };
+        let mark = |id: &str| Annotation { id: id.into(), paper_id: "P".into(), resource_id: "R".into(), page: 1, kind: Kind::Underline, quote: "q".into(), boxes: vec![[0., 0., 1., 1.]], note: String::new(), color: String::new(), style: None, picture: String::new(), place: None, created_at: String::new(), updated_at: String::new() };
         let (all, left) = (vec![mark("a"), mark("b"), mark("c")], vec![mark("b")]);
         let mut history = History::default();
         history.record(Change::between(&[], &all));

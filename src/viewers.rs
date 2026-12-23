@@ -13,6 +13,7 @@ use gpui::*;
 use wisp_core::excerpt::PassageMatch;
 use wisp_core::mindmap::Anchor;
 use wisp_core::model::*;
+use wisp_core::page_color::PageColor;
 use wisp_core::pdfnav;
 use wisp_core::store::Store;
 
@@ -92,10 +93,12 @@ impl Library {
         files.iter().find(|f| f.kind == "fulltext" && f.format == "pdf").or(files.iter().find(|f| f.format == "pdf")).copied()
     }
 
-    /// The paper's main text, a PDF or an EPUB (`book.rs`): the file its text is read from, and so the one a page is cited of.
+    /// The paper's main text, a PDF, an EPUB or another file of running text (`book.rs`): the file its text is read from, and
+    /// so the one a page is cited of. A PDF or an EPUB comes before a file kept beside it as its text (Markdown).
     pub fn main_file(&self, id: &str) -> Option<&PaperFile> {
-        let first = self.paper_files(id).into_iter().find(|f| f.kind == "fulltext" && matches!(f.format.as_str(), "pdf" | "epub"));
-        first.or_else(|| self.main_pdf(id)).or_else(|| self.paper_files(id).into_iter().find(|f| f.format == "epub"))
+        let files = self.paper_files(id);
+        let full = |test: fn(&str) -> bool| files.iter().find(|f| f.kind == "fulltext" && test(&f.format)).copied();
+        full(|format| matches!(format, "pdf" | "epub")).or_else(|| full(wisp_core::flowing::flows)).or_else(|| self.main_pdf(id)).or_else(|| files.iter().find(|f| f.format == "epub").copied())
     }
 
     /// The paper's PDF attachments, in the order `S1`, `S2`, … count them (`Store::attachment_pages`).
@@ -188,7 +191,7 @@ impl Library {
     pub fn pdf_choices(&self, id: &str) -> Vec<(String, String)> {
         let main_id = self.main_file(id).map(|f| f.id.as_str()).unwrap_or_default();
         let main = self.main_file(id).map(|f| (f.id.clone(), tf!("正文 · {}", "Main text · {}", f.title)));
-        let rest = self.paper_files(id).into_iter().filter(|f| f.id != main_id && (f.format == "epub" || f.format == "pdf" && f.kind == "fulltext")).map(|f| (f.id.clone(), format!("{} · {}", f.format.to_uppercase(), f.title))).collect::<Vec<_>>();
+        let rest = self.paper_files(id).into_iter().filter(|f| f.id != main_id && (wisp_core::flowing::flows(&f.format) || f.format == "pdf" && f.kind == "fulltext")).map(|f| (f.id.clone(), format!("{} · {}", t(wisp_core::flowing::label(&f.format)), f.title))).collect::<Vec<_>>();
         let attachments = self.attachments(id).into_iter().enumerate().map(|(i, f)| (f.id.clone(), tf!("附件 S{} · {}", "Attachment S{} · {}", i + 1, f.title)));
         main.into_iter().chain(attachments.filter(|(file, _)| file != main_id)).chain(rest).collect()
     }
@@ -283,6 +286,7 @@ impl Workspace {
             Err(error) => { self.fail(format!("{error:#}"), cx); return None }
         };
         let (zoom, trim) = (zoom.unwrap_or(lib.zoom), self.settings.pdf_trim);
+        let color = PageColor::of(&self.settings.pdf_color, crate::theme::dark());
         let place = place.or_else(|| lib.file_places.get(&file.id).copied());
         let turns = lib.store.page_turns(&file.id).unwrap_or_default();
         let root = lib.store.root().to_path_buf();
@@ -292,6 +296,7 @@ impl Workspace {
             // A file read before, of this paper, opens where it was left, its pages turned as they were.
             pdf.set_turns(turns, cx);
             pdf.set_trim(trim, cx);
+            pdf.set_color(color, cx);
             if let Some(place) = place { pdf.resume(place, cx) }
             pdf
         });
@@ -559,9 +564,35 @@ impl Workspace {
     pub(crate) fn set_trim(&mut self, on: bool, cx: &mut Context<Self>) {
         self.settings.pdf_trim = on;
         self.save_settings(cx);
-        let viewers: Vec<Entity<PdfView>> = self.lib.iter().chain(&self.parked).flat_map(|lib| lib.pdf.iter().chain(lib.beside.iter().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|window| &window.view))).cloned().collect();
-        for view in viewers { view.update(cx, |pdf, cx| pdf.set_trim(on, cx)) }
+        for view in self.pdf_views() { view.update(cx, |pdf, cx| pdf.set_trim(on, cx)) }
         cx.notify();
+    }
+
+    /// Every PDF viewer of this window: the paper's on show, those beside it and kept beside it, the papers' own windows
+    /// and the reading window's tabs, of the library on show and of those at work off screen.
+    fn pdf_views(&self) -> Vec<Entity<PdfView>> {
+        self.lib.iter().chain(&self.parked).flat_map(|lib| lib.pdf.iter().chain(lib.beside.iter().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|window| &window.view))).cloned().collect()
+    }
+
+    /// 页面颜色 chosen: a habit of reading, for every PDF in every window.
+    pub(crate) fn set_page_color(&mut self, choice: String, cx: &mut Context<Self>) {
+        self.settings.pdf_color = choice;
+        self.save_settings(cx);
+        self.sync_page_color(cx);
+        cx.notify();
+    }
+
+    /// The colour after the one the pages are in, for the reading window's one button (it has no menu): 原色, 护眼, 夜间 and
+    /// round again. 跟随外观 goes on from what it comes to, so that a press always shows.
+    pub(crate) fn next_page_color(&mut self, cx: &mut Context<Self>) {
+        let next = match PageColor::of(&self.settings.pdf_color, crate::theme::dark()) { PageColor::Plain => "sepia", PageColor::Sepia => "dark", PageColor::Night => "" };
+        self.set_page_color(next.to_string(), cx);
+    }
+
+    /// The pages are in the colour chosen, as the window's own colours settle it (`PageColor::of`).
+    pub(crate) fn sync_page_color(&self, cx: &mut Context<Self>) {
+        let color = PageColor::of(&self.settings.pdf_color, crate::theme::dark());
+        for view in self.pdf_views() { view.update(cx, |pdf, cx| pdf.set_color(color, cx)) }
     }
 
     /// The map is to come as a column of the viewer worked in: under 分屏 自由 a file split on itself is two viewers,
@@ -1056,21 +1087,24 @@ impl Workspace {
         for other in others { other.update(cx, |pdf, cx| pdf.set_turns(turns.clone(), cx)) }
     }
 
-    fn change_pdf_annotation(&mut self, resource: &str, change: impl FnOnce(&mut Store) -> anyhow::Result<()>, cx: &mut Context<Self>) {
+    pub(crate) fn change_pdf_annotation(&mut self, resource: &str, change: impl FnOnce(&mut Store) -> anyhow::Result<()>, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         // An event queued by an old viewer cannot edit the newly selected PDF: the marks go to the viewers showing their
         // file, every one of them (a paper pinned beside may be the one on show as well).
         let views = lib.views_of(resource, cx);
-        if views.is_empty() { return }
+        // A file of running text is shown by the book instead (`book/marks.rs`).
+        let book = lib.book.as_ref().is_some_and(|book| book.file == resource);
+        if views.is_empty() && !book { return }
         // The file's marks before and after the write are what its undo takes back (`annotation::Change`).
         let before = lib.store.pdf_annotations("", resource).unwrap_or_default();
         match change(&mut lib.store).and_then(|()| lib.store.pdf_annotations("", resource)) {
             Ok(annotations) => {
                 lib.mark_history.entry(resource.to_string()).or_default().record(wisp_core::annotation::Change::between(&before, &annotations));
                 for pdf in views { pdf.update(cx, |pdf, cx| pdf.annotations_saved(annotations.clone(), cx)) }
+                lib.book_marked(resource, &annotations);
                 // 笔记 lists the marks of every file: read again, so its page and its counts say this one.
                 if let Err(error) = lib.notebook_read() { self.fail(format!("{error:#}"), cx) }
-                self.say(t("PDF 标注已保存"), cx);
+                self.say(if book { t("标注已保存") } else { t("PDF 标注已保存") }, cx);
             }
             Err(error) => self.fail(format!("{error:#}"), cx),
         }
@@ -1078,6 +1112,7 @@ impl Workspace {
 
     /// The marks of the files on show were written outside their viewers: read again for every one of them.
     pub(crate) fn marks_anew(&mut self, cx: &mut Context<Self>) {
+        if let Some(lib) = self.lib.as_mut() && let Some(file) = lib.book.as_ref().map(|book| book.file.clone()) && let Ok(marks) = lib.store.pdf_annotations("", &file) { lib.book_marked(&file, &marks) }
         let Some(lib) = self.lib.as_ref() else { return };
         let views: Vec<Entity<PdfView>> = lib.pdf.iter().chain(lib.beside.as_ref().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|w| &w.view)).cloned().collect();
         for view in views {

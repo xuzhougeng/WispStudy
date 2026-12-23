@@ -62,9 +62,15 @@ class OutboxTest {
             return Added.of(addAnswer(text))
         }
 
-        override suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray): Put {
+        /** A computer of before 收这一页: a web page refused once it is all there, and the refusal kept by the upload's id. */
+        var takesPages = true
+        val pages = mutableListOf<Pair<String, String>>()
+
+        override suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray, page: String, tag: String): Put {
             asked += "put $upload ${part.from} ${part.size}"
             if (away) throw PeerError(PeerError.Code.AWAY)
+            pages += page to tag
+            if (!takesPages && name.endsWith(".html") && (part.last || upload in taken)) { taken[upload] = 1; throw PeerError(PeerError.Code.REFUSED) }
             parts += part
             val held = uploads.getOrPut(upload) { ByteArrayOutputStream() }
             if (part.from == held.size().toLong()) held.write(bytes)
@@ -133,6 +139,70 @@ class OutboxTest {
         assertFalse(Keeping.holdsPage("https://doi.org/10.1000/x"))
         assertFalse(Keeping.holdsPage("https://pubmed.ncbi.nlm.nih.gov/32939066/"))
         assertFalse(Keeping.holdsPage("10.1000/x"))
+    }
+
+    private val dialog = "<!DOCTYPE html>\n<html><body><main><h2>一篇精读</h2><p>正文</p></main></body></html>"
+
+    private fun shown(title: String = "一篇/精读：上", url: String = "https://blog.example.org/2026") = ShownPage(url, dialog, ArticleRead(title, "博客", "2026-12-01", "正文", listOf("https://doi.org/10.1/x")))
+
+    @Test
+    fun aPageKeptAsItIsShownIsReadBackAndGoesWithItsAddressAndTag() = test {
+        val box = outbox()
+        val item = box.addPage("L-1", "收集", shown(), tag = " 综述 ")
+        assertEquals("一篇 精读：上.html", item.name)
+        assertEquals("一篇/精读：上", item.shown)
+        assertEquals("https://blog.example.org/2026", item.page)
+        assertEquals(dialog, box.fileOf(item.id)!!.readText())
+        // Ready without the computer or the phone reading its address, and the page itself is not in the list's file.
+        assertFalse(item.needsReading)
+        assertTrue(item.ready)
+        assertEquals(item, outbox()[item.id])
+        assertFalse(File(File(root, room), "items.json").readText().contains("DOCTYPE"))
+        val computer = Computer()
+        box.deliver(computer)
+        assertArrayEquals(dialog.toByteArray(), computer.uploads[item.id]!!.toByteArray())
+        assertEquals(setOf("https://blog.example.org/2026" to "综述"), computer.pages.toSet())
+        assertEquals(2, computer.pages.size)
+        assertEquals(OutboxItem.State.DONE, box[item.id]!!.state)
+        assertFalse(box.fileOf(item.id)!!.exists())
+        // A file goes without either.
+        computer.pages.clear()
+        box.addFile("L-1", "收集", "a.pdf", file(bytes(10)))
+        box.deliver(computer)
+        assertEquals(setOf("" to ""), computer.pages.toSet())
+    }
+
+    @Test
+    fun aComputerThatTakesNoPageIsSentItsWords() = test {
+        val box = outbox()
+        val item = box.addPage("L-1", "收集", shown(), tag = "综述")
+        val computer = Computer().apply { takesPages = false; addError = PeerError(PeerError.Code.BUSY) }
+        assertTrue(box.deliver(computer).isEmpty())
+        assertEquals(OutboxItem.State.FAILED, box[item.id]!!.state)
+        computer.addError = null
+        assertEquals(listOf(item.id), box.deliver(computer).map { it.id })
+        // By the same id both times, which is not the upload's.
+        assertEquals(List(2) { "add ${item.id.reversed()} https://blog.example.org/2026" }, computer.asked.filter { it.startsWith("add") })
+        assertEquals(Keeping(whole = true, tag = "综述"), computer.keepings.last())
+        assertEquals("正文", computer.articles.last()!!.text)
+        assertEquals(OutboxItem.State.DONE, box[item.id]!!.state)
+    }
+
+    @Test
+    fun whatThePagesScriptGives() {
+        assertTrue(ShownPage.waits(parseJson("{\"wait\":true}")))
+        val json = { check: Boolean, text: String -> jsonOf("title" to "题", "site" to "站", "date" to "", "url" to "https://a.example/x", "html" to "<p>字</p>", "text" to text, "links" to listOf("https://b.example/"), "over" to true, "check" to check) }
+        val page = ShownPage.of(json(false, "字"))!!
+        assertFalse(ShownPage.waits(json(false, "字")))
+        assertEquals(listOf("https://a.example/x", "<p>字</p>", "题", "题.html"), listOf(page.url, page.html, page.article.title, page.name))
+        assertEquals("a.example.html", page.copy(article = page.article.copy(title = "")).name)
+        assertNull(ShownPage.of(json(true, "字")))
+        assertNull(ShownPage.of(json(false, "  ")))
+        assertNull(ShownPage.of(null))
+        assertEquals("https://a.example/x", Keeping.pageToOpen("看看 https://a.example/x."))
+        assertEquals("https://a.example/x", Keeping.pageToOpen("https://doi.org/10.1/x https://a.example/x"))
+        assertNull(Keeping.pageToOpen("https://mp.weixin.qq.com/s/abc"))
+        assertNull(Keeping.pageToOpen("https://doi.org/10.1/x"))
     }
 
     @Test
@@ -290,7 +360,7 @@ class OutboxTest {
         val box = outbox()
         val item = box.addFile("L", "库", "a.pdf", file(bytes(1000)))
         val stuck = object : Peer by Computer() {
-            override suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray): Put = Put.Have(0)
+            override suspend fun put(upload: String, library: String, name: String, part: PutPart, bytes: ByteArray, page: String, tag: String): Put = Put.Have(0)
         }
         box.deliver(stuck)
         assertEquals(OutboxItem.State.FAILED, box[item.id]!!.state)

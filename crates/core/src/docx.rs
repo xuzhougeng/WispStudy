@@ -37,6 +37,8 @@ use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::ops::Range;
 
+pub mod reading;
+
 const NOT_DOCX: &str = "这不是 Word 的 .docx 文件（旧的 .doc 和加了密码的文件读不了）。";
 
 // ---- the archive

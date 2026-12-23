@@ -748,7 +748,7 @@ mod tests {
         Annotation {
             id: format!("A-{}", kind.key()), paper_id: "P".into(), resource_id: "R".into(), page: 1, kind, quote: if kind.shape() { String::new() } else { "Roots".into() },
             boxes, note: note.into(), color: if matches!(kind, Kind::Highlight | Kind::Box) { "yellow".into() } else { String::new() },
-            style: (kind == Kind::Text).then(TextStyle::default), picture: String::new(), created_at: "2026-11-20T08:30:00.000Z".into(), updated_at: "2026-11-24T10:05:09.123Z".into(),
+            style: (kind == Kind::Text).then(TextStyle::default), picture: String::new(), place: None, created_at: "2026-11-20T08:30:00.000Z".into(), updated_at: "2026-11-24T10:05:09.123Z".into(),
         }
     }
 

@@ -95,20 +95,21 @@ pub(super) fn read_layout(store: &mut Store, args: &Value) -> Result<Value> {
     Ok(out)
 }
 
-/// `read_book`: an EPUB as a phone draws it (`epub::Book::json`), the file asked for, else the paper's first full text
-/// that is one.
+/// `read_book`: an EPUB, or another file of running text (`flowing`), as a phone draws it (`epub::Book::json`), the file asked for, else the paper's first full text
+/// that is an EPUB, any EPUB of it, or what else of it is read so.
 pub(super) fn read_book(store: &mut Store, args: &Value) -> Result<Value> {
     let paper = store.get_paper(text(args, "paperId")?)?;
     let (files, resource) = (store.paper_files(&paper.id)?, text(args, "resourceId")?.trim());
-    let is_book = |file: &&PaperFile| file.format.eq_ignore_ascii_case(crate::epub::EXTENSION);
+    let is_book = |file: &&PaperFile| crate::flowing::flows(&file.format);
     let file = if resource.is_empty() {
-        files.iter().find(|f| f.kind == "fulltext" && is_book(f)).or_else(|| files.iter().find(is_book)).ok_or_else(|| anyhow!("这篇文献没有 EPUB。"))?
+        let epub = |f: &&PaperFile| f.format == crate::epub::EXTENSION;
+        files.iter().find(|f| f.kind == "fulltext" && epub(f)).or_else(|| files.iter().find(epub)).or_else(|| files.iter().find(|f| f.kind == "fulltext" && is_book(f))).or_else(|| files.iter().find(is_book)).ok_or_else(|| anyhow!("这篇文献没有 EPUB 或其他文字文件。"))?
     } else {
         let file = files.iter().find(|f| f.id == resource).ok_or_else(|| anyhow!("这篇文献没有 {resource} 这个附件。"))?;
-        if !is_book(&file) { bail!("附件「{}」不是 EPUB。", file.title) }
+        if !is_book(&file) { bail!("附件「{}」是 PDF 或不能读成正文的文件。", file.title) }
         file
     };
-    let mut out = crate::epub::Book::open(&store.file_path(file))?.json();
+    let mut out = crate::flowing::open(&store.file_path(file))?.json();
     out["paperId"] = json!(paper.id);
     out["resourceId"] = json!(file.id);
     Ok(out)

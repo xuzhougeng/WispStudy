@@ -190,13 +190,17 @@ final class RelayPeer: Peer, @unchecked Sendable {
     /// A part but the last is answered as a `call` is; the last waits as an `add` does (the computer reads the file, looks
     /// its record up, maybe a PDF), kept to be sent again on another relay until it came.
     func put(_ part: PutPart) async throws -> PutAnswer {
-        let head: JSON = ["do": "put", "upload": .string(part.upload), "library": .string(part.library), "name": .string(part.name),
+        var head: [String: JSON] = ["do": "put", "upload": .string(part.upload), "library": .string(part.library), "name": .string(part.name),
                           "part": ["from": .number(Double(part.from)), "size": .number(Double(part.bytes.count)), "total": .number(Double(part.total)), "sha256": .string(part.sha256), "last": .bool(part.last)]]
+        if let page = part.page {
+            head["page"] = ["url": .string(page)]
+            if !part.tag.isEmpty { head["tag"] = .string(part.tag) }
+        }
         let frame: Frame
         if part.last {
-            frame = try await Link.whole(Link.answer(of: link.stream(head, body: part.bytes, untilEnd: true)))
+            frame = try await Link.whole(Link.answer(of: link.stream(.object(head), body: part.bytes, untilEnd: true)))
         } else {
-            frame = try await Link.whole(Link.answer(of: link.stream(head, body: part.bytes, silence: RelayPeer.answerWait)))
+            frame = try await Link.whole(Link.answer(of: link.stream(.object(head), body: part.bytes, silence: RelayPeer.answerWait)))
         }
         if let error = Link.error(of: frame) { throw error }
         return try Self.putAnswer(frame.head["ok"])

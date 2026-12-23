@@ -69,6 +69,8 @@ pub enum MenuKind {
     PdfPages,
     /// How large the PDF's pages are drawn.
     PdfZoom,
+    /// 页面颜色 of the PDFs (`page_color::CHOICES`), from the zoom's menu and ⋯.
+    PdfColor,
     /// Whether the PDF is shown twice, side by side or one over the other.
     PdfSplit,
     /// The tools the PDF's bar had no room for on its one line (`Workspace::more_items`).
@@ -331,8 +333,15 @@ impl Workspace {
     }
 
     /// The translation of a file as a file of its own (#554).
-    fn facing_save_items(file: &str) -> [MenuItem; 2] {
-        [(t("保存译文（Word）…"), true), (t("保存译文（Markdown）…"), false)].map(|(label, word)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::SaveFacing(file.to_string(), word) })
+    fn facing_save_items(file: &str) -> [MenuItem; 4] {
+        let file = || file.to_string();
+        [(t("保存译文（PDF）…"), Cmd::SaveFacingPdf(file(), false)), (t("保存双语对照（PDF）…"), Cmd::SaveFacingPdf(file(), true)), (t("保存译文（Word）…"), Cmd::SaveFacing(file(), true)), (t("保存译文（Markdown）…"), Cmd::SaveFacing(file(), false))].map(|(label, cmd)| MenuItem { label: label.into(), checked: false, note: None, cmd })
+    }
+
+    /// 页面颜色 as one row, with the one chosen; its menu has them all.
+    fn color_item(&self) -> MenuItem {
+        let chosen = wisp_core::page_color::CHOICES.into_iter().find(|(key, _)| self.settings.pdf_color == *key).map(|(_, label)| t(label).into());
+        MenuItem { label: t("页面颜色…").into(), checked: false, note: chosen, cmd: Cmd::OpenMenu(MenuKind::PdfColor) }
     }
 
     /// What the PDF's bar had no room for (`Library::bar_level`, a level of `detail::BAR_NO_TOOLS` …), under its ⋯:
@@ -360,6 +369,7 @@ impl Workspace {
             items.push(ticked(t("适应整页"), view.zoom() == Zoom::FitPage, Cmd::PdfZoom(ZoomTo::Set(Zoom::FitPage))));
             items.push(ticked(t("裁去白边"), self.settings.pdf_trim, Cmd::PdfTrim));
             items.push(ticked(t("顺时针旋转本页"), view.page_turned(), Cmd::PdfTurn));
+            items.push(self.color_item());
         }
         if level >= crate::detail::BAR_NO_TOOLS {
             // Floating, the tools are in their column at the page's edge already.
@@ -455,7 +465,7 @@ impl Workspace {
             MenuKind::ExploreGround(_) | MenuKind::ExploreIdea(_) => (items, breaks) = self.explore_menu(&kind),
             MenuKind::Add => {
                 items.push(item(t("通过 DOI / PMID / 网址添加…"), Cmd::AddById));
-                items.push(item(t("导入 PDF 或 EPUB…"), Cmd::ImportPdfs));
+                items.push(item(t("导入 PDF、EPUB、Word 等文件…"), Cmd::ImportPdfs));
                 items.push(item(t("导入文件夹…"), Cmd::ImportFolder));
                 items.push(item(t("导入题录文件…"), Cmd::ImportReferences));
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));
@@ -552,6 +562,7 @@ impl Workspace {
                 }
                 breaks.push(items.len());
                 items.push(MenuItem { label: t("裁去白边").into(), checked: self.settings.pdf_trim, note: None, cmd: Cmd::PdfTrim });
+                items.push(self.color_item());
                 breaks.push(items.len());
                 // Any size between, typed.
                 items.push(MenuItem { label: t("自定义缩放…").into(), checked: false, note: None, cmd: Cmd::AskPdfZoom });
@@ -576,6 +587,7 @@ impl Workspace {
                 if kept.0.is_some() { items.push(MenuItem { label: t("保存播客音频（WAV）…").into(), checked: false, note: None, cmd: Cmd::SavePodcast(paper.clone(), true) }) }
                 if kept.1.is_some() { items.push(MenuItem { label: t("保存播客稿子（Markdown）…").into(), checked: false, note: None, cmd: Cmd::SavePodcast(paper.clone(), false) }) }
             }
+            MenuKind::PdfColor => items.extend(wisp_core::page_color::CHOICES.map(|(key, label)| MenuItem { label: t(label).into(), checked: self.settings.pdf_color == key, note: None, cmd: Cmd::PdfColor(key.to_string()) })),
             MenuKind::PlaySpeed => {
                 let speed = wisp_core::playback::speed(self.settings.play_speed);
                 for (index, each) in wisp_core::playback::SPEEDS.into_iter().enumerate() {
@@ -667,6 +679,7 @@ impl Workspace {
                 }
                 breaks.push(items.len());
                 items.push(MenuItem { label: t("其他 OpenAI 兼容服务").into(), checked: false, note: None, cmd: Cmd::AddProvider(String::new()) });
+                items.push(MenuItem { label: t("粘贴配置").into(), checked: false, note: Some(t("地址和 Key、.env、curl").into()), cmd: Cmd::ProviderDraft(crate::provider_draft::Do::Paste) });
             }
             MenuKind::ModelEffort(index) => {
                 let Some(view) = self.settings_view.as_ref() else { return };

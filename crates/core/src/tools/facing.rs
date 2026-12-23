@@ -6,7 +6,7 @@
 use super::text;
 use crate::libraries::LibraryInfo;
 use crate::model::PaperFile;
-use crate::store::{Store, translation_key};
+use crate::store::Store;
 use crate::{ai, pdftext, settings, translation};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -37,9 +37,10 @@ pub(super) fn read_pdf_translation(store: &Store, info: &LibraryInfo, args: &Val
     let file = pdf_of(store, &paper.id, text(args, "fileId")?.trim())?;
     let bytes = std::fs::read(store.file_path(&file)).map_err(|e| anyhow!("读不到这份 PDF：{e}"))?;
     let passages = pdftext::file_marks(bytes).map(|pages| translation::passages(&pages)).unwrap_or_default();
-    let prompts = prompts();
-    let rows: Vec<Value> = passages.iter().filter_map(|passage| {
-        let translated = prompts.iter().find_map(|prompt| store.translation(&translation_key(&passage.text, prompt)).ok().flatten())?;
+    // What the window shows of each: the person's own words, the terms in force, what was made before a term changed.
+    let shown = store.shown_translations(&paper.id, &passages, &prompts())?;
+    let rows: Vec<Value> = passages.iter().zip(shown).filter_map(|(passage, translated)| {
+        let translated = translated?;
         let [left, top, right, bottom] = passage.rect;
         let size = translation::fit(&translated, right - left, bottom - top, passage.size);
         Some(json!({"page": passage.page, "rect": passage.rect, "size": size, "heading": passage.heading, "text": translated}))

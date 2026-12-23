@@ -267,6 +267,8 @@ pub enum Cmd {
     TestNewModel,
     /// One more provider, from a `provider::Preset` key; empty is a service set up by hand.
     AddProvider(String),
+    /// A service read out of a pasted text, not in the settings yet (provider_draft.rs).
+    ProviderDraft(crate::provider_draft::Do),
     AskRemoveProvider(usize),
     RemoveProvider(usize),
     /// One more model of the provider on show, from what its field holds (once tested, or directly when it draws).
@@ -479,6 +481,8 @@ pub enum Cmd {
     AskPdfZoom,
     /// 裁白边 on or off, for every PDF.
     PdfTrim,
+    /// 页面颜色 of every PDF: a key of `page_color::CHOICES`.
+    PdfColor(String),
     /// 页面总览 of the PDF on show, on or off: all its pages small, to go to one.
     PdfOverview,
     /// The find bar of the PDF on show: opened with the keyboard in it, or put away.
@@ -585,6 +589,8 @@ pub enum Cmd {
     FacingTermsAsk,
     /// The translation of a file (its resource id) kept as a file of its own: Word, else Markdown.
     SaveFacing(String, bool),
+    /// The same as a PDF laid out as the original is, beside it on wider pages when true.
+    SaveFacingPdf(String, bool),
     // Custom fields
     ManageFields,
     EditField(String),
@@ -1283,7 +1289,7 @@ impl Workspace {
             Cmd::SetAppearance(value) => {
                 self.settings.appearance = value;
                 self.save_settings(cx);
-                self.apply_appearance(window);
+                self.apply_appearance(window, cx);
             }
             Cmd::SetFontFamily(slot, value) => self.set_font_family(slot, value, window, cx),
             Cmd::SetFontSize(value) => {
@@ -1321,12 +1327,12 @@ impl Workspace {
             Cmd::ToggleHighContrast => {
                 self.settings.high_contrast = !self.settings.high_contrast;
                 self.save_settings(cx);
-                self.apply_appearance(window);
+                self.apply_appearance(window, cx);
             }
             Cmd::ToggleWorkAnimation => {
                 self.settings.work_animation = !self.settings.work_animation;
                 self.save_settings(cx);
-                self.apply_appearance(window);
+                self.apply_appearance(window, cx);
             }
             Cmd::TogglePetTalk => {
                 self.settings.pet_talk = !self.settings.pet_talk;
@@ -1340,7 +1346,7 @@ impl Workspace {
                 self.dismiss_font_picker(window, cx);
                 self.save_settings(cx);
                 self.apply_typography(window, cx);
-                self.apply_appearance(window);
+                self.apply_appearance(window, cx);
             }
             Cmd::SetDensity(value) => {
                 self.settings.density = value;
@@ -1406,6 +1412,7 @@ impl Workspace {
             Cmd::TestModel(index) => self.test_model(index, cx),
             Cmd::TestNewModel => self.test_new_model(cx),
             Cmd::AddProvider(preset) => self.add_provider(&preset, cx),
+            Cmd::ProviderDraft(what) => self.provider_draft(what, cx),
             Cmd::AskRemoveProvider(index) => {
                 let Some(provider) = self.settings.providers.get(index) else { return };
                 let serves: Vec<&str> = Task::ALL.into_iter().filter(|task| provider.models.iter().any(|m| m.id == self.settings.tasks.get(*task))).map(|task| t(task.label())).collect();
@@ -2155,6 +2162,7 @@ impl Workspace {
                 self.modal = Some(Modal::PdfZoom(percent));
             }
             Cmd::PdfTrim => self.set_trim(!self.settings.pdf_trim, cx),
+            Cmd::PdfColor(choice) => self.set_page_color(choice, cx),
             Cmd::PdfZoom(to) => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.tab == Tab::Pdf || lib.split) && let Some(pdf) = lib.pdf.clone() {
                     // A fit chosen is the one the next paper opens at; a percentage stays with this paper.
@@ -2197,6 +2205,7 @@ impl Workspace {
             Cmd::FacingGo(file, at) => self.go_facing(&file, at, cx),
             Cmd::FacingEdit(..) | Cmd::FacingTerms(..) | Cmd::FacingTermPick(..) | Cmd::FacingTermRemove(_) | Cmd::FacingTermsAsk => self.run_facing_dialog(cmd, window, cx),
             Cmd::SaveFacing(file, word) => self.save_facing(&file, word, None, cx),
+            Cmd::SaveFacingPdf(file, both) => self.save_facing_pdf(&file, both, None, cx),
             Cmd::DismissBatchTranslation => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.translation_run.as_ref().is_some_and(|run| !run.batch.running())) { lib.translation_run = None }
             }
@@ -3069,6 +3078,8 @@ impl Workspace {
             // 历史's search: what is typed goes first, then the list.
             let typed = self.lib.as_ref().is_some_and(|lib| !lib.chat(talk).history_find.read(cx).text().is_empty());
             self.run(if typed { Cmd::ClearHistoryFind(talk) } else { Cmd::ToggleHistory(talk) }, window, cx);
+        } else if self.close_book_card(window, cx) {
+            // The card of a mark in a text read here (`book/marks.rs`).
         } else if self.picked.take().is_some() || self.read_letgo(cx) || self.lib.as_mut().is_some_and(Library::unpick) {
         } else if self.lib.as_ref().is_some_and(|l| [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| l.chat(talk).pastes.iter().any(|p| p.preview_open))) {
             if let Some(lib) = self.lib.as_mut() {

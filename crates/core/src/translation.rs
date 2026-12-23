@@ -409,6 +409,31 @@ impl Store {
         Ok(out)
     }
 
+    /// What each paragraph of a paper's file shows, read from the library alone: for a reader that is not the window
+    /// (the phone's, `tools/facing.rs`), which answers the same from what it holds (`Facing::said` there). The
+    /// person's own words for it; else its translation under the terms in force; else the one last shown, made
+    /// before a term changed; else the one under the instructions without any terms. `bases` are the instructions a
+    /// translation may have been asked under, the ones in force first.
+    pub fn shown_translations(&self, paper_id: &str, passages: &[Passage], bases: &[String]) -> Result<Vec<Option<String>>> {
+        let text_keys: Vec<String> = passages.iter().map(|passage| text_key(&passage.text)).collect();
+        let kept = self.passages_kept(&text_keys)?;
+        let (library, own) = (self.glossary()?, self.paper_terms(paper_id)?);
+        let from = glossary::text_language(&terms_text(passages), "en");
+        let tables: Vec<Vec<(String, String)>> = bases.iter().map(|base| terms(&library, &own, from, target(base))).collect();
+        passages.iter().zip(&text_keys).map(|(passage, text_key)| {
+            let kept = kept.get(text_key);
+            if let Some(kept) = kept.filter(|kept| !kept.own.is_empty()) { return Ok(Some(kept.own.clone())) }
+            for (base, pairs) in bases.iter().zip(&tables) {
+                if let Some(said) = self.translation(&translation_key(&passage.text, &instructions(base, &passage.text, pairs)))? { return Ok(Some(said)) }
+            }
+            if let Some(said) = kept.filter(|kept| !kept.last_key.is_empty()).map(|kept| self.translation(&kept.last_key)).transpose()?.flatten() { return Ok(Some(said)) }
+            for base in bases {
+                if let Some(said) = self.translation(&translation_key(&passage.text, base))? { return Ok(Some(said)) }
+            }
+            Ok(None)
+        }).collect()
+    }
+
     /// Each paragraph (`text_key`) with the `translation_key` its translation on show was made under.
     pub fn note_passage_keys(&mut self, shown: &[(String, String)]) -> Result<()> {
         if shown.is_empty() { return Ok(()) }
@@ -663,6 +688,28 @@ mod tests {
         let known = vec![("周期蝉".to_string(), "periodical cicadas".to_string())];
         let proposed = vec![("周期蝉".to_string(), "periodical cicadas".to_string()), ("群体分化指数".to_string(), "FST".to_string()), ("若虫".to_string(), "nymph".to_string()), ("miR-137".to_string(), "miR-137".to_string()), ("单细胞数据库".to_string(), "scBaseCount".to_string()), ("生物医学文献".to_string(), "PubMed".to_string()), ("羟基脲".to_string(), "hydroxyurea (HU)".to_string())];
         assert_eq!(own_terms(&known, proposed), [("若虫".to_string(), "nymph".to_string()), ("羟基脲".to_string(), "hydroxyurea".to_string())]);
+    }
+
+    #[test]
+    fn a_reader_outside_the_window_is_shown_what_the_window_shows() {
+        let mut store = Store::in_memory(std::path::Path::new("/tmp")).unwrap();
+        let base = ai::translation_prompt("").to_string();
+        let wide = [0., 0., 400., 60.];
+        let passages = [passage("Root hairs grow from the epidermis of the root.", wide), passage("Auxin moves towards the tip.", wide), passage("Nothing was translated here.", wide)];
+        let bases = [base.clone()];
+        // Before there were terms: each under the instructions alone.
+        store.save_translation(&translation_key(&passages[0].text, &base), "根须从根的表皮长出。", "test").unwrap();
+        store.save_translation(&translation_key(&passages[1].text, &base), "生长素向根尖移动。", "test").unwrap();
+        assert_eq!(store.shown_translations("P-1", &passages, &bases).unwrap(), [Some("根须从根的表皮长出。".to_string()), Some("生长素向根尖移动。".to_string()), None]);
+        // A term settled: the paragraph that holds it still shows what it showed, until it is translated under the term.
+        store.add_term("根毛", "root hair", "en").unwrap();
+        assert_eq!(store.shown_translations("P-1", &passages, &bases).unwrap()[0].as_deref(), Some("根须从根的表皮长出。"));
+        let pairs = terms(&store.glossary().unwrap(), &[], "en", "zh");
+        store.save_translation(&translation_key(&passages[0].text, &instructions(&base, &passages[0].text, &pairs)), "根毛从根的表皮长出。", "test").unwrap();
+        assert_eq!(store.shown_translations("P-1", &passages, &bases).unwrap()[0].as_deref(), Some("根毛从根的表皮长出。"));
+        // The person's own words stand before either.
+        store.set_own_translation(&text_key(&passages[1].text), "生长素朝根尖运输。").unwrap();
+        assert_eq!(store.shown_translations("P-1", &passages, &bases).unwrap()[1].as_deref(), Some("生长素朝根尖运输。"));
     }
 
     #[test]

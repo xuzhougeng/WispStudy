@@ -958,8 +958,8 @@ impl Workspace {
                 }
                 "select" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::Select(l.papers[i].id.clone()))),
                 "tab" => Some(Cmd::SetTab(Tab::from_key(arg))),
-                // An EPUB on show (book.rs): `book:contents`, `book:go:<piece>`, `book:page:<n>`, `book:find:<words>`,
-                // `book:next`, `book:back`, `book:quote` (what is selected), `book:cite:<page>;<words>` as a citation leads there.
+                // An EPUB, or another text read here, on show (book.rs): `book:contents`, `book:go:<piece>`, `book:page:<n>`, `book:find:<words>`,
+                // `book:next`, `book:back`, `book:quote` (what is selected), `book:mark:<highlight|underline|note>` (the same), `book:cite:<page>;<words>` as a citation leads there.
                 "book" => {
                     use crate::book::Do;
                     match arg.split_once(':').unwrap_or((arg, "")) {
@@ -971,6 +971,7 @@ impl Workspace {
                             None
                         }
                         ("quote", _) => Some(Cmd::Book(Do::Quote)),
+                        ("mark", kind) => Some(Cmd::Book(Do::Mark(if kind == "underline" { wisp_core::annotation::Kind::Underline } else { wisp_core::annotation::Kind::Highlight }, kind == "note"))),
                         ("next", _) => Some(Cmd::Book(Do::Step(true))),
                         ("back", _) => Some(Cmd::Book(Do::Back)),
                         ("page", n) => { self.book_to(n.parse().unwrap_or(1), "", cx); None }
@@ -1723,9 +1724,11 @@ impl Workspace {
                     if let Some(Modal::FileNote { text, .. }) = &self.modal && !words.is_empty() { text.update(cx, |input, cx| input.set_text(words, cx)) }
                     return;
                 }
-                // `facingsave:<path>` writes the translation of the file on show there without the save dialog, as Word when the path ends in .docx, else as Markdown.
+                // `facingsave:<path>` writes the translation of the file on show there without the save dialog: a PDF laid out as the original when the path ends in .pdf (`facingsave:both:<path>` with the original beside it), Word when in .docx, else Markdown.
                 "facingsave" => {
                     let Some(file) = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map(|view| view.read(cx).resource_id().to_string()) else { return };
+                    let (both, arg) = arg.strip_prefix("both:").map_or((false, arg), |arg| (true, arg));
+                    if arg.ends_with(".pdf") { return self.save_facing_pdf(&file, both, Some(PathBuf::from(arg)), cx) }
                     return self.save_facing(&file, arg.ends_with(".docx"), Some(PathBuf::from(arg)), cx);
                 }
                 // The file on show with its marks, written to a path without the save dialog.
@@ -2402,6 +2405,8 @@ impl Workspace {
                 "pdfturn" => Some(Cmd::PdfTurn),
                 // `pdftrim`: 裁白边 on or off.
                 "pdftrim" => Some(Cmd::PdfTrim),
+                // `pagecolor:<sepia|dark|auto>`: 页面颜色 of every PDF; `pagecolor` alone is 原色.
+                "pagecolor" => Some(Cmd::PdfColor(arg.to_string())),
                 // `answertomap:<question>;<answer>`: 加到导图 of an answer in the conversation of the paper on show (`\n` a new line).
                 "answertomap" => {
                     let (question, answer) = arg.split_once(';').unwrap_or(("", arg));
@@ -2485,6 +2490,18 @@ impl Workspace {
                     None
                 }
                 "addmodel" => Some(Cmd::AddModel),
+                // `providerpaste:<file>` reads the file's text as 粘贴配置 reads the clipboard's; `providerpaste:url=<file>` (or
+                // `key=`, `name=`, `model=`) pastes it into that field of the provider on show. `providerdraft:save|drop|show`.
+                "providerpaste" => {
+                    let (field, file) = arg.split_once('=').unwrap_or(("", arg));
+                    let text = std::fs::read_to_string(file).unwrap_or_default();
+                    if field.is_empty() { self.read_provider(&text, cx) } else if let Some(view) = self.settings_view.as_ref() {
+                        let input = match field { "url" => &view.fields.base_url, "key" => &view.fields.api_key, "model" => &view.fields.new_model, _ => &view.fields.name }.clone();
+                        input.update(cx, |input, cx| input.paste_asked(text, cx));
+                    }
+                    None
+                }
+                "providerdraft" => Some(Cmd::ProviderDraft(match arg { "save" => crate::provider_draft::Do::Save, "drop" => crate::provider_draft::Do::Drop, _ => crate::provider_draft::Do::Show })),
                 // `palette` opens the command palette; `palette:<text>` with that typed into it.
                 "palette" => {
                     if self.palette.is_none() { self.toggle_palette(window, cx) }
@@ -2504,8 +2521,8 @@ impl Workspace {
                     return;
                 }
                 "menu" => {
-                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "exportparts" => MenuKind::ExportParts, "manuscriptlayout" => MenuKind::ManuscriptLayout, "table" => MenuKind::InsertTable, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
-                    self.open_menu(kind, point(px(if matches!(arg, "zoom" | "manuscripts" | "export" | "table" | "retry" | "listexport" | "citedexport") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
+                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pagecolor" => MenuKind::PdfColor, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "exportparts" => MenuKind::ExportParts, "manuscriptlayout" => MenuKind::ManuscriptLayout, "table" => MenuKind::InsertTable, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, "facingsave" => MenuKind::FacingSave(self.facing_kept().unwrap_or_default()), _ => MenuKind::Add };
+                    self.open_menu(kind, point(px(if matches!(arg, "zoom" | "pagecolor" | "manuscripts" | "export" | "table" | "retry" | "listexport" | "citedexport") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
                     return;
                 }
                 "search" => {

@@ -239,8 +239,8 @@ impl Workspace {
                 if let Some(file) = pdf {
                     items.push(item(t("打开 PDF"), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
                     items.extend(self.phone_file_items(&file.id));
-                } else if lib.readable(id) {
-                    items.push(item(t("打开 EPUB"), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
+                } else if let Some(file) = lib.book_file(id) {
+                    items.push(item(&tf!("打开 {}", "Open {}", t(wisp_core::flowing::label(&file.format))), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
                 }
                 // Its PDF in a window of its own, the library's window left free (#194).
                 if pdf.is_some() { items.push(item(t("在新窗口中阅读"), Cmd::PaperWindow(id.clone()))) }
