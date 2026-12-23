@@ -33,6 +33,16 @@ pub(crate) fn order_now(kept: &str) -> &'static str {
     screening::ORDERS.iter().map(|(key, _)| *key).find(|key| *key == kept).unwrap_or("")
 }
 
+/// A paper's journal as a row of the queue says it: with its impact factor after it while the queue is in that order
+/// (`IF 17.3`, as the list's journal line has it), so that the order can be read off the rows. In the other orders the
+/// name alone: the row is one line, and the year it is then sorted by is on it already.
+pub(crate) fn journal_said(paper: &Paper, order: &str) -> String {
+    match wisp_core::journals::find(&paper.journal).and_then(|journal| journal.impact_text()).filter(|_| order == "impact-desc") {
+        Some(impact) => format!("{} · IF {impact}", paper.journal),
+        None => paper.journal.clone(),
+    }
+}
+
 impl Workspace {
     /// The queue's order, as a quiet button that opens its menu: 「排序」 while
     /// the queue is as it is made, the order's name once the person chose one.
@@ -328,7 +338,8 @@ impl Workspace {
     fn render_screen_row(&self, paper: &Paper, suggestion: Option<&Suggestion>, group: &str, selected: bool, reading: bool, cx: &mut Context<Self>) -> AnyElement {
         // Rows are known by their paper, not their place: the queue is sorted anew with every suggestion.
         let id = |part: &str| SharedString::from(format!("screen-{part}-{}", paper.id));
-        let mut about: Vec<String> = vec![crate::i18n::short_authors(paper), paper.year.map(|y| y.to_string()).unwrap_or_default(), paper.journal.clone()];
+        let order = self.lib.as_ref().map_or("", |lib| order_now(&lib.info.screen_order));
+        let mut about: Vec<String> = vec![crate::i18n::short_authors(paper), paper.year.map(|y| y.to_string()).unwrap_or_default(), journal_said(paper, order)];
         about.retain(|part| !part.is_empty());
         let decided = paper.screening != "pending";
         let mark: Option<AnyElement> = match suggestion {
@@ -390,5 +401,22 @@ impl Workspace {
             .child(advice)
             .when(decided && suggestion.is_some(), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("选一个，这篇就不再出现在这里。"))))
             .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(buttons))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: that would bring in gpui's own `test` attribute.
+    use super::journal_said;
+    use wisp_core::model::Paper;
+
+    /// The factor stands after the journal only while the queue is by it, and only for a journal the table knows.
+    #[test]
+    fn a_row_says_the_impact_factor_while_the_queue_is_by_it() {
+        let of = |journal: &str| Paper { journal: journal.into(), ..Default::default() };
+        let said = journal_said(&of("Nature"), "impact-desc");
+        assert!(said.starts_with("Nature · IF ") && said.len() > "Nature · IF ".len(), "{said}");
+        assert_eq!((journal_said(&of("Nature"), ""), journal_said(&of("Nature"), "year-desc")), ("Nature".into(), "Nature".into()));
+        assert_eq!((journal_said(&of("No Such Journal Anywhere"), "impact-desc"), journal_said(&of(""), "impact-desc")), ("No Such Journal Anywhere".into(), String::new()));
     }
 }
