@@ -79,6 +79,11 @@ impl Seek {
         (self.reveal, self.top) = (Some((at, REVEAL_FRAMES)), false);
     }
 
+    /// Whether a place in the section being written waits to be brought into view.
+    pub(crate) fn going(&self) -> bool {
+        self.reveal.is_some()
+    }
+
     /// A heading's line to the top of the view once the editor has drawn it (one gone to from the outline).
     pub(crate) fn reveal_heading(&mut self, at: usize) {
         (self.reveal, self.top) = (Some((at, REVEAL_FRAMES)), true);
@@ -296,7 +301,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let writing = &mut lib.writing;
         let Some((at, frames)) = writing.seek.reveal else { return };
-        let Some(top) = writing.editor.read(cx).top_of(at) else {
+        let Some(top) = writing.editor_top_of(at, cx) else {
             writing.seek.reveal = frames.checked_sub(1).map(|left| (at, left));
             return window.request_animation_frame();
         };
@@ -329,10 +334,15 @@ impl Workspace {
 
     /// The places found in the section on show, to be lit in the editor: the one gone to stronger.
     pub(crate) fn seek_marks(&self, text: &str, cx: &App) -> Vec<(Range<usize>, Hsla)> {
+        self.lib.as_ref().map_or(vec![], |lib| self.seek_marks_in(&lib.writing.section_id, text, cx))
+    }
+
+    /// The same in any section on the page to write on (整篇), whose text is `text`.
+    pub(crate) fn seek_marks_in(&self, section: &str, text: &str, cx: &App) -> Vec<(Range<usize>, Hsla)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         let seek = &lib.writing.seek;
         if !seek.open || lib.writing.reading { return vec![] }
-        let current = seek.at.as_ref().filter(|hit| hit.unit.is_none() && hit.section == lib.writing.section_id).map(|hit| hit.range.clone());
+        let current = seek.at.as_ref().filter(|hit| hit.unit.is_none() && hit.section == section).map(|hit| hit.range.clone());
         manuscript::occurrences(text, seek.input.read(cx).text()).into_iter().map(|range| { let tint = if Some(&range) == current.as_ref() { Theme::found_current() } else { Theme::found() }; (range, tint) }).collect()
     }
 

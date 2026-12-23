@@ -66,6 +66,9 @@ pub enum InputEvent {
     LinkClicked(usize, usize),
     /// A click on words `set_ghosts` gave: their place in that list.
     GhostClicked(usize),
+    /// An arrow key went past the end of a text with `more` after it (true) or past its beginning: how far from the
+    /// left the caret stood when it went by a line, nothing when it went by a letter.
+    Past(bool, Option<Pixels>),
 }
 
 /// Words drawn where nothing is written: in 修订模式, what the baseline had there, struck through. They are never
@@ -271,6 +274,8 @@ pub struct TextInput {
     ghosts: Vec<Ghost>,
     /// The press was on such words: the release says so to the owner.
     pressed_ghost: Option<usize>,
+    /// The text is one of several on a page (整篇, write_whole.rs): an arrow key past either end is told to the owner.
+    pub more: bool,
 }
 
 /// The most changes a field can go back through.
@@ -332,6 +337,7 @@ impl TextInput {
             paper_ink: None,
             ghosts: vec![],
             pressed_ghost: None,
+            more: false,
         }
     }
 
@@ -416,6 +422,7 @@ impl TextInput {
     pub fn absorb(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = if self.multiline { text.replace("\r\n", "\n") } else { text.replace(['\n', '\r'], " ") };
         self.history.came(&self.text);
+        let seen = self.followed_now();
         if text != self.text {
             let edits = wisp_core::threeway::edits(&self.text, &text);
             (self.sel, self.marked) = absorbed(&edits, self.sel.clone(), self.marked.take());
@@ -425,7 +432,30 @@ impl TextInput {
         }
         self.typing = false;
         self.saved = text;
+        if seen { self.follow_from_here() }
         cx.notify();
+    }
+
+    /// Whether the caret stands where it was last brought into sight (`follow`).
+    fn followed_now(&self) -> bool {
+        (self.followed.0, self.followed.1) == (self.cursor(), self.text.len())
+    }
+
+    /// The caret moved with its words and not by the person's hand: the view it is followed in stays where it is.
+    fn follow_from_here(&mut self) {
+        (self.followed.0, self.followed.1) = (self.cursor(), self.text.len());
+    }
+
+    /// The caret comes in from the text before this one on the page (`forward`), to its beginning, or from the one
+    /// after it, to its end; by a line, `x` from the left on its first line or its last.
+    pub fn come_in(&mut self, forward: bool, x: Option<Pixels>, cx: &mut Context<Self>) {
+        let end = if forward { 0 } else { self.text.len() };
+        let at = x.zip(self.layout.as_ref()).and_then(|(x, layout)| {
+            let row = if forward { layout.rows.first() } else { layout.rows.last() }?;
+            let y = if forward { row.top + row.line_height * 0.5 } else { row.top + row.height() - row.line_height * 0.5 };
+            Some(self.text_offset(&layout.map, self.index_in(layout, point(x, y))))
+        });
+        self.move_to(at.unwrap_or(end), cx);
     }
 
     /// Draw these stretches of the text on a tint. The owner gives them anew when the text or what they mark changes; nothing is redrawn for it.
@@ -546,7 +576,7 @@ impl TextInput {
     /// with the words they were at: a change made by someone else than the person at the keyboard.
     pub fn replace_apart(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         let range = self.text.floor_char_boundary(range.start.min(self.text.len()))..self.text.floor_char_boundary(range.end.min(self.text.len()));
-        let (sel, reversed) = (self.sel.clone(), self.reversed);
+        let (sel, reversed, seen) = (self.sel.clone(), self.reversed, self.followed_now());
         self.typing = false;
         self.replace(range.clone(), text, cx);
         self.typing = false;
@@ -554,6 +584,7 @@ impl TextInput {
         let put = self.sel.end - range.start;
         let moved = |at: usize| if at <= range.start { at } else if at >= range.end { at - range.len() + put } else { range.start + put };
         (self.sel, self.reversed) = (moved(sel.start)..moved(sel.end), reversed);
+        if seen { self.follow_from_here() }
         cx.notify();
     }
 
@@ -776,11 +807,13 @@ impl TextInput {
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+        if self.more && self.sel == (0..0) { return cx.emit(InputEvent::Past(false, None)) }
         let o = if self.sel.is_empty() { self.prev(self.cursor()) } else { self.sel.start };
         self.move_to(o, cx);
     }
 
     fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        if self.more && self.sel == (self.text.len()..self.text.len()) { return cx.emit(InputEvent::Past(true, None)) }
         let o = if self.sel.is_empty() { self.next(self.cursor()) } else { self.sel.end };
         self.move_to(o, cx);
     }
@@ -907,13 +940,13 @@ impl TextInput {
     fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
         if self.choosing { return cx.emit(InputEvent::Up) }
         // Nowhere to go in one line or in an empty field: the key is the window's, which moves in its list.
-        if !self.multiline || self.text.is_empty() { return cx.propagate() }
+        if !self.multiline || (self.text.is_empty() && !self.more) { return cx.propagate() }
         self.move_line(-1., cx);
     }
 
     fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
         if self.choosing { return cx.emit(InputEvent::Down) }
-        if !self.multiline || self.text.is_empty() { return cx.propagate() }
+        if !self.multiline || (self.text.is_empty() && !self.more) { return cx.propagate() }
         self.move_line(1., cx);
     }
 
@@ -940,6 +973,7 @@ impl TextInput {
             Some(y)
         };
         let target = match y {
+            None if self.more => return cx.emit(InputEvent::Past(dir > 0., Some(at.x))),
             None if dir < 0. => 0,
             None => self.text.len(),
             Some(y) => self.text_offset(&l.map, self.index_in(l, point(at.x, y))),

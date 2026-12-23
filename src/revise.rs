@@ -202,7 +202,7 @@ impl Workspace {
     fn revise_reveal(&mut self, at: usize, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
         let writing = &lib.writing;
-        let Some(top) = writing.editor.read(cx).top_of(at) else { return };
+        let Some(top) = writing.editor_top_of(at, cx) else { return };
         let (seen, height) = (-writing.editor_scroll.offset().y, writing.editor_scroll.bounds().size.height);
         // A few lines above it stay in view, and room under it for what is written there.
         if top < seen || top + px(120.) > seen + height { writing.editor_scroll.set_offset(point(px(0.), -(top - px(70.)).max(px(0.)))) }

@@ -1043,6 +1043,8 @@ impl Workspace {
                     n => crate::comments::Do::Heading(n.parse().unwrap_or(0)),
                 })),
                 "reading" => Some(Cmd::WriteReading(true)),
+                // `whole:on` / `whole:off`: 整篇, every section on one page to write on, or one at a time (write_whole.rs).
+                "whole" => Some(Cmd::WriteWhole(arg != "off")),
                 // A manuscript in LaTeX (write_tex.rs): `tex` shows its pages set by this computer's TeX, `tex:off` the manuscript again,
                 // `tex:set` sets it anew, `tex:fault<n>` goes to the n-th fault's line, `tex:preamble` opens the dialog of its preamble,
                 // `tex:latex` / `tex:markdown` chooses in 新建稿件's dialog, `tex:body<file>` writes the section on show from a file.
@@ -1442,6 +1444,7 @@ impl Workspace {
                         let said = |name: &str, [empty, changed, live, band]: [usize; 4]| eprintln!("rows: {name}: {empty} empty, whole {changed} new or changed, {live} live, {band} in view");
                         said("version", lib.writing.translate.rows.drawn());
                         said("read", lib.writing.read.rows.drawn());
+                        said("whole", lib.writing.whole.rows.drawn());
                         for talk in [Talk::Library, Talk::Paper, Talk::Write] { said(talk.side(), chat_of!(lib, talk).rows.drawn()) }
                     }
                     return;
@@ -1480,9 +1483,9 @@ impl Workspace {
                                 from.elapsed().as_secs_f64() * 1000.
                             })
                             .collect();
-                        // The first frames lay out text no frame before them had: they are not what a frame costs.
-                        took.drain(..3);
-                        eprintln!("frames: {}{}", frame_cost(&mut took), if label.is_empty() { String::new() } else { format!(" ({label})") });
+                        // The first frames lay out text no frame before them had: they are said apart, they are not what a frame costs.
+                        let first: Vec<String> = took.drain(..3).map(|ms| format!("{ms:.1}")).collect();
+                        eprintln!("frames: {}, the first three {} ms{}", frame_cost(&mut took), first.join(", "), if label.is_empty() { String::new() } else { format!(" ({label})") });
                     });
                     return;
                 }

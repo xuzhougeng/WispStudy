@@ -177,6 +177,7 @@ mod write_seek;
 mod write_read;
 mod write_row;
 mod write_turn;
+mod write_whole;
 mod write_agent;
 mod write_about;
 mod write_assist;
