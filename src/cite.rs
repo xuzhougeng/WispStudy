@@ -94,7 +94,7 @@ pub struct Listed {
     unresolved: Vec<Issue>,
     /// Old-style citations of the part being written that can become keys.
     upgrades: Vec<(usize, usize, String, String)>,
-    /// How many citations of the manuscript stand after a Chinese full stop or comma (`citeplace`).
+    /// How many citations of the manuscript stand after the mark that ends their sentence (`citeplace`).
     late: usize,
     /// The papers that fit what is typed into the find box.
     offered: Vec<Offer>,
@@ -620,7 +620,7 @@ impl Workspace {
                     .when(typing, |d| d.child(if offered.is_empty() { div().px(px(8.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("没有对得上的文献")).into_any_element() } else { div().flex().flex_col().children(offered).into_any_element() }))
                     .children(issues)
                     .when(!listed.upgrades.is_empty(), |d| d.child(div().flex().child(small("cite-upgrade", t("旧式引用改为引用键")).on_click(self.on(Cmd::WriteCiteFix(listed.upgrades.clone()), cx)))))
-                    .when(listed.late > 0, |d| d.child(div().flex().child(ui::ghost_button("cite-settle", None, Some(tn!("把 {n} 处引用移到标点之前", "Move {n} before the punctuation", listed.late, "citation").into())).h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).tooltip(ui::tip(t("中文稿件的引用放在句号、逗号之前。改的是整份稿件，每节改动前的文字留在历史里"))).on_click(self.on(Cmd::WriteCiteSettle, cx))))),
+                    .when(listed.late > 0, |d| d.child(div().flex().child(ui::ghost_button("cite-settle", None, Some(tn!("把 {n} 处引用移到标点之前", "Move {n} before the punctuation", listed.late, "citation").into())).h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).tooltip(ui::tip(t("引用放在句末的标点之前：中文的句号、逗号，英文里落在两句之间的。改的是整份稿件，每节改动前的文字留在历史里"))).on_click(self.on(Cmd::WriteCiteSettle, cx))))),
             )
             .when(!entries.is_empty(), |d| {
                 d.child(

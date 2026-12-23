@@ -5189,7 +5189,7 @@ mod tests {
         assert!(numbered.contains(r#"<w:instrText xml:space="preserve"> HYPERLINK \l "_WPREF_1" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t xml:space="preserve">1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve">] and"#), "{numbered}");
         assert!(numbered.contains(r#"<w:bookmarkStart w:id="1" w:name="_WPREF_1"/><w:r><w:t xml:space="preserve">[1] Zhang, W."#) && numbered.contains(r#"<w:bookmarkEnd w:id="1"/></w:p>"#), "{numbered}");
         let nature = cite::Style::Csl(std::sync::Arc::new(crate::csl::load("csl:nature", std::path::Path::new("/nowhere")).unwrap()));
-        assert_eq!(said(nature.clone())[2..], ["Roots differ 1 and [@Nobody2001].", "References", "1. Zhang, W., Li, Q. & Wang, F. Single-cell atlas of roots. Nature Plants (2024)."]);
+        assert_eq!(said(nature.clone())[2..], ["Roots differ1 and [@Nobody2001].", "References", "1. Zhang, W., Li, Q. & Wang, F. Single-cell atlas of roots. Nature Plants (2024)."]);
         let set = xml(nature);
         assert!(set.contains(r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t xml:space="preserve">1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#), "{set}");
         assert!(set.contains(r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">Nature Plants</w:t></w:r>"#), "{set}");

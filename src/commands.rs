@@ -946,7 +946,7 @@ pub enum Cmd {
     WriteCiteScope(bool),
     /// Put citations in the part being written right: (start, end, what is there, what replaces it), last first.
     WriteCiteFix(Vec<(usize, usize, String, String)>),
-    /// The manuscript's citations that stand after a Chinese mark put before it, and that taken back by the snapshots it took.
+    /// The manuscript's citations that stand after the mark that ends their sentence put before it, and that taken back by the snapshots it took.
     WriteCiteSettle,
     WriteCiteUnsettle(Vec<i64>),
     WriteCopyReferences,

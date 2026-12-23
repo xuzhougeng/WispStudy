@@ -889,7 +889,8 @@ impl Workspace {
         };
         let asked_again = again.is_some();
         // A review is begun once, by the question that first asked for it.
-        let begin_review = !asked_again && talk == Talk::Library && question.strip_prefix("/review").is_some_and(|rest| rest.starts_with(char::is_whitespace));
+        let reviews = talk == Talk::Library && question.strip_prefix("/review").is_some_and(|rest| rest.starts_with(char::is_whitespace));
+        let begin_review = !asked_again && reviews;
         let nothing = match &again {
             Some(images) => question.is_empty() && images.is_empty() && files.is_empty(),
             None => question.is_empty() && chat.attachments.is_empty() && chat.quotes.is_empty() && files.is_empty() && chat.pastes.is_empty(),
@@ -979,6 +980,8 @@ impl Workspace {
                 return false;
             }
         };
+        // A review is written in the language the person chose for new manuscripts, whatever language it is asked for in (#855).
+        let prompt = if reviews && chat.phone.is_none() && !self.settings.write_language.is_empty() { format!("{prompt}\n\n{}", ai::review_language(self.settings.default_write_language())) } else { prompt };
         chat.history = None;
         // The panel of papers floats over the place the answer comes to.
         if talk != Talk::Paper { chat.materials_open = false }

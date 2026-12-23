@@ -1934,6 +1934,15 @@ pub const PERMISSION: &str = "permission";
 /// What is said of it with neither word after it.
 pub const PERMISSION_USE: &str = "/permission 后面写 full（这次对话里不再询问）或 ask（恢复询问）。";
 
+/// What goes with the question that begins a `/review` when the person chose the language new manuscripts are
+/// written in (设置 › 写作, a code of `manuscript::LANGUAGES`). Without it the review is proposed, and then written,
+/// in the language of the question, since `RULES` says to answer in that: asked in Chinese by somebody who writes in
+/// English, it came out in Chinese (#855). What a review is written in and what it is talked over in are two things.
+pub fn review_language(code: &str) -> String {
+    let language = language_name(code);
+    format!("（正文语言：用户在「设置 › 写作」里选的默认写作语言是{language}。上面的主题里没有另外说明用什么语言写时，写作要求里的「语言」按它提出，照样标明是建议；综述的题目、各节的标题和正文用{language}写。写作要求、框架和大纲里的说明，以及和用户的讨论，仍用用户提问的语言。）")
+}
+
 /// The command that opens 核查's column. It is not in `SLASH`: it is never offered, listed or named in a
 /// sentence, and is taken only when typed in full with nothing after it. A command or a skill of the person's
 /// own by that name comes before it.
@@ -3921,6 +3930,9 @@ mod tests {
         assert_eq!(expand_slash("/dance now"), "/dance now");
         // Every command that stands for a request says what to write after it, and so does the one that wants a word.
         assert!(SLASH.iter().all(|command| (command.template.is_empty() && command.name != PERMISSION) == command.hint.is_empty() && command.template.contains("{}") != command.template.is_empty()));
+        // The language a review is written in is the person's choice for new manuscripts, said apart from the one it is talked over in.
+        let said = review_language("en");
+        assert!(said.contains("默认写作语言是英文") && said.contains("正文用英文写") && said.contains("仍用用户提问的语言") && review_language("zh").contains("正文用中文写"));
         // Expanding /review preserves the topic and asks for both decisions before drafting.
         let review = expand_slash("/review 根系如何感知土壤紧实");
         assert!(review.contains("根系如何感知土壤紧实") && review.contains("等待用户确认或调整") && review.contains("等待用户明确确认"));
