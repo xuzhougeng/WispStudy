@@ -38,7 +38,7 @@
   <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Write</nav>
 
   <header class="doc-head">
-    <p class="kicker">Tutorial 22 · Write</p>
+    <p class="kicker">Tutorial 23 · Write</p>
     <h1>Write a paper: candidate sentences, citations and sources</h1>
     <p class="lead">The data analysis is done and it is time to write the introduction of your own paper. This tutorial walks through the Writing page. First you write down what you mean in your own language. Then you see how the papers in the library write their introductions, add citations to your paragraphs, and check for each citation which sentence of the original it rests on. You can also give the assistant one instruction and let it write straight into the manuscript. At the end you write a table, check it in “Preview” as a reader will see it, and export to Word.</p>
     <dl class="facts">
@@ -61,6 +61,7 @@
         <li><a href="#s7">Materials: put figures into the manuscript</a></li>
         <li><a href="#s8">Write a table, preview it as exported</a></li>
         <li><a href="#s9">Export</a></li>
+        <li><a href="#s10">The whole manuscript on one page</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -71,7 +72,7 @@
         <p>Open “Writing” on the left of the library. The first time you come in, there is already an “Untitled manuscript”. Click the title above the manuscript to rename it; here it is called “A single-nucleus transcriptome atlas of the cotton root”. To start another one later, click “Manuscripts 1” at the bottom of the outline. Its menu has “New manuscript”, and “Import a Word / Markdown file…” to start from an existing draft.</p>
         <p>Since v0.26.0, “New manuscript” first opens a dialog to pick a writing template: the built-in “IMRaD paper” (the five sections set out below) and “Blank manuscript” (one body, no sections), with the sections a manuscript made from it will have listed on the right; nothing is made until you click “Create”. A structure you write often, a grant proposal for example, can be saved as a template in “Settings › Writing › Writing templates”: one section to a line, and a line indented two spaces more than the one above is a subsection of it. Tick “Always use it, don’t ask again” and new manuscripts use it straight away, including the blank manuscript that is there the first time you open Writing.</p>
         <p>On the left is the outline. A new manuscript is already divided into Abstract, Introduction, Methods, Results and Discussion, and under each section name the outline shows how many words it holds (or “Not written yet”). Each section also has the part of a paper it belongs to (abstract, introduction, methods, results, discussion). That part decides which part of the papers the candidate sentences on the right are taken from: in Introduction the panel says “Candidates · Introduction”. Both the name and the part can be changed in the section's menu under “Name and type…”, and “Add section” adds a new one. “Write: English → Chinese” above the manuscript says what language the text is written in (here English) and what a version of it would be translated into; open it to choose Chinese, German, French, Spanish or Japanese instead. Buttons such as “Translate to English” translate into the language of the text.</p>
-        <p>Beside the outline heading are two icons: the pen is “I write” and the star is “Assistant writes”. Start with “I write”. In Introduction, write three paragraphs: what single-cell sequencing does and how plant tissue is prepared for it, why cell type annotation in plants is still limited, and what this study did. You can write in any language; a fourth paragraph in Spanish comes in section 4. The text is saved as you write.</p>
+        <p>Beside the outline heading are two icons: the pen is “I write” and the star is “Assistant writes”. Start with “I write”. In Introduction, write three paragraphs: what single-cell sequencing does and how plant tissue is prepared for it, why cell type annotation in plants is still limited, and what this study did. You can write in any language; a fourth paragraph in Spanish comes in section 4. The text is saved as you write. To write with all sections on one page, see <a href="#s10">section 10</a>.</p>
         <figure class="shot">
           <img src="../../img/en/t/write-01-outline.jpg" width="1372" height="870" loading="lazy" alt="The Writing page: on the left the outline with Introduction selected; in the middle three paragraphs of English draft; on the right the “Candidates · Introduction” panel with “1384 sentences”, listing the openings of the introductions of several papers, with a star button carrying the number 12 beside “41 full texts”.">
           <figcaption><b>Figure 1.</b> At the top left is the switch between the two ways of writing. The star button on the right beside “41 full texts” carries a 12: the number of full texts the model can still sort.</figcaption>
@@ -285,6 +286,21 @@ Our stages follow the single-nucleus atlas of the maize ligular region [@Wang202
         <aside class="note"><b>Tip</b>After your advisor comments in Word, how to import the file, handle the comments one by one and export a file with tracked changes is in the next tutorial.</aside>
       </section>
 
+      <section id="s10">
+        <h2><i>10</i>The whole manuscript on one page</h2>
+        <p>The outline opens one section at a time. That keeps things quiet while you write, but smoothing the joins between sections means clicking back and forth. Since v0.43.0 the scroll icon to the left of “Preview” above the manuscript is “Whole manuscript”: with it on, all sections follow each other on one page, and you write wherever you click.</p>
+        <figure class="shot">
+          <img src="../../img/en/t/write-20-whole.jpg" width="1372" height="870" loading="lazy" alt="The Writing page with “Whole manuscript” on: Abstract, Introduction, Methods, Results and Discussion on one page, with citations such as (Zhou et al., 2022) in green; the cursor is in Methods, Methods is lit in the outline at the left, and the panel at the right reads “Candidates · Methods”; the scroll icon in the toolbar is green.">
+          <figcaption><b>Figure 20.</b> “Whole manuscript”. With the cursor in Methods, the outline and the candidates at the right are those of Methods.</figcaption>
+        </figure>
+
+        <ul>
+          <li>The outline lights up the section the cursor is in, and the candidates, comments and references at the right follow it. Click a section in the outline and the page scrolls there.</li>
+          <li>At the end of a section, <kbd>↓</kbd> goes on into the next.</li>
+          <li>It works with “I write” and “Assistant writes”. Click the icon again to go back to one section at a time; the choice is remembered.</li>
+        </ul>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -297,6 +313,7 @@ Our stages follow the single-nucleus atlas of the maize ligular region [@Wang202
           <li>In “Materials” you upload your own figures or find the ones kept in Figures, and one click puts them into the manuscript. In Word the figures are embedded in the file, and in Markdown they are in the <code>figures</code> folder beside it.</li>
           <li>A table is written in the text with vertical bars, and the colons of its second line set how each column is aligned; “Preview” lays out the table, the citations and the references at the end as the export does.</li>
           <li>Citations in the manuscript are shown in the manuscript's citation style (“Citation style…” in “Export”), and the exported Word file writes citations in it, lists the references, and has written tables as real tables; “Cited papers” saves the cited papers with their keys as a BibTeX or EndNote file.</li>
+          <li>“Whole manuscript” puts all sections on one page and you write where you click, which suits work on the joins between sections.</li>
           <li>To go back and forth with co-authors on the draft, read on in <a href="revise.html">Revise with co-authors: Word comments and tracked changes</a>. To first build the frame of a review, go back to <a href="review.html">Write a review in stages</a>.</li>
         </ul>
       </section>
@@ -304,8 +321,8 @@ Our stages follow the single-nucleus atlas of the maize ligular region [@Wang202
   </div>
 
   <nav class="pager" aria-label="Previous and next">
-    <a class="prev" href="review.html"><small>Previous · 21</small><strong>Write a review in stages</strong></a>
-    <a class="next" href="latex.html"><small>Next · 23</small><strong>Write in LaTeX</strong></a>
+    <a class="prev" href="review.html"><small>Previous · 22</small><strong>Write a review in stages</strong></a>
+    <a class="next" href="latex.html"><small>Next · 24</small><strong>Write in LaTeX</strong></a>
   </nav>
 </main>
 
@@ -321,7 +338,7 @@ Our stages follow the single-nucleus atlas of the maize ligular region [@Wang202
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. A real model answers differently each time, so the wording and numbers will differ when you follow along; the steps are the same. Section 8 (Figures 14 to 16) comes from a demo manuscript made in another run with v0.18.0, with no model involved; Figure 16 is the exported Word file opened in LibreOffice. Section 6 (Figures 10 to 13), Figure 9 and Figure 18 were taken on November 29, 2026 with the build released as v0.24.0, with an English manuscript on the rice lamina joint in the demo library “Plant single-cell transcriptomics”, and a real model, Claude Sonnet 5.5, called through a local gateway.</p>
+      <p><b>About this tutorial.</b> The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. A real model answers differently each time, so the wording and numbers will differ when you follow along; the steps are the same. Section 8 (Figures 14 to 16) comes from a demo manuscript made in another run with v0.18.0, with no model involved; Figure 16 is the exported Word file opened in LibreOffice. Section 6 (Figures 10 to 13), Figure 9 and Figure 18 were taken on November 29, 2026 with the build released as v0.24.0, with an English manuscript on the rice lamina joint in the demo library “Plant single-cell transcriptomics”, and a real model, Claude Sonnet 5.5, called through a local gateway. Figure 20 was taken on December 24, 2026 with v0.43.0, on another short manuscript written for the demonstration; no model was used.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
     </div>
   </div>

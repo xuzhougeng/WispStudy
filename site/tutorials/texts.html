@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/texts.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/texts.html">
+<title>读 Word、网页和 EPUB · Wisp Study 教程</title>
+<meta name="description" content="把 Word 文档、存下来的网页、Markdown 和 EPUB 与论文收进同一个文献库，在同一个窗口里读：按目录翻、在全文里找，高亮、下划线、写批注，就内容提问，点出处回到原句。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/texts.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>阅读</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 11　·　阅读</p>
+    <h1>读 Word、网页和 EPUB</h1>
+    <p class="lead">做一个课题，要读的不只是论文：组会记录是一份 Word，染色的操作说明是一个网页，入门的读物是一本 EPUB，预实验清单是自己写的 Markdown。它们散在各处，要用时又得一个个找。这一篇把四种文件和论文放进同一个文献库，在同一个窗口里读，划线、写批注、提问都和读 PDF 差不多。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>准备做荆芥叶片的原生质体。库里已经有 4 篇论文，再加进一份组会记录、一张网页、一份清单和一本读书笔记。</dd></div>
+      <div><dt>需要</dt><dd>v0.43.0 或以后的版本，几个文件。第 6 节的提问要先在「设置 › AI」配好模型，其余不用模型。</dd></div>
+      <div><dt>用时</dt><dd>约 8 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">放进文献库</a></li>
+        <li><a href="#s2">Word 和 Markdown</a></li>
+        <li><a href="#s3">存下来的网页</a></li>
+        <li><a href="#s4">EPUB：目录、页码、查找</a></li>
+        <li><a href="#s5">高亮、下划线、批注</a></li>
+        <li><a href="#s6">就这一份提问</a></li>
+        <li><a href="#s7">现在还做不到的</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>放进文献库</h2>
+        <p>把文件直接拖到文献列表上，可以一次拖几个；或者点「添加文献 › 导入 PDF、EPUB、Word 等文件…」。支持 <code>.docx</code>、<code>.md</code>、<code>.txt</code>、<code>.html</code> 和 <code>.epub</code>。每个文件成为一篇文献，「全文」一栏写着它是什么：</p>
+        <figure class="shot">
+          <img src="../img/t/texts-01-add.jpg" width="1372" height="870" loading="lazy" alt="文献列表左上角「添加文献」的菜单打开着：通过 DOI / PMID / 网址添加、导入 PDF、EPUB、Word 等文件、导入文件夹、导入题录文件、从 Zotero 导入、手动录入。列表里有 8 篇，全文一栏分别标着已存 EPUB、网页、MD、Word 和 PDF。">
+          <figcaption><b>图 1</b>　四个新文件和 4 篇论文在同一个列表里，也能一样加标签、写笔记、标阅读状态。</figcaption>
+        </figure>
+
+        <p>标题从文件里读出来，作者和年份多半没有，要的话在「信息」页点「编辑」补上。已经有这篇的条目、只差文件的，在它的「信息」页里添加正文文件即可；一篇文献可以既有 PDF 又有 EPUB，点文件名切换。</p>
+        <ul>
+          <li>Word 文件要拖到<b>文献列表</b>上。拖到别处，应用会当成你自己的稿件，导入写作页。</li>
+          <li>内容是一列参考文献的 <code>.txt</code> 会当成题录导入，不当文章读。</li>
+          <li>「导入文件夹…」只收 PDF 和 EPUB，其余格式要单独选。</li>
+          <li>有 DRM 保护的电子书打不开，只留下一条题录。</li>
+        </ul>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Word 和 Markdown</h2>
+        <p>点开组会记录，标签写着「Word」，内容按应用自己的字体和行宽重新排过：标题、编号、脚注、公式和表格都在。脚注号可以点，跳到注文，再用箭头回来。</p>
+        <figure class="shot">
+          <img src="../img/t/texts-02-word.jpg" width="1372" height="870" loading="lazy" alt="Word 标签下的组会记录：标题「荆芥叶片原生质体制备：组会记录」，取样、步骤、活力怎么算、测到多少细胞几节；步骤有 1 到 6 的编号，第 4 步末尾有绿色的脚注号 1；中间是活力的分式公式，下面是三个样本的表格。">
+          <figcaption><b>图 2</b>　Word 里的编号、脚注、公式和表格。</figcaption>
+        </figure>
+
+        <p>排出来的样子和 Word 里不同，页眉、分栏和文本框的位置不保留；要看原来的版式，还是用 Word 打开。Markdown 也一样按排好的样子显示，勾选框、表格和代码块都认得：</p>
+        <figure class="shot">
+          <img src="../img/t/texts-03-markdown.jpg" width="1372" height="870" loading="lazy" alt="Markdown 标签下的预实验清单：三个勾选框，最后一个 0.4% 台盼蓝已勾上；一张有时间、未染色、染色三列的表格；一段计算活力的 Python 代码，关键字有颜色。">
+          <figcaption><b>图 3</b>　Markdown 的勾选框、表格和代码。这里只能读，要改内容用写它的编辑器改。</figcaption>
+        </figure>
+
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>存下来的网页</h2>
+        <p>在浏览器里把网页存成 <code>.html</code>，再拖进来。应用只留正文：</p>
+        <figure class="shot">
+          <img src="../img/t/texts-04-web.jpg" width="1372" height="870" loading="lazy" alt="网页标签下的「台盼蓝染色怎么看」：原理、步骤、常见问题三节和一张表格，没有导航栏、侧栏和页脚。">
+          <figcaption><b>图 4</b>　这张网页原来有导航栏、「相关页面」侧栏和页脚，读的时候都不在了。</figcaption>
+        </figure>
+
+        <aside class="note"><b>提示</b>有些网页的正文是打开以后才由脚本载入的，直接存下来是空的。在 Chrome 里等内容都出来，再用「存储为… › 网页，全部」。只想记下网址和题录的，用「通过 DOI / PMID / 网址添加…」。</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>EPUB：目录、页码、查找</h2>
+        <p>点左上角的目录图标，左边列出各章，点一章就到。</p>
+        <figure class="shot">
+          <img src="../img/t/texts-05-epub.jpg" width="1372" height="870" loading="lazy" alt="EPUB 标签下的读书笔记：左边目录有三章和页码，第一章亮着；右边是正文，第一章结束后接着第二章和一张插图；右上角写着 1 / 3 页。">
+          <figcaption><b>图 5</b>　目录、正文和插图。右上角是页码，点它可以跳页。</figcaption>
+        </figure>
+
+        <p>页码是按字数算出来的，好让批注和出处有个位置可说，和纸书上印的页码对不上，引用时不要照抄。下次打开，回到上次读的地方。Word、网页和长的 Markdown 也有目录和页码。</p>
+        <p>按 <kbd>⌘</kbd> + <kbd>F</kbd> 在全文里找，回车到下一处：</p>
+        <figure class="shot">
+          <img src="../img/t/texts-06-find.jpg" width="1372" height="870" loading="lazy" alt="查找栏里输入了「拟时序」，写着 1 / 3；正文里第三章标题中的「拟时序」是橙色，其余两处是黄色。">
+          <figcaption><b>图 6</b>　「拟时序」有 3 处，当前这处颜色更深。</figcaption>
+        </figure>
+
+        <p>字太小，按 <kbd>⌘</kbd> + <kbd>+</kbd> 放大。它放大的是整个界面，和 PDF 的缩放不是一回事。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>高亮、下划线、批注</h2>
+        <p>拖动选中一句，旁边出现一排按钮：</p>
+        <figure class="shot">
+          <img src="../img/t/texts-07-select.jpg" width="1372" height="870" loading="lazy" alt="正文里选中了「叶片上的毛状体分腺毛（GT）和非腺毛（NGT）」，下方一排按钮：复制、下划线、高亮、写批注、添加到对话。">
+          <figcaption><b>图 7</b>　选中一句以后能做的五件事。</figcaption>
+        </figure>
+
+        <p>划过的地方再点一下，可以换颜色、写批注或删掉；有批注的，页边有一个小图标。</p>
+        <figure class="shot">
+          <img src="../img/t/texts-08-marks.jpg" width="1372" height="870" loading="lazy" alt="第一章里「过去用整块组织测转录组，得到的是许多种细胞的平均值」画了蓝色下划线，页边有批注图标，旁边的卡片写着「读结果时记得：平均值里看不出腺毛」，有编辑和删除；下面一句是黄色高亮。">
+          <figcaption><b>图 8</b>　一处带批注的下划线，一处高亮。</figcaption>
+        </figure>
+
+        <p>标注存在文献库里，原来的文件一个字也不改。划错了按 <kbd>⌘</kbd> + <kbd>Z</kbd>。这些标注和 PDF 上的一起列在「笔记」页，见<a href="notes.html">读的时候留下的，一处看全</a>。</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>就这一份提问</h2>
+        <p>点「提问」，对话在左边，正文留在右边。读书笔记里有一处说要「打个问号」，问它：</p>
+        <blockquote><cite>提问</cite><p>这份笔记说，读这类文章时要对什么打问号？为什么？请标出处。</p></blockquote>
+        <figure class="shot">
+          <img src="../img/t/texts-09-ask.jpg" width="1372" height="870" loading="lazy" alt="左边是对话：回答说要对仅凭同源标记基因推断出来的细胞簇名称打问号，后面跟着出处 P2 p.2 和绿色的「原文一致」；右边正文停在第 2 页，「这一步靠同源推断，簇的名字是推出来的，不是直接看到的。」用橙色标出。">
+          <figcaption><b>图 9</b>　点出处，右边翻到那一页，把原句标出来。「原文一致」说明引的这句在文件里找得到。</figcaption>
+        </figure>
+
+        <p>「原文一致」只核对引的句子是不是原话，不保证回答的理解是对的，要紧的地方看一眼原文。就整个文献库提问时，这些文件也在里面，回答可能同时引到论文和你的组会记录，见<a href="ask.html">向文献库提问，并核对回答</a>。</p>
+        <aside class="note warn"><b>注意</b>提问会把这份文件里的相关文字发给你配置的模型服务。组会记录里有不便外发的内容，就不要对它提问。</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>现在还做不到的</h2>
+        <ul>
+          <li>没有原文和译文并排。要译文，用首页「工具」里的「翻译文档」译成一个新文件，见<a href="files.html">把文件译成另一种语言，版面不变</a>。</li>
+          <li>Markdown 和网页里引用的外部图片不显示；Word 和 EPUB 里自带的图可以显示。</li>
+          <li>「图库」页不收这些文件里的图。</li>
+          <li>一次只能在一段里选，跨段的要分开划。</li>
+          <li>阅读窗口只开 PDF；手机上能读 EPUB，读不了其余几种。</li>
+        </ul>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>Word、网页、Markdown 和 EPUB 拖到文献列表上，各成一篇文献，和论文放在一起。</li>
+          <li>每种都按排好的样子读：Word 的脚注和公式、Markdown 的勾选框和表格都在，网页只留正文。</li>
+          <li>目录、页码、<kbd>⌘</kbd> + <kbd>F</kbd> 都能用；页码是按字数算的，不是纸书的页码。</li>
+          <li>高亮、下划线和批注存在文献库里，不改原文件，在「笔记」页和 PDF 的标注一起看。</li>
+          <li>就一份文件提问，点出处回到原句。</li>
+          <li>接下来：<a href="mindmap.html">把一篇文献理成思维导图</a>，或者<a href="compare.html">对照着读几篇文献</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="read.html"><small>上一篇 · 10</small><strong>精读一篇文献</strong></a>
+    <a class="next" href="mindmap.html"><small>下一篇 · 12</small><strong>把一篇文献理成思维导图</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图来自 2026 年 12 月 24 日在 macOS 上用 v0.43.0 的实际操作。四个文件是为教程做的：内容整理自 Zhou 等 2022（Frontiers in Plant Science，doi:10.3389/fpls.2022.988594，CC BY 4.0），EPUB 里的插图是它的图 1；网页是一张虚构的实验室手册，染色的说法只作演示，做实验请照你们自己的规程。图 9 的回答来自经本机网关调用的 codex/gpt-6-luna；图 8 里批注的文字是用脚本填进去的。模型每次的回答不一样，你照做时措辞会有出入，步骤是一样的。</p>
+      <p><b>助手可能出错</b>　它起草的要点都要你核对；关键的数字和结论请对照原文。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/texts.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/texts.html">
+<title>Read Word files, web pages and EPUBs · Wisp Study tutorials</title>
+<meta name="description" content="Keep Word files, saved web pages, Markdown and EPUBs in the same library as your papers and read them in the same window: go by the contents, find words, highlight, underline and comment, ask about them and follow the source back to the sentence.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/texts.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Read</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 11 · Read</p>
+    <h1>Read Word files, web pages and EPUBs</h1>
+    <p class="lead">A project is more than papers: the meeting notes are a Word file, the staining instructions are a web page, the introduction to the field is an EPUB, and the checklist for the pilot is Markdown you wrote yourself. They lie in different places and have to be looked for each time. This tutorial puts four such files in the same library as the papers and reads them in the same window. Marking, commenting and asking work much as they do on a PDF.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>You are about to make protoplasts from Nepeta leaves. The library has 4 papers, and now takes in meeting notes, a web page, a checklist and a set of reading notes.</dd></div>
+      <div><dt>Needs</dt><dd>v0.43.0 or later and a few files. The question in section 6 needs a model set up in “Settings › AI”; the rest needs none.</dd></div>
+      <div><dt>Time</dt><dd>About 8 minutes.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Put them in the library</a></li>
+        <li><a href="#s2">Word and Markdown</a></li>
+        <li><a href="#s3">A saved web page</a></li>
+        <li><a href="#s4">EPUB: contents, pages, search</a></li>
+        <li><a href="#s5">Highlight, underline, comment</a></li>
+        <li><a href="#s6">Ask about one of them</a></li>
+        <li><a href="#s7">What it cannot do yet</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Put them in the library</h2>
+        <p>Drag the files onto the list of papers, several at once if you like, or click “Add papers › Import PDF, EPUB, Word and other files…”. It takes <code>.docx</code>, <code>.md</code>, <code>.txt</code>, <code>.html</code> and <code>.epub</code>. Each file becomes an entry, and “Full text” says what it is:</p>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-01-add.jpg" width="1372" height="870" loading="lazy" alt="The “Add papers” menu open over the list: Add by DOI / PMID / web address, Import PDF, EPUB, Word and other files, Import folder, Import reference files, Import from Zotero, Enter manually. The list has 8 entries; “Full text” reads EPUB saved, Web page saved, MD saved, Word saved and PDF saved.">
+          <figcaption><b>Figure 1.</b> Four new files in one list with 4 papers. They take tags, notes and a reading status like any paper.</figcaption>
+        </figure>
+
+        <p>The title is read from the file. Authors and year are mostly missing; add them with “Edit” on the “Info” tab if you need them. When the entry exists and only the file is missing, add the file on its “Info” tab. One entry can have both a PDF and an EPUB; click the file name to switch.</p>
+        <ul>
+          <li>Drop a Word file on the <b>list of papers</b>. Dropped elsewhere it is taken for a manuscript of yours and imported into Writing.</li>
+          <li>A <code>.txt</code> that is a list of references is imported as records, not as a text to read.</li>
+          <li>“Import folder…” takes only PDFs and EPUBs; choose the other kinds as files.</li>
+          <li>An e-book with DRM cannot be opened; only a record of it is kept.</li>
+        </ul>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Word and Markdown</h2>
+        <p>Open the meeting notes and the tab says “Word”. The text is laid out in the app's own type and width, with its headings, numbering, footnotes, formulas and tables. A footnote number can be clicked: it jumps to the note, and an arrow brings you back.</p>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-02-word.jpg" width="1372" height="870" loading="lazy" alt="The meeting notes under the “Word” tab: the title “Isolating protoplasts from Nepeta leaves: meeting notes”, the sections Sampling, Steps, Working out viability and How many cells; the steps are numbered 1 to 6 with a green footnote number 1 after step 4, and the formula for viability is set as a fraction.">
+          <figcaption><b>Figure 2.</b> Numbering, a footnote and a formula from the Word file.</figcaption>
+        </figure>
+
+        <p>It does not look as it does in Word: running heads, columns and the places of text boxes are not kept. For the original layout, open it in Word. Markdown is shown laid out too, with its checkboxes, tables and code:</p>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-03-markdown.jpg" width="1372" height="870" loading="lazy" alt="The pilot checklist under the “Markdown” tab: three checkboxes, the last one, 0.4% trypan blue, ticked; a table with the columns Time, Unstained and Stained; and a few lines of Python that work out viability, with colored keywords.">
+          <figcaption><b>Figure 3.</b> Checkboxes, a table and code in Markdown. This is for reading; change the file in the editor you wrote it in.</figcaption>
+        </figure>
+
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>A saved web page</h2>
+        <p>Save the page as <code>.html</code> in your browser and drag it in. Only the main text is kept:</p>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-04-web.jpg" width="1372" height="870" loading="lazy" alt="“Reading a trypan blue stain” under the “Web page” tab: How it works, Steps, Questions that come up and a table, without a navigation bar, side bar or footer.">
+          <figcaption><b>Figure 4.</b> This page had a navigation bar, a side bar of related pages and a footer. None of them is in the way here.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>Some pages load their text by script after they open, and a plain save of them is empty. In Chrome, wait until everything shows, then use “Save As… › Webpage, Complete”. To keep only the address and a record, use “Add by DOI / PMID / web address…”.</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>EPUB: contents, pages, search</h2>
+        <p>Click the contents icon at the top left. The chapters are listed on the left, and a click goes there.</p>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-05-epub.jpg" width="1372" height="870" loading="lazy" alt="The reading notes under the “EPUB” tab: the contents on the left list three chapters with page numbers, the first one lit; the text on the right runs from chapter 1 into chapter 2 and a figure; the top right reads 1 / 4 pages.">
+          <figcaption><b>Figure 5.</b> Contents, text and a figure. The page number is at the top right; click it to go to a page.</figcaption>
+        </figure>
+
+        <p>Pages are worked out from the number of words, so that a comment or a source has a place to point to. They are not the pages of the printed book, so do not cite them. The next time you open the file you are back where you stopped. Word files, web pages and long Markdown files have contents and pages too.</p>
+        <p><kbd>⌘</kbd> + <kbd>F</kbd> searches the whole text, and Enter goes to the next place:</p>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-06-find.jpg" width="1372" height="870" loading="lazy" alt="“pseudotime” typed into the search bar, which reads 1 / 3; the word in the heading of chapter 3 is orange and the other two places are yellow.">
+          <figcaption><b>Figure 6.</b> “pseudotime” is found in 3 places; the current one has the stronger color.</figcaption>
+        </figure>
+
+        <p>If the words are too small, press <kbd>⌘</kbd> + <kbd>+</kbd>. This enlarges the whole interface and is not the same as zooming a PDF.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Highlight, underline, comment</h2>
+        <p>Drag over a sentence and a bar appears beside it:</p>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-07-select.jpg" width="1372" height="870" loading="lazy" alt="“The trichomes of a leaf are glandular (GT) or non-glandular (NGT),” is selected; the bar below it has Copy, Underline, Highlight, Add comment and Add to chat.">
+          <figcaption><b>Figure 7.</b> Five things to do with a selection.</figcaption>
+        </figure>
+
+        <p>Click a mark to change its color, write a comment or delete it. A mark with a comment has a small sign in the margin.</p>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-08-marks.jpg" width="1372" height="870" loading="lazy" alt="In chapter 1 “Sequencing a whole piece of tissue gives the average of many kinds of cell” is underlined in blue with a sign in the margin; the card beside it reads “Why bulk data were not enough here” with Edit and Delete; a sentence below is highlighted in yellow.">
+          <figcaption><b>Figure 8.</b> An underline with a comment, and a highlight.</figcaption>
+        </figure>
+
+        <p>Marks are kept in the library, and not a letter of the file is changed. <kbd>⌘</kbd> + <kbd>Z</kbd> undoes one. They are listed with those on your PDFs on the “Notes” page; see <a href="notes.html">What you left while reading, in one place</a>.</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Ask about one of them</h2>
+        <p>Click “Ask”: the conversation is on the left and the text stays on the right. Somewhere the reading notes say to keep a question mark by something, so ask:</p>
+        <blockquote><cite>Question</cite><p>What do these notes say to keep a question mark by and why? Cite the place.</p></blockquote>
+        <figure class="shot">
+          <img src="../../img/en/t/texts-09-ask.jpg" width="1372" height="870" loading="lazy" alt="The conversation on the left: the answer says to keep a question mark by a cluster's name when it rests on homologous markers without in situ evidence, followed by the source P1 p.2 and a green “Exact quote found”; on the right the sentence “In papers like this, a cluster with homologous markers and no evidence in situ keeps a question mark by its name.” is marked in orange.">
+          <figcaption><b>Figure 9.</b> Click the source, and the text on the right goes to that page and marks the sentence. “Exact quote found” means that the sentence quoted is in the file.</figcaption>
+        </figure>
+
+        <p>“Exact quote found” checks only that the words quoted are there, not that the answer understood them; look at the text itself where it matters. These files are also there when you ask the whole library, so an answer may cite a paper and your meeting notes side by side; see <a href="ask.html">Ask the whole library, and check the answers</a>.</p>
+        <aside class="note warn"><b>Note</b>A question sends the relevant text of the file to the model provider you set up. If your meeting notes hold something that must not leave the lab, do not ask about them.</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>What it cannot do yet</h2>
+        <ul>
+          <li>There is no translation beside the original. For one, “Translate files” under “Tools” on the home page writes a new file; see <a href="files.html">Translate a file and keep its layout</a>.</li>
+          <li>Pictures that a Markdown file or a web page only refers to are not shown; those inside a Word file or an EPUB are.</li>
+          <li>The “Figures” tab does not take pictures from these files.</li>
+          <li>A selection stays within one paragraph; mark longer passages piece by piece.</li>
+          <li>The reading window opens PDFs only. The phone reads EPUBs but not the other kinds.</li>
+        </ul>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>Word files, web pages, Markdown and EPUBs dragged onto the list of papers each become an entry, beside your papers.</li>
+          <li>Each is laid out for reading: footnotes and formulas from Word, checkboxes and tables from Markdown, and only the main text of a web page.</li>
+          <li>Contents, page numbers and <kbd>⌘</kbd> + <kbd>F</kbd> all work; the pages are worked out from the words and are not those of a printed book.</li>
+          <li>Highlights, underlines and comments are kept in the library, leave the file as it is, and are listed on the “Notes” page with those on PDFs.</li>
+          <li>Ask about one file, and click the source to get back to the sentence.</li>
+          <li>Next: <a href="mindmap.html">Turn a paper into a mind map</a>, or <a href="compare.html">Read several papers side by side</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="read.html"><small>Previous · 10</small><strong>Read one paper closely</strong></a>
+    <a class="next" href="mindmap.html"><small>Next · 12</small><strong>Turn a paper into a mind map</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page can do (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots are from a run on December 24, 2026 on macOS with v0.43.0 and the English interface. The four files were made for the tutorial: they draw on Zhou et al. 2022 (Frontiers in Plant Science, doi:10.3389/fpls.2022.988594, CC BY 4.0), and the figure in the EPUB is its Figure 1; the web page is from an invented lab handbook, and what it says about staining is only for show, so follow your own protocol in the lab. The answer in Figure 9 is by codex/gpt-6-luna through a local gateway; the words of the comment in Figure 8 were filled in by a script. A model answers differently each time, so the wording you see will differ. The steps are the same.</p>
+      <p><b>The assistant can be wrong.</b> The points it drafts are for you to check; check key numbers and conclusions against the original text.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>

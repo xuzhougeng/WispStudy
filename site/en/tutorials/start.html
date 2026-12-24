@@ -81,11 +81,18 @@
           <figcaption><b>Figure 1.</b> A provider named “Claude” that uses the “Claude API” protocol and holds two models; a third has passed its test and waits to be added. The blue text on the right of a model name says which tasks it handles for now: “Assistant” for the first, “Batch screening”, “Translate” and more for the second.</figcaption>
         </figure>
 
+        <p>What a provider gives you is often one block of text with the address, the key and the model name mixed together, a few lines of <code>.env</code>, or a <code>curl</code> command. Since v0.43.0 you need not take it apart: copy the text and click “Add provider › Paste configuration”, or paste it into any field of the form, and the app picks out the base URL, the API key, the protocol and the model name and fills them in.</p>
+        <figure class="shot">
+          <img src="../../img/en/t/start-14-paste.jpg" width="1372" height="870" loading="lazy" alt="Settings › AI › Models: a new entry api.example-gateway.com at the left, marked “Pasted, not saved”. At the right: “Read from what you pasted: interface OpenAI compatible, Base URL, API Key, model gpt-6-luna. Nothing takes effect until you save.” Below are the protocol, the base URL, the API key shown as dots and the model, with “Discard” and “Save and test” at the foot.">
+          <figcaption><b>Figure 2.</b> After pasting a few lines of <code>.env</code>. Nothing is saved yet; the entry at the left says “Pasted, not saved”.</figcaption>
+        </figure>
+
+        <p>The line at the top says what was recognized and what was not. Check it and click “Save and test”: only then is it written to the settings, the connection is tried once with that model, and the model is added if it answers. “Discard” leaves everything as it was. The text is read on your computer, and no request is sent before you save.</p>
         <p>One model is enough to get through the whole tutorial. Two more things were done this time. Under “Tasks”, “Assistant” uses claude-opus-5-5, while “Batch screening” and “Translate” use the smaller claude-haiku-5-5. And “Concurrent papers” was raised from the default 3 to 8, so that screening sends that many requests at once; lower it if the provider limits your rate.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-02-tasks.jpg" width="1372" height="870" loading="lazy" alt="The “Tasks” tab of Settings › AI: claude-opus-5-5 chosen for Assistant, claude-haiku-5-5 for Batch screening and Translate, with “Concurrent papers” under Batch screening set to 8 and “Concurrent translations” set to 4.">
-          <figcaption><b>Figure 2.</b> The “Tasks” section. Drafting queries uses the “Assistant” model, and screening uses the “Batch screening” model.</figcaption>
+          <figcaption><b>Figure 3.</b> The “Tasks” section. Drafting queries uses the “Assistant” model, and screening uses the “Batch screening” model.</figcaption>
         </figure>
 
         <aside class="note warn"><b>Note</b>The API key is saved in plain text in <code>settings.json</code> on your machine. When a model is used, the topic, your search requirements and the abstracts of papers are sent to the model provider you configured.</aside>
@@ -98,25 +105,25 @@
 
         <figure class="shot">
           <img src="../../img/en/t/start-08-new-library.jpg" width="1372" height="870" loading="lazy" alt="The “New library” dialog over the home page: the name is “Plant single-cell transcriptomics”, the topic is the text above, the green dot is chosen in the row of seven accent colors, and “Cancel” and “Create” are at the bottom right.">
-          <figcaption><b>Figure 3.</b> Pick an accent color, and it becomes the highlight color of this library from then on.</figcaption>
+          <figcaption><b>Figure 4.</b> Pick an accent color, and it becomes the highlight color of this library from then on.</figcaption>
         </figure>
 
         <p>After you click “Create”, the page asks where to start. If your papers are already in Zotero or in an exported file, choose “Import existing papers” or “Import from Zotero”; see <a href="migrate.html">Tutorial 06</a>. Here you have nothing, so choose the recommended “Start with a database search”.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-03-guide-start.jpg" width="1372" height="870" loading="lazy" alt="The new, empty library, with “Plant single-cell trans…” in green at the top of the sidebar: “Plant single-cell transcriptomics” is ready. Where would you like to start? Four choices below: Start with a database search (Recommended), Import existing papers, Import from Zotero, Leave it empty for now.">
-          <figcaption><b>Figure 4.</b> The four choices after a library is created.</figcaption>
+          <figcaption><b>Figure 5.</b> The four choices after a library is created.</figcaption>
         </figure>
       </section>
 
       <section id="s3">
         <h2><i>3</i>Have the assistant draft search queries</h2>
         <p>The topic is already filled into the input box, and you can edit it. Below it is a row of databases. PubMed is selected by default; also select Europe PMC, which holds preprints, and new work in this field often appears first on bioRxiv. Crossref and arXiv do not help much with this topic, so leave them out.</p>
-        <p>Click “Suggest queries”. After about a minute the assistant has drafted three queries with different orientations for each database: a broad one, a focused one (requiring topic words such as atlas, trajectory, stress, protoplast, nuclei or annotation, from 2018 on) and one from another angle (MeSH headings for PubMed, preprints only for Europe PMC). Each starts with a line saying what it aims at and what it may miss or bring in; in the run of figure 5 the assistant wrote those lines in Chinese. Under each query is the result of a trial search run at once: how many papers the database matched in all, and what the newest few are.</p>
+        <p>Click “Suggest queries”. After about a minute the assistant has drafted three queries with different orientations for each database: a broad one, a focused one (requiring topic words such as atlas, trajectory, stress, protoplast, nuclei or annotation, from 2018 on) and one from another angle (MeSH headings for PubMed, preprints only for Europe PMC). Each starts with a line saying what it aims at and what it may miss or bring in; in the run of figure 6 the assistant wrote those lines in Chinese. Under each query is the result of a trial search run at once: how many papers the database matched in all, and what the newest few are.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-04-guide-queries.jpg" width="1372" height="870" loading="lazy" alt="The search page of the guide: PubMed and Europe PMC are selected under the topic box; below is the broad query for PubMed, with a one-line explanation in Chinese, the full query, 3771 results in the database and the six newest titles, among them studies on neuropathic pain, pancreatitis and fermented foods; under it the focused query for PubMed, already “Selected”, with 1024 results. At the bottom right is the button to save and import the 2 selected queries.">
-          <figcaption><b>Figure 5.</b> The broad query for PubMed matches 3771 papers, and neuropathic pain and pancreatitis among the newest titles show that it is too wide. The focused query below it is already selected.</figcaption>
+          <figcaption><b>Figure 6.</b> The broad query for PubMed matches 3771 papers, and neuropathic pain and pancreatitis among the newest titles show that it is too wide. The focused query below it is already selected.</figcaption>
         </figure>
 
         <p>The match counts of this trial search, run on November 29, 2026:</p>
@@ -146,14 +153,14 @@
 
         <figure class="shot">
           <img src="../../img/en/t/start-09-searches.jpg" width="1372" height="870" loading="lazy" alt="The Search page: a line suggesting a contact email for PubMed and Crossref, the automatic updates set to Off, then two saved queries, the PubMed one and the Europe PMC one, each with the numbers matched, retrieved, added and skipped by its last run, followed by “1024 waiting in Screening” and “160 waiting in Screening” with a “Title pass” button, and under each “Of the 1024 it brought: Pending 1024” or “Of the 160 it brought: Pending 160”; below, the run history has two rows, each with “Title pass” and “Undo”. In the sidebar, Screening shows 1184 and All papers shows no number.">
-          <figcaption><b>Figure 6.</b> The two queries and their run history. The 1184 new papers are all waiting in “Screening”.</figcaption>
+          <figcaption><b>Figure 7.</b> The two queries and their run history. The 1184 new papers are all waiting in “Screening”.</figcaption>
         </figure>
 
         <p>That makes 1184 papers, all “Pending”: import a little wide first, then judge. They wait in “Screening”, whose number in the sidebar is 1184. Until you judge them they do not appear in “All papers” or any other list, and the assistant's questions, writing and citations do not use them, so a large batch of search results does not swamp the library. Open “All papers” now and the list is empty: it says the papers are all in Screening, with a “Title pass” button below.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-10-inbox.jpg" width="1372" height="870" loading="lazy" alt="The All papers page: the list is empty, with “The papers are all in Screening” and “Waiting in Screening: 1184 new papers. Those you include appear here.” in the middle and a green “Title pass” button below it; the footer says 0 papers in total.">
-          <figcaption><b>Figure 7.</b> Until you judge them, the papers a search brings in are not in the paper list.</figcaption>
+          <figcaption><b>Figure 8.</b> Until you judge them, the papers a search brings in are not in the paper list.</figcaption>
         </figure>
 
         <p>If you imported the wrong thing, “Undo” on a row of the run history undoes that whole batch: the papers nobody has touched leave the library without going to the trash, so a later search can bring them in again. “Automatic updates” at the top of the page lets the queries run by themselves every 6 hours, daily or weekly, and new papers go to “Screening” first in the same way.</p>
@@ -166,7 +173,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/start-11-titles.jpg" width="1372" height="870" loading="lazy" alt="“Title pass” on the Screening page: the page head switches between Batch, One by one and Title pass; the field holds gene family, with “9 of 1184 pending” beside it; of the 9 rows below, the first, a carbonic anhydrase gene family paper with a single-cell expression atlas in maize, is unchecked and the other 8 are checked; under the list the first paper is shown in full with its authors, journal and abstract; at the bottom “8 checked.”, “Exclude 8” and “Include 8”, and a line of the keys of this page.">
-          <figcaption><b>Figure 8.</b> Narrowed by two words of the titles to 9 rows; 8 are checked, and the one that does single-cell work is left out. The bottom line lists the keys of this page.</figcaption>
+          <figcaption><b>Figure 9.</b> Narrowed by two words of the titles to 9 rows; 8 are checked, and the one that does single-cell work is left out. The bottom line lists the keys of this page.</figcaption>
         </figure>
 
         <p>Click “Exclude 8”. The page says “Saved 8 papers: Excluded 8. Press Z to undo.”, the 8 leave the list, and the number next to “Screening” becomes 1176. Instead of checking you can also move to a paper with the arrow keys and press <kbd>Y</kbd> for Included, <kbd>U</kbd> for Uncertain or <kbd>N</kbd> for Excluded; Enter opens the full record. If you got one wrong, <kbd>Z</kbd> (or <kbd>⌘</kbd> + <kbd>Z</kbd>) takes back the last step, and a write of checked rows is taken back as a whole.</p>
@@ -182,7 +189,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/start-05-screen-running.jpg" width="1372" height="870" loading="lazy" alt="“Batch” in Screening: under the screening criteria, “Round 1 · 1176 → 0 included” with “Screening history” at the right end, then “1176 pending papers, 56 with suggestions under the current criteria” and a “Stop” button; the progress box says “Assistant reading 56 / 1176” with the eight titles being read, the model “claude-standin · Stand-in” and “8 papers at a time”; below it are the groups by suggestion: All 1176, Included 44, Uncertain 10, Excluded 2, No suggestion yet 1120, and the first papers of the queue, each with “Suggestion: Included” and its confidence.">
-          <figcaption><b>Figure 9.</b> Captured at 56 of 1176. The box holds the 8 papers being read; those that are done join the queue below with their suggestion. This picture is from a second run of the screening over the same papers, with the stand-in model made to answer slowly enough for the box to be caught.</figcaption>
+          <figcaption><b>Figure 10.</b> Captured at 56 of 1176. The box holds the 8 papers being read; those that are done join the queue below with their suggestion. This picture is from a second run of the screening over the same papers, with the stand-in model made to answer slowly enough for the box to be caught.</figcaption>
         </figure>
 
         <p>With the stand-in model of this run, which answers in under half a second, this round of 1176 papers took about a minute; a real model takes longer (in an earlier run with Claude Haiku, a round of the same size took about 17 minutes). The suggestions fell into three groups:</p>
@@ -208,7 +215,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/start-06-confirm.jpg" width="1372" height="870" loading="lazy" alt="The Confirm suggestions page with “Suggest Excluded 114” chosen and “Lowest confidence first” on. One paper per row, a checkbox on the left, under the title the authors, the confidence, what was read and the start of the reason, and on the right three decisions with “Excluded” selected. The first row, “Pipette: Encoding scientific literature into an executable Skill Graph for multi-agent bioinformatics”, is opened under the list: Excluded, confidence 80%, abstract only, claude-standin · Stand-in, the reason “It does use single-cell RNA sequencing (scRNA-seq), but on humans; no plant is studied.” and a sentence quoted from the abstract. At the bottom “Will save 114 papers: Excluded 114.”, and “Confirm 114 papers” at the bottom right.">
-          <figcaption><b>Figure 10.</b> The “Suggest Excluded” group with the lowest confidence first. The opened paper tests its method on human blood and pancreas single-cell data; its only plant data are bulk RNA-seq of rice.</figcaption>
+          <figcaption><b>Figure 11.</b> The “Suggest Excluded” group with the lowest confidence first. The opened paper tests its method on human blood and pancreas single-cell data; its only plant data are bulk RNA-seq of rice.</figcaption>
         </figure>
 
         <p>Click “Confirm 114 papers”, and the checked ones are written in one step as screening decisions, with the assistant's reasons recorded as the reasons for the decisions. Nothing changes before you write, and afterward the page says “Confirmed 114 papers: Excluded 114.” with “Undo” on its right. Then click “Suggest Included 658” and “Confirm 658 papers”: “Confirmed 658 papers: Included 658.”</p>
@@ -217,21 +224,21 @@
 
         <figure class="shot">
           <img src="../../img/en/t/start-07-single.jpg" width="1372" height="870" loading="lazy" alt="Screening “One by one”: “Paper 1 / 404 · 0 screened” at the top right, on the left the numbered list of the 404 papers suggested as Uncertain, on the right the first one, “Molecular changes in Mesembryanthemum crystallinum guard cells underlying the C 3 to CAM transition” (bioRxiv, 2019). The assistant suggests “Uncertain” with 75% confidence, having read only the abstract, with its reason and a sentence quoted from the abstract under it; below is the abstract and at the bottom three decision buttons, Included, Uncertain and Excluded, with “Suggestion” marked on “Uncertain”.">
-          <figcaption><b>Figure 11.</b> One that needs you. The assistant could not tell, and the sentence it quotes says that one cell type, the guard cells, was profiled by 3′-mRNA sequencing: whether that counts as single-cell transcriptomics under the criteria is your call. Row 3 of the list is the same study again, its 2020 journal version.</figcaption>
+          <figcaption><b>Figure 12.</b> One that needs you. The assistant could not tell, and the sentence it quotes says that one cell type, the guard cells, was profiled by 3′-mRNA sequencing: whether that counts as single-cell transcriptomics under the criteria is your call. Row 3 of the list is the same study again, its 2020 journal version.</figcaption>
         </figure>
 
         <p>Back in “All papers” after writing, the list shows 658 papers, all Included. The 122 Excluded ones (8 from the title pass, 114 now) are hidden by default; the 404 suggested as Uncertain are not decided yet and still wait in “Screening”, not in the list.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-12-papers.jpg" width="1372" height="870" loading="lazy" alt="The All papers list: 658 papers in total, many of them preprints from bioRxiv and Research Square; at this width the Screening column is folded into “+1 columns”; in the sidebar All papers 658 and Screening 404.">
-          <figcaption><b>Figure 12.</b> All papers after confirming. The 404 next to “Screening” in the sidebar are the ones kept for you to look at.</figcaption>
+          <figcaption><b>Figure 13.</b> All papers after confirming. The 404 next to “Screening” in the sidebar are the ones kept for you to look at.</figcaption>
         </figure>
 
         <p>Every decision made on the Screening page is recorded. While you are still on the page, <kbd>Z</kbd> or <kbd>⌘</kbd> + <kbd>Z</kbd> (<kbd>Ctrl</kbd> + <kbd>Z</kbd> on Windows) takes back the last decisions step by step, in Batch, One by one, Title pass and Confirm alike, and a confirmation is taken back as a whole; once you leave the page, that chain of undo starts afresh. Older ones are in “Screening history” at the right end of the line under the screening criteria: it lists the latest 30, when, in which view and how many papers each decided, and it survives closing the app.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-13-record.jpg" width="1372" height="870" loading="lazy" alt="“Batch” in Screening: under the criteria, “Round 1 · 1176 → 658 included”; the menu opened from “Screening history” at the right end has three rows, two “Confirm suggestions…” cut short and one “Title pass · Excluded 8”, each with its time and “Undo…” on the right. Below are the 404 pending papers, each with “Suggestion: Uncertain” and its confidence.">
-          <figcaption><b>Figure 13.</b> “Screening history” holds this run's three writes, the latest first.</figcaption>
+          <figcaption><b>Figure 14.</b> “Screening history” holds this run's three writes, the latest first.</figcaption>
         </figure>
 
         <p>Click a row and it first asks “Undo this screening?”, saying how many papers that write decided and that they go back to their decisions before it; papers decided again since then stay as they are. An undone write is marked “Undone”.</p>
@@ -245,7 +252,7 @@
           <li>In “Title pass” you ruled out 8 papers at once by two words of their titles.</li>
           <li>You wrote the screening criteria, and the assistant read 1176 abstracts. You went over the groups in “Confirm”, wrote 658 Included and 114 Excluded, and kept the 404 suggested as Uncertain in Screening to look at yourself, one by one; what you mark Uncertain comes back in the next round.</li>
           <li>A wrong decision is taken back with <kbd>Z</kbd> on the Screening page, or later from “Screening history”.</li>
-          <li>Next: read one of them closely, see <a href="read.html">Tutorial 10</a>; ask questions of the whole library and check the sources, see <a href="ask.html">Tutorial 16</a>; write a review in stages with <code>/review</code>, see <a href="review.html">Tutorial 21</a>.</li>
+          <li>Next: read one of them closely, see <a href="read.html">Tutorial 10</a>; ask questions of the whole library and check the sources, see <a href="ask.html">Tutorial 17</a>; write a review in stages with <code>/review</code>, see <a href="review.html">Tutorial 22</a>.</li>
         </ul>
       </section>
     </article>
@@ -268,7 +275,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> Figures 6 to 13 and the numbers of sections 4 to 7 are from a run on November 30, 2026 on macOS with a development build after v0.24.0 and the English interface. The two queries of figure 5 were saved under the names the guide had given them and run against the real PubMed and Europe PMC with the <code>wisp</code> command line (<code>save_search</code>, <code>run_search</code>), which writes the same run records as the guide's button; the screening was done in the window against a stand-in model that answers by fixed rules (“claude-standin · Stand-in” in the pictures), not by Claude. Figure 9 is from a second run of the screening over the same papers, with the stand-in answering more slowly. Figures 3 to 5 and table 1 are from a run on November 29, 2026 with v0.24.0, with Claude Sonnet drafting the queries. Figures 1 and 2 are older: figure 1 was taken on November 27, 2026 with v0.21.0, against a stand-in model that answers by fixed rules. A real model answers differently each time and the databases are updated every day, so the wording and numbers you see will differ. The steps are the same.</p>
+      <p><b>About this tutorial.</b> Figures 7 to 14 and the numbers of sections 4 to 7 are from a run on November 30, 2026 on macOS with a development build after v0.24.0 and the English interface. The two queries of figure 6 were saved under the names the guide had given them and run against the real PubMed and Europe PMC with the <code>wisp</code> command line (<code>save_search</code>, <code>run_search</code>), which writes the same run records as the guide's button; the screening was done in the window against a stand-in model that answers by fixed rules (“claude-standin · Stand-in” in the pictures), not by Claude. Figure 10 is from a second run of the screening over the same papers, with the stand-in answering more slowly. Figures 4 to 6 and table 1 are from a run on November 29, 2026 with v0.24.0, with Claude Sonnet drafting the queries. Figure 2 was taken on December 24, 2026 with v0.43.0; its address and key are made up, and “Save and test” was not clicked. Figures 1 and 3 are older: figure 1 was taken on November 27, 2026 with v0.21.0, against a stand-in model that answers by fixed rules. A real model answers differently each time and the databases are updated every day, so the wording and numbers you see will differ. The steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
     </div>
   </div>
