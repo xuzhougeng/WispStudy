@@ -40,7 +40,7 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 06 · Collect</p>
     <h1>Bring in the papers you already have: Zotero, PDFs and records</h1>
-    <p class="lead">The worst part of switching tools is that everything is scattered. Some of it is in Zotero, some is PDFs you saved over the years, and some is a .bib from your advisor and a few DOIs noted in a report. This tutorial moves all of it into one library, keeps one copy of each duplicate, completes the records that were not recognized and finds the missing full texts. Then it shrinks a 90 MB PDF, gets the text out of a scan and files a supplement that took a row of its own under its paper. Then it puts the tags in order: tags added to and taken off several papers at once, and an import made with a tag chosen, so that what comes in is under that tag. Section 12 takes another road in: from EndNote, the <code>.enl</code> library first and then a Word manuscript with EndNote citations in it. When you start another library later, the PDFs this one already holds come over with one click; see section 13.</p>
+    <p class="lead">The worst part of switching tools is that everything is scattered. Some of it is in Zotero, some is PDFs you saved over the years, and some is a .bib from your advisor and a few DOIs noted in a report. This tutorial moves all of it into one library, keeps one copy of each duplicate, completes the records that were not recognized and finds the missing full texts. Then it shrinks a 90 MB PDF, gets the text out of a scan and files a supplement that took a row of its own under its paper. Then it puts the tags in order: tags added to and taken off several papers at once, and an import made with a tag chosen, so that what comes in is under that tag. Section 12 takes another road in: from EndNote, the <code>.enl</code> library first and then a Word manuscript with EndNote citations in it. When you start another library later, the PDFs this one already holds come over with one click; see section 13. Section 14 shows what becomes of the highlights and comments made in Zotero, and section 15 what to do when what you imported is a set of search results that still needs screening.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>The project has been running for a while. The papers are spread over Zotero, a PDF folder with subfolders by species, a .bib and a few DOIs.</dd></div>
       <div><dt>Needs</dt><dd>A library (it can be empty) and a computer that is online. No model is needed: apart from the text recognition in step 8 (DeepSeek OCR in this example; with the system's own text recognition that step goes through no service either), no step here goes through a model provider.</dd></div>
@@ -65,6 +65,8 @@
         <li><a href="#s11">Import with a tag chosen</a></li>
         <li><a href="#s12">Move over from EndNote</a></li>
         <li><a href="#s13">Use the PDFs another library already has</a></li>
+        <li><a href="#s14">Highlights and comments made in Zotero</a></li>
+        <li><a href="#s15">Do imported papers need screening?</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -81,7 +83,7 @@
 
         <ul>
           <li>“Add by DOI / PMID / web address…”: paste one or several DOIs or PMIDs, or the web address of an article page or a PDF, with the shortcut <kbd>⌘</kbd> + <kbd>N</kbd> (<kbd>Ctrl</kbd> + <kbd>N</kbd> on Windows).</li>
-          <li>“Import PDF files…” and “Import folder…”: the text is read, a DOI is looked for on the first two pages and the record is looked up. The names of subfolders become tags.</li>
+          <li>“Import PDF, EPUB, Word and other files…” (“Import PDF files…” in Figure 1, which is older) and “Import folder…”: the text is read, a DOI is looked for on the first two pages and the record is looked up. The names of subfolders become tags.</li>
           <li>“Import BibTeX / RIS…”: records only, without PDFs.</li>
           <li>“Import from Zotero…”: reads the Zotero database on this computer and brings records, tags, notes and PDFs together.</li>
         </ul>
@@ -129,6 +131,7 @@
 
         <p>The result was “9 added · 1 existing · 0 in trash · 0 failed · 1 PDFs added · 1 pending”. The library went from 40 papers to 49, and the 4 papers in the unticked Arabidopsis collection did not come in. The existing one is the maize ligular region paper (Nature Communications, 2026): the library already had it, so its record was left as it was and its PDF was not stored a second time. That is why <code>Zotero/<span lang="zh-CN">玉米</span></code> (maize) shows 2 papers, not 3. The pending one is the rice multi-omics atlas: Zotero only has an attachment record for it, and the file was never downloaded. The one PDF that came along is the Nature paper on rice roots in soil, which step 7 comes back to.</p>
         <p>For what is moved and common errors (such as “the database is in use”), see <a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/ZOTERO.md">Importing papers from Zotero (in Chinese)</a>.</p>
+        <p>Since v0.43.0 the highlights and comments you made in Zotero's reader come over too; see <a href="#s14">section 14</a>.</p>
         <aside class="note"><b>Tip</b>One paper in Zotero, about dorsal root ganglia, was saved by mistake long ago and has nothing to do with plants. Click “Move to trash” in its details. The folder in the next step also holds its PDF, so you will see what happens to it.</aside>
       </section>
 
@@ -391,6 +394,40 @@
         <aside class="note"><b>Tip</b>Two records are taken for the same paper by DOI or PMID, or by title and year where there is no identifier. The comparison is made on this computer, without the network. Nothing comes over until you click. “Leave it” stops the note for these papers; papers that come later are still offered.</aside>
       </section>
 
+      <section id="s14">
+        <h2><i>14</i>Highlights and comments made in Zotero</h2>
+        <p>After a few years of reading, what matters is often not the PDF but the lines drawn on it. Since v0.43.0, importing from Zotero turns the highlights, underlines, notes, text, frames and ink you made in Zotero's reader into annotations here, in the same place; highlights and frames keep their colors. There is nothing more to click: import as in section 2. This example is a small database of 3 papers, one of them with 5 annotations:</p>
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-29-marks-report.jpg" width="1372" height="870" loading="lazy" alt="The “Zotero import” window: 3 / 3 items processed, import complete; 3 added, 3 files added, 5 annotations on PDFs, 0 pending; under the Nepeta paper it says “Paper added · 1 file added · 0 files already present · 5 annotations on PDFs”; “Undo import” at the foot.">
+          <figcaption><b>Figure 29.</b> The result has a new item: 5 annotations on PDFs.</figcaption>
+        </figure>
+
+        <p>Open that paper and click “Annotations (5)” at the top right of the page. Each line has the page, the kind and what was written then:</p>
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-30-zotero-marks.jpg" width="1372" height="870" loading="lazy" alt="Page 2 of the Nepeta paper with “Annotations (5)” open: page 2, highlight, peltate GTs (PGT), a type of GT, with the comment PGT = peltate glandular trichome; page 2, highlight, 19 cell clusters…, check against Fig. 1; page 2, underline, 0.4% trypan blue staining; page 2, note, day-25 leaves work best; page 4, box, for the group meeting. The page shows the yellow and green highlights, the blue underline and the note in the margin.">
+          <figcaption><b>Figure 30.</b> Two highlights, an underline, a note and a frame from Zotero, all where they were.</figcaption>
+        </figure>
+
+        <p>From then on they are annotations like any other here: change the color or the comment, delete them, find them on the “Notes” page, ask about them.</p>
+        <ul>
+          <li>Comments that other programs (Acrobat, for example) wrote into the PDF file become annotations as well, and are taken out of the copied file so that nothing shows twice. The file in Zotero is not touched.</li>
+          <li>When you draw something new in Zotero later, “Updates from Zotero” appears in the sidebar; tick what to bring over under “PDF annotations”.</li>
+          <li>What does not come over: a Zotero 5 database has no such annotations, and those on an EPUB are left behind.</li>
+        </ul>
+      </section>
+
+      <section id="s15">
+        <h2><i>15</i>Do imported papers need screening?</h2>
+        <p>What comes from Zotero, a folder, a <code>.bib</code> or a DOI is what you picked yourself. Since v0.43.0 it counts as “Included” at once and does not queue in “Screening”. Only what a search or sharing brings waits there for you to decide.</p>
+        <p>The exception is a set of results downloaded from a database's website: a <code>.ris</code> of a few hundred records is there to be screened. After importing it, open “Screening”. The button is in the middle of the page:</p>
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-31-own-papers.jpg" width="1372" height="870" loading="lazy" alt="The Screening page: “No papers awaiting screening”, a line saying that papers you add yourself are included as they come in and only what a search or sharing brings waits here first, and under it the button that sends the 3 papers to screening. Above there is also “Screen within 3 included papers”.">
+          <figcaption><b>Figure 31.</b> Papers you add yourself do not queue. To screen them, click the button in the middle.</figcaption>
+        </figure>
+
+        <p>Click it and the papers wait to be decided, to be screened as in sections 5 to 7 of <a href="start.html#s5">Start from a topic</a>. If that was a mistake, <kbd>Z</kbd> takes it back, and later “Screening history” does.</p>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -404,6 +441,8 @@
           <li>Click one row, <kbd>⌘</kbd>-click another, right-click and choose “Manage tags…”: two tags added to both papers and one taken off, written only when you click “OK”. With “rice” chosen in the sidebar, a .bib was imported, and the paper it brought in and the one the library already had both have “rice” now.</li>
           <li>The EndNote <code>.enl</code> library was dragged straight in, 5 records becoming 5 papers; a Word manuscript with EndNote citations, imported on the Writing page, had its 6 citations become the manuscript’s own, tied to those 5.</li>
           <li>In a new library, the missing PDFs that another library has are offered: one click brought 5 of them over.</li>
+          <li>The highlights and comments made in Zotero came over with the PDF, each in its place: all 5 are in the “Annotations” list.</li>
+          <li>Papers you import yourself are “Included” at once; search results that still need screening are sent there with the button in the middle of the “Screening” page.</li>
           <li>Apart from text recognition, no model was used anywhere. Next you can <a href="read.html">read one of these papers closely</a>, or go back to <a href="start.html">start from a topic</a> and fill out the library with a search.</li>
         </ul>
       </section>
@@ -428,7 +467,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface; Figures 2 and 3 still show the Chinese interface and the earlier run (Figure 2 comes from a small database made for the demo). Figures 4, 5 and 12–16 come from another run with v0.18.0, also with the English interface, on a library of 40 papers: the Zotero database was made for the demo (its items are real papers), the scan was made by drawing a preprint page by page into pictures, and text recognition used DeepSeek OCR (straight to DeepSeek, not through a model provider). Figures 17–20 come from a run on November 24, 2026 with v0.19.0, with the English interface, on the same library of 40 papers (renamed “Plant single-cell transcriptomics” for the English run); no model was used. The numbers in the text come from those runs and will differ with your own papers, but the steps are the same. The text uses the labels of the English interface (Settings › General › Interface language). Figure 15 shows “Settings › AI › Tasks” of v0.22.0: text recognition has been there since v0.20.0, and system text recognition came with v0.22.0. Figures 1 and 7 were retaken on November 29, 2026 with v0.24.0 and the English interface, in a new, empty library, with the identifier only typed into the dialog, not looked up. Figure 24 comes from yet another run, on November 29, 2026 with v0.24.0 and the English interface, on another library of the same name with 29 papers in the list, the tags rice, arabidopsis, methods and the others set beforehand as the earlier steps would have left them; the two entries of <code>rice-stress.bib</code> are real papers. No model was used. Figures 25 and 26 were taken on December 2, 2026 with v0.26.0 and the English interface, in a new, empty library; the <code>.enl</code> and the Word file came from exporting a manuscript of another library for EndNote (there is no EndNote here). No model was used. Figures 21–23, 27 and 28 were taken the same day with v0.27.0 and the English interface: 28 papers in the list of “Plant single-cell transcriptomics”, with the tags set beforehand, and a new library “Rice single-cell” from a <code>.bib</code> of 7 real papers. No model was used.</p>
+      <p><b>About this tutorial.</b> Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface; Figures 2 and 3 still show the Chinese interface and the earlier run (Figure 2 comes from a small database made for the demo). Figures 4, 5 and 12–16 come from another run with v0.18.0, also with the English interface, on a library of 40 papers: the Zotero database was made for the demo (its items are real papers), the scan was made by drawing a preprint page by page into pictures, and text recognition used DeepSeek OCR (straight to DeepSeek, not through a model provider). Figures 17–20 come from a run on November 24, 2026 with v0.19.0, with the English interface, on the same library of 40 papers (renamed “Plant single-cell transcriptomics” for the English run); no model was used. The numbers in the text come from those runs and will differ with your own papers, but the steps are the same. The text uses the labels of the English interface (Settings › General › Interface language). Figure 15 shows “Settings › AI › Tasks” of v0.22.0: text recognition has been there since v0.20.0, and system text recognition came with v0.22.0. Figures 1 and 7 were retaken on November 29, 2026 with v0.24.0 and the English interface, in a new, empty library, with the identifier only typed into the dialog, not looked up. Figure 24 comes from yet another run, on November 29, 2026 with v0.24.0 and the English interface, on another library of the same name with 29 papers in the list, the tags rice, arabidopsis, methods and the others set beforehand as the earlier steps would have left them; the two entries of <code>rice-stress.bib</code> are real papers. No model was used. Figures 25 and 26 were taken on December 2, 2026 with v0.26.0 and the English interface, in a new, empty library; the <code>.enl</code> and the Word file came from exporting a manuscript of another library for EndNote (there is no EndNote here). No model was used. Figures 21–23, 27 and 28 were taken the same day with v0.27.0 and the English interface: 28 papers in the list of “Plant single-cell transcriptomics”, with the tags set beforehand, and a new library “Rice single-cell” from a <code>.bib</code> of 7 real papers. No model was used. Figures 29 to 31 were taken on December 24, 2026 with v0.43.0 and the English interface: the Zotero database was made for the demonstration with Zotero's table layout, 3 real papers and 5 annotations; no model was used. Comments other programs write into a PDF, ink and “Updates from Zotero” were not demonstrated.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>
