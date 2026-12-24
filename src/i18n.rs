@@ -378,10 +378,16 @@ pub fn import_label(label: &str) -> String {
     }
 }
 
-/// A count with its English word: `1 paper`, `3 papers`.
+/// A count with its English word: `1 paper`, `3 papers`, `2 libraries`. The word that takes the plural stands last:
+/// what follows it belongs in the sentence (`"Screen {n} you added"`, `"paper"`).
 pub fn count(n: impl ToString, one: &str) -> String {
     let n = n.to_string();
-    if n == "1" { format!("1 {one}") } else { format!("{n} {one}s") }
+    if n == "1" { return format!("1 {one}") }
+    match one.strip_suffix('y') {
+        Some(stem) if !stem.ends_with(['a', 'e', 'i', 'o', 'u']) => format!("{n} {stem}ies"),
+        _ if ["s", "x", "ch", "sh"].iter().any(|end| one.ends_with(end)) => format!("{n} {one}es"),
+        _ => format!("{n} {one}s"),
+    }
 }
 
 /// Authors as a tool's answer names them (`Paper::short_authors`, 「Zhang 等」), in the interface's language.
@@ -426,9 +432,16 @@ macro_rules! tn {
 
 #[cfg(test)]
 mod tests {
-    use super::{english_call, english_of, english_reasons, translate, Language};
+    use super::{count, english_call, english_of, english_reasons, translate, Language};
     use serde_json::json;
     use wisp_core::tools::{describe_call, describe_result};
+
+    #[test]
+    fn a_count_has_the_plural_of_its_word() {
+        for (n, one, said) in [(1, "library", "1 library"), (0, "paper", "0 papers"), (2, "uncertain paper", "2 uncertain papers"), (2, "library", "2 libraries"), (3, "memory", "3 memories"), (2, "entry", "2 entries"), (2, "focus", "2 focuses"), (2, "key", "2 keys")] {
+            assert_eq!(count(n, one), said);
+        }
+    }
 
     fn chinese(text: &str) -> bool {
         text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || "：；，。「」《》（）".contains(c))

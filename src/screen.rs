@@ -238,7 +238,7 @@ impl Workspace {
                 // What the person brought in themselves is included by coming in and never stood here. Only they know
                 // when it was a search's results all the same (records downloaded from a database): one quiet step.
                 let taken = if uncertain == 0 { lib.taken().len() } else { 0 };
-                let own = (taken > 0).then(|| ui::secondary_button("screen-own", tn!("把这 {n} 篇放进筛选", "Screen {n}", taken, "paper you added")).on_click(self.on(Cmd::ScreenOwn, cx)));
+                let own = (taken > 0).then(|| ui::secondary_button("screen-own", tn!("把这 {n} 篇放进筛选", "Screen {n} you added", taken, "paper")).on_click(self.on(Cmd::ScreenOwn, cx)));
                 let (title, hint) = if uncertain > 0 {
                     (t("都判断过了"), t("这一轮看完了。不确定的文献还留在这里，没有进入文献列表：补上全文或把筛选目标写得更清楚之后，再看一轮。"))
                 } else if taken > 0 {
