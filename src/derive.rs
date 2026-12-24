@@ -209,7 +209,7 @@ impl Workspace {
                 let said = if made.papers == 0 {
                     tf!("已从「{}」延伸出「{}」。", "“{1}” was made out of “{0}”.", parent, made.info.name)
                 } else {
-                    tn!("已从「{}」延伸出「{}」：带去 {n} 篇文献，在新库里等待判断。", "“{1}” was made out of “{0}” with {n}, waiting there to be judged.", made.papers, "paper", parent, made.info.name)
+                    tn!("已从「{}」延伸出「{}」：带去 {n} 篇文献，在新库里直接算作纳入。", "“{1}” was made out of “{0}” with {n}, included there.", made.papers, "paper", parent, made.info.name)
                 };
                 self.say_with(said, t("打开"), Cmd::OpenLibrary(made.info.id), cx);
             }
