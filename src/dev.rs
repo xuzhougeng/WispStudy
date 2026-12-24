@@ -2130,7 +2130,7 @@ impl Workspace {
                 // `pdfview:<n>;pages|theirs|map|figures|before|after|close|menu`: the label of the n-th view (from 0) of the PDF on show:
                 // it shows the pages / their translation, changes places with the view before / after it, is closed, or opens its menu.
                 // `pdfmap`: 导图 on the PDF's bar. `pdfmap:add` makes what is selected a node (after `pdfpick:`), `pdfmap:draft`
-                // asks the model for a draft, and anything else is a step in the map (`MindMapView::script`: `child:<words>`,
+                // asks the model for a draft, `pdfmap:xmind:<file>` reads an XMind file into the map, and anything else is a step in the map (`MindMapView::script`: `child:<words>`,
                 // `sibling:<words>`, `remove`, `fold`, `indent`, `outdent`, `undo`, `redo`, `up`, `down`, `in`, `out`, `zoom:<in|out|fit|percent>`,
                 // `move:<id>;before|under|after`).
                 "pdfmap" => {
@@ -2138,6 +2138,7 @@ impl Workspace {
                     match arg {
                         "" => return self.run(Cmd::PdfMap, window, cx),
                         "add" => pdf.update(cx, |pdf, cx| pdf.map_selection(cx)),
+                        _ if arg.starts_with("xmind:") => self.load_xmind(&pdf, &[std::path::PathBuf::from(&arg["xmind:".len()..])], cx),
                         _ => {
                             let Some(map) = self.ensure_map(&pdf, cx) else { return };
                             if arg == "draft" { self.draft_map(&pdf, &map, cx) } else { map.update(cx, |map, cx| map.script(arg, cx)) }

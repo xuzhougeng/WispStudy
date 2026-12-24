@@ -158,6 +158,14 @@ impl MindMap {
         MindMap { root: Node { id: 1, text: title.trim().to_string(), ..Node::default() }, next: 2 }
     }
 
+    /// A map of a tree made elsewhere (a file of another program, `xmind`): its nodes numbered anew, the root's first.
+    pub fn of(mut root: Node) -> MindMap {
+        let mut next = 1;
+        root.each(&mut |node| { node.id = next; next += 1 });
+        root.folded = false;
+        MindMap { root, next }
+    }
+
     pub fn node(&self, id: u64) -> Option<&Node> {
         self.root.find(id)
     }

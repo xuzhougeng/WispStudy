@@ -3,7 +3,7 @@
 //! map as a column. `pdf_event` is where a viewer's events (a selection, a mark, a figure number followed)
 //! become the window's. The viewer itself is `pdf.rs`.
 
-use crate::app::{Cmd, Library, Page, Tab, Talk, Workspace};
+use crate::app::{Choose, Cmd, Library, Page, Pick, Tab, Talk, Workspace};
 use crate::chat_state::{ChatQuote, MAX_QUOTES, Picture};
 use crate::listening::pages_of;
 use crate::i18n::t;
@@ -16,6 +16,8 @@ use wisp_core::model::*;
 use wisp_core::page_color::PageColor;
 use wisp_core::pdfnav;
 use wisp_core::store::Store;
+use wisp_core::xmind;
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MapChoice {
@@ -741,7 +743,67 @@ impl Workspace {
                 if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.find(anchor.page, &anchor.quote, cx)) }
             }
             MapEvent::Draft => self.draft_map(viewer, map, cx),
+            MapEvent::Load => self.pick_xmind(viewer, cx),
+            MapEvent::Dropped(files) => {
+                let (maps, others): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|path| xmind::is_xmind(path));
+                if !maps.is_empty() { self.load_xmind(viewer, &maps, cx) }
+                if !others.is_empty() { self.import_paths(others, cx) }
+            }
         }
+    }
+
+    /// The panel an XMind file is chosen in, for a viewer's mind map. The viewer may be a tab of the reading window
+    /// and its library off screen: what comes of the file is done there and said there.
+    fn pick_xmind(&mut self, viewer: &Entity<PdfView>, cx: &mut Context<Self>) {
+        let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
+        let picked = self.pick_paths(Pick::MindMap, Choose::Files, t("导入"), Some(vec![xmind::EXTENSION.into()]), cx);
+        let viewer = viewer.downgrade();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(files))) = picked.await else { return };
+            this.update(cx, |this, cx| {
+                let Some(viewer) = viewer.upgrade() else { return };
+                let reader = this.window_of(&library, &viewer);
+                this.speaking_in(reader, |this| {
+                    if this.lib.as_ref().is_some_and(|lib| lib.info.id == library) { return this.load_xmind(&viewer, &files, cx) }
+                    this.in_library(&library, cx, |this, cx| this.load_xmind(&viewer, &files, cx));
+                })
+            }).ok();
+        }).detach();
+    }
+
+    /// XMind files read into a viewer's mind map (`wisp_core::xmind`, `MindMapView::take_file`): into a map with
+    /// nothing in it the file's map as it is, into one with nodes a branch more, each file a step of Undo. The map
+    /// comes into view, and what the file had that a map here does not hold (notes, pictures, lines between
+    /// topics) is said, so nobody takes the map for the whole of the file.
+    pub(crate) fn load_xmind(&mut self, viewer: &Entity<PdfView>, files: &[PathBuf], cx: &mut Context<Self>) {
+        let Some(map) = self.ensure_map(viewer, cx) else { return };
+        let (mut names, mut nodes, mut left, mut failed) = (vec![], 0, xmind::Left::default(), vec![]);
+        for file in files {
+            let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+            match xmind::open(file) {
+                Ok(loaded) => {
+                    let count = loaded.map.count();
+                    if !map.update(cx, |map, cx| map.take_file(loaded.map, cx)) { continue }
+                    (nodes, left) = (nodes + count, xmind::Left { notes: left.notes + loaded.left.notes, pictures: left.pictures + loaded.left.pictures, lines: left.lines + loaded.left.lines });
+                    names.push(name);
+                }
+                Err(error) => failed.push(tf!("「{name}」：{error:#}", "“{name}”: {error:#}")),
+            }
+        }
+        if names.is_empty() {
+            if !failed.is_empty() { self.fail(failed.join("\n"), cx) }
+            return;
+        }
+        self.join_for_map(viewer, cx);
+        let shown = viewer.update(cx, |pdf, cx| pdf.map_shown() || pdf.toggle_map(cx));
+        let english = crate::i18n::is_english();
+        let mut said = tn!("已从「{}」导入 {n} 个节点。", "Loaded {n} from “{}”.", nodes, "node", names.join(if english { "”, “" } else { "」「" }));
+        if left.any() {
+            let parts: Vec<String> = [(left.notes, tn!("{n} 条备注", "{n}", left.notes, "note")), (left.pictures, tn!("{n} 张图片", "{n}", left.pictures, "picture")), (left.lines, tn!("{n} 条联系线", "{n}", left.lines, "relationship line"))].into_iter().filter(|(count, _)| *count > 0).map(|(_, part)| part).collect();
+            said.push_str(&tf!("没有带进来的：{}（导图的节点只有文字）。", " Not carried over: {} (a node here is words only).", parts.join(if english { ", " } else { "、" })));
+        }
+        if !shown { said.push_str(t("现在有三栏，关掉一栏就能看到它。")) }
+        if failed.is_empty() { self.say(said, cx) } else { self.fail(format!("{said}\n{}", failed.join("\n")), cx) }
     }
 
     /// A draft of a paper's mind map from the model (the assistant's): written from the text of the file the

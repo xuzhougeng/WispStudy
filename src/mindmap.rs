@@ -4,6 +4,8 @@
 //! a model and then the reader's to change. The view holds the map and what
 //! is chosen in it; whoever made it keeps the map (`MapEvent::Changed`),
 //! shows a node's passage in the paper (`Goto`) and asks the model (`Draft`).
+//! A map made in XMind comes in as a file (`Load` for the panel to choose one in, `Dropped` for files let go
+//! over the map; `take_file` for what was read of one, `wisp_core::xmind`).
 //!
 //! The map is a sheet the reader moves about and draws larger or smaller: the wheel moves it (with ⌘ / Ctrl,
 //! or a pinch, it zooms about the pointer), its ground is pulled with the pointer, and a node held and moved is
@@ -15,7 +17,7 @@ use crate::shortcuts::{Dismiss, MoveDown, MoveLeft, MoveRight, MoveUp, OpenSelec
 use crate::theme::{text_px, Theme};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use std::{cell::Cell, collections::HashSet, rc::Rc};
+use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc};
 use wisp_core::mindmap::{self, Anchor, Layout, MindMap, Node, Place, Step};
 use wisp_core::pdfnav::Heading;
 
@@ -38,6 +40,8 @@ const ZOOM_STEP: f32 = 1.2;
 const DRAG: f32 = 4.;
 /// How much of the map stays in view however far it is pulled away.
 const KEEP: f32 = 56.;
+/// The smallest a map that just came is drawn to have the whole of it in the view: smaller, its words are not read.
+const READABLE: f32 = 0.65;
 
 /// What the pointer holds.
 #[derive(Clone, Copy)]
@@ -61,6 +65,10 @@ pub enum MapEvent {
     Goto(Anchor),
     /// A draft of the map is asked of the model.
     Draft,
+    /// A file of another program's map (XMind) is to be chosen and read into this one.
+    Load,
+    /// Files were let go over the map: the XMind files among them are read into it, the others are the window's.
+    Dropped(Vec<PathBuf>),
 }
 
 /// Where the next passage sent to the map goes.
@@ -101,6 +109,10 @@ pub struct MindMapView {
     grab: Option<Grab>,
     /// The whole map is to be fitted into the view when it is next drawn.
     fit: bool,
+    /// A map nobody has seen here came (a file's): when it is next drawn it is put where it can be looked at.
+    arrive: bool,
+    /// The view's size when the map was last drawn: a column that is just opening is not yet the size it will be.
+    seen: Size<Pixels>,
     /// The node chosen is to be brought into view when the map is next drawn.
     reveal: bool,
     /// The map is to take the keyboard back when it is next drawn: the field that had it is gone.
@@ -134,7 +146,7 @@ impl MindMapView {
             _ => {}
         }).detach();
         let chosen = Some(map.root.id);
-        MindMapView { map, chosen, placed: None, editing: None, input, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), drawn: Layout::default(), grab: None, fit: false, reveal: false, refocus: false, drafting: false, failed: None, asking: false, undone: vec![], redone: vec![], blur: None }
+        MindMapView { map, chosen, placed: None, editing: None, input, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), drawn: Layout::default(), grab: None, fit: false, arrive: false, seen: Size::default(), reveal: false, refocus: false, drafting: false, failed: None, asking: false, undone: vec![], redone: vec![], blur: None }
     }
 
     pub fn map(&self) -> &MindMap {
@@ -168,6 +180,18 @@ impl MindMapView {
             this.map = map;
             Some(this.map.root.id)
         });
+    }
+
+    /// A map read from a file (XMind). With nothing here but the root it is the map, its own root and all; with
+    /// nodes of the reader's here it is hung on as a branch, where a passage would go. A step of Undo either way.
+    pub fn take_file(&mut self, file: MindMap, cx: &mut Context<Self>) -> bool {
+        if self.map.count() > 1 { return self.add_branch(&file, cx) }
+        // A whole map nobody has seen here yet: where it can be looked at (`arrive`).
+        self.arrive = true;
+        self.change(cx, |this| {
+            this.map = file;
+            Some(this.map.root.id)
+        })
     }
 
     /// The draft did not come, and why.
@@ -540,7 +564,8 @@ impl MindMapView {
             .child(button("mind-map-fit", "scan", "整张导图放进这一栏").on_click(cx.listener(|this, _, _, cx| { this.fit = true; cx.notify() })))
     }
 
-    /// The map's own tools, beside the column's label: a draft from the model, and the outline to the clipboard.
+    /// The map's own tools, beside the column's label: a draft from the model, a map made in XMind read in, and the
+    /// outline to the clipboard.
     fn tools(&self, cx: &mut Context<Self>) -> Div {
         let button = |id: &'static str, icon: &'static str, tip: &'static str| {
             div().id(id).flex().flex_none().items_center().justify_center().size(text_px(20.)).rounded(px(5.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).tooltip(ui::tip(t(tip))).child(ui::icon(icon, 13., Theme::text_tertiary()))
@@ -555,6 +580,7 @@ impl MindMapView {
                 cx.notify();
             })).into_any_element()
         };
+        let load = button("mind-map-load", "folder-open", "导入 XMind 文件（.xmind），也可以把文件拖到导图上").on_click(cx.listener(|_, _, _, cx| cx.emit(MapEvent::Load)));
         let copy = button("mind-map-copy", "copy", "复制大纲").on_click(cx.listener(|this, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(this.map.outline()))));
         let small = |id: &'static str, label: &'static str| div().id(id).flex().flex_none().items_center().h(text_px(20.)).px(px(6.)).rounded(px(5.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).child(t(label));
         let asking = self.asking.then(|| {
@@ -564,7 +590,7 @@ impl MindMapView {
                 .child(small("mind-map-draft-no", "不换").on_click(cx.listener(|this, _, _, cx| { this.asking = false; cx.notify() })))
         });
         let failed = self.failed.clone().map(|error| div().flex_1().min_w_0().truncate().pl(px(6.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(error));
-        div().absolute().top(px(6.)).left(px(58.)).right(px(8.)).flex().items_center().gap(px(2.)).h(text_px(20.)).child(draft).when(own && !self.drafting, |d| d.child(copy)).children(asking).children(failed)
+        div().absolute().top(px(6.)).left(px(58.)).right(px(8.)).flex().items_center().gap(px(2.)).h(text_px(20.)).child(draft).when(!self.drafting, |d| d.child(load)).when(own && !self.drafting, |d| d.child(copy)).children(asking).children(failed)
     }
 }
 
@@ -576,16 +602,26 @@ impl Render for MindMapView {
         // The whole map in the view, in its middle, above the zoom bar: drawn at the size that fits, which is
         // measured at the size it is drawn (a node's words wrap anew when smaller).
         let room = (wide - 2. * EDGE, high - HEAD - EDGE - 30.);
-        let fitting = wide > 0. && std::mem::take(&mut self.fit);
+        let asked = wide > 0. && std::mem::take(&mut self.fit);
+        // A map that just came from a file is fitted too, no larger than its own size; one too large to be read so
+        // is drawn at its own size instead, its root at the left and half way down, its branches above and below.
+        // It waits for the view to be the size it was a frame ago: the column it came into may be opening still, and
+        // its bounds here are those of the frame before.
+        let settled = wide > 0. && std::mem::replace(&mut self.seen, view) == view;
+        if self.arrive && !settled { window.request_animation_frame() }
+        let arriving = settled && std::mem::take(&mut self.arrive) && !asked;
+        let (mut fitting, mut rooted) = (asked || arriving, false);
         if fitting {
             let map = &self.map;
             let drawn = |zoom: f32| mindmap::layout(map, &|node, depth| Self::size(node, depth, zoom, window), (GAP.0 * zoom, GAP.1 * zoom)).size;
-            self.zoom = mindmap::fit(room, (ZOOM.0, 1.25), &drawn);
+            self.zoom = mindmap::fit(room, (ZOOM.0, if arriving { 1. } else { 1.25 }), &drawn);
+            if arriving && self.zoom < READABLE { (self.zoom, fitting, rooted) = (1., false, true) }
         }
         let zoom = self.zoom;
         let gap = (GAP.0 * zoom, GAP.1 * zoom);
         let drawn = mindmap::layout(&self.map, &|node, depth| Self::size(node, depth, zoom, window), gap);
         if fitting { self.pan = ((wide - drawn.size.0) / 2. - EDGE, ((room.1 - drawn.size.1) / 2.).max(0.)) }
+        if rooted && let Some(root) = drawn.nodes.iter().find(|node| node.depth == 0) { self.pan = (-root.x, (high - HEAD) / 2. - root.y - root.h / 2.) }
         if wide > 0. {
             // The node chosen comes into view: after a key, a new node, a passage sent from the pages.
             if std::mem::take(&mut self.reveal) && let Some(node) = self.chosen.and_then(|id| drawn.nodes.iter().find(|node| node.id == id)) {
@@ -697,6 +733,7 @@ impl Render for MindMapView {
                 .child(t("Tab 加一个分支，Enter 加同级，空格改字，Delete 删除。"))
                 .child(t("在 PDF 里选一段，点「加到导图」，它就挂到所在的小节下面；先选中一个节点，就挂在那个节点下面。点页码回到原文。"))
                 .child(t("也可以点上面的 ✦ 让模型先起草，再自己改。"))
+                .child(t("在 XMind 里做过的导图：把 .xmind 文件拖到这里，或点上面的文件夹图标。"))
                 .child(t("拖动空白处移动导图，⌘ 或 Ctrl 加滚轮缩放；把节点拖到另一个节点上，它就挂到那里。"))
         });
         let sheet = div().absolute().left(px(x)).top(px(y)).w(px(drawn.size.0 + 40. * zoom)).h(px(drawn.size.1)).child(Self::links(&drawn, zoom)).children(nodes).children(line).children(hint);
@@ -713,12 +750,23 @@ impl Render for MindMapView {
             _ => None,
         };
         let moving = self.grab.is_some_and(|grab| grab.moving());
+        // Files held over the map: it says what it does with them only when they are maps, since anything else
+        // let go here is the window's to take in, as it is anywhere.
+        // (A group of its own, or it has no hitbox and never hears of the drag.)
+        let dropping = div().group("mind-map-dropping").absolute().top(px(8.)).left(px(8.)).right(px(8.)).bottom(px(8.)).flex().items_center().justify_center().gap(px(8.)).rounded(px(10.)).border_2().border_dashed().border_color(Theme::accent()).bg(Theme::bg_body().opacity(0.9))
+            .text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::accent())
+            .invisible()
+            .can_drop(|held, _, _| held.downcast_ref::<ExternalPaths>().is_some_and(|files| files.paths().iter().all(|path| wisp_core::xmind::is_xmind(path))))
+            .group_drag_over::<ExternalPaths>("mind-map-takes", |style| style.visible())
+            .child(ui::icon("folder-open", 16., Theme::accent()))
+            .child(t("松开，导入这张 XMind 导图"));
         self.drawn = drawn;
         let weak = cx.entity().downgrade();
         let bounds = self.view.clone();
         let held = self.grab.is_some();
         div()
             .id("mind-map")
+            .group("mind-map-takes")
             .key_context("MindMap")
             .track_focus(&self.focus)
             .size_full()
@@ -746,6 +794,7 @@ impl Render for MindMapView {
             }))
             .on_key_down(cx.listener(Self::key))
             .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_drop(cx.listener(|_, files: &ExternalPaths, _, cx| cx.emit(MapEvent::Dropped(files.paths().to_vec()))))
             // A press on the ground of the map takes the keyboard for it and the map to be moved, and is not a press on the pages.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -754,7 +803,7 @@ impl Render for MindMapView {
                 this.press_ground(event.position);
             }))
             // Where the view stands in the window, for the pointer; and while something is held, the pointer anywhere.
-            .child(canvas(move |bounds_now, _, _| bounds.set(bounds_now), move |_, _, window, _| {
+            .child(canvas(move |bounds_now, window, _| if bounds.replace(bounds_now).size != bounds_now.size { window.request_animation_frame() }, move |_, _, window, _| {
                 if !held { return }
                 let up = weak.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -770,5 +819,6 @@ impl Render for MindMapView {
             .when(moving, |d| d.child(div().id("mind-map-held").absolute().size_full().occlude().cursor_grabbing()))
             .child(self.tools(cx))
             .child(self.zoom_bar(cx))
+            .child(dropping)
     }
 }
