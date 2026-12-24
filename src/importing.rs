@@ -462,6 +462,16 @@ impl Workspace {
         let (documents, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| asking && path.is_file() && ((!draft && crate::comments::is_word(path)) || crate::comments::is_deck(path)));
         if !documents.is_empty() { self.attach_documents(Talk::Library, documents, cx) }
         if paths.is_empty() { return }
+        // A map made in XMind is no paper: it is the mind map of the paper being read (`load_xmind`), and with no PDF
+        // on show there is no map for it to go into, which is said.
+        let (maps, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && wisp_core::xmind::is_xmind(path));
+        if !maps.is_empty() {
+            match self.lib.as_ref().filter(|lib| lib.pdf_on_show() && !lib.book_shown()).and_then(|lib| lib.pdf.clone()) {
+                Some(pdf) => self.load_xmind(&pdf, &maps, cx),
+                None => self.fail(t("XMind 文件是一篇文献的导图：先打开那篇文献的 PDF，再把文件拖进来，或点 PDF 工具栏的「导图」，在导图上导入。"), cx),
+            }
+        }
+        if paths.is_empty() { return }
         // A LaTeX document is a manuscript wherever it is dropped, and what it is made of comes with it: its chapters, its
         // `.bib`, its pictures and what TeX left beside it are no papers. On the writing page so is a project's folder.
         let writing = self.lib.as_ref().is_some_and(|lib| lib.page == Page::Write);

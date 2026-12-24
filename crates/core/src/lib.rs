@@ -240,4 +240,5 @@ pub mod websearch;
 pub mod werewolf;
 pub mod wordxml;
 pub mod written;
+pub mod xmind;
 pub mod zotero;
