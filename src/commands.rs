@@ -938,6 +938,8 @@ pub enum Cmd {
     HistoryPick(usize),
     /// Cite a paper (by id) at the caret: its key, `[@Zhang2024]` (`src/cite.rs`).
     WriteCite(String),
+    /// Cite the n-th paper offered for the `@` being typed in the manuscript (`src/write_mention.rs`).
+    WriteCiteOffered(usize),
     /// 引用 on a sentence of a paper: cite the paper and keep the sentence as what the citation rests on.
     WriteCiteFrom(String, wisp_core::passage::Candidate),
     /// The passages citations rest on (write_source.rs).
@@ -1610,6 +1612,10 @@ impl Workspace {
             Cmd::Source(what) => self.run_source(what, cx),
             Cmd::WriteCite(id) => {
                 self.cite_paper(&id, None, cx);
+                if let Some(lib) = self.lib.as_ref() { lib.writing.editor.read(cx).focus(window) }
+            }
+            Cmd::WriteCiteOffered(n) => {
+                self.cite_offer_pick(n, cx);
                 if let Some(lib) = self.lib.as_ref() { lib.writing.editor.read(cx).focus(window) }
             }
             Cmd::WriteCiteScope(whole) => {

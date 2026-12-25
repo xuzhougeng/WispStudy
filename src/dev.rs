@@ -2697,6 +2697,19 @@ impl Workspace {
                     self.chat_input(Talk::Write, InputEvent::Changed, cx);
                     None
                 }
+                // `typebody:@zh` types at the caret of the section being written, letter by letter (the papers its `@` is
+                // offered show); `offered:<up|down|take|close>` is a key heard by that list.
+                "typebody" => {
+                    if let Some(lib) = self.lib.as_ref() {
+                        lib.writing.editor.read(cx).focus(window);
+                        lib.writing.editor.update(cx, |input, cx| for letter in arg.chars() { input.insert(&letter.to_string(), cx) });
+                    }
+                    None
+                }
+                "offered" => {
+                    self.cite_offer_key(match arg { "up" => InputEvent::Up, "down" => InputEvent::Down, "close" => InputEvent::Cancel, _ => InputEvent::Submit }, cx);
+                    None
+                }
                 // `typepaper:@zh` does the same in the box of the selected paper's conversation (its 提问 tab).
                 "typepaper" => {
                     if let Some(lib) = self.lib.as_ref() {

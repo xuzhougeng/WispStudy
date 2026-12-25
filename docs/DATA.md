@@ -65,7 +65,7 @@
 
 | 操作 | 发出的内容 | 发给谁 |
 |---|---|---|
-| DOI / PMID 查询 | 编号 | Crossref 和 Europe PMC |
+| DOI / PMID 查询（包括在稿件里用 `@` 引用一个文献库里还没有的常用软件） | 编号 | Crossref 和 Europe PMC |
 | 试检索、运行检索式（包括自动更新） | 检索式 | 所选的数据库：PubMed、Europe PMC、Crossref 或 arXiv |
 | 核对撤稿（你点的时候；开着自动更新的文献库里，每篇文献每月一次） | 文献的 DOI | Crossref |
 | 向导拟检索式 | 文献库的名称、主题和你写的关键词 | 你为提问指定的模型服务 |

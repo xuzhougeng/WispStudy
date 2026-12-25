@@ -31,7 +31,7 @@ pub(crate) const STACK_UNDER: f32 = 680.;
 const DRAWER_SHARE: f32 = 0.46;
 
 /// What the empty manuscript says: to the person who writes it, and beside the conversation in which the assistant does.
-pub(crate) const PLACEHOLDER: &str = "在这里写，中文或别的语言都可以，先写下想表达的意思。写好一段，选中它：旁边出现「找句子」「配引用」「润色」这些工具。";
+pub(crate) const PLACEHOLDER: &str = "在这里写，中文或别的语言都可以，先写下想表达的意思，输入 @ 引用文献或常用软件。写好一段，选中它：旁边出现「找句子」「配引用」「润色」这些工具。";
 /// In a section of 整篇 nothing is written in, and in one whose own text comes before its subsections.
 pub(crate) const PLACEHOLDER_REST: &str = "这一节还没有写。";
 pub(crate) const PLACEHOLDER_REST_OVER: &str = "小节之前的概述，可以空着。";
@@ -118,6 +118,7 @@ impl Workspace {
                 .child(self.render_tex(cx));
         }
         self.track_tend(cx);
+        self.cite_offer_tell(cx);
         self.whole_tend(window, cx);
         self.comment_reveal(window, cx);
         self.seek_reveal(window, cx);
@@ -264,7 +265,7 @@ impl Workspace {
                     // at the page's, in more lines than were counted, and the scroll stopped short of a long section's last paragraphs.
                     let measure = (inner - 32.).min(f32::from(theme::manuscript_width())).max(0.);
                     let margin = if whole { self.whole_margin(&writing.section_id) } else if markers.is_empty() { 18. } else { MARGIN };
-                    let page = crate::write_whole::section_page(measure, margin).mx_auto().child(crate::input::with_selection_toolbar(&writing.editor, if agent { self.render_quote_bar(cx) } else { self.render_assist_bar(cx) })).children(markers).children(signed).children(bars).children(track_bars);
+                    let page = crate::write_whole::section_page(measure, margin).mx_auto().child(crate::input::with_selection_toolbar(&writing.editor, if agent { self.render_quote_bar(cx) } else { self.render_assist_bar(cx) }, self.render_typed_offer(window, cx))).children(markers).children(signed).children(bars).children(track_bars);
                     if whole { self.render_manuscript_whole(measure, page.into_any_element(), &every, cx) } else {
                     // What is under the section, after its own text in the same scroll: the results of 结果, each opened alone with a click.
                     let under = self.render_under_section(window, cx);

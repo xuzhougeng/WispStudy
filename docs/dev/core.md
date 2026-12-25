@@ -120,6 +120,16 @@ A manuscript's outline has levels (`Section::level`, the column `level` added by
 
 The journal in both is `journals::short`, its name cut as PubMed cuts it. The table of journals has no short names, so it goes word by word by a list in the file: `CUT` (words and their short forms), `WHOLE` (words PubMed writes out), `NAMES` (names cut otherwise). All of a name or none of it: a word in neither list leaves the name in full, so a word whose short form is not sure is left out of both. `cargo test -p wisp_core -- --ignored --nocapture leading_journals` says how many of the leading journals are cut and which words keep the others whole.
 
+## A paper cited by typing `@` (`citetype.rs`)
+
+In a manuscript's text `@` and a few letters look for a paper to cite: `typing` reads the `@` before the caret, `put` is the one change of the text that cites the paper taken, by the rules 引用 has (`cite::joins`, `citeplace::place_for`, `Format::cited`); `put_named` is the same for a software, whose name stays before its citation. The window's side is `docs/dev/app.md`, "`@` in the manuscript's text".
+
+## 常用软件 (`software.rs`, `data/software.tsv`)
+
+The papers to cite for the bioinformatics software people name in a manuscript: a table looked in by the `@` of a manuscript and no more, so nothing of it is in a library until it is cited. One row per paper, the paper to cite today first (as the authors ask, or else the newest of the method) and those of earlier versions after it; `which` is a note in Chinese with its English in `locales/en.json` (a test holds them together). `matching` compares names without case, blanks and hyphens, by any of a row's names, and gives the name it was found by. The record is not in the table: it is fetched by DOI when the paper is cited.
+
+To add a software, write its row with the name, the DOI and the group, leave the title, author, year and journal empty, and run `python3 -I crates/core/data/software.py`: it fills them from Crossref (arXiv's from DataCite), and ends with an error, writing nothing, for a DOI with no record, a retracted paper or a row written twice. Software with no paper (FastQC, Picard, Trim Galore) is left out: a `Paper` has no type, so a repository would be exported as a journal article. The table was chosen by what is cited most in omics and single-cell work, and each software was looked up for a newer paper, in December 2026; to look again for newer papers is by hand.
+
 ## A citation beside the mark that ends its sentence (`citeplace.rs`)
 
 In Chinese a citation stands before the mark that ends the words it supports (`这一现象[1]。`). GB/T 7714—2015 has no clause that says so, but every example of its 10.1 is set so (before `；`, `，` and `。`), with one difference: a sentence quoted whole keeps its stop inside the quotation marks and the number follows them (`……荣辱。”[4]`). Models write the citation after the stop, as an answer is cited (`标签要紧跟在它支持的那句话后面`), and since a manuscript's page, preview and exports are all made of its text, that is what every one of them showed (#855). In English the same slip is `intensity. [3] Instrument…`: the citation loose between two sentences, drawn as `. ³ Instrument` and carried to the next line alone.
