@@ -44,12 +44,17 @@ pub(crate) fn over(above: f32, below: f32, full: f32) -> bool {
 /// far from the box the list stands, `room` how wide it may be (a narrow column, the paper's conversation beside its
 /// PDF), 0 for no bound. `picked` is the place among `rows` of the one Enter or Tab takes.
 pub(crate) fn choices(offer: &Offer, left: f32, gap: f32, room: f32, picked: usize, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+    deferred(Placed { list: list(offer, room, picked, rows), left: px(left), gap: px(gap) }).with_priority(1).into_any_element()
+}
+
+/// The list itself, for who places it: `choices` by a box, `at_line` by a line of a text.
+pub(crate) fn list(offer: &Offer, room: f32, picked: usize, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     let room = if room > 0. { room.clamp(200., 560.) } else { 560. };
     if offer.followed.replace(Some(picked)) != Some(picked) {
         // The first row comes with what stands over it, the caption of its kind.
         if picked <= 1 { offer.scroll.set_offset(point(px(0.), px(0.))) } else { offer.scroll.scroll_to_item(picked) }
     }
-    let list = ui::popover()
+    ui::popover()
         .min_w(px(room.min(340.)))
         .max_w(px(room))
         // Of the room `Placed` lays it out in: nothing where the list is measured, the room on its side where it is too tall for it.
@@ -64,8 +69,23 @@ pub(crate) fn choices(offer: &Offer, left: f32, gap: f32, room: f32, picked: usi
                 .child(crate::scrollbar::scrollbar("offer-bar", offer.scroll.clone())),
         )
         .child(div().flex_none().px(px(8.)).pt(px(5.)).pb(px(2.)).mt(px(3.)).border_t_1().border_color(Theme::line()).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("↑↓ 选择 · Enter 或 Tab 确认 · Esc 关闭")))
-        .into_any_element();
-    deferred(Placed { list, left: px(left), gap: px(gap) }).with_priority(1).into_any_element()
+        .into_any_element()
+}
+
+/// The list at a place in a text: `line` is where the line being written is in the window, its left edge where the list
+/// begins. Under the line where a full list has room there, as what is read next is what was just typed; else on the
+/// side with more room.
+pub(crate) fn at_line(mut list: AnyElement, line: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let (viewport, margin, gap) = (window.viewport_size(), px(MARGIN), px(4.));
+    let (above, below) = (line.top() - gap - margin, viewport.height - margin - line.bottom() - gap);
+    let under = over(f32::from(below), f32::from(above), f32::from(text_px(ROW)) * FULL_ROWS);
+    let room = if under { below } else { above }.max(px(0.));
+    let width = AvailableSpace::Definite((viewport.width - margin * 2.).max(px(0.)));
+    let mut drawn = list.layout_as_root(size(width, AvailableSpace::MaxContent), window, cx);
+    if drawn.height > room { drawn = list.layout_as_root(size(width, AvailableSpace::Definite(room)), window, cx) }
+    let top = if under { line.bottom() + gap } else { line.top() - gap - drawn.height.min(room) };
+    let left = line.left().min(viewport.width - margin - drawn.width).max(margin);
+    window.defer_draw(list, point(left, top), 1);
 }
 
 /// A row of such a list: lit while it is the one Enter or Tab takes.

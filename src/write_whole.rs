@@ -129,9 +129,11 @@ impl Workspace {
                     let pasted = input.update(cx, |input, _| input.take_images());
                     return this.manuscript_pasted(pasted, cx);
                 }
-                if *event != InputEvent::Changed { return }
+                // The list of papers an `@` is offered has the keys while it is on show (write_mention.rs).
+                if this.cite_offer_key(*event, cx) || *event != InputEvent::Changed { return }
                 let text = input.read(cx).text().to_string();
                 this.write_typed(text, cx);
+                this.cite_offer_typed(cx);
             }),
             // A citation pointed at says what it rests on; ⌘ or Ctrl with a click opens that sentence in its paper (write_source.rs).
             cx.subscribe_in(&editor, window, move |this, input, event: &InputEvent, window, cx| {

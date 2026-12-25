@@ -1,0 +1,396 @@
+MultiQC			10.1093/bioinformatics/btw354	MultiQC: summarize analysis results for multiple tools and samples in a single report	Ewels	2016	Bioinformatics	质控与预处理
+Trimmomatic		2026 新论文	10.1093/bioinformatics/btag331	Trimmomatic: a decade of feature-rich, high-performance NGS read preprocessing	Beier	2026	Bioinformatics	质控与预处理
+Trimmomatic		2014	10.1093/bioinformatics/btu170	Trimmomatic: a flexible trimmer for Illumina sequence data	Bolger	2014	Bioinformatics	质控与预处理
+Cutadapt			10.14806/ej.17.1.200	Cutadapt removes adapter sequences from high-throughput sequencing reads	Martin	2011	EMBnet.journal	质控与预处理
+fastp		1.0	10.1002/imt2.70078	fastp 1.0: An ultra‐fast all‐round tool for FASTQ data quality control and preprocessing	Chen	2025	iMeta	质控与预处理
+fastp		2023 年的新版	10.1002/imt2.107	Ultrafast one‐pass FASTQ data preprocessing, quality control, and deduplication using fastp	Chen	2023	iMeta	质控与预处理
+fastp		2018	10.1093/bioinformatics/bty560	fastp: an ultra-fast all-in-one FASTQ preprocessor	Chen	2018	Bioinformatics	质控与预处理
+SeqKit	SeqKit2	SeqKit2	10.1002/imt2.191	SeqKit2: A Swiss army knife for sequence and alignment processing	Shen	2024	iMeta	质控与预处理
+SeqKit		2016	10.1371/journal.pone.0163962	SeqKit: A Cross-Platform and Ultrafast Toolkit for FASTA/Q File Manipulation	Shen	2016	PLOS ONE	质控与预处理
+NanoPlot	NanoPack2|NanoPack	NanoPack2	10.1093/bioinformatics/btad311	NanoPack2: population-scale evaluation of long-read sequencing data	De Coster	2023	Bioinformatics	质控与预处理
+NanoPlot	NanoPack|NanoFilt	2018	10.1093/bioinformatics/bty149	NanoPack: visualizing and processing long-read sequencing data	De Coster	2018	Bioinformatics	质控与预处理
+RSeQC			10.1093/bioinformatics/bts356	RSeQC: quality control of RNA-seq experiments	Wang	2012	Bioinformatics	质控与预处理
+Qualimap	Qualimap 2		10.1093/bioinformatics/btv566	Qualimap 2: advanced multi-sample quality control for high-throughput sequencing data	Okonechnikov	2016	Bioinformatics	质控与预处理
+UMI-tools			10.1101/gr.209601.116	UMI-tools: modeling sequencing errors in Unique Molecular Identifiers to improve quantification accuracy	Smith	2017	Genome Research	质控与预处理
+SortMeRNA			10.1093/bioinformatics/bts611	SortMeRNA: fast and accurate filtering of ribosomal RNAs in metatranscriptomic data	Kopylova	2012	Bioinformatics	质控与预处理
+SOAPnuke			10.1093/gigascience/gix120	SOAPnuke: a MapReduce acceleration-supported software for integrated quality control and preprocessing of high-throughput sequencing data	Chen	2018	GigaScience	质控与预处理
+BWA	BWA-backtrack	2009	10.1093/bioinformatics/btp324	Fast and accurate short read alignment with Burrows–Wheeler transform	Li	2009	Bioinformatics	序列比对
+BWA	BWA-MEM	BWA-MEM 算法（预印本）	10.48550/arXiv.1303.3997	Aligning sequence reads, clone sequences and assembly contigs with BWA-MEM	Li	2013	arXiv	序列比对
+BWA-MEM2			10.1109/IPDPS.2019.00041	Efficient Architecture-Aware Acceleration of BWA-MEM for Multicore Systems	Vasimuddin	2019	2019 IEEE International Parallel and Distributed Processing Symposium (IPDPS)	序列比对
+Bowtie			10.1186/gb-2009-10-3-r25	Ultrafast and memory-efficient alignment of short DNA sequences to the human genome	Langmead	2009	Genome Biology	序列比对
+Bowtie 2			10.1038/nmeth.1923	Fast gapped-read alignment with Bowtie 2	Langmead	2012	Nature Methods	序列比对
+STAR			10.1093/bioinformatics/bts635	STAR: ultrafast universal RNA-seq aligner	Dobin	2013	Bioinformatics	序列比对
+HISAT2			10.1038/s41587-019-0201-4	Graph-based genome alignment and genotyping with HISAT2 and HISAT-genotype	Kim	2019	Nature Biotechnology	序列比对
+minimap2		2018	10.1093/bioinformatics/bty191	Minimap2: pairwise alignment for nucleotide sequences	Li	2018	Bioinformatics	序列比对
+minimap2		2021 改进	10.1093/bioinformatics/btab705	New strategies to improve minimap2 alignment accuracy	Li	2021	Bioinformatics	序列比对
+BLAST	BLAST+	BLAST+ 命令行程序	10.1186/1471-2105-10-421	BLAST+: architecture and applications	Camacho	2009	BMC Bioinformatics	序列比对
+BLAST		1990	10.1016/S0022-2836(05)80360-2	Basic local alignment search tool	Altschul	1990	Journal of Molecular Biology	序列比对
+DIAMOND		2026 新论文	10.1038/s41592-026-03030-z	Clustering the protein universe of life using DIAMOND DeepClust	Buchfink	2026	Nature Methods	序列比对
+DIAMOND		v2	10.1038/s41592-021-01101-x	Sensitive protein alignments at tree-of-life scale using DIAMOND	Buchfink	2021	Nature Methods	序列比对
+DIAMOND		2015	10.1038/nmeth.3176	Fast and sensitive protein alignment using DIAMOND	Buchfink	2015	Nature Methods	序列比对
+MMseqs2			10.1038/nbt.3988	MMseqs2 enables sensitive protein sequence searching for the analysis of massive data sets	Steinegger	2017	Nature Biotechnology	序列比对
+MUMmer	MUMmer4|NUCmer	MUMmer 4	10.1371/journal.pcbi.1005944	MUMmer4: A fast and versatile genome alignment system	Marçais	2018	PLOS Computational Biology	序列比对
+MUMmer	NUCmer	MUMmer 3	10.1186/gb-2004-5-2-r12	Versatile and open software for comparing large genomes	Kurtz	2004	Genome Biology	序列比对
+Bismark			10.1093/bioinformatics/btr167	Bismark: a flexible aligner and methylation caller for Bisulfite-Seq applications	Krueger	2011	Bioinformatics	序列比对
+HMMER	hmmsearch|hmmscan		10.1371/journal.pcbi.1002195	Accelerated Profile HMM Searches	Eddy	2011	PLoS Computational Biology	序列比对
+CD-HIT			10.1093/bioinformatics/bts565	CD-HIT: accelerated for clustering the next-generation sequencing data	Fu	2012	Bioinformatics	序列比对
+SAMtools		近年版本	10.1093/gigascience/giab008	Twelve years of SAMtools and BCFtools	Danecek	2021	GigaScience	数据格式与基础库
+SAMtools		最初的论文	10.1093/bioinformatics/btp352	The Sequence Alignment/Map format and SAMtools	Li	2009	Bioinformatics	数据格式与基础库
+BCFtools			10.1093/gigascience/giab008	Twelve years of SAMtools and BCFtools	Danecek	2021	GigaScience	数据格式与基础库
+BEDTools			10.1093/bioinformatics/btq033	BEDTools: a flexible suite of utilities for comparing genomic features	Quinlan	2010	Bioinformatics	数据格式与基础库
+VCFtools			10.1093/bioinformatics/btr330	The variant call format and VCFtools	Danecek	2011	Bioinformatics	数据格式与基础库
+deepTools	deepTools2		10.1093/nar/gkw257	deepTools2: a next generation web server for deep-sequencing data analysis	Ramírez	2016	Nucleic Acids Research	数据格式与基础库
+Sambamba			10.1093/bioinformatics/btv098	Sambamba: fast processing of NGS alignment formats	Tarasov	2015	Bioinformatics	数据格式与基础库
+Biopython			10.1093/bioinformatics/btp163	Biopython: freely available Python tools for computational molecular biology and bioinformatics	Cock	2009	Bioinformatics	数据格式与基础库
+GenomicRanges	IRanges|GenomicFeatures		10.1371/journal.pcbi.1003118	Software for Computing and Annotating Genomic Ranges	Lawrence	2013	PLoS Computational Biology	数据格式与基础库
+Bioconductor			10.1038/nmeth.3252	Orchestrating high-throughput genomic analysis with Bioconductor	Huber	2015	Nature Methods	数据格式与基础库
+biomaRt			10.1038/nprot.2009.97	Mapping identifiers for the integration of genomic datasets with the R/Bioconductor package biomaRt	Durinck	2009	Nature Protocols	数据格式与基础库
+GEOquery			10.1093/bioinformatics/btm254	GEOquery: a bridge between the Gene Expression Omnibus (GEO) and BioConductor	Davis	2007	Bioinformatics	数据格式与基础库
+featureCounts			10.1093/bioinformatics/btt656	featureCounts: an efficient general purpose program for assigning sequence reads to genomic features	Liao	2014	Bioinformatics	转录组
+Subread	Subjunc		10.1093/nar/gkt214	The Subread aligner: fast, accurate and scalable read mapping by seed-and-vote	Liao	2013	Nucleic Acids Research	转录组
+Rsubread			10.1093/nar/gkz114	The R package Rsubread is easier, faster, cheaper and better for alignment and quantification of RNA sequencing reads	Liao	2019	Nucleic Acids Research	转录组
+HTSeq	htseq-count	2.0	10.1093/bioinformatics/btac166	Analysing high-throughput sequencing data in Python with HTSeq 2.0	Putri	2022	Bioinformatics	转录组
+HTSeq	htseq-count	2015	10.1093/bioinformatics/btu638	HTSeq—a Python framework to work with high-throughput sequencing data	Anders	2015	Bioinformatics	转录组
+Salmon			10.1038/nmeth.4197	Salmon provides fast and bias-aware quantification of transcript expression	Patro	2017	Nature Methods	转录组
+kallisto		2016	10.1038/nbt.3519	Near-optimal probabilistic RNA-seq quantification	Bray	2016	Nature Biotechnology	转录组
+kallisto	bustools|kb-python	kallisto、bustools 与 kb-python	10.1038/s41596-024-01057-0	kallisto, bustools and kb-python for quantifying bulk, single-cell and single-nucleus RNA-seq	Sullivan	2025	Nature Protocols	转录组
+sleuth			10.1038/nmeth.4324	Differential analysis of RNA-seq incorporating quantification uncertainty	Pimentel	2017	Nature Methods	转录组
+RSEM			10.1186/1471-2105-12-323	RSEM: accurate transcript quantification from RNA-Seq data with or without a reference genome	Li	2011	BMC Bioinformatics	转录组
+StringTie	StringTie3	2026 新论文	10.1038/s41592-026-03080-3	StringTie3 improves total RNA-seq assembly by resolving nascent and mature transcripts	Shinder	2026	Nature Methods	转录组
+StringTie	StringTie2	StringTie2，长读长	10.1186/s13059-019-1910-1	Transcriptome assembly from long-read RNA-seq alignments with StringTie2	Kovaka	2019	Genome Biology	转录组
+StringTie		2015	10.1038/nbt.3122	StringTie enables improved reconstruction of a transcriptome from RNA-seq reads	Pertea	2015	Nature Biotechnology	转录组
+Cufflinks	Cuffdiff		10.1038/nbt.1621	Transcript assembly and quantification by RNA-Seq reveals unannotated transcripts and isoform switching during cell differentiation	Trapnell	2010	Nature Biotechnology	转录组
+Trinity			10.1038/nbt.1883	Full-length transcriptome assembly from RNA-Seq data without a reference genome	Grabherr	2011	Nature Biotechnology	转录组
+tximport			10.12688/f1000research.7563.2	Differential analyses for RNA-seq: transcript-level estimates improve gene-level inferences	Soneson	2016	F1000Research	转录组
+DESeq2			10.1186/s13059-014-0550-8	Moderated estimation of fold change and dispersion for RNA-seq data with DESeq2	Love	2014	Genome Biology	转录组
+edgeR		v4	10.1093/nar/gkaf018	edgeR v4: powerful differential analysis of sequencing data with expanded functionality and improved support for small counts and larger datasets	Chen	2025	Nucleic Acids Research	转录组
+edgeR		2010	10.1093/bioinformatics/btp616	edgeR : a Bioconductor package for differential expression analysis of digital gene expression data	Robinson	2010	Bioinformatics	转录组
+limma			10.1093/nar/gkv007	limma powers differential expression analyses for RNA-sequencing and microarray studies	Ritchie	2015	Nucleic Acids Research	转录组
+voom	limma-voom		10.1186/gb-2014-15-2-r29	voom: precision weights unlock linear model analysis tools for RNA-seq read counts	Law	2014	Genome Biology	转录组
+sva			10.1093/bioinformatics/bts034	The sva package for removing batch effects and other unwanted variation in high-throughput experiments	Leek	2012	Bioinformatics	转录组
+ComBat			10.1093/biostatistics/kxj037	Adjusting batch effects in microarray expression data using empirical Bayes methods	Johnson	2007	Biostatistics	转录组
+ComBat-seq			10.1093/nargab/lqaa078	ComBat-seq: batch effect adjustment for RNA-seq count data	Zhang	2020	NAR Genomics and Bioinformatics	转录组
+RUVSeq			10.1038/nbt.2931	Normalization of RNA-seq data using factor analysis of control genes or samples	Risso	2014	Nature Biotechnology	转录组
+rMATS	rMATS-turbo	rMATS-turbo	10.1038/s41596-023-00944-2	rMATS-turbo: an efficient and flexible computational tool for alternative splicing analysis of large-scale RNA-seq data	Wang	2024	Nature Protocols	转录组
+rMATS		2014	10.1073/pnas.1419161111	rMATS: Robust and flexible detection of differential alternative splicing from replicate RNA-Seq data	Shen	2014	Proceedings of the National Academy of Sciences	转录组
+DEXSeq			10.1101/gr.133744.111	Detecting differential usage of exons from RNA-seq data	Anders	2012	Genome Research	转录组
+WGCNA			10.1186/1471-2105-9-559	WGCNA: an R package for weighted correlation network analysis	Langfelder	2008	BMC Bioinformatics	转录组
+Mfuzz			10.6026/97320630002005	Mfuzz: A software package for soft clustering of microarray data	Kumar	2007	Bioinformation	转录组
+GENIE3			10.1371/journal.pone.0012776	Inferring Regulatory Networks from Expression Data Using Tree-Based Methods	Huynh-Thu	2010	PLoS ONE	转录组
+miRDeep2			10.1093/nar/gkr688	miRDeep2 accurately identifies known and hundreds of novel microRNA genes in seven animal clades	Friedländer	2012	Nucleic Acids Research	转录组
+TargetScan			10.7554/eLife.05005	Predicting effective microRNA target sites in mammalian mRNAs	Agarwal	2015	eLife	转录组
+CPC2			10.1093/nar/gkx428	CPC2: a fast and accurate coding potential calculator based on sequence intrinsic features	Kang	2017	Nucleic Acids Research	转录组
+ViennaRNA	RNAfold		10.1186/1748-7188-6-26	ViennaRNA Package 2.0	Lorenz	2011	Algorithms for Molecular Biology	转录组
+clusterProfiler		2024，官方首推	10.1016/j.xinn.2024.100722	Thirteen years of clusterProfiler	Yu	2024	The Innovation	功能富集与网络
+clusterProfiler		2024，多组学流程	10.1038/s41596-024-01020-z	Using clusterProfiler to characterize multiomics data	Xu	2024	Nature Protocols	功能富集与网络
+clusterProfiler		4.0	10.1016/j.xinn.2021.100141	clusterProfiler 4.0: A universal enrichment tool for interpreting omics data	Wu	2021	The Innovation	功能富集与网络
+clusterProfiler		2012	10.1089/omi.2011.0118	clusterProfiler: an R Package for Comparing Biological Themes Among Gene Clusters	Yu	2012	OMICS: A Journal of Integrative Biology	功能富集与网络
+GSEA			10.1073/pnas.0506580102	Gene set enrichment analysis: A knowledge-based approach for interpreting genome-wide expression profiles	Subramanian	2005	Proceedings of the National Academy of Sciences	功能富集与网络
+fgsea		预印本	10.1101/060012	Fast gene set enrichment analysis	Korotkevich	2016	bioRxiv	功能富集与网络
+GSVA	ssGSEA		10.1186/1471-2105-14-7	GSVA: gene set variation analysis for microarray and RNA-Seq data	Hänzelmann	2013	BMC Bioinformatics	功能富集与网络
+MSigDB		2015	10.1016/j.cels.2015.12.004	The Molecular Signatures Database Hallmark Gene Set Collection	Liberzon	2015	Cell Systems	功能富集与网络
+MSigDB		小鼠基因集	10.1038/s41592-023-02014-7	Extending support for mouse data in the Molecular Signatures Database (MSigDB)	Castanza	2023	Nature Methods	功能富集与网络
+DAVID		2025 更新	10.1093/nar/gkag470	DAVID: a web server for functional annotation and functional enrichment analysis of gene lists (2025 update)	Sherman	2026	Nucleic Acids Research	功能富集与网络
+DAVID		2021 更新	10.1093/nar/gkac194	DAVID: a web server for functional enrichment analysis and functional annotation of gene lists (2021 update)	Sherman	2022	Nucleic Acids Research	功能富集与网络
+DAVID		最初的方案	10.1038/nprot.2008.211	Systematic and integrative analysis of large gene lists using DAVID bioinformatics resources	Huang	2009	Nature Protocols	功能富集与网络
+Metascape			10.1038/s41467-019-09234-6	Metascape provides a biologist-oriented resource for the analysis of systems-level datasets	Zhou	2019	Nature Communications	功能富集与网络
+Enrichr		2021 更新	10.1002/cpz1.90	Gene Set Knowledge Discovery with Enrichr	Xie	2021	Current Protocols	功能富集与网络
+Enrichr		2016	10.1093/nar/gkw377	Enrichr: a comprehensive gene set enrichment analysis web server 2016 update	Kuleshov	2016	Nucleic Acids Research	功能富集与网络
+g:Profiler	gProfiler|gprofiler2		10.1093/nar/gkad347	g:Profiler—interoperable web service for functional enrichment analysis and gene identifier mapping (2023 update)	Kolberg	2023	Nucleic Acids Research	功能富集与网络
+topGO			10.1093/bioinformatics/btl140	Improved scoring of functional groups from gene expression data by decorrelating GO graph structure	Alexa	2006	Bioinformatics	功能富集与网络
+GOseq			10.1186/gb-2010-11-2-r14	Gene ontology analysis for RNA-seq: accounting for selection bias	Young	2010	Genome Biology	功能富集与网络
+ReactomePA			10.1039/C5MB00663E	ReactomePA: an R/Bioconductor package for reactome pathway analysis and visualization	Yu	2015	Molecular BioSystems	功能富集与网络
+KOBAS	KOBAS-i		10.1093/nar/gkab447	KOBAS-i: intelligent prioritization and exploratory visualization of biological functions for gene enrichment analysis	Bu	2021	Nucleic Acids Research	功能富集与网络
+eggNOG-mapper			10.1093/molbev/msab293	eggNOG-mapper v2: Functional Annotation, Orthology Assignments, and Domain Prediction at the Metagenomic Scale	Cantalapiedra	2021	Molecular Biology and Evolution	功能富集与网络
+STRING		2025，官方首推	10.1093/nar/gkae1113	The STRING database in 2025: protein networks with directionality of regulation	Szklarczyk	2025	Nucleic Acids Research	功能富集与网络
+STRING		2023	10.1093/nar/gkac1000	The STRING database in 2023: protein–protein association networks and functional enrichment analyses for any sequenced genome of interest	Szklarczyk	2023	Nucleic Acids Research	功能富集与网络
+KEGG		2026 新论文	10.1093/nar/gkag1042	KEGG for characterizing genomes and pathways in the biosphere	Kanehisa	2026	Nucleic Acids Research	功能富集与网络
+KEGG		2025	10.1093/nar/gkae909	KEGG: biological systems database as a model of the real world	Kanehisa	2025	Nucleic Acids Research	功能富集与网络
+KEGG		2000	10.1093/nar/28.1.27	KEGG: Kyoto Encyclopedia of Genes and Genomes	Kanehisa	2000	Nucleic Acids Research	功能富集与网络
+Cytoscape			10.1101/gr.1239303	Cytoscape: A Software Environment for Integrated Models of Biomolecular Interaction Networks	Shannon	2003	Genome Research	功能富集与网络
+GSEApy			10.1093/bioinformatics/btac757	GSEApy: a comprehensive package for performing gene set enrichment analysis in Python	Fang	2023	Bioinformatics	功能富集与网络
+decoupleR	decoupler		10.1093/bioadv/vbac016	decoupleR: ensemble of computational methods to infer biological activities from omics data	Badia-i-Mompel	2022	Bioinformatics Advances	功能富集与网络
+cytoHubba			10.1186/1752-0509-8-S4-S11	cytoHubba: identifying hub objects and sub-networks from complex interactome	Chin	2014	BMC Systems Biology	功能富集与网络
+MCODE			10.1186/1471-2105-4-2	An automated method for finding molecular complexes in large protein interaction networks	Bader	2003	BMC Bioinformatics	功能富集与网络
+GeneMANIA			10.1093/nar/gkq537	The GeneMANIA prediction server: biological network integration for gene prioritization and predicting gene function	Warde-Farley	2010	Nucleic Acids Research	功能富集与网络
+Cell Ranger	cellranger		10.1038/ncomms14049	Massively parallel digital transcriptional profiling of single cells	Zheng	2017	Nature Communications	单细胞与空间组学
+Seurat		v6	10.1016/j.cell.2026.10.018	Reconstructing developmental and disease progression with sample-level embeddings	Jiang	2026	Cell	单细胞与空间组学
+Seurat		v5	10.1038/s41587-023-01767-y	Dictionary learning for integrative, multimodal and scalable single-cell analysis	Hao	2024	Nature Biotechnology	单细胞与空间组学
+Seurat		v4	10.1016/j.cell.2021.04.048	Integrated analysis of multimodal single-cell data	Hao	2021	Cell	单细胞与空间组学
+Seurat		v3	10.1016/j.cell.2019.05.031	Comprehensive Integration of Single-Cell Data	Stuart	2019	Cell	单细胞与空间组学
+Seurat		v2	10.1038/nbt.4096	Integrating single-cell transcriptomic data across different conditions, technologies, and species	Butler	2018	Nature Biotechnology	单细胞与空间组学
+Seurat		v1	10.1038/nbt.3192	Spatial reconstruction of single-cell gene expression data	Satija	2015	Nature Biotechnology	单细胞与空间组学
+SCTransform		v2	10.1186/s13059-021-02584-9	Comparison and evaluation of statistical error models for scRNA-seq	Choudhary	2022	Genome Biology	单细胞与空间组学
+SCTransform		2019	10.1186/s13059-019-1874-1	Normalization and variance stabilization of single-cell RNA-seq data using regularized negative binomial regression	Hafemeister	2019	Genome Biology	单细胞与空间组学
+Scanpy			10.1186/s13059-017-1382-0	SCANPY: large-scale single-cell gene expression data analysis	Wolf	2018	Genome Biology	单细胞与空间组学
+Squidpy			10.1038/s41592-021-01358-2	Squidpy: a scalable framework for spatial omics analysis	Palla	2022	Nature Methods	单细胞与空间组学
+scran		官方推荐的流程	10.12688/f1000research.9501.2	A step-by-step workflow for low-level analysis of single-cell RNA-seq data with Bioconductor	Lun	2016	F1000Research	单细胞与空间组学
+scran		2016	10.1186/s13059-016-0947-7	Pooling across cells to normalize single-cell RNA sequencing data with many zero counts	L. Lun	2016	Genome Biology	单细胞与空间组学
+scater			10.1093/bioinformatics/btw777	Scater: pre-processing, quality control, normalization and visualization of single-cell RNA-seq data in R	McCarthy	2017	Bioinformatics	单细胞与空间组学
+Harmony		2019	10.1038/s41592-019-0619-0	Fast, sensitive and accurate integration of single-cell data with Harmony	Korsunsky	2019	Nature Methods	单细胞与空间组学
+Harmony	Harmony2	Harmony2（预印本）	10.64898/2026.03.16.711825	Integration of large, complex single-cell datasets with Harmony2	Patikas	2026	bioRxiv	单细胞与空间组学
+LIGER	rliger		10.1016/j.cell.2019.05.006	Single-Cell Multi-omic Integration Compares and Contrasts Features of Brain Cell Identity	Welch	2019	Cell	单细胞与空间组学
+BBKNN			10.1093/bioinformatics/btz625	BBKNN: fast batch alignment of single cell transcriptomes	Polański	2020	Bioinformatics	单细胞与空间组学
+scVI			10.1038/s41592-018-0229-2	Deep generative modeling for single-cell transcriptomics	Lopez	2018	Nature Methods	单细胞与空间组学
+scvi-tools			10.1038/s41587-021-01206-w	A Python library for probabilistic analysis of single-cell omics data	Gayoso	2022	Nature Biotechnology	单细胞与空间组学
+DoubletFinder			10.1016/j.cels.2019.03.003	DoubletFinder: Doublet Detection in Single-Cell RNA Sequencing Data Using Artificial Nearest Neighbors	McGinnis	2019	Cell Systems	单细胞与空间组学
+Scrublet			10.1016/j.cels.2018.11.005	Scrublet: Computational Identification of Cell Doublets in Single-Cell Transcriptomic Data	Wolock	2019	Cell Systems	单细胞与空间组学
+scDblFinder			10.12688/f1000research.73600.2	Doublet identification in single-cell sequencing data using scDblFinder	Germain	2022	F1000Research	单细胞与空间组学
+SoupX			10.1093/gigascience/giaa151	SoupX removes ambient RNA contamination from droplet-based single-cell RNA sequencing data	Young	2020	GigaScience	单细胞与空间组学
+CellBender			10.1038/s41592-023-01943-7	Unsupervised removal of systematic background noise from droplet-based single-cell experiments using CellBender	Fleming	2023	Nature Methods	单细胞与空间组学
+SingleR			10.1038/s41590-018-0276-y	Reference-based analysis of lung single-cell sequencing reveals a transitional profibrotic macrophage	Aran	2019	Nature Immunology	单细胞与空间组学
+CellTypist			10.1126/science.abl5197	Cross-tissue immune cell analysis reveals tissue-specific features in humans	Domínguez Conde	2022	Science	单细胞与空间组学
+Monocle	Monocle3	v3	10.1038/s41586-019-0969-x	The single-cell transcriptional landscape of mammalian organogenesis	Cao	2019	Nature	单细胞与空间组学
+Monocle	Monocle2	v2	10.1038/nmeth.4402	Reversed graph embedding resolves complex single-cell trajectories	Qiu	2017	Nature Methods	单细胞与空间组学
+Monocle		v1	10.1038/nbt.2859	The dynamics and regulators of cell fate decisions are revealed by pseudotemporal ordering of single cells	Trapnell	2014	Nature Biotechnology	单细胞与空间组学
+Slingshot			10.1186/s12864-018-4772-0	Slingshot: cell lineage and pseudotime inference for single-cell transcriptomics	Street	2018	BMC Genomics	单细胞与空间组学
+PAGA			10.1186/s13059-019-1663-x	PAGA: graph abstraction reconciles clustering with trajectory inference through a topology preserving map of single cells	Wolf	2019	Genome Biology	单细胞与空间组学
+velocyto	RNA velocity		10.1038/s41586-018-0414-6	RNA velocity of single cells	La Manno	2018	Nature	单细胞与空间组学
+scVelo			10.1038/s41587-020-0591-3	Generalizing RNA velocity to transient cell states through dynamical modeling	Bergen	2020	Nature Biotechnology	单细胞与空间组学
+CellRank		CellRank 2	10.1038/s41592-024-02303-9	CellRank 2: unified fate mapping in multiview single-cell data	Weiler	2024	Nature Methods	单细胞与空间组学
+CellRank		2022	10.1038/s41592-021-01346-6	CellRank for directed single-cell fate mapping	Lange	2022	Nature Methods	单细胞与空间组学
+CytoTRACE	CytoTRACE 2	CytoTRACE 2	10.1038/s41592-025-02857-2	Improved reconstruction of single-cell developmental potential with CytoTRACE 2	Kang	2025	Nature Methods	单细胞与空间组学
+CytoTRACE		2020	10.1126/science.aax0249	Single-cell transcriptional diversity is a hallmark of developmental potential	Gulati	2020	Science	单细胞与空间组学
+CellChat		v2	10.1038/s41596-024-01045-4	CellChat for systematic analysis of cell–cell communication from single-cell transcriptomics	Jin	2025	Nature Protocols	单细胞与空间组学
+CellChat		2021	10.1038/s41467-021-21246-9	Inference and analysis of cell-cell communication using CellChat	Jin	2021	Nature Communications	单细胞与空间组学
+CellPhoneDB		v5	10.1038/s41596-024-01137-1	CellPhoneDB v5: inferring cell–cell communication from single-cell multiomics data	Troulé	2025	Nature Protocols	单细胞与空间组学
+CellPhoneDB		2020	10.1038/s41596-020-0292-x	CellPhoneDB: inferring cell–cell communication from combined expression of multi-subunit ligand–receptor complexes	Efremova	2020	Nature Protocols	单细胞与空间组学
+NicheNet	nichenetr	2020	10.1038/s41592-019-0667-5	NicheNet: modeling intercellular communication by linking ligands to target genes	Browaeys	2020	Nature Methods	单细胞与空间组学
+NicheNet	nichenetr	2025 流程	10.1038/s41596-024-01121-9	Unraveling cell–cell communication with NicheNet by inferring active ligands from transcriptomics data	Sang-aram	2025	Nature Protocols	单细胞与空间组学
+SCENIC	AUCell|RcisTarget		10.1038/nmeth.4463	SCENIC: single-cell regulatory network inference and clustering	Aibar	2017	Nature Methods	单细胞与空间组学
+pySCENIC			10.1038/s41596-020-0336-2	A scalable SCENIC workflow for single-cell gene regulatory network analysis	Van de Sande	2020	Nature Protocols	单细胞与空间组学
+SCENIC+			10.1038/s41592-023-01938-4	SCENIC+: single-cell multiomic inference of enhancers and gene regulatory networks	Bravo González-Blas	2023	Nature Methods	单细胞与空间组学
+ArchR			10.1038/s41588-021-00790-6	ArchR is a scalable software package for integrative single-cell chromatin accessibility analysis	Granja	2021	Nature Genetics	单细胞与空间组学
+Signac			10.1038/s41592-021-01282-5	Single-cell chromatin state analysis with Signac	Stuart	2021	Nature Methods	单细胞与空间组学
+CopyKAT			10.1038/s41587-020-00795-2	Delineating copy number and clonal substructure in human tumors from single-cell transcriptomes	Gao	2021	Nature Biotechnology	单细胞与空间组学
+MAST			10.1186/s13059-015-0844-5	MAST: a flexible statistical framework for assessing transcriptional changes and characterizing heterogeneity in single-cell RNA sequencing data	Finak	2015	Genome Biology	单细胞与空间组学
+MAGIC			10.1016/j.cell.2018.05.061	Recovering Gene Interactions from Single-Cell Data Using Data Diffusion	van Dijk	2018	Cell	单细胞与空间组学
+Milo	miloR		10.1038/s41587-021-01033-z	Differential abundance testing on single-cell data using k-nearest neighbor graphs	Dann	2022	Nature Biotechnology	单细胞与空间组学
+hdWGCNA			10.1016/j.crmeth.2023.100498	hdWGCNA identifies co-expression networks in high-dimensional transcriptomics data	Morabito	2023	Cell Reports Methods	单细胞与空间组学
+MOFA+	MOFA2		10.1186/s13059-020-02015-1	MOFA+: a statistical framework for comprehensive integration of multi-modal single-cell data	Argelaguet	2020	Genome Biology	单细胞与空间组学
+UMAP			10.21105/joss.00861	UMAP: Uniform Manifold Approximation and Projection	McInnes	2018	Journal of Open Source Software	单细胞与空间组学
+Leiden	leidenalg		10.1038/s41598-019-41695-z	From Louvain to Leiden: guaranteeing well-connected communities	Traag	2019	Scientific Reports	单细胞与空间组学
+Louvain			10.1088/1742-5468/2008/10/P10008	Fast unfolding of communities in large networks	Blondel	2008	Journal of Statistical Mechanics: Theory and Experiment	单细胞与空间组学
+cell2location			10.1038/s41587-021-01139-4	Cell2location maps fine-grained cell types in spatial transcriptomics	Kleshchevnikov	2022	Nature Biotechnology	单细胞与空间组学
+RCTD	spacexr		10.1038/s41587-021-00830-w	Robust decomposition of cell type mixtures in spatial transcriptomics	Cable	2022	Nature Biotechnology	单细胞与空间组学
+Giotto	Giotto Suite	Giotto Suite	10.1038/s41592-025-02817-w	Giotto Suite: a multiscale and technology-agnostic spatial multiomics analysis ecosystem	Chen	2025	Nature Methods	单细胞与空间组学
+Giotto		2021	10.1186/s13059-021-02286-2	Giotto: a toolbox for integrative analysis and visualization of spatial expression data	Dries	2021	Genome Biology	单细胞与空间组学
+CIBERSORT			10.1038/nmeth.3337	Robust enumeration of cell subsets from tissue expression profiles	Newman	2015	Nature Methods	单细胞与空间组学
+CIBERSORTx			10.1038/s41587-019-0114-2	Determining cell type abundance and expression from bulk tissues with digital cytometry	Newman	2019	Nature Biotechnology	单细胞与空间组学
+ESTIMATE			10.1038/ncomms3612	Inferring tumour purity and stromal and immune cell admixture from expression data	Yoshihara	2013	Nature Communications	单细胞与空间组学
+xCell			10.1186/s13059-017-1349-1	xCell: digitally portraying the tissue cellular heterogeneity landscape	Aran	2017	Genome Biology	单细胞与空间组学
+TIMER	TIMER3	TIMER3	10.1093/nar/gkaf388	TIMER3: an enhanced resource for tumor immune analysis	Cui	2025	Nucleic Acids Research	单细胞与空间组学
+TIMER	TIMER2.0	TIMER2.0	10.1093/nar/gkaa407	TIMER2.0 for analysis of tumor-infiltrating immune cells	Li	2020	Nucleic Acids Research	单细胞与空间组学
+scGPT			10.1038/s41592-024-02201-0	scGPT: toward building a foundation model for single-cell multi-omics using generative AI	Cui	2024	Nature Methods	单细胞与空间组学
+Geneformer			10.1038/s41586-023-06139-9	Transfer learning enables predictions in network biology	Theodoris	2023	Nature	单细胞与空间组学
+Palantir			10.1038/s41587-019-0068-4	Characterization of cell fate probabilities in single-cell data with Palantir	Setty	2019	Nature Biotechnology	单细胞与空间组学
+BayesSpace			10.1038/s41587-021-00935-2	Spatial transcriptomics at subspot resolution with BayesSpace	Zhao	2021	Nature Biotechnology	单细胞与空间组学
+Tangram			10.1038/s41592-021-01264-7	Deep learning and alignment of spatially resolved single-cell transcriptomes with Tangram	Biancalani	2021	Nature Methods	单细胞与空间组学
+SPOTlight			10.1093/nar/gkab043	SPOTlight: seeded NMF regression to deconvolute spatial transcriptomics spots with single-cell transcriptomes	Elosua-Bayes	2021	Nucleic Acids Research	单细胞与空间组学
+MuSiC			10.1038/s41467-018-08023-x	Bulk tissue cell type deconvolution with multi-subject single-cell expression reference	Wang	2019	Nature Communications	单细胞与空间组学
+MCP-counter	MCPcounter		10.1186/s13059-016-1070-5	Estimating the population abundance of tissue-infiltrating immune and stromal cell populations using gene expression	Becht	2016	Genome Biology	单细胞与空间组学
+MACS	MACS3	MACS3	10.1093/gpbjnl/qzag097	MACS3: A Peak-calling Platform for Bulk and Single-cell Regulatory Genomics	Doherty	2026	Genomics, Proteomics & Bioinformatics	表观与三维基因组
+MACS	MACS2	2008	10.1186/gb-2008-9-9-r137	Model-based Analysis of ChIP-Seq (MACS)	Zhang	2008	Genome Biology	表观与三维基因组
+HOMER			10.1016/j.molcel.2010.05.004	Simple Combinations of Lineage-Determining Transcription Factors Prime cis-Regulatory Elements Required for Macrophage and B Cell Identities	Heinz	2010	Molecular Cell	表观与三维基因组
+DiffBind			10.1038/nature10730	Differential oestrogen receptor binding is associated with clinical outcome in breast cancer	Ross-Innes	2012	Nature	表观与三维基因组
+ChIPseeker		2022	10.1002/cpz1.585	Exploring Epigenomic Datasets by ChIPseeker	Wang	2022	Current Protocols	表观与三维基因组
+ChIPseeker		2015	10.1093/bioinformatics/btv145	ChIPseeker: an R/Bioconductor package for ChIP peak annotation, comparison and visualization	Yu	2015	Bioinformatics	表观与三维基因组
+MEME Suite	MEME		10.1093/nar/gkv416	The MEME Suite	Bailey	2015	Nucleic Acids Research	表观与三维基因组
+FIMO			10.1093/bioinformatics/btr064	FIMO: scanning for occurrences of a given motif	Grant	2011	Bioinformatics	表观与三维基因组
+chromVAR			10.1038/nmeth.4401	chromVAR: inferring transcription-factor-associated accessibility from single-cell epigenomic data	Schep	2017	Nature Methods	表观与三维基因组
+ChromHMM			10.1038/nmeth.1906	ChromHMM: automating chromatin-state discovery and characterization	Ernst	2012	Nature Methods	表观与三维基因组
+JASPAR		2026	10.1093/nar/gkaf1209	JASPAR 2026: expansion of transcription factor binding profiles and integration of deep learning models	Ovek Baydar	2026	Nucleic Acids Research	表观与三维基因组
+JASPAR		2024	10.1093/nar/gkad1059	JASPAR 2024: 20th anniversary of the open-access database of transcription factor binding profiles	Rauluseviciute	2024	Nucleic Acids Research	表观与三维基因组
+GREAT	rGREAT		10.1038/nbt.1630	GREAT improves functional interpretation of cis-regulatory regions	McLean	2010	Nature Biotechnology	表观与三维基因组
+methylKit			10.1186/gb-2012-13-10-r87	methylKit: a comprehensive R package for the analysis of genome-wide DNA methylation profiles	Akalin	2012	Genome Biology	表观与三维基因组
+minfi			10.1093/bioinformatics/btu049	Minfi: a flexible and comprehensive Bioconductor package for the analysis of Infinium DNA methylation microarrays	Aryee	2014	Bioinformatics	表观与三维基因组
+HiC-Pro			10.1186/s13059-015-0831-x	HiC-Pro: an optimized and flexible pipeline for Hi-C data processing	Servant	2015	Genome Biology	表观与三维基因组
+Juicer			10.1016/j.cels.2016.07.002	Juicer Provides a One-Click System for Analyzing Loop-Resolution Hi-C Experiments	Durand	2016	Cell Systems	表观与三维基因组
+Juicebox			10.1016/j.cels.2015.07.012	Juicebox Provides a Visualization System for Hi-C Contact Maps with Unlimited Zoom	Durand	2016	Cell Systems	表观与三维基因组
+cooler			10.1093/bioinformatics/btz540	Cooler: scalable storage for Hi-C data and other genomically labeled arrays	Abdennur	2020	Bioinformatics	表观与三维基因组
+GATK	HaplotypeCaller	2010	10.1101/gr.107524.110	The Genome Analysis Toolkit: A MapReduce framework for analyzing next-generation DNA sequencing data	McKenna	2010	Genome Research	变异检测与注释
+GATK	GATK Best Practices	变异检测流程	10.1038/ng.806	A framework for variation discovery and genotyping using next-generation DNA sequencing data	DePristo	2011	Nature Genetics	变异检测与注释
+Mutect2		预印本	10.1101/861054	Calling Somatic SNVs and Indels with Mutect2	Benjamin	2019	bioRxiv	变异检测与注释
+Mutect2	MuTect	MuTect（第一版）	10.1038/nbt.2514	Sensitive detection of somatic point mutations in impure and heterogeneous cancer samples	Cibulskis	2013	Nature Biotechnology	变异检测与注释
+DeepVariant			10.1038/nbt.4235	A universal SNP and small-indel variant caller using deep neural networks	Poplin	2018	Nature Biotechnology	变异检测与注释
+VarScan 2			10.1101/gr.129684.111	VarScan 2: Somatic mutation and copy number alteration discovery in cancer by exome sequencing	Koboldt	2012	Genome Research	变异检测与注释
+Manta			10.1093/bioinformatics/btv710	Manta: rapid detection of structural variants and indels for germline and cancer sequencing applications	Chen	2016	Bioinformatics	变异检测与注释
+DELLY			10.1093/bioinformatics/bts378	DELLY: structural variant discovery by integrated paired-end and split-read analysis	Rausch	2012	Bioinformatics	变异检测与注释
+Sniffles	Sniffles2	Sniffles2	10.1038/s41587-023-02024-y	Detection of mosaic and population-level structural variants with Sniffles2	Smolka	2024	Nature Biotechnology	变异检测与注释
+Sniffles	NGMLR	2018	10.1038/s41592-018-0001-7	Accurate detection of complex structural variations using single-molecule sequencing	Sedlazeck	2018	Nature Methods	变异检测与注释
+CNVkit			10.1371/journal.pcbi.1004873	CNVkit: Genome-Wide Copy Number Detection and Visualization from Targeted DNA Sequencing	Talevich	2016	PLOS Computational Biology	变异检测与注释
+GISTIC	GISTIC2.0	GISTIC2.0	10.1186/gb-2011-12-4-r41	GISTIC2.0 facilitates sensitive and confident localization of the targets of focal somatic copy-number alteration in human cancers	Mermel	2011	Genome Biology	变异检测与注释
+ANNOVAR			10.1093/nar/gkq603	ANNOVAR: functional annotation of genetic variants from high-throughput sequencing data	Wang	2010	Nucleic Acids Research	变异检测与注释
+SnpEff			10.4161/fly.19695	A program for annotating and predicting the effects of single nucleotide polymorphisms, SnpEff	Cingolani	2012	Fly	变异检测与注释
+VEP	Variant Effect Predictor|Ensembl VEP		10.1186/s13059-016-0974-4	The Ensembl Variant Effect Predictor	McLaren	2016	Genome Biology	变异检测与注释
+maftools			10.1101/gr.239244.118	Maftools: efficient and comprehensive analysis of somatic variants in cancer	Mayakonda	2018	Genome Research	变异检测与注释
+CADD		v1.7	10.1093/nar/gkad989	CADD v1.7: using protein language models, regulatory CNNs and other nucleotide-level scores to improve genome-wide variant predictions	Schubach	2024	Nucleic Acids Research	变异检测与注释
+CADD		2019	10.1093/nar/gky1016	CADD: predicting the deleteriousness of variants throughout the human genome	Rentzsch	2019	Nucleic Acids Research	变异检测与注释
+PolyPhen-2			10.1038/nmeth0410-248	A method and server for predicting damaging missense mutations	Adzhubei	2010	Nature Methods	变异检测与注释
+SIFT			10.1093/nar/gkg509	SIFT: predicting amino acid changes that affect protein function	Ng	2003	Nucleic Acids Research	变异检测与注释
+PLINK	PLINK 2	1.9 / 2.0	10.1186/s13742-015-0047-8	Second-generation PLINK: rising to the challenge of larger and richer datasets	Chang	2015	Gigascience	群体遗传与 GWAS
+PLINK		2007	10.1086/519795	PLINK: A Tool Set for Whole-Genome Association and Population-Based Linkage Analyses	Purcell	2007	The American Journal of Human Genetics	群体遗传与 GWAS
+GCTA			10.1016/j.ajhg.2010.11.011	GCTA: A Tool for Genome-wide Complex Trait Analysis	Yang	2011	The American Journal of Human Genetics	群体遗传与 GWAS
+GEMMA			10.1038/ng.2310	Genome-wide efficient mixed-model analysis for association studies	Zhou	2012	Nature Genetics	群体遗传与 GWAS
+EMMAX			10.1038/ng.548	Variance component model to account for sample structure in genome-wide association studies	Kang	2010	Nature Genetics	群体遗传与 GWAS
+ADMIXTURE			10.1101/gr.094052.109	Fast model-based estimation of ancestry in unrelated individuals	Alexander	2009	Genome Research	群体遗传与 GWAS
+STRUCTURE			10.1093/genetics/155.2.945	Inference of Population Structure Using Multilocus Genotype Data	Pritchard	2000	Genetics	群体遗传与 GWAS
+EIGENSOFT	smartpca		10.1371/journal.pgen.0020190	Population Structure and Eigenanalysis	Patterson	2006	PLoS Genetics	群体遗传与 GWAS
+TASSEL			10.1093/bioinformatics/btm308	TASSEL: software for association mapping of complex traits in diverse samples	Bradbury	2007	Bioinformatics	群体遗传与 GWAS
+GAPIT		v4	10.1093/molbev/msag107	GAPIT version 4: integration of GWAS into genomic prediction	Wang	2026	Molecular Biology and Evolution	群体遗传与 GWAS
+GAPIT		v3	10.1016/j.gpb.2021.08.005	GAPIT Version 3: Boosting Power and Accuracy for Genomic Association and Prediction	Wang	2021	Genomics, Proteomics & Bioinformatics	群体遗传与 GWAS
+Beagle		基因型填充（5.x）	10.1016/j.ajhg.2018.07.015	A One-Penny Imputed Genome from Next-Generation Reference Panels	Browning	2018	The American Journal of Human Genetics	群体遗传与 GWAS
+LDSC	LD Score regression		10.1038/ng.3211	LD Score regression distinguishes confounding from polygenicity in genome-wide association studies	Bulik-Sullivan	2015	Nature Genetics	群体遗传与 GWAS
+FUMA			10.1038/s41467-017-01261-5	Functional mapping and annotation of genetic associations with FUMA	Watanabe	2017	Nature Communications	群体遗传与 GWAS
+MAGMA			10.1371/journal.pcbi.1004219	MAGMA: Generalized Gene-Set Analysis of GWAS Data	de Leeuw	2015	PLOS Computational Biology	群体遗传与 GWAS
+TwoSampleMR	MR-Base		10.7554/eLife.34408	The MR-Base platform supports systematic causal inference across the human phenome	Hemani	2018	eLife	群体遗传与 GWAS
+coloc			10.1371/journal.pgen.1004383	Bayesian Test for Colocalisation between Pairs of Genetic Association Studies Using Summary Statistics	Giambartolomei	2014	PLoS Genetics	群体遗传与 GWAS
+TreeMix			10.1371/journal.pgen.1002967	Inference of Population Splits and Mixtures from Genome-Wide Allele Frequency Data	Pickrell	2012	PLoS Genetics	群体遗传与 GWAS
+ANGSD			10.1186/s12859-014-0356-4	ANGSD: Analysis of Next Generation Sequencing Data	Korneliussen	2014	BMC Bioinformatics	群体遗传与 GWAS
+PSMC			10.1038/nature10231	Inference of human population history from individual whole-genome sequences	Li	2011	Nature	群体遗传与 GWAS
+DnaSP	DnaSP 6	v6	10.1093/molbev/msx248	DnaSP 6: DNA Sequence Polymorphism Analysis of Large Data Sets	Rozas	2017	Molecular Biology and Evolution	群体遗传与 GWAS
+SPAdes			10.1089/cmb.2012.0021	SPAdes: A New Genome Assembly Algorithm and Its Applications to Single-Cell Sequencing	Bankevich	2012	Journal of Computational Biology	基因组组装与注释
+MEGAHIT			10.1093/bioinformatics/btv033	MEGAHIT: an ultra-fast single-node solution for large and complex metagenomics assembly via succinct de Bruijn graph	Li	2015	Bioinformatics	基因组组装与注释
+Canu			10.1101/gr.215087.116	Canu: scalable and accurate long-read assembly via adaptive k -mer weighting and repeat separation	Koren	2017	Genome Research	基因组组装与注释
+Flye			10.1038/s41587-019-0072-8	Assembly of long, error-prone reads using repeat graphs	Kolmogorov	2019	Nature Biotechnology	基因组组装与注释
+hifiasm			10.1038/s41592-020-01056-5	Haplotype-resolved de novo assembly using phased assembly graphs with hifiasm	Cheng	2021	Nature Methods	基因组组装与注释
+Pilon			10.1371/journal.pone.0112963	Pilon: An Integrated Tool for Comprehensive Microbial Variant Detection and Genome Assembly Improvement	Walker	2014	PLoS ONE	基因组组装与注释
+Racon			10.1101/gr.214270.116	Fast and accurate de novo genome assembly from long uncorrected reads	Vaser	2017	Genome Research	基因组组装与注释
+Unicycler			10.1371/journal.pcbi.1005595	Unicycler: Resolving bacterial genome assemblies from short and long sequencing reads	Wick	2017	PLOS Computational Biology	基因组组装与注释
+3D-DNA			10.1126/science.aal3327	De novo assembly of the Aedes aegypti genome using Hi-C yields chromosome-length scaffolds	Dudchenko	2017	Science	基因组组装与注释
+YaHS			10.1093/bioinformatics/btac808	YaHS: yet another Hi-C scaffolding tool	Zhou	2023	Bioinformatics	基因组组装与注释
+purge_dups			10.1093/bioinformatics/btaa025	Identifying and removing haplotypic duplication in primary genome assemblies	Guan	2020	Bioinformatics	基因组组装与注释
+Jellyfish			10.1093/bioinformatics/btr011	A fast, lock-free approach for efficient parallel counting of occurrences of k -mers	Marçais	2011	Bioinformatics	基因组组装与注释
+GenomeScope	Smudgeplot	2.0	10.1038/s41467-020-14998-3	GenomeScope 2.0 and Smudgeplot for reference-free profiling of polyploid genomes	Ranallo-Benavidez	2020	Nature Communications	基因组组装与注释
+Merqury			10.1186/s13059-020-02134-9	Merqury: reference-free quality, completeness, and phasing assessment for genome assemblies	Rhie	2020	Genome Biology	基因组组装与注释
+QUAST			10.1093/bioinformatics/btt086	QUAST: quality assessment tool for genome assemblies	Gurevich	2013	Bioinformatics	基因组组装与注释
+BUSCO		v6，官方首推	10.1093/nar/gkae987	OrthoDB and BUSCO update: annotation of orthologs with wider sampling of genomes	Tegenfeldt	2025	Nucleic Acids Research	基因组组装与注释
+BUSCO		v5	10.1093/molbev/msab199	BUSCO Update: Novel and Streamlined Workflows along with Broader and Deeper Phylogenetic Coverage for Scoring of Eukaryotic, Prokaryotic, and Viral Genomes	Manni	2021	Molecular Biology and Evolution	基因组组装与注释
+BUSCO		2015	10.1093/bioinformatics/btv351	BUSCO: assessing genome assembly and annotation completeness with single-copy orthologs	Simão	2015	Bioinformatics	基因组组装与注释
+GetOrganelle			10.1186/s13059-020-02154-5	GetOrganelle: a fast and versatile toolkit for accurate de novo assembly of organelle genomes	Jin	2020	Genome Biology	基因组组装与注释
+EDTA			10.1186/s13059-019-1905-y	Benchmarking transposable element annotation methods for creation of a streamlined, comprehensive pipeline	Ou	2019	Genome Biology	基因组组装与注释
+RepeatModeler	RepeatModeler2	RepeatModeler2	10.1073/pnas.1921046117	RepeatModeler2 for automated genomic discovery of transposable element families	Flynn	2020	Proceedings of the National Academy of Sciences	基因组组装与注释
+Tandem Repeats Finder	TRF		10.1093/nar/27.2.573	Tandem repeats finder: a program to analyze DNA sequences	Benson	1999	Nucleic Acids Research	基因组组装与注释
+AUGUSTUS			10.1093/bioinformatics/btn013	Using native and syntenically mapped cDNA alignments to improve de novo gene finding	Stanke	2008	Bioinformatics	基因组组装与注释
+MAKER	MAKER2	MAKER2	10.1186/1471-2105-12-491	MAKER2: an annotation pipeline and genome-database management tool for second-generation genome projects	Holt	2011	BMC Bioinformatics	基因组组装与注释
+BRAKER	BRAKER3	BRAKER3	10.1101/gr.278090.123	BRAKER3: Fully automated genome annotation using RNA-seq and protein evidence with GeneMark-ETP, AUGUSTUS, and TSEBRA	Gabriel	2024	Genome Research	基因组组装与注释
+BRAKER	BRAKER2	BRAKER2	10.1093/nargab/lqaa108	BRAKER2: automatic eukaryotic genome annotation with GeneMark-EP+ and AUGUSTUS supported by a protein database	Brůna	2021	NAR Genomics and Bioinformatics	基因组组装与注释
+EVidenceModeler	EVM		10.1186/gb-2008-9-1-r7	Automated eukaryotic gene structure annotation using EVidenceModeler and the Program to Assemble Spliced Alignments	Haas	2008	Genome Biology	基因组组装与注释
+PASA			10.1093/nar/gkg770	Improving the Arabidopsis genome annotation using maximal transcript alignment assemblies	Haas	2003	Nucleic Acids Research	基因组组装与注释
+Prokka			10.1093/bioinformatics/btu153	Prokka: rapid prokaryotic genome annotation	Seemann	2014	Bioinformatics	基因组组装与注释
+Prodigal			10.1186/1471-2105-11-119	Prodigal: prokaryotic gene recognition and translation initiation site identification	Hyatt	2010	BMC Bioinformatics	基因组组装与注释
+InterProScan	InterProScan 6	v6	10.1093/bioadv/vbag141	InterProScan 6: a modern large-scale protein function annotation pipeline	Blum	2026	Bioinformatics Advances	基因组组装与注释
+InterProScan	InterProScan 5	2014	10.1093/bioinformatics/btu031	InterProScan 5: genome-scale protein function classification	Jones	2014	Bioinformatics	基因组组装与注释
+Pfam		2025	10.1093/nar/gkae997	The Pfam protein families database: embracing AI/ML	Paysan-Lafosse	2025	Nucleic Acids Research	基因组组装与注释
+Pfam		2021	10.1093/nar/gkaa913	Pfam: The protein families database in 2021	Mistry	2021	Nucleic Acids Research	基因组组装与注释
+tRNAscan-SE		2.0	10.1093/nar/gkab688	tRNAscan-SE 2.0: improved detection and functional classification of transfer RNA genes	Chan	2021	Nucleic Acids Research	基因组组装与注释
+Infernal	cmscan		10.1093/bioinformatics/btt509	Infernal 1.1: 100-fold faster RNA homology searches	Nawrocki	2013	Bioinformatics	基因组组装与注释
+MAFFT			10.1093/molbev/mst010	MAFFT Multiple Sequence Alignment Software Version 7: Improvements in Performance and Usability	Katoh	2013	Molecular Biology and Evolution	进化与比较基因组
+MUSCLE	MUSCLE5	v5	10.1038/s41467-022-34630-w	Muscle5: High-accuracy alignment ensembles enable unbiased assessments of sequence homology and phylogeny	Edgar	2022	Nature Communications	进化与比较基因组
+MUSCLE		2004	10.1093/nar/gkh340	MUSCLE: multiple sequence alignment with high accuracy and high throughput	Edgar	2004	Nucleic Acids Research	进化与比较基因组
+Clustal Omega			10.1038/msb.2011.75	Fast, scalable generation of high‐quality protein multiple sequence alignments using Clustal Omega	Sievers	2011	Molecular Systems Biology	进化与比较基因组
+trimAl			10.1093/bioinformatics/btp348	trimAl: a tool for automated alignment trimming in large-scale phylogenetic analyses	Capella-Gutiérrez	2009	Bioinformatics	进化与比较基因组
+IQ-TREE	IQ-TREE 3	v3，官方首推	10.1093/molbev/msag117	IQ-TREE 3: phylogenomic inference software using complex evolutionary models	Wong	2026	Molecular Biology and Evolution	进化与比较基因组
+IQ-TREE	IQ-TREE 2	v2	10.1093/molbev/msaa015	IQ-TREE 2: New Models and Efficient Methods for Phylogenetic Inference in the Genomic Era	Minh	2020	Molecular Biology and Evolution	进化与比较基因组
+IQ-TREE		v1	10.1093/molbev/msu300	IQ-TREE: A Fast and Effective Stochastic Algorithm for Estimating Maximum-Likelihood Phylogenies	Nguyen	2015	Molecular Biology and Evolution	进化与比较基因组
+ModelFinder			10.1038/nmeth.4285	ModelFinder: fast model selection for accurate phylogenetic estimates	Kalyaanamoorthy	2017	Nature Methods	进化与比较基因组
+RAxML			10.1093/bioinformatics/btu033	RAxML version 8: a tool for phylogenetic analysis and post-analysis of large phylogenies	Stamatakis	2014	Bioinformatics	进化与比较基因组
+RAxML-NG	RAxML-NG 2	RAxML-NG 2	10.1093/sysbio/syag097	RAxML-NG 2: Automatic Model Selection, Novel Tree Search Heuristics, and Fast Branch Support Metrics	Kozlov	2026	Systematic Biology	进化与比较基因组
+RAxML-NG		2019	10.1093/bioinformatics/btz305	RAxML-NG: a fast, scalable and user-friendly tool for maximum likelihood phylogenetic inference	Kozlov	2019	Bioinformatics	进化与比较基因组
+FastTree	FastTree 2		10.1371/journal.pone.0009490	FastTree 2 – Approximately Maximum-Likelihood Trees for Large Alignments	Price	2010	PLoS ONE	进化与比较基因组
+MrBayes			10.1093/sysbio/sys029	MrBayes 3.2: Efficient Bayesian Phylogenetic Inference and Model Choice Across a Large Model Space	Ronquist	2012	Systematic Biology	进化与比较基因组
+BEAST 2			10.1371/journal.pcbi.1006650	BEAST 2.5: An advanced software platform for Bayesian evolutionary analysis	Bouckaert	2019	PLOS Computational Biology	进化与比较基因组
+BEAST	BEAST X	BEAST X	10.1038/s41592-025-02751-x	BEAST X for Bayesian phylogenetic, phylogeographic and phylodynamic inference	Baele	2025	Nature Methods	进化与比较基因组
+BEAST		1.10	10.1093/ve/vey016	Bayesian phylogenetic and phylodynamic data integration using BEAST 1.10	Suchard	2018	Virus Evolution	进化与比较基因组
+MEGA	MEGA12	MEGA 12.1	10.1007/s00239-025-10287-z	MEGA 12.1: Cross-Platform Release for macOS and Linux Operating Systems	Stecher	2026	Journal of Molecular Evolution	进化与比较基因组
+MEGA	MEGA12	MEGA12	10.1093/molbev/msae263	MEGA12: Molecular Evolutionary Genetic Analysis Version 12 for Adaptive and Green Computing	Kumar	2024	Molecular Biology and Evolution	进化与比较基因组
+MEGA	MEGA11	MEGA11	10.1093/molbev/msab120	MEGA11: Molecular Evolutionary Genetics Analysis Version 11	Tamura	2021	Molecular Biology and Evolution	进化与比较基因组
+MEGA	MEGA X	MEGA X	10.1093/molbev/msy096	MEGA X: Molecular Evolutionary Genetics Analysis across Computing Platforms	Kumar	2018	Molecular Biology and Evolution	进化与比较基因组
+MEGA	MEGA7	MEGA7	10.1093/molbev/msw054	MEGA7: Molecular Evolutionary Genetics Analysis Version 7.0 for Bigger Datasets	Kumar	2016	Molecular Biology and Evolution	进化与比较基因组
+PAML	codeml|MCMCTree		10.1093/molbev/msm088	PAML 4: Phylogenetic Analysis by Maximum Likelihood	Yang	2007	Molecular Biology and Evolution	进化与比较基因组
+ASTRAL	ASTRAL-III	ASTRAL-III	10.1186/s12859-018-2129-y	ASTRAL-III: polynomial time species tree reconstruction from partially resolved gene trees	Zhang	2018	BMC Bioinformatics	进化与比较基因组
+OrthoFinder		2026 新论文	10.1038/s41592-026-03126-6	OrthoFinder: improved phylogenetic orthology inference with enhanced accuracy and scalability	Emms	2026	Nature Methods	进化与比较基因组
+OrthoFinder		2019	10.1186/s13059-019-1832-y	OrthoFinder: phylogenetic orthology inference for comparative genomics	Emms	2019	Genome Biology	进化与比较基因组
+OrthoFinder		最初的论文	10.1186/s13059-015-0721-2	OrthoFinder: solving fundamental biases in whole genome comparisons dramatically improves orthogroup inference accuracy	Emms	2015	Genome Biology	进化与比较基因组
+MCScanX		2012	10.1093/nar/gkr1293	MCScanX: a toolkit for detection and evolutionary analysis of gene synteny and collinearity	Wang	2012	Nucleic Acids Research	进化与比较基因组
+MCScanX		2024 流程	10.1038/s41596-024-00968-2	Detection of colinear blocks and synteny and evolutionary analyses based on utilization of MCScanX	Wang	2024	Nature Protocols	进化与比较基因组
+iTOL		v6	10.1093/nar/gkae268	Interactive Tree of Life (iTOL) v6: recent updates to the phylogenetic tree display and annotation tool	Letunic	2024	Nucleic Acids Research	进化与比较基因组
+iTOL		v5	10.1093/nar/gkab301	Interactive Tree Of Life (iTOL) v5: an online tool for phylogenetic tree display and annotation	Letunic	2021	Nucleic Acids Research	进化与比较基因组
+ggtree		2022	10.1002/imt2.56	Ggtree : A serialized data object for visualization of a phylogenetic tree and annotation data	Xu	2022	iMeta	进化与比较基因组
+ggtree		2017	10.1111/2041-210X.12628	ggtree : an r package for visualization and annotation of phylogenetic trees with their covariates and other associated data	Yu	2017	Methods in Ecology and Evolution	进化与比较基因组
+ape			10.1093/bioinformatics/bty633	ape 5.0: an environment for modern phylogenetics and evolutionary analyses in R	Paradis	2019	Bioinformatics	进化与比较基因组
+QIIME 2			10.1038/s41587-019-0209-9	Reproducible, interactive, scalable and extensible microbiome data science using QIIME 2	Bolyen	2019	Nature Biotechnology	微生物组与宏基因组
+mothur			10.1128/AEM.01541-09	Introducing mothur: Open-Source, Platform-Independent, Community-Supported Software for Describing and Comparing Microbial Communities	Schloss	2009	Applied and Environmental Microbiology	微生物组与宏基因组
+DADA2			10.1038/nmeth.3869	DADA2: High-resolution sample inference from Illumina amplicon data	Callahan	2016	Nature Methods	微生物组与宏基因组
+USEARCH			10.1093/bioinformatics/btq461	Search and clustering orders of magnitude faster than BLAST	Edgar	2010	Bioinformatics	微生物组与宏基因组
+VSEARCH			10.7717/peerj.2584	VSEARCH: a versatile open source tool for metagenomics	Rognes	2016	PeerJ	微生物组与宏基因组
+SILVA		2026	10.1093/nar/gkaf1247	SILVA in 2026: a global core biodata resource for rRNA within the DSMZ digital diversity	Chuvochina	2026	Nucleic Acids Research	微生物组与宏基因组
+SILVA		2013	10.1093/nar/gks1219	The SILVA ribosomal RNA gene database project: improved data processing and web-based tools	Quast	2012	Nucleic Acids Research	微生物组与宏基因组
+phyloseq			10.1371/journal.pone.0061217	phyloseq: An R Package for Reproducible Interactive Analysis and Graphics of Microbiome Census Data	McMurdie	2013	PLoS ONE	微生物组与宏基因组
+LEfSe			10.1186/gb-2011-12-6-r60	Metagenomic biomarker discovery and explanation	Segata	2011	Genome Biology	微生物组与宏基因组
+MaAsLin	MaAsLin 3|MaAsLin3	MaAsLin 3	10.1038/s41592-025-02923-9	MaAsLin 3: refining and extending generalized multivariable linear models for meta-omic association discovery	Nickols	2026	Nature Methods	微生物组与宏基因组
+MaAsLin	MaAsLin 2|MaAsLin2	MaAsLin 2	10.1371/journal.pcbi.1009442	Multivariable association discovery in population-scale meta-omics studies	Mallick	2021	PLOS Computational Biology	微生物组与宏基因组
+PICRUSt2		2020	10.1038/s41587-020-0548-6	PICRUSt2 for prediction of metagenome functions	Douglas	2020	Nature Biotechnology	微生物组与宏基因组
+PICRUSt2		PICRUSt2-SC 数据库	10.1093/bioinformatics/btaf269	PICRUSt2-SC: an update to the reference database used for functional prediction within PICRUSt2	Wright	2025	Bioinformatics	微生物组与宏基因组
+Kraken 2			10.1186/s13059-019-1891-0	Improved metagenomic analysis with Kraken 2	Wood	2019	Genome Biology	微生物组与宏基因组
+Bracken			10.7717/peerj-cs.104	Bracken: estimating species abundance in metagenomics data	Lu	2017	PeerJ Computer Science	微生物组与宏基因组
+MetaPhlAn	MetaPhlAn 4	v4	10.1038/s41587-023-01688-w	Extending and improving metagenomic taxonomic profiling with uncharacterized species using MetaPhlAn 4	Blanco-Míguez	2023	Nature Biotechnology	微生物组与宏基因组
+HUMAnN	HUMAnN 3|bioBakery 3	v3	10.7554/eLife.65088	Integrating taxonomic, functional, and strain-level profiling of diverse microbial communities with bioBakery 3	Beghini	2021	eLife	微生物组与宏基因组
+MetaBAT 2			10.7717/peerj.7359	MetaBAT 2: an adaptive binning algorithm for robust and efficient genome reconstruction from metagenome assemblies	Kang	2019	PeerJ	微生物组与宏基因组
+MaxBin 2			10.1093/bioinformatics/btv638	MaxBin 2.0: an automated binning algorithm to recover genomes from multiple metagenomic datasets	Wu	2016	Bioinformatics	微生物组与宏基因组
+MetaWRAP			10.1186/s40168-018-0541-1	MetaWRAP—a flexible pipeline for genome-resolved metagenomic data analysis	Uritskiy	2018	Microbiome	微生物组与宏基因组
+CheckM			10.1101/gr.186072.114	CheckM: assessing the quality of microbial genomes recovered from isolates, single cells, and metagenomes	Parks	2015	Genome Research	微生物组与宏基因组
+CheckM2			10.1038/s41592-023-01940-w	CheckM2: a rapid, scalable and accurate tool for assessing microbial genome quality using machine learning	Chklovski	2023	Nature Methods	微生物组与宏基因组
+GTDB-Tk		v2	10.1093/bioinformatics/btac672	GTDB-Tk v2: memory friendly classification with the genome taxonomy database	Chaumeil	2022	Bioinformatics	微生物组与宏基因组
+GTDB-Tk		2020	10.1093/bioinformatics/btz848	GTDB-Tk: a toolkit to classify genomes with the Genome Taxonomy Database	Chaumeil	2020	Bioinformatics	微生物组与宏基因组
+dRep			10.1038/ismej.2017.126	dRep: a tool for fast and accurate genomic comparisons that enables improved genome recovery from metagenomes through de-replication	Olm	2017	The ISME Journal	微生物组与宏基因组
+FastANI			10.1038/s41467-018-07641-9	High throughput ANI analysis of 90K prokaryotic genomes reveals clear species boundaries	Jain	2018	Nature Communications	微生物组与宏基因组
+Mash			10.1186/s13059-016-0997-x	Mash: fast genome and metagenome distance estimation using MinHash	Ondov	2016	Genome Biology	微生物组与宏基因组
+Roary			10.1093/bioinformatics/btv421	Roary: rapid large-scale prokaryote pan genome analysis	Page	2015	Bioinformatics	微生物组与宏基因组
+antiSMASH		8.0	10.1093/nar/gkaf334	antiSMASH 8.0: extended gene cluster detection capabilities and analyses of chemistry, enzymology, and regulation	Blin	2025	Nucleic Acids Research	微生物组与宏基因组
+antiSMASH		7.0	10.1093/nar/gkad344	antiSMASH 7.0: new and improved predictions for detection, regulation, chemical structures and visualisation	Blin	2023	Nucleic Acids Research	微生物组与宏基因组
+AlphaFold	AlphaFold3	AlphaFold 3	10.1038/s41586-024-07487-w	Accurate structure prediction of biomolecular interactions with AlphaFold 3	Abramson	2024	Nature	蛋白结构与组学
+AlphaFold	AlphaFold2	AlphaFold 2	10.1038/s41586-021-03819-2	Highly accurate protein structure prediction with AlphaFold	Jumper	2021	Nature	蛋白结构与组学
+ColabFold			10.1038/s41592-022-01488-1	ColabFold: making protein folding accessible to all	Mirdita	2022	Nature Methods	蛋白结构与组学
+SignalP		6.0	10.1038/s41587-021-01156-3	SignalP 6.0 predicts all five types of signal peptides using protein language models	Teufel	2022	Nature Biotechnology	蛋白结构与组学
+MaxQuant		2008	10.1038/nbt.1511	MaxQuant enables high peptide identification rates, individualized p.p.b.-range mass accuracies and proteome-wide protein quantification	Cox	2008	Nature Biotechnology	蛋白结构与组学
+MaxQuant		2016 流程	10.1038/nprot.2016.136	The MaxQuant computational platform for mass spectrometry-based shotgun proteomics	Tyanova	2016	Nature Protocols	蛋白结构与组学
+Perseus			10.1038/nmeth.3901	The Perseus computational platform for comprehensive analysis of (prote)omics data	Tyanova	2016	Nature Methods	蛋白结构与组学
+DIA-NN			10.1038/s41592-019-0638-x	DIA-NN: neural networks and interference correction enable deep proteome coverage in high throughput	Demichev	2020	Nature Methods	蛋白结构与组学
+MSFragger	FragPipe		10.1038/nmeth.4256	MSFragger: ultrafast and comprehensive peptide identification in mass spectrometry–based proteomics	Kong	2017	Nature Methods	蛋白结构与组学
+MetaboAnalyst		6.0	10.1093/nar/gkae253	MetaboAnalyst 6.0: towards a unified platform for metabolomics data processing, analysis and interpretation	Pang	2024	Nucleic Acids Research	蛋白结构与组学
+XCMS		2025，官方首推	10.1021/acs.analchem.5c04338	xcms in Peak Form: Now Anchoring a Complete Metabolomics Data Preprocessing and Analysis Software Ecosystem	Louail	2025	Analytical Chemistry	蛋白结构与组学
+XCMS		2006	10.1021/ac051437y	XCMS: Processing Mass Spectrometry Data for Metabolite Profiling Using Nonlinear Peak Alignment, Matching, and Identification	Smith	2006	Analytical Chemistry	蛋白结构与组学
+IGV	Integrative Genomics Viewer	2013	10.1093/bib/bbs017	Integrative Genomics Viewer (IGV): high-performance genomics data visualization and exploration	Thorvaldsdottir	2013	Briefings in Bioinformatics	可视化、流程与通用工具
+IGV	Integrative Genomics Viewer	2011	10.1038/nbt.1754	Integrative genomics viewer	Robinson	2011	Nature Biotechnology	可视化、流程与通用工具
+UCSC Genome Browser		2026 更新	10.1093/nar/gkaf1250	The UCSC Genome Browser database: 2026 update	Casper	2026	Nucleic Acids Research	可视化、流程与通用工具
+UCSC Genome Browser		2002	10.1101/gr.229102	The Human Genome Browser at UCSC	Kent	2002	Genome Research	可视化、流程与通用工具
+ComplexHeatmap		2022	10.1002/imt2.43	Complex heatmap visualization	Gu	2022	iMeta	可视化、流程与通用工具
+ComplexHeatmap		2016	10.1093/bioinformatics/btw313	Complex heatmaps reveal patterns and correlations in multidimensional genomic data	Gu	2016	Bioinformatics	可视化、流程与通用工具
+circlize			10.1093/bioinformatics/btu393	circlize implements and enhances circular visualization in R	Gu	2014	Bioinformatics	可视化、流程与通用工具
+Circos			10.1101/gr.092759.109	Circos: An information aesthetic for comparative genomics	Krzywinski	2009	Genome Research	可视化、流程与通用工具
+ggplot2			10.1007/978-3-319-24277-4	ggplot2	Wickham	2016	Use R!	可视化、流程与通用工具
+tidyverse	dplyr|tidyr		10.21105/joss.01686	Welcome to the Tidyverse	Wickham	2019	Journal of Open Source Software	可视化、流程与通用工具
+UpSetR			10.1093/bioinformatics/btx364	UpSetR: an R package for the visualization of intersecting sets and their properties	Conway	2017	Bioinformatics	可视化、流程与通用工具
+TBtools	TBtools-II	TBtools-II	10.1016/j.molp.2023.09.010	TBtools-II: A “one for all, all for one” bioinformatics platform for biological big-data mining	Chen	2023	Molecular Plant	可视化、流程与通用工具
+TBtools		2020	10.1016/j.molp.2020.06.009	TBtools: An Integrative Toolkit Developed for Interactive Analyses of Big Biological Data	Chen	2020	Molecular Plant	可视化、流程与通用工具
+pROC			10.1186/1471-2105-12-77	pROC: an open-source package for R and S+ to analyze and compare ROC curves	Robin	2011	BMC Bioinformatics	可视化、流程与通用工具
+Snakemake			10.12688/f1000research.29032.3	Sustainable data analysis with Snakemake	Mölder	2025	F1000Research	可视化、流程与通用工具
+Nextflow			10.1038/nbt.3820	Nextflow enables reproducible computational workflows	Di Tommaso	2017	Nature Biotechnology	可视化、流程与通用工具
+nf-core			10.1038/s41587-020-0439-x	The nf-core framework for community-curated bioinformatics pipelines	Ewels	2020	Nature Biotechnology	可视化、流程与通用工具
+Cellpose		2.0	10.1038/s41592-022-01663-4	Cellpose 2.0: how to train your own model	Pachitariu	2022	Nature Methods	可视化、流程与通用工具
+Cellpose		2021	10.1038/s41592-020-01018-x	Cellpose: a generalist algorithm for cellular segmentation	Stringer	2021	Nature Methods	可视化、流程与通用工具
+Primer-BLAST			10.1186/1471-2105-13-134	Primer-BLAST: A tool to design target-specific primers for polymerase chain reaction	Ye	2012	BMC Bioinformatics	可视化、流程与通用工具
+MAGeCK			10.1186/s13059-014-0554-4	MAGeCK enables robust identification of essential genes from genome-scale CRISPR/Cas9 knockout screens	Li	2014	Genome Biology	可视化、流程与通用工具
+GEPIA	GEPIA3	GEPIA3	10.1093/nar/gkaf423	GEPIA3: Enhanced drug sensitivity and interaction network analysis for cancer research	Kang	2025	Nucleic Acids Research	可视化、流程与通用工具
+GEPIA	GEPIA2	GEPIA2	10.1093/nar/gkz430	GEPIA2: an enhanced web server for large-scale expression profiling and interactive analysis	Tang	2019	Nucleic Acids Research	可视化、流程与通用工具
+cBioPortal		2023	10.1158/0008-5472.CAN-23-0816	Analysis and Visualization of Longitudinal Genomic and Clinical Data from the AACR Project GENIE Biopharma Collaborative in cBioPortal	de Bruijn	2023	Cancer Research	可视化、流程与通用工具
+cBioPortal		2013	10.1126/scisignal.2004088	Integrative Analysis of Complex Cancer Genomics and Clinical Profiles Using the cBioPortal	Gao	2013	Science Signaling	可视化、流程与通用工具
+cBioPortal		2012	10.1158/2159-8290.CD-12-0095	The cBio Cancer Genomics Portal: An Open Platform for Exploring Multidimensional Cancer Genomics Data	Cerami	2012	Cancer Discovery	可视化、流程与通用工具
+TCGAbiolinks			10.1093/nar/gkv1507	TCGAbiolinks: an R/Bioconductor package for integrative analysis of TCGA data	Colaprico	2016	Nucleic Acids Research	可视化、流程与通用工具
+PlantCARE			10.1093/nar/30.1.325	PlantCARE, a database of plant cis-acting regulatory elements and a portal to tools for in silico analysis of promoter sequences	Lescot	2002	Nucleic Acids Research	可视化、流程与通用工具
+UALCAN		2022 更新	10.1016/j.neo.2022.01.001	UALCAN: An update to the integrated cancer data analysis platform	Chandrashekar	2022	Neoplasia	可视化、流程与通用工具
+UALCAN		2017	10.1016/j.neo.2017.05.002	UALCAN: A Portal for Facilitating Tumor Subgroup Gene Expression and Survival Analyses	Chandrashekar	2017	Neoplasia	可视化、流程与通用工具
+ConsensusClusterPlus			10.1093/bioinformatics/btq170	ConsensusClusterPlus: a class discovery tool with confidence assessments and item tracking	Wilkerson	2010	Bioinformatics	可视化、流程与通用工具
+oncoPredict			10.1093/bib/bbab260	oncoPredict: an R package for predicting in vivo or cancer patient drug response and biomarkers from cell line screening data	Maeser	2021	Briefings in Bioinformatics	可视化、流程与通用工具
+TIDE			10.1038/s41591-018-0136-1	Signatures of T cell dysfunction and exclusion predict cancer immunotherapy response	Jiang	2018	Nature Medicine	可视化、流程与通用工具

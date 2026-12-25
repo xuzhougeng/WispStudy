@@ -186,6 +186,7 @@ mod write_about;
 mod write_assist;
 mod write_paint;
 mod write_cite;
+mod write_mention;
 mod write_facing;
 mod write_discuss;
 mod write_translate;

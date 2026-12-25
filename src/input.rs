@@ -205,6 +205,10 @@ pub struct TextInput {
     /// The owner is showing a list to choose from (the slash commands): Up,
     /// Down and Tab are its keys, and Escape closes it and nothing else.
     pub choosing: bool,
+    /// The byte of the text that list is for (the `@` typed in a manuscript): the list stands at its line.
+    pub offer_at: Option<usize>,
+    /// Where that line was laid out in this frame, down to the caret's; none while it is out of sight.
+    offer_line: Option<Bounds<Pixels>>,
     /// Pasting a picture hands it to the owner instead of being ignored.
     pub accepts_images: bool,
     /// Pasting very long text hands it to the owner (to turn into a local file) instead of filling the box.
@@ -305,6 +309,8 @@ impl TextInput {
             masked: false,
             min_lines: 1,
             choosing: false,
+            offer_at: None,
+            offer_line: None,
             accepts_images: false,
             accepts_long_paste: false,
             asks_paste: false,
@@ -904,7 +910,8 @@ impl TextInput {
     }
 
     fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
-        if self.multiline && !self.submit_on_enter {
+        // Enter takes the row lit in the list the owner shows, in a text whose Enter is a line break too.
+        if self.multiline && !self.submit_on_enter && !self.choosing {
             // In a list or a quote the next line goes on with it; Enter on an empty item ends it.
             if self.markdown && self.sel.is_empty() && self.marked.is_none() {
                 let (start, at) = (self.line_start(self.cursor()), self.cursor());
@@ -1325,14 +1332,16 @@ impl SelectionGeometry {
 
 /// Draw the editor normally, then place its toolbar using this frame's selection geometry.
 /// Deferring the toolbar keeps it above the text and outside the scroll area's clipping layer.
-pub fn with_selection_toolbar(input: &Entity<TextInput>, toolbar: impl IntoElement) -> impl IntoElement {
-    SelectionToolbar { input: input.clone(), editor: input.clone().into_any_element(), toolbar: Some(toolbar.into_any_element()) }
+/// `offer` is the list to choose from while something is typed that it completes (`offer::list`, `TextInput::offer_at`).
+pub fn with_selection_toolbar(input: &Entity<TextInput>, toolbar: impl IntoElement, offer: Option<AnyElement>) -> impl IntoElement {
+    SelectionToolbar { input: input.clone(), editor: input.clone().into_any_element(), toolbar: Some(toolbar.into_any_element()), offer }
 }
 
 struct SelectionToolbar {
     input: Entity<TextInput>,
     editor: AnyElement,
     toolbar: Option<AnyElement>,
+    offer: Option<AnyElement>,
 }
 
 impl IntoElement for SelectionToolbar {
@@ -1353,6 +1362,7 @@ impl Element for SelectionToolbar {
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
         self.editor.prepaint(window, cx);
+        if let Some((list, line)) = self.offer.take().zip(self.input.read(cx).offer_line) { return crate::offer::at_line(list, line, window, cx) }
         let input = self.input.read(cx);
         if input.selecting || input.selection_toolbar_dismissed || !input.focus.is_focused(window) || input.selected().trim().is_empty() { return }
         let Some(geometry) = input.selection_geometry else { return };
@@ -1985,7 +1995,13 @@ impl Element for InputElement {
         // The lines of the selection the field shows; its toolbar may stand outside the field, in what clips it.
         let visible: Vec<_> = selection.iter().map(|quad| quad.bounds.intersect(&shown)).filter(|bounds| !bounds.is_empty()).collect();
         let geometry = visible.first().zip(visible.last()).map(|(&first, &last)| SelectionGeometry { first, last, viewport: window.content_mask().bounds });
+        // The line the owner's list stands at: from the byte it is for down to the caret, while some of it is in sight.
+        let offer_line = input.offer_at.filter(|at| *at <= input.text.len()).and_then(|at| input.position_in(&probe, input.to_display(&probe.map, at))).map(|at| {
+            let left = if at.y == caret_at.y { at.x } else { px(0.) };
+            Bounds::from_corners(origin + point(left, at.y), origin + point(at.x.max(caret_at.x), caret_at.y + line_height))
+        }).filter(|line| !line.intersect(&shown).is_empty());
         self.input.update(cx, |input, cx| {
+            input.offer_line = offer_line;
             // The text moved under the pointer (the page around it changed): the link is let go of, and the owner's card with it.
             if input.hovered.is_some_and(|hovered| !link_boxes.contains(&hovered)) {
                 input.hovered = None;

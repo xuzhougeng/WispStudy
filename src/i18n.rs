@@ -586,6 +586,9 @@ mod tests {
         words.dedup();
         let missing: Vec<&str> = words.into_iter().filter(|word| chinese(translate(Language::En, word))).collect();
         assert!(missing.is_empty(), "words of journals.tsv without English in locales/en.json: {missing:?}");
+        // Which version a paper of 常用软件 is of.
+        let missing: Vec<&str> = wisp_core::software::table().iter().map(|one| one.which).filter(|which| chinese(translate(Language::En, which))).collect();
+        assert!(missing.is_empty(), "words of software.tsv without English in locales/en.json: {missing:?}");
         // The hosts are drawn by the names a script kept under the English interface gives them.
         for (host, (_, name, _)) in podcast::HOSTS.iter().enumerate() { assert_eq!(translate(Language::En, name), podcast::HOSTS_EN[host]) }
         // What a record found by its title has in common with the paper.

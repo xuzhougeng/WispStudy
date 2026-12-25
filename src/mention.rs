@@ -335,7 +335,7 @@ impl Workspace {
     /// The papers a place offers, in the order `@` alone lists them: those selected in the list first, then those on
     /// show in their order, then the rest of the library. Not the paper(s) a paper's conversation is about: naming
     /// the paper being asked about says nothing. None in the home page's box.
-    fn candidates(&self, place: Place) -> Vec<&Paper> {
+    pub(crate) fn candidates(&self, place: Place) -> Vec<&Paper> {
         let (Place::Chat(talk), Some(lib)) = (place, self.lib.as_ref()) else { return vec![] };
         let mut ids: Vec<&str> = vec![];
         let about: Vec<String> = if talk == Talk::Paper { lib.talk_papers() } else { vec![] };
@@ -1086,11 +1086,8 @@ impl Workspace {
             }
             if n == mentions.picked { picked = rows.len() }
             rows.push(
-                crate::offer::choice_row(SharedString::from(format!("mention-{side}-{n}")), n == mentions.picked)
+                offer_row(SharedString::from(format!("mention-{side}-{n}")), n == mentions.picked, hit.kind.icon(), hit.title.clone(), hit.side.clone())
                     .on_click(self.on(Cmd::PickMention(place, n), cx))
-                    .child(ui::icon(hit.kind.icon(), 14., Theme::text_tertiary()))
-                    .child(div().flex_1().min_w_0().truncate().text_color(Theme::text()).child(hit.title.clone()))
-                    .when(!hit.side.is_empty(), |d| d.child(div().flex_none().max_w(px(180.)).truncate().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(hit.side.clone())))
                     .into_any_element(),
             );
         }
@@ -1128,6 +1125,14 @@ impl Workspace {
         self.home.input.update(cx, |input, _| input.choosing = open);
         cx.notify();
     }
+}
+
+/// A row of what `@` offers: its icon, its title, and quietly at the right what tells it from another of that title.
+pub(crate) fn offer_row(id: SharedString, picked: bool, icon: &'static str, title: String, side: String) -> Stateful<Div> {
+    crate::offer::choice_row(id, picked)
+        .child(ui::icon(icon, 14., Theme::text_tertiary()))
+        .child(div().flex_1().min_w_0().truncate().text_color(Theme::text()).child(title))
+        .when(!side.is_empty(), |d| d.child(div().flex_none().max_w(px(180.)).truncate().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(side)))
 }
 
 /// The rows of the methods or the introductions (`kind`): `@` alone the newest first, a query by name, tags, the
