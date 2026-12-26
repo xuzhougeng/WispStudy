@@ -295,8 +295,9 @@ impl Workspace {
             if let crate::menus::MenuKind::Tag(tag) = &menu.kind && menu.breaks.last() == Some(&i) { rows.push(self.render_tag_colors(tag, cx)) }
             // A line between two groups of a longer menu.
             if menu.breaks.contains(&i) { rows.push(div().flex_none().h(px(1.)).mx(px(6.)).my(px(4.)).bg(Theme::line()).into_any_element()) }
-            // A row keeps its height: a menu longer than its card scrolls, its rows are not pressed flat to fit.
-            rows.push(ui::menu_row(("menu", i), item.label.clone(), item.checked, item.note.clone()).flex_none().when(menu.active == Some(i), |d| d.bg(Theme::hover())).on_click(self.on(item.cmd.clone(), cx)).into_any_element());
+            // The row whose second level is on show stays lit; the keys were there, or go on from there.
+            let lit = menu.under.as_ref().map_or(menu.active, |under| Some(under.of)) == Some(i);
+            rows.push(self.menu_item_row(i, item, lit, cx));
         }
         // Opened by a button or a row, it stands by that (as tall as its rows, a line between groups, the shell's edge); by a right click, under the pointer.
         // A menu under the pointer is as tall as its rows while the window has the room: what is done least and taken
@@ -307,6 +308,7 @@ impl Workspace {
         let most = crate::menus::menu_most(menu.from.is_some(), room);
         let (height, scrolls) = (rows_tall.min(most), rows_tall > most);
         let (corner, at) = menu.from.map_or((Corner::TopLeft, menu.at), |(from, side)| crate::app::menu_place(from, side, height, window.viewport_size().height));
+        let under = self.render_under(scrolls, window, cx);
         let close = |this: &mut Self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
             // A tag of a paper opens its menu with a click, so the second press of a double click on it lands here: the tag is edited (#709).
             let again = this.menu.as_ref().and_then(|menu| match (&menu.kind, menu.from) {
@@ -336,6 +338,7 @@ impl Workspace {
                         // The rows scroll inside the card's edge, their bar over their right end: they make room for it, so it covers no key's name.
                         .child(div().relative().flex().flex_col().min_h_0().child(div().id("menu").flex().flex_col().min_h_0().when(scrolls, |d| d.pr(px(crate::scrollbar::STRIP - 2.))).overflow_y_scroll().track_scroll(&scroll).children(rows)).child(crate::scrollbar::scrollbar("menu-bar", scroll))),
                 ))
+                .children(under)
                 .into_any_element(),
         )
     }

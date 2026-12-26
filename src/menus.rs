@@ -1,12 +1,17 @@
 //! The popup menus: what each holds (`Workspace::open_menu`, from a `MenuKind`) and where it stands by what
-//! opened it (`menu_place`). A row of a menu is a `Cmd` like any other click; `home.rs` draws the menu.
+//! opened it (`menu_place`). A row of a menu is a `Cmd` like any other click, or stands for a second level beside it
+//! (`MenuItem::fold`, `Under`); `home.rs` draws the menu.
 
 use crate::app::{Cmd, ExportKind, FilterKey, Talk, Workspace};
+use crate::context::Nav;
 use crate::listening::{podcast_files, podcast_list};
 use crate::viewers::MAX_PINS;
 use crate::i18n::t;
 use crate::pdf::{Split, Zoom, ZoomTo};
+use gpui::prelude::FluentBuilder;
 use gpui::*;
+use std::rc::Rc;
+use std::time::Duration;
 use wisp_core::ai;
 use wisp_core::filter::{self, Filters};
 use wisp_core::model::*;
@@ -175,12 +180,46 @@ pub enum MenuKind {
 /// How many of the items before the one a list opens at are in sight over it.
 const BEFORE: usize = 3;
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct MenuItem {
     pub label: SharedString,
     pub checked: bool,
     pub note: Option<SharedString>,
     pub cmd: Cmd,
 }
+
+impl MenuItem {
+    /// Several items that do one thing to different ends (copy the title, the DOI, the citation), as one row named by
+    /// what they do, the items on a card beside it. One alone needs no second level: it is the row itself, so its
+    /// label has to say by itself what it does wherever it may come alone.
+    pub(crate) fn fold(label: &str, mut items: Vec<MenuItem>) -> Option<MenuItem> {
+        if items.len() < 2 { return items.pop() }
+        Some(MenuItem { label: label.to_string().into(), checked: false, note: None, cmd: Cmd::Under(items.into()) })
+    }
+
+    /// The items of the second level this one stands for.
+    pub(crate) fn under(&self) -> Option<&Rc<[MenuItem]>> {
+        match &self.cmd {
+            Cmd::Under(items) => Some(items),
+            _ => None,
+        }
+    }
+}
+
+/// The second level of a menu, on show beside the item that stands for it.
+pub struct Under {
+    /// The item of the menu it belongs to.
+    pub of: usize,
+    /// The one of its own items the arrow keys are on; none while the pointer opened it and no key was pressed.
+    pub active: Option<usize>,
+    pub scroll: ScrollHandle,
+}
+
+/// How long the pointer rests on a row before the second level it stands for opens: passing over it opens nothing.
+const REST: Duration = Duration::from_millis(100);
+/// How long it rests on another row before the second level on show goes: the way to that card, down or up beside it,
+/// leads over the rows next to its own.
+const LEAVE: Duration = Duration::from_millis(280);
 
 pub struct Menu {
     pub kind: MenuKind,
@@ -200,6 +239,10 @@ pub struct Menu {
     /// A menu longer than its card scrolls: the item the arrow keys are on is kept in sight, and a list opens at
     /// the one in use.
     pub scroll: ScrollHandle,
+    /// The second level on show.
+    pub under: Option<Under>,
+    /// The row the pointer came to and the wait before that changes the second level on show (`Workspace::menu_pointed`).
+    pub turning: Option<(usize, gpui::Task<()>)>,
 }
 
 impl Menu {
@@ -214,6 +257,66 @@ impl Menu {
     pub(crate) fn light(&mut self, at: usize) {
         self.active = Some(at);
         self.scroll.scroll_to_item(self.row_of(at));
+    }
+
+    /// The second level the item `at` stands for, on show: by a key, its first item is lit.
+    pub(crate) fn open_under(&mut self, at: usize, by_key: bool) {
+        if self.items.get(at).is_none_or(|item| item.under().is_none()) { return }
+        self.turning = None;
+        self.under = Some(Under { of: at, active: by_key.then_some(0), scroll: ScrollHandle::new() });
+    }
+
+    /// A key in the open menu: along its items, or along those of the second level once a key went into it; → or Enter
+    /// goes in, ← comes back out to the row. What Enter chose is given back, to be run.
+    pub(crate) fn key(&mut self, nav: Nav) -> Option<Cmd> {
+        self.turning = None;
+        if let Some(Under { of, active: Some(at), scroll }) = &mut self.under {
+            let items = self.items.get(*of).and_then(MenuItem::under)?;
+            let count = items.len();
+            let to = match nav {
+                Nav::Down => (*at + 1) % count,
+                Nav::Up => (*at + count - 1) % count,
+                Nav::First => 0,
+                Nav::Last => count - 1,
+                Nav::Open => return items.get(*at).map(|item| item.cmd.clone()),
+                Nav::Left => {
+                    self.active = Some(*of);
+                    self.under = None;
+                    return None;
+                }
+                _ => return None,
+            };
+            *at = to;
+            scroll.scroll_to_item(to);
+            return None;
+        }
+        let count = self.items.len();
+        if count == 0 { return None }
+        // The pointer may have opened a second level: the keys go on from its row.
+        let from = self.under.as_ref().map(|under| under.of).or(self.active);
+        let to = match nav {
+            Nav::Down => from.map_or(0, |at| (at + 1) % count),
+            Nav::Up => from.map_or(count - 1, |at| (at + count - 1) % count),
+            Nav::First => 0,
+            Nav::Last => count - 1,
+            Nav::Open | Nav::Right => {
+                let at = from?;
+                let item = self.items.get(at)?;
+                if item.under().is_none() { return (nav == Nav::Open).then(|| item.cmd.clone()) }
+                self.active = Some(at);
+                self.open_under(at, true);
+                return None;
+            }
+            Nav::Left => {
+                self.active = from;
+                self.under = None;
+                return None;
+            }
+            _ => return None,
+        };
+        self.under = None;
+        self.light(to);
+        None
     }
 
     /// A list opens at the item in use: lit, and in sight with a few of those before it. By its top, which a card
@@ -244,6 +347,30 @@ pub fn menu_place(from: Bounds<Pixels>, side: MenuSide, height: Pixels, window: 
         MenuSide::Below if from.bottom() + gap + height > window - margin && from.top() - gap - height >= margin => (Corner::BottomLeft, point(from.left(), from.top() - gap)),
         MenuSide::Below => (Corner::TopLeft, point(from.left(), from.bottom() + gap)),
     }
+}
+
+/// How far a card's first row stands from its edge: its border and its padding.
+const CARD_EDGE: f32 = 5.;
+/// How far the card of a second level lies over the menu's: the pointer goes from one to the other without leaving both.
+const LAP: f32 = 3.;
+
+/// Where the card of a second level stands, `size` large, beside the menu's `card` in a window: to its right, its
+/// first row in line with the `row` that stands for it; to its left where the right has no room; moved up as far as it
+/// must to end above the window's foot. With room on neither side it stands on the side with more, over part of the menu.
+pub fn under_place(card: (Pixels, Pixels), row: Pixels, size: Size<Pixels>, window: Size<Pixels>) -> Point<Pixels> {
+    let margin = px(8.);
+    let (right, left) = (card.1 - px(LAP), card.0 + px(LAP) - size.width);
+    let most = window.width - margin - size.width;
+    let x = if right <= most { right } else if left >= margin { left } else if window.width - card.1 >= card.0 { most.max(margin) } else { margin };
+    point(x, (row - px(CARD_EDGE)).min(window.height - margin - size.height).max(margin))
+}
+
+/// How wide the card of a second level is for these items: as its longest row needs, between a least and a most, a little over a menu's: a way to export says all it does.
+fn under_width(items: &[MenuItem], window: &Window) -> Pixels {
+    let row = |item: &MenuItem| crate::ui::text_width(&item.label, crate::theme::text_px(13.), window) + item.note.as_ref().map_or(0., |note| 8. + crate::ui::text_width(note, crate::theme::text_px(12.), window));
+    // The tick's place, the gap after it and the row's own padding.
+    let widest = items.iter().map(row).fold(0., f32::max) + 14. + 8. + 16. + 2. * CARD_EDGE;
+    px((widest.ceil() + 2.).clamp(120., 400.))
 }
 
 /// How tall a menu may be in a window with `room` for one: by a button (`by_opener`) no more than `MENU_MOST`, so that
@@ -447,6 +574,78 @@ impl Workspace {
         }
     }
 
+    /// The pointer came to the row `at` of the open menu, or left it. Resting there a moment, it opens the second level
+    /// the row stands for and puts away another's; on the way to the card on show it may cross other rows.
+    fn menu_pointed(&mut self, at: usize, came: bool, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_mut() else { return };
+        if !came {
+            if menu.turning.as_ref().is_some_and(|(row, _)| *row == at) { menu.turning = None }
+            return;
+        }
+        menu.turning = None;
+        let shown = menu.under.as_ref().map(|under| under.of);
+        if shown == Some(at) || (shown.is_none() && menu.items.get(at).is_none_or(|item| item.under().is_none())) { return }
+        let wait = if shown.is_some() { LEAVE } else { REST };
+        menu.turning = Some((at, cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(menu) = this.menu.as_mut() else { return };
+                menu.under = None;
+                menu.open_under(at, false);
+                cx.notify();
+            });
+        })));
+    }
+
+    /// The row `at` of the menu, as `render_menu` lists it: a click runs what it says, or opens the second level it stands for.
+    pub(crate) fn menu_item_row(&self, at: usize, item: &MenuItem, lit: bool, cx: &mut Context<Self>) -> AnyElement {
+        // A row keeps its height: a menu longer than its card scrolls, its rows are not pressed flat to fit.
+        let row = crate::ui::menu_row(("menu", at), item.label.clone(), item.checked, item.note.clone()).flex_none().when(lit, |d| d.bg(crate::theme::Theme::hover()));
+        let row = row.on_hover(cx.listener(move |this, came: &bool, _, cx| this.menu_pointed(at, *came, cx)));
+        if item.under().is_none() { return row.on_click(self.on(item.cmd.clone(), cx)).into_any_element() }
+        row.child(crate::ui::icon("chevron-right", 12., crate::theme::Theme::text_tertiary()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(menu) = this.menu.as_mut() { menu.open_under(at, false) }
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The card of the second level on show, beside its row. The row is where the last frame drew it.
+    pub(crate) fn render_under(&self, scrolls: bool, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.menu.as_ref()?;
+        let under = menu.under.as_ref()?;
+        let items = menu.items.get(under.of)?.under()?;
+        let row = menu.scroll.bounds_for_item(menu.row_of(under.of))?;
+        let bar = if scrolls { px(crate::scrollbar::STRIP - 2.) } else { px(0.) };
+        let card = (row.left() - px(CARD_EDGE), row.right() + bar + px(CARD_EDGE));
+        let (tall, room) = (crate::theme::text_px(30.) * items.len() as f32 + px(2. * CARD_EDGE), window.viewport_size().height - px(16.));
+        let size = size(under_width(items, window), tall.min(room));
+        let at = under_place(card, row.top() + menu.scroll.offset().y, size, window.viewport_size());
+        let rows: Vec<AnyElement> = items.iter().enumerate().map(|(i, item)| crate::ui::menu_row(("menu-under", i), item.label.clone(), item.checked, item.note.clone()).flex_none().when(under.active == Some(i), |d| d.bg(crate::theme::Theme::hover())).on_click(self.on(item.cmd.clone(), cx)).into_any_element()).collect();
+        Some(
+            div()
+                .id("menu-under-card")
+                .absolute()
+                .left(at.x)
+                .top(at.y)
+                .occlude()
+                // On the card, the row it belongs to stays the one chosen.
+                .on_hover(cx.listener(|this, came: &bool, _, _| if *came && let Some(menu) = this.menu.as_mut() { menu.turning = None }))
+                .child(
+                    crate::ui::popover()
+                        .min_w(px(0.))
+                        .max_w(size.width)
+                        .w(size.width)
+                        .max_h(size.height)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(div().id("menu-under").flex().flex_col().min_h_0().overflow_y_scroll().track_scroll(&under.scroll).children(rows)),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn open_menu(&mut self, kind: MenuKind, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.menu.as_ref().is_some_and(|m| m.kind == kind) {
             self.menu = None;
@@ -546,11 +745,9 @@ impl Workspace {
                 // A library made out of this one (`derive.rs`).
                 items.push(item(t("延伸出新库…"), Cmd::Derive(crate::derive::Do::Ask(id.clone(), vec![]))));
                 // 文库组: the groups it can go to, the way out of its own, a new one begun with it (`groups.rs`).
+                items.extend(MenuItem::fold(t("文库组"), self.group_items(&id).into_iter().map(|(label, cmd)| MenuItem { label, checked: false, note: None, cmd }).collect()));
                 breaks.push(items.len());
-                for (label, cmd) in self.group_items(&id) { items.push(MenuItem { label, checked: false, note: None, cmd }) }
-                breaks.push(items.len());
-                items.push(item(t("导出文献库，含 PDF…"), Cmd::ExportLibrary(id.clone(), true)));
-                items.push(item(t("导出文献库，不含 PDF…"), Cmd::ExportLibrary(id.clone(), false)));
+                items.extend(MenuItem::fold(t("导出文献库"), vec![item(t("含 PDF…"), Cmd::ExportLibrary(id.clone(), true)), item(t("不含 PDF…"), Cmd::ExportLibrary(id.clone(), false))]));
                 // Marked and on show, the mark is taken away; the marked ones are hidden again together (`hidden.rs`).
                 items.push(if self.settings.marked(&id) { item(t("不再隐藏"), Cmd::Hidden(crate::hidden::Do::Unhide(id.clone()))) } else { item(t("隐藏文献库"), Cmd::Hidden(crate::hidden::Do::Hide(id.clone()))) });
                 items.push(item(t("移除文献库…"), Cmd::AskRemoveLibrary(id)));
@@ -860,7 +1057,7 @@ impl Workspace {
             }
         }
         if items.is_empty() && !matches!(menu_kind, MenuKind::WriteLanguage | MenuKind::ManuscriptAbout | MenuKind::FilePrompt) { return }
-        let mut menu = Menu { kind: menu_kind, at, from: None, items, breaks, active: None, paper, filter, scroll: ScrollHandle::new() };
+        let mut menu = Menu { kind: menu_kind, at, from: None, items, breaks, active: None, paper, filter, scroll: ScrollHandle::new(), under: None, turning: None };
         if let Some(at) = reading { menu.open_at(at) }
         self.menu = Some(menu);
         cx.notify();
@@ -870,8 +1067,66 @@ impl Workspace {
 #[cfg(test)]
 mod menu_tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{Menu, MenuKind, MenuSide, menu_most, menu_place};
+    use super::{Menu, MenuItem, MenuKind, MenuSide, menu_most, menu_place, under_place};
+    use crate::app::Cmd;
+    use crate::context::Nav;
     use gpui::{Bounds, Corner, ScrollHandle, point, px, size};
+
+    fn row(label: &str) -> MenuItem {
+        MenuItem { label: label.to_string().into(), checked: false, note: None, cmd: Cmd::CopyText(label.into()) }
+    }
+
+    #[test]
+    fn what_does_one_thing_is_one_row_and_one_alone_stays_itself() {
+        assert_eq!(MenuItem::fold("复制", vec![]), None);
+        assert_eq!(MenuItem::fold("复制", vec![row("题目")]), Some(row("题目")));
+        let folded = MenuItem::fold("复制", vec![row("题目"), row("DOI")]).unwrap();
+        assert_eq!((folded.label.as_ref(), folded.under().map(|items| items.len())), ("复制", Some(2)));
+        assert!(row("题目").under().is_none());
+    }
+
+    #[test]
+    fn the_keys_go_into_a_second_level_and_out_again() {
+        let items = vec![row("a"), MenuItem::fold("复制", vec![row("x"), row("y"), row("z")]).unwrap(), row("b")];
+        let mut menu = Menu { kind: MenuKind::Sort, at: point(px(0.), px(0.)), from: None, items, breaks: vec![], active: None, paper: None, filter: false, scroll: ScrollHandle::new(), under: None, turning: None };
+        let at = |menu: &Menu| (menu.active, menu.under.as_ref().map(|under| (under.of, under.active)));
+        // Along the menu; → on a row that stands for nothing does nothing.
+        assert_eq!((menu.key(Nav::Down), menu.key(Nav::Right), at(&menu)), (None, None, (Some(0), None)));
+        // Onto 复制, which opens nothing by itself; → goes in, to its first item, and round its end.
+        assert_eq!((menu.key(Nav::Down), at(&menu)), (None, (Some(1), None)));
+        assert_eq!((menu.key(Nav::Right), at(&menu)), (None, (Some(1), Some((1, Some(0))))));
+        assert_eq!((menu.key(Nav::Up), at(&menu)), (None, (Some(1), Some((1, Some(2))))));
+        assert_eq!(menu.key(Nav::Open), Some(Cmd::CopyText("z".into())));
+        // ← comes out to its row; Enter there goes in as → does.
+        assert_eq!((menu.key(Nav::Left), at(&menu)), (None, (Some(1), None)));
+        assert_eq!((menu.key(Nav::Open), at(&menu)), (None, (Some(1), Some((1, Some(0))))));
+        // Opened by the pointer, no item of it is lit: ↓ goes on in the menu from its row, → goes in.
+        menu.active = None;
+        menu.open_under(1, false);
+        assert_eq!((menu.key(Nav::Right), at(&menu)), (None, (Some(1), Some((1, Some(0))))));
+        menu.open_under(1, false);
+        assert_eq!((menu.key(Nav::Down), at(&menu)), (None, (Some(2), None)));
+        assert_eq!(menu.key(Nav::Open), Some(Cmd::CopyText("b".into())));
+        // A row that stands for nothing opens nothing.
+        menu.open_under(0, true);
+        assert!(menu.under.is_none());
+    }
+
+    #[test]
+    fn a_second_level_stands_beside_its_row_inside_the_window() {
+        let (window, card) = (size(px(1360.), px(860.)), size(px(160.), px(160.)));
+        // To the right, its first row in line with the row; the two cards lap a little.
+        assert_eq!(under_place((px(300.), px(520.)), px(200.), card, window), point(px(517.), px(195.)));
+        // No room at the right: to the left.
+        assert_eq!(under_place((px(1130.), px(1350.)), px(200.), card, window), point(px(973.), px(195.)));
+        // Near the foot it is moved up, never over the window's top.
+        assert_eq!(under_place((px(300.), px(520.)), px(800.), card, window).y, px(692.));
+        assert_eq!(under_place((px(300.), px(520.)), px(800.), size(px(160.), px(900.)), window).y, px(8.));
+        // Room on neither side of a narrow window: on the side with more, inside it.
+        let narrow = size(px(400.), px(860.));
+        assert_eq!(under_place((px(60.), px(280.)), px(200.), card, narrow).x, px(232.));
+        assert_eq!(under_place((px(140.), px(380.)), px(200.), card, narrow).x, px(8.));
+    }
 
     /// A right click's menu may take the window's whole room, so that its last row is in sight with the first; one
     /// by a button ends at 520 px, and neither is taller than the window has room for.
@@ -883,7 +1138,7 @@ mod menu_tests {
 
     #[test]
     fn an_item_stands_under_the_lines_drawn_over_it() {
-        let menu = |kind: MenuKind, breaks: Vec<usize>| Menu { kind, at: point(px(0.), px(0.)), from: None, items: vec![], breaks, active: None, paper: None, filter: false, scroll: ScrollHandle::new() };
+        let menu = |kind: MenuKind, breaks: Vec<usize>| Menu { kind, at: point(px(0.), px(0.)), from: None, items: vec![], breaks, active: None, paper: None, filter: false, scroll: ScrollHandle::new(), under: None, turning: None };
         // No groups: an item is its own row.
         let plain = menu(MenuKind::Sort, vec![]);
         assert_eq!((plain.row_of(0), plain.row_of(7)), (0, 7));

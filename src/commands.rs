@@ -968,6 +968,9 @@ pub enum Cmd {
     StepHistory(bool),
     /// Show (true) or hide the card under the citation the pointer is on (`Settings::citation_cards_hidden`).
     CitationCards(bool),
+    /// The items of a menu's second level, behind the row that stands for them (`MenuItem::fold`). Nothing runs it: the
+    /// row opens the card they are on.
+    Under(std::rc::Rc<[crate::menus::MenuItem]>),
     /// A menu opened from a row of another, where the pointer is (`write-more`'s 写作语言… and 导出…).
     OpenMenu(crate::menus::MenuKind),
     /// Only the papers with this tag (empty: any), and only the starred ones.
@@ -1699,6 +1702,7 @@ impl Workspace {
                 self.save_settings(cx);
             }
             Cmd::WriteWhole(on) => self.write_whole(on, window, cx),
+            Cmd::Under(_) => {}
             Cmd::OpenMenu(kind) => self.open_menu(kind, window.mouse_position(), cx),
             Cmd::WriteOnly(tag, starred) => self.write_narrow(tag, starred, cx),
             Cmd::WriteUnfold(card) => {
@@ -3023,7 +3027,10 @@ impl Workspace {
     }
 
     pub fn dismiss(&mut self, action: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(menu) = self.menu.take() {
+        if self.menu.as_mut().is_some_and(|menu| menu.under.take().is_some()) {
+            // The second level goes first, the menu with the next press.
+            cx.notify();
+        } else if let Some(menu) = self.menu.take() {
             self.card_closed(&menu.kind, window, cx);
         } else if self.bell.open {
             self.bell.open = false;
