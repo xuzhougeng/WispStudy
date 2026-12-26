@@ -13,6 +13,8 @@ use crate::math;
 use std::collections::HashSet;
 use std::ops::Range;
 
+pub mod mathml;
+
 /// The space of the elements (`xmlns:m`), in the usual form of the format and in its strict one.
 pub const SPACE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 pub const STRICT_SPACE: &str = "http://purl.oclc.org/ooxml/officeDocument/math";
@@ -1134,8 +1136,18 @@ impl Writer<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Formulas as models write them, which `mathml` is held to as well.
+    pub(crate) const WRITTEN: &[&str] = &[
+        r"p_{\text{bound}} = \frac{e^{-(E_f + E_b)/RT}}{1 + e^{-E_f/RT} + e^{-(E_f + E_b)/RT}}", r"\Delta G = -RT \ln K", r"v = \frac{V_{\max}[S]}{K_m + [S]}", r"\hat{\beta} = (X^\top X)^{-1} X^\top y",
+        r"\mathcal{L}(\theta) = -\sum_{i=1}^{N} \log p_\theta(y_i \mid x_i) + \lambda \lVert \theta \rVert_2^2", r"\operatorname{Var}(\hat\beta) = \sigma^2 (X^\top X)^{-1}", r"\mathbb{E}_{x \sim p}[f(x)]",
+        r"\text{FDR} = \frac{\text{FP}}{\text{FP} + \text{TP}}", r"37\,^\circ\mathrm{C}", r"\underbrace{a + b}_{\text{两项}}", r"A \xrightarrow[k_{-1}]{k_1} B", r"\binom{n}{k} p^k (1-p)^{n-k}",
+        r"\frac{\partial u}{\partial t} = D \nabla^2 u", r"\iint_\Omega f \, dA", r"\mathbf{x} \in \mathbb{R}^{n \times d}", r"\overline{X} \pm 1.96 \cdot \frac{s}{\sqrt{n}}", r"\boxed{x = 1} \tag{3}", r"\bigl( a \bigr)",
+        r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}", r"\sum_{\substack{i < j \\ j \in S}} w_{ij}", r"\textcolor{red}{x} + {a \over b}", r"a \not= b", r"x \equiv 1 \pmod{5}", r"\max\{a, b\}",
+        r"\prod_{i}\sum_{j} a_{ij}", r"\vec{v} \cdot \dot{x}", r"\boldsymbol{\mu}^{(t+1)}", r"\{x : x > 0\}", r"\lim_{n\to\infty} \left(1+\frac1n\right)^n = e", r"50\%", r"f''(x)_0", r"\left\{ \begin{array}{ll} 1 \\ 2 \end{array} \right.",
+    ];
 
     /// An equation with what repeats in all of them taken out: the font, and the properties of signs.
     fn made(tex: &str, display: bool) -> String {
@@ -1246,14 +1258,7 @@ mod tests {
 
     #[test]
     fn formulas_as_they_are_written_by_the_models() {
-        for tex in [
-            r"p_{\text{bound}} = \frac{e^{-(E_f + E_b)/RT}}{1 + e^{-E_f/RT} + e^{-(E_f + E_b)/RT}}", r"\Delta G = -RT \ln K", r"v = \frac{V_{\max}[S]}{K_m + [S]}", r"\hat{\beta} = (X^\top X)^{-1} X^\top y",
-            r"\mathcal{L}(\theta) = -\sum_{i=1}^{N} \log p_\theta(y_i \mid x_i) + \lambda \lVert \theta \rVert_2^2", r"\operatorname{Var}(\hat\beta) = \sigma^2 (X^\top X)^{-1}", r"\mathbb{E}_{x \sim p}[f(x)]",
-            r"\text{FDR} = \frac{\text{FP}}{\text{FP} + \text{TP}}", r"37\,^\circ\mathrm{C}", r"\underbrace{a + b}_{\text{两项}}", r"A \xrightarrow[k_{-1}]{k_1} B", r"\binom{n}{k} p^k (1-p)^{n-k}",
-            r"\frac{\partial u}{\partial t} = D \nabla^2 u", r"\iint_\Omega f \, dA", r"\mathbf{x} \in \mathbb{R}^{n \times d}", r"\overline{X} \pm 1.96 \cdot \frac{s}{\sqrt{n}}", r"\boxed{x = 1} \tag{3}", r"\bigl( a \bigr)",
-            r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}", r"\sum_{\substack{i < j \\ j \in S}} w_{ij}", r"\textcolor{red}{x} + {a \over b}", r"a \not= b", r"x \equiv 1 \pmod{5}", r"\max\{a, b\}",
-            r"\prod_{i}\sum_{j} a_{ij}", r"\vec{v} \cdot \dot{x}", r"\boldsymbol{\mu}^{(t+1)}", r"\{x : x > 0\}", r"\lim_{n\to\infty} \left(1+\frac1n\right)^n = e", r"50\%", r"f''(x)_0", r"\left\{ \begin{array}{ll} 1 \\ 2 \end{array} \right.",
-        ] {
+        for tex in WRITTEN {
             for display in [true, false] { made(tex, display); }
         }
     }

@@ -4844,5 +4844,11 @@
   "最初的方案": "original protocol",
   "最初的论文": "original paper",
   "近年版本": "recent versions",
-  "常用软件 · 选中后收进文献库并引用": "Common software · picking one adds its paper to the library and cites it"
+  "常用软件 · 选中后收进文献库并引用": "Common software · picking one adds its paper to the library and cites it",
+  "做网页幻灯片": "Make web slides",
+  "导出网页": "Export web page",
+  "存成一个文件夹：一个网页，和引用到的 PDF 副本。在浏览器里点出处，就打开 PDF 的那一页，引用的原句已经标成高亮。库里的原文件不会改动。": "Saves a folder with a web page and copies of the PDFs it cites. Click a citation in the browser to open the PDF at that page, with the quoted sentence highlighted. The files in your library are not changed.",
+  "分享时发整个文件夹。里面是论文全文，请确认可以分享给对方。": "Share the whole folder. It contains the full papers, so make sure you may pass them on.",
+  "做成网页幻灯片，点要点和图就能看到 PDF 原文": "Make slides as a web page; click a point or figure to see it in the PDF",
+  "文献标签或题目，如 P3，可以加上模板：默认、课堂、深色、期刊": "Paper label or title, e.g. P3; you can add a template: default, classroom, dark, journal"
 }

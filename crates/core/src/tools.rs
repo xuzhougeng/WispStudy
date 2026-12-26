@@ -55,7 +55,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 45] = ["record_citation_checks", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
+const WRITING: [&str; 46] = ["record_citation_checks", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -65,7 +65,7 @@ const WRITING: [&str; 45] = ["record_citation_checks", "import_cited_works", "co
 /// lose most of its words is asked about (`compose::Replacing::drops`). So are the two that write a version of a
 /// manuscript (`facing::WRITES`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 34] = ["import_cited_works", "copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const CONFIRMING: [&str; 35] = ["import_cited_works", "copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -889,6 +889,37 @@ pub fn catalog() -> Vec<ToolDef> {
             &["slides"],
         ),
         scoped(
+            "make_web_slides",
+            "做网页幻灯片",
+            "把内容做成网页幻灯片：一个文件夹，里面是在浏览器里放映的网页（HTML）和引用到的 PDF 副本。放映时点一条要点或一张图，旁边就打开 PDF 原文的那一页，依据的原句已经标成高亮；整个文件夹发给别人，对方不装任何软件也能点。版面随屏幕比例重排，4:3 和 16:9 都铺满；网页里还能切到课后模式，连成一页往下滚。用户要网页版、HTML 幻灯片，或者讲的时候要能点回原文时用它；要能在 PowerPoint 里改的文件用 make_slides。每页的写法和 make_slides 一样，多一条：每条要点的末尾用方括号写出依据，[p.5 \"原文里逐字的一句\"]，页码是 PDF 的第几页（read_fulltext 给的页），原句照抄、不翻译；依据在另一篇文献里时把它的文献 ID 写在页码前。方括号不会显示在幻灯片上，只变成链接。先读过原文再写，没有依据的话不要编。用 figure 放的图会自动链接到它在原文里的位置，image 不会。",
+            json!({
+                "title": {"type": "string", "description": "标题页的标题；省略时用 paperId 那篇文献的题目。"},
+                "subtitle": {"type": "string", "description": "标题页标题下的一行（报告人、场合、日期…）；省略且给了 paperId 时写文献的作者、年份和期刊。不要写 P1 这样只在这次对话里有意义的编号。"},
+                "paperId": {"type": "string", "description": "讲的是哪篇文献（文献 ID）；要点里的 [p.5 …] 指它的 PDF。"},
+                "language": {"type": "string", "enum": ["zh", "en"], "description": "幻灯片的语言；省略时按标题判断。"},
+                "template": {"type": "string", "enum": ["default", "lecture", "dark", "journal"], "description": "模板：default 默认（白底蓝条，和 PowerPoint 版一样）、lecture 课堂（米色底，页顶有各部分的导航）、dark 深色（适合关灯的房间）、journal 期刊（衬线字体）。省略为 default；网页里也能随时换。"},
+                "slides": {
+                    "type": "array",
+                    "description": "标题页之后的各页，按顺序。只有 title 的一页是分节页。",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string", "description": "这一页的标题，一行以内。"},
+                            "bullets": {"type": "array", "items": {"type": "string"}, "description": "要点，每条一句话，末尾写依据，例如：敲除 WOX5 后干细胞分化 [p.4 \"loss of WOX5 causes the stem cells to differentiate\"]。以两个空格开头的是上一条下面的小点。"},
+                            "figure": {"type": "string", "description": "图片库里一张图的 ID（见 list_figures）。"},
+                            "image": {"type": "string", "description": "本机 PNG 或 JPEG 文件的路径；与 figure 只给一个。"},
+                            "caption": {"type": "string", "description": "图下面的图注；用 figure 时省略就是图片库里的图号和图注。"},
+                            "source": {"type": "string", "description": "页脚的出处，例如「Zhang et al., 2024 · p. 5」；省略时按 figure 或 paperId 写。"},
+                            "notes": {"type": "string", "description": "讲稿：讲这一页时要说的话，放映时按 N 显示。"},
+                            "more": {"type": "string", "description": "拓展内容（Markdown）：放映时不显示，学生在课后模式里才看到，例如背景解释、延伸问题、相关文献和链接。来自文献的话同样写出依据，写法和要点的一样。没有要补的就省略。"}
+                        }
+                    }
+                },
+                "output": {"type": "string", "description": "新文件夹的路径；已有的不会覆盖。省略时写在用户的「文档」文件夹，名字是标题。"}
+            }),
+            &["slides"],
+        ),
+        scoped(
             "read_slides",
             "读 PowerPoint 文件",
             "读一个 PowerPoint 文件（.pptx）作为做幻灯片的参考，不改文件：每页的标题、要点（下一级的要点以两个空格开头）、讲稿备注和图片数，用到了哪些版式，主题的字体和颜色。用户交来一份幻灯片说「照这个做」「按这个模板」「参考这份的风格」时先读它：看它怎样分节、每页写多少、用什么语气，再用 make_slides 做新的，并把它的路径填进 reference，新文件就沿用它的母版和版式。只读。",
@@ -1315,7 +1346,7 @@ pub const GROUPS: [Group; 11] = [
     Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
     Group { key: "citecheck", title: "核查引用", about: "逐条核查一篇文献或写作页的一份稿件里的引用是否合理：取出每一处引用和被引文献里最贴近的原文，把还不在文献库的被引文献收进来", tools: &["read_citations", "read_manuscript_citations", "record_citation_checks", "check_published_abstract", "inspect_citation_page", "import_cited_works"] },
-    Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
+    Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片：PowerPoint 文件（.pptx），或在浏览器里放、点要点和图就翻到 PDF 原文的网页幻灯片（HTML）；读用户给的参考 PowerPoint", tools: &["make_slides", "make_web_slides", "read_slides"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word、LaTeX 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "检索授权的 Obsidian 笔记，把文献笔记和问答保存到 Obsidian、Notion 或本地", tools: &["search_obsidian", "list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save"] },
     Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
@@ -2043,6 +2074,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         crate::compose::LINK => crate::compose::link(store, args),
         "import_manuscript" => local::import_manuscript(store, args),
         "make_slides" => local::make_slides(store, args),
+        "make_web_slides" => local::make_web_slides(store, info, args),
         "read_slides" => local::read_slides(args),
         "list_manuscripts" => list_manuscripts(store),
         "read_manuscript" => read_manuscript(store, args),
@@ -5928,7 +5960,7 @@ pub(crate) mod tests {
             assert!(tool.writes || !tool.confirm, "{}", tool.name);
         }
         let confirming = library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>();
-        assert_eq!(confirming.len(), 28);
+        assert_eq!(confirming.len(), 29);
         assert!(confirming.contains(&"save_note_to_obsidian") && !confirming.contains(&"search_obsidian"));
         // The tools that write a manuscript, or a version of one, are asked about outside the conversation that writes it.
         assert!(MANUSCRIPT.iter().chain(&crate::facing::WRITES).all(|name| catalog().iter().any(|tool| tool.name == *name && tool.writes && tool.confirm)));

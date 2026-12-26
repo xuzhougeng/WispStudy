@@ -526,7 +526,7 @@ fn deck_of(store: &Store, args: &Value) -> Result<(crate::pptx::Deck, Vec<String
             Value::Array(all) => all.iter().map(|one| one.as_str().with_context(|| format!("第 {number} 页的 bullets 应为字符串的列表。"))).collect::<Result<_>>()?,
             _ => bail!("第 {number} 页的 bullets 应为字符串的列表。"),
         };
-        let mut slide = Slide { title: field("title")?.into(), points: lines.into_iter().map(Point::read).filter(|point| !point.text.is_empty()).collect(), caption: field("caption")?.into(), source: field("source")?.into(), notes: field("notes")?.into(), picture: None };
+        let mut slide = Slide { title: field("title")?.into(), points: lines.into_iter().map(Point::read).filter(|point| !point.text.is_empty()).collect(), caption: field("caption")?.into(), source: field("source")?.into(), notes: field("notes")?.into(), ..Default::default() };
         // The first point stands under none.
         if let Some(first) = slide.points.first_mut() { first.level = 0 }
         let picture = match (field("figure")?, field("image")?) {
@@ -776,6 +776,142 @@ pub(super) fn make_slides(store: &Store, args: &Value) -> Result<Value> {
     // Which file the look is from, and on which of its layouts the slides stand.
     if let Some((path, reference)) = &reference { out["reference"] = json!({"path": path, "layouts": reference_layouts(reference)}) }
     Ok(out)
+}
+
+/// Slides as a page with the PDFs beside it (`webshare::slides`): a folder where the caller says, or in the person's
+/// documents under the deck's title. A point says where it is from at its end, `[p.5 "…"]`, or `[P-… p.5 "…"]` for
+/// another paper than the deck's; the mark is taken off the slide and made a link. So are those in `more`, where they stand.
+pub(super) fn make_web_slides(store: &Store, info: &LibraryInfo, args: &Value) -> Result<Value> {
+    use crate::webshare::{Which, html::Html, slides::{self, Lead}};
+    let (deck, mut notes) = deck_of(store, args)?;
+    let look = match text(args, "template")? { "" => "default", look => look };
+    if !slides::LOOKS.iter().any(|(key, ..)| *key == look) { bail!("没有名为「{look}」的模板。可选：{}。", slides::LOOKS.map(|(key, name, _)| format!("{key}（{name}）")).join("、")) }
+    let folder = match text(args, "output")? {
+        "" => {
+            let parent = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| store.root().to_path_buf());
+            crate::webshare::free(&parent, &crate::archive::file_stem(&deck.title, "slides").chars().take(80).collect::<String>())
+        }
+        output => PathBuf::from(output),
+    };
+    let en = match deck.language.as_str() { "en" => true, "zh" => false, _ => !crate::pptx::chinese(&deck) };
+    let mut places = Places { spots: crate::webshare::Spots::new(store, info), store, main: None, lost: vec![], said: vec![] };
+    let about = text(args, "paperId")?;
+    places.main = (!about.is_empty()).then(|| places.spots.paper("", about, ""));
+    let mut html = Html::default();
+    let (mut linked, mut bare) = (0, 0);
+    let items = args["slides"].as_array().cloned().unwrap_or_default();
+    let mut made = slides::Deck { title: deck.title.clone(), subtitle: deck.subtitle.clone(), notes: String::new(), more: String::new(), en, slides: vec![] };
+    for (n, from) in deck.slides.into_iter().enumerate() {
+        let mut slide = slides::Slide { title: from.title, caption: from.caption, source: from.source, notes: from.notes, ..Default::default() };
+        for point in from.points {
+            let mut leads = vec![];
+            let words = places.taken(n + 1, &point.text, |lead| { leads.push(lead); String::new() });
+            if words.is_empty() { continue }
+            if leads.is_empty() { bare += 1 } else { linked += 1 }
+            slide.points.push(slides::Point { text: words, level: point.level, leads });
+        }
+        if let Some(first) = slide.points.first_mut() { first.level = 0 }
+        let more = match &items[n]["more"] { Value::Null => "", Value::String(more) => more.trim(), _ => bail!("第 {} 页的 more 应为字符串。", n + 1) };
+        if !more.is_empty() {
+            let words = places.taken(n + 1, more, |lead| html.hold(crate::webshare::link(&lead.href, &crate::webshare::escape(&lead.what), "cite", &lead.what, &lead.quote)));
+            slide.more = html.markdown(&words);
+        }
+        let figure = items[n]["figure"].as_str().map(str::trim).filter(|id| !id.is_empty()).and_then(|id| store.get_figure(id).ok());
+        let mut picture_lead = None;
+        if let Some(figure) = figure.filter(|figure| !figure.paper_id.is_empty()) {
+            let cited = places.spots.paper("", &figure.paper_id, "");
+            let which = if figure.resource_id.is_empty() { Which::Main } else { Which::File(&figure.resource_id) };
+            if let Some(href) = places.spots.figure(cited, which, figure.page, figure.bbox) {
+                let page = if figure.page > 0 { format!("p.{}", figure.page) } else { "PDF".into() };
+                let what = [places.spots.cited[cited].short(), figure.label.clone(), page.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+                picture_lead = Some(Lead { href, what, page, quote: String::new() });
+                slide.source_lead = picture_lead.clone();
+            }
+        } else if let Some(cited) = places.main && !slide.source.is_empty() {
+            // The page the line at the foot names, or that of the slide's first point.
+            let page = slide.source.rsplit_once("p.").and_then(|(_, after)| after.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse::<usize>().ok()).unwrap_or(0);
+            let href = if page > 0 { places.spots.figure(cited, Which::Main, page, None) } else { slide.points.iter().find_map(|point| Some(point.leads.first()?.href.clone())).or_else(|| places.spots.main(cited)) };
+            slide.source_lead = href.map(|href| Lead { href, what: slide.source.clone(), ..Default::default() });
+        }
+        slide.picture = from.picture.map(|picture| (picture, picture_lead));
+        // The title page written once more as the first slide: it is the title page.
+        if n == 0 && slide.opens() && crate::model::title_key(&slide.title) == crate::model::title_key(&made.title) {
+            (made.notes, made.more) = (slide.notes, slide.more);
+            continue;
+        }
+        made.slides.push(slide);
+    }
+    let page = slides::page(&made, look, &mut html);
+    let mut out = places.spots.write(&folder, &page)?;
+    notes.append(&mut places.said);
+    if out["pdfs"] == 0 { notes.push("要讲的文献没有保存 PDF，幻灯片里没有能点到原文的链接。".into()) }
+    out["title"] = json!(made.title);
+    out["slides"] = json!(made.slides.len() + 1);
+    out["pictures"] = json!(made.slides.iter().filter(|slide| slide.picture.is_some()).count());
+    out["template"] = json!(look);
+    out["pointsLinked"] = json!(linked);
+    out["pointsWithoutSource"] = json!(bare);
+    out["quotesNotFound"] = json!(places.lost);
+    out["notes"] = json!(notes);
+    out["next"] = json!("文件夹已写好，page 是要在浏览器里打开的网页，papers 里是带高亮的 PDF 副本，库里的原文件没有动。告诉用户 page 的路径（照原样写出，不要写成链接）、共几页、放了几张图、几条要点能点到原文；quotesNotFound 里的句子在 PDF 里没有逐字找到，链接只到页，列出来请用户核对。网页右上角能换模板、调字号，切到「课后模式」是连成一页往下滚的版本，带讲稿和拓展内容。分享时要发整个文件夹，对方先解压再打开。");
+    Ok(out)
+}
+
+/// Where the slides of a deck lead to.
+struct Places<'a> {
+    spots: crate::webshare::Spots<'a>,
+    store: &'a Store,
+    /// The paper the deck is about, among `spots.cited`.
+    main: Option<usize>,
+    /// The sentences not found on their pages, and what else is to be said of the sources.
+    lost: Vec<Value>,
+    said: Vec<String>,
+}
+
+impl Places<'_> {
+    /// `text` of slide `number` without the marks of its sources; `put` says what stands in the place of each.
+    fn taken(&mut self, number: usize, text: &str, mut put: impl FnMut(crate::webshare::slides::Lead) -> String) -> String {
+        use crate::webshare::{Found, Which};
+        let (mut words, mut at) = (String::new(), 0);
+        for (range, head, quote) in crate::ai::bracketed(text) {
+            let Some((paper, file, page)) = evidence(head) else { continue };
+            let before = &text[at..range.start];
+            at = range.end;
+            let cited = match paper {
+                // A label of the conversation says nothing here: the paper the slides are about is meant.
+                "" => self.main,
+                id if self.store.get_paper(id).is_ok() => Some(self.spots.paper("", id, "")),
+                id if id[1..].bytes().all(|b| b.is_ascii_digit()) => self.main,
+                id => { self.said.push(format!("第 {number} 页的出处写着 {id}，文献库里没有这篇文献。")); None }
+            };
+            let lead = cited.and_then(|cited| {
+                let at = self.spots.spot(cited, file.map_or(Which::Main, Which::Attachment), page, quote);
+                let (short, spot, href) = (self.spots.cited[cited].short(), self.spots.cited[cited].spots[at].clone(), self.spots.href(cited, at));
+                if spot.found == Found::Missing { self.lost.push(json!({"slide": number, "page": page, "quote": spot.quote})) }
+                let page = if spot.page > 0 { format!("p.{}", spot.page) } else { "PDF".into() };
+                Some(crate::webshare::slides::Lead { href: href?, what: format!("{short} · {page}"), page, quote: spot.quote })
+            });
+            let put = lead.map(&mut put).unwrap_or_default();
+            words.push_str(if put.is_empty() { before.trim_end() } else { before });
+            words.push_str(&put);
+        }
+        words.push_str(&text[at..]);
+        words.trim().to_string()
+    }
+}
+
+/// What stands in a source's brackets before its sentence: the paper (empty for the deck's own), its attachment and
+/// the page, `P-1a2b S2 p.5`. None for brackets that say something else.
+fn evidence(head: &str) -> Option<(&str, Option<usize>, usize)> {
+    let (mut paper, mut file, mut page) = ("", None, None);
+    for word in head.split([' ', ',', '，', '·']).filter(|word| !word.is_empty()) {
+        if let Some(n) = word.strip_prefix("p.").or_else(|| word.strip_prefix('p')) { page = n.split(['-', '–', '—']).next().and_then(|n| n.parse().ok()); page?; }
+        else if word.bytes().all(|b| b.is_ascii_digit()) && page.is_none() && head.contains("p.") { page = word.parse().ok() }
+        else if let Some(n) = word.strip_prefix('S').and_then(|n| n.parse().ok()) { file = Some(n) }
+        else if word.starts_with('P') && word.len() > 1 && paper.is_empty() { paper = word }
+        else { return None }
+    }
+    Some((paper, file, page?))
 }
 
 #[cfg(test)]

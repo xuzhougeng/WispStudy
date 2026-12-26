@@ -127,8 +127,18 @@ pub fn prepare(store: &Store, info: &LibraryInfo, selection: &Selection) -> Resu
     Ok(Document { subject: selection.paper_id.clone(), title: title.chars().take(180).collect(), markdown: body.trim().to_string(), attachments })
 }
 
-/// One shared reader for previews, Notion, local files and per-question vault saves.
-pub(crate) fn questions(store: &Store, selection: &Selection, attachments: &mut Vec<Attachment>, mut emit: impl FnMut(&crate::store::Conversation, usize, &str, &str)) -> Result<()> {
+/// A question of a saved conversation and what was answered.
+pub(crate) struct Asked {
+    /// From 1, as `sources` numbers them.
+    pub number: usize,
+    pub text: String,
+    /// The pictures asked with, by their names among the attachments.
+    pub images: Vec<String>,
+    pub answers: Vec<String>,
+}
+
+/// The chosen questions of a selection, in their order: the one reader of all that is made of them.
+pub(crate) fn asked(store: &Store, selection: &Selection, attachments: &mut Vec<Attachment>, mut emit: impl FnMut(&crate::store::Conversation, Asked) -> Result<()>) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
     for chosen in &selection.conversations {
         if !seen.insert(&chosen.id) { bail!("同一对话只能选择一次。") }
@@ -136,21 +146,14 @@ pub(crate) fn questions(store: &Store, selection: &Selection, attachments: &mut 
         if conversation.paper_id != selection.paper_id { bail!("所选对话不属于这篇文献或文献库。") }
         let count = conversation.transcript.questions();
         if chosen.questions.iter().any(|&n| n == 0 || n > count) { bail!("问题序号超出了对话范围。") }
-        let title = format!("## 对话：{} · {}", line(&conversation.transcript.title()), conversation.created_at);
-        let mut body = String::new();
-        let mut question = 0;
-        let mut include = false;
+        let (mut number, mut open): (usize, Option<Asked>) = (0, None);
         for item in &conversation.transcript.items {
             match item {
                 Said::User { text, images, .. } => {
-                    if include { emit(&conversation, question, &title, &body) }
-                    body.clear();
-                    question += 1;
-                    include = chosen.questions.is_empty() || chosen.questions.contains(&question);
-                    if !include { continue }
-                    let heading = line(text).chars().take(100).collect::<String>();
-                    body.push_str(&format!("### Q：{}\n\n", if heading.is_empty() { "图片提问" } else { &heading }));
-                    if text.trim() != heading { body.push_str(&format!("{}\n\n", nested_headings(text))) }
+                    if let Some(asked) = open.take() { emit(&conversation, asked)? }
+                    number += 1;
+                    if !chosen.questions.is_empty() && !chosen.questions.contains(&number) { continue }
+                    let mut names = vec![];
                     for id in images {
                         let (media_type, bytes) = store.conversation_image(&conversation.id, id)?.ok_or_else(|| anyhow!("对话图片缺失：{id}，没有导出不完整的笔记。"))?;
                         let extension = match media_type.as_str() {
@@ -159,17 +162,32 @@ pub(crate) fn questions(store: &Store, selection: &Selection, attachments: &mut 
                         };
                         let hash = format!("{:x}", Sha256::digest(&bytes));
                         let name = format!("image-{}.{}", &hash[..24], extension);
-                        body.push_str(&format!("![提问图片]({name})\n\n"));
-                        if !attachments.iter().any(|a: &Attachment| a.name == name) { attachments.push(Attachment { name, media_type, bytes }) }
+                        if !attachments.iter().any(|a: &Attachment| a.name == name) { attachments.push(Attachment { name: name.clone(), media_type, bytes }) }
+                        names.push(name);
                     }
+                    open = Some(Asked { number, text: text.clone(), images: names, answers: vec![] });
                 }
-                Said::Answer { text } if include => body.push_str(&format!("{}\n\n", nested_headings(text))),
+                Said::Answer { text } => if let Some(asked) = &mut open { asked.answers.push(text.clone()) },
                 _ => {}
             }
         }
-        if include { emit(&conversation, question, &title, &body) }
+        if let Some(asked) = open { emit(&conversation, asked)? }
     }
     Ok(())
+}
+
+/// The same as Markdown, for previews, Notion, local files and per-question vault saves.
+pub(crate) fn questions(store: &Store, selection: &Selection, attachments: &mut Vec<Attachment>, mut emit: impl FnMut(&crate::store::Conversation, usize, &str, &str)) -> Result<()> {
+    asked(store, selection, attachments, |conversation, asked| {
+        let title = format!("## 对话：{} · {}", line(&conversation.transcript.title()), conversation.created_at);
+        let heading = line(&asked.text).chars().take(100).collect::<String>();
+        let mut body = format!("### Q：{}\n\n", if heading.is_empty() { "图片提问" } else { &heading });
+        if asked.text.trim() != heading { body.push_str(&format!("{}\n\n", nested_headings(&asked.text))) }
+        for name in &asked.images { body.push_str(&format!("![提问图片]({name})\n\n")) }
+        for answer in &asked.answers { body.push_str(&format!("{}\n\n", nested_headings(answer))) }
+        emit(conversation, asked.number, &title, &body);
+        Ok(())
+    })
 }
 
 /// Answers cannot break out of their question's heading hierarchy.

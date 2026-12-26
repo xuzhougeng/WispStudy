@@ -379,7 +379,7 @@ fn caption_height(lines: usize) -> f32 {
 }
 
 /// Whether a deck is written in Chinese: said, or most of its titles' letters are.
-fn chinese(deck: &Deck) -> bool {
+pub(crate) fn chinese(deck: &Deck) -> bool {
     if !deck.language.is_empty() { return deck.language.starts_with("zh") }
     let titles: String = std::iter::once(deck.title.as_str()).chain(deck.slides.iter().map(|slide| slide.title.as_str())).collect();
     titles.chars().filter(|c| wide(*c)).count() * 3 > titles.chars().filter(|c| c.is_alphabetic()).count()

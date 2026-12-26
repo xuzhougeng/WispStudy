@@ -1849,7 +1849,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 14] = [
+pub const SLASH: [Slash; 15] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1890,6 +1890,13 @@ pub const SLASH: [Slash; 14] = [
         about: "把一篇文献做成汇报用的幻灯片",
         hint: "文献标签或题目，如 P3；不写就是正在读的这篇",
         template: "把这篇文献做成一份汇报用的幻灯片（.pptx）：{}\n\n做法：\n1. 用 get_paper 读它的记录，再用 read_fulltext_section 依次读它的导言、方法、结果、讨论和图注（legends）；认不出分节时用 read_fulltext 按页读。没有保存全文、只有摘要可依据时，先告诉用户，再只按摘要做。\n2. 用 list_figures（paper 填这篇文献）看图片库里收藏了它的哪些图。\n3. 按「背景与问题 → 方法 → 主要结果 → 结论与局限」排 8 到 12 页：一个结果一页，有对应的图就放上；每页 3 到 5 条要点，每条一句话，数字和结论以原文为准，不补原文没有的内容；notes 写讲这一页时要说的话，source 写出处的页码。\n4. 调用 make_slides，paperId 填这篇文献。这次对话里用户给过参考的 PowerPoint 文件时，reference 填它的路径（还没读过就先用 read_slides 读它），页数、分节和每页的详略照它来，不再套上面的排法。\n\n完成后告诉用户文件在哪里、共几页、哪几页放了图；用了参考文件时说明新文件沿用了它的版式。图片库里没有这篇文献的图时，说明幻灯片里没有图：在 PDF 页上框选收藏图片后再做一次就有了。",
+        alone: "这次对话正在读的这篇文献（对话不是针对某一篇文献时，先问用户要讲哪一篇）",
+    },
+    Slash {
+        name: "webslides",
+        about: "做成网页幻灯片，点要点和图就能看到 PDF 原文",
+        hint: "文献标签或题目，如 P3，可以加上模板：默认、课堂、深色、期刊",
+        template: "把这篇文献做成一份在浏览器里放映的网页幻灯片（HTML），点要点和图能翻到 PDF 原文：{}\n\n做法：\n1. 用 get_paper 读它的记录，再用 read_fulltext_section 依次读它的导言、方法、结果、讨论和图注（legends）；认不出分节时用 read_fulltext 按页读。没有保存全文、只有摘要可依据时，先告诉用户，再只按摘要做，不写依据。\n2. 用 list_figures（paper 填这篇文献）看图片库里收藏了它的哪些图。\n3. 按「背景与问题 → 方法 → 主要结果 → 结论与局限」排 8 到 12 页，每一部分前面放一页只有 title 的分节页；一个结果一页，有对应的图就用 figure 放上；每页 3 到 5 条要点，每条一句话，数字和结论以原文为准，不补原文没有的内容；notes 写讲这一页时要说的话；more 写放映时不显示、课后自己读才展开的拓展内容（这一页用到的背景知识、方法细节、值得接着想的问题），每一部分至少有一页写上，不是出自这篇文献的话要说明是补充。\n4. 每条要点的末尾写依据：[p.页码 \"逐字的一句原文\"]，原句从读到的那一页照抄，不翻译、不改写、不拼接；页码是 PDF 的第几页。找不到依据的话不要写成要点。\n5. 调用 make_web_slides，paperId 填这篇文献；用户说了模板就填 template（默认 default、课堂 lecture、深色 dark、期刊 journal）。\n\n完成后告诉用户网页在哪里、共几页、放了几张图，几条要点能点到原文，哪几句没有在 PDF 里逐字找到；说明分享时要把整个文件夹发出去。图片库里没有这篇文献的图时，说明幻灯片里没有图：在 PDF 页上框选收藏图片后再做一次就有了。",
         alone: "这次对话正在读的这篇文献（对话不是针对某一篇文献时，先问用户要讲哪一篇）",
     },
     Slash {
@@ -3959,7 +3966,7 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear", "style-check", "润色", "empty"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
@@ -4031,7 +4038,7 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[], &[]).is_err());
