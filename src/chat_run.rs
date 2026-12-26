@@ -210,9 +210,10 @@ const RESUME_NOTE: &str = "（上一个回答在中途断了：程序被关闭�
 /// How often an answer being streamed is drawn, at most: thirty times a second reads as streaming.
 const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
-/// The tools that write a new file outside the library, a Word file cited anew and slides: where the file goes is asked in a save dialog (`place_outputs`).
-pub(crate) const PLACED: [&str; 2] = ["restyle_docx", SLIDES];
+/// The tools that write a new file outside the library, a Word file cited anew and slides (those shown in a browser are a folder): where the file goes is asked in a save dialog (`place_outputs`).
+pub(crate) const PLACED: [&str; 3] = ["restyle_docx", SLIDES, WEB_SLIDES];
 const SLIDES: &str = "make_slides";
+const WEB_SLIDES: &str = "make_web_slides";
 /// What a call hears of a tool the conversation was given that is no longer there to call (`ai::Table`).
 const GONE: &str = "这个工具现在用不了：它所在的连接器已经关闭或断开，或者技能都已关闭。请照实告诉用户，这次对话里不要再调用它。";
 /// What the conversation that writes a manuscript is told when a call of its reaches another library.
@@ -1937,13 +1938,14 @@ impl Workspace {
         let (library, generation, key) = (lib.info.id.clone(), lib.chat(talk).generation, lib.chat(talk).key);
         let args = calls[at].args.clone().unwrap_or_default();
         let scripted = wisp_core::settings::env("DEV").is_some();
-        let (name, directory, ending) = if calls[at].name == SLIDES {
+        let web = calls[at].name == WEB_SLIDES;
+        let (name, directory, ending) = if web || calls[at].name == SLIDES {
             // The deck's title, or that of the paper it is about.
             let title = args["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).or_else(|| args["paperId"].as_str().and_then(|id| lib.papers.iter().find(|paper| paper.id == id)).map(|paper| paper.title.as_str())).unwrap_or("");
             let stem: String = wisp_core::archive::file_stem(title, "slides").chars().take(80).collect();
             // A scripted run writes nothing into the person's documents.
             let directory = if scripted { self.root.clone() } else { dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone()) };
-            (format!("{stem}.pptx"), directory, "pptx")
+            if web { (stem, directory, "") } else { (format!("{stem}.pptx"), directory, "pptx") }
         } else {
             let source = PathBuf::from(args["path"].as_str().unwrap_or(""));
             // `draft-nature.docx`: the file's name and the style's.
@@ -1953,7 +1955,7 @@ impl Workspace {
         };
         // A scripted run has nobody at a dialog: the file goes beside the one given.
         // Slides go where the last ones went; a Word file cited anew goes beside the one given, wherever the last went.
-        let picked = (!scripted).then(|| if ending == "pptx" { self.pick_new_path(Pick::Slides, &directory, &name, cx) } else { self.pick_new_path_in(&directory, &name, cx) });
+        let picked = (!scripted).then(|| if web || ending == "pptx" { self.pick_new_path(Pick::Slides, &directory, &name, cx) } else { self.pick_new_path_in(&directory, &name, cx) });
         cx.spawn(async move |this, cx| {
             let chosen = match picked {
                 Some(picked) => picked.await.ok().and_then(Result::ok).flatten(),
@@ -1964,7 +1966,10 @@ impl Workspace {
                 if !this.lib.as_mut().is_some_and(|lib| lib.chat_mut(talk).generation == generation) { return }
                 match chosen {
                     Some(mut path) => {
-                        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ending)) { path.set_extension(ending); }
+                        // A folder's name is taken as it was typed, whatever stands after a point in it.
+                        if web {
+                            if let (Some(parent), Some(name)) = (path.parent().map(std::path::Path::to_path_buf), path.file_name().map(|name| name.to_string_lossy().to_string())) { path = wisp_core::webshare::free(&parent, &name) }
+                        } else if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ending)) { path.set_extension(ending); }
                         let (folder, stem) = (path.parent().map(std::path::Path::to_path_buf).unwrap_or_default(), path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default());
                         let mut n = 2;
                         while path.exists() {

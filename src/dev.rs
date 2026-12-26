@@ -1707,7 +1707,7 @@ impl Workspace {
                 }
                 "exportnote" => Some(Cmd::NoteOpen(match arg { "paper" => Some(Talk::Paper), "library" => Some(Talk::Library), _ => None })),
                 "notepreview" => Some(Cmd::NotePreview),
-                "notedestination" => Some(Cmd::NoteDestination(match arg { "local" => crate::notes::Destination::Local, "obsidian" => crate::notes::Destination::Obsidian, _ => crate::notes::Destination::Notion })),
+                "notedestination" => Some(Cmd::NoteDestination(match arg { "local" => crate::notes::Destination::Local, "web" => crate::notes::Destination::Web, "obsidian" => crate::notes::Destination::Obsidian, _ => crate::notes::Destination::Notion })),
                 "vault" => Some(Cmd::Vault(match arg {
                     "advanced" => crate::notes::Action::Advanced,
                     "preview" => crate::notes::Action::Preview,

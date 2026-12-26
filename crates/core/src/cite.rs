@@ -1326,7 +1326,7 @@ fn first_family(authors: &str) -> Option<String> {
 const STOP_WORDS: [&str; 16] = ["a", "an", "the", "of", "on", "in", "and", "for", "to", "with", "by", "at", "from", "into", "is", "are"];
 
 /// The key before a letter tells it apart: `Zhang2024`, `DeNovo2020`, `Zhang-nd`.
-fn base_key(paper: &Paper) -> String {
+pub(crate) fn base_key(paper: &Paper) -> String {
     let word = |text: &str| -> String {
         let folded: String = text.chars().map(fold).collect();
         let mut out = String::new();
