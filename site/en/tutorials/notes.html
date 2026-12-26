@@ -38,12 +38,12 @@
   <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Organize</nav>
 
   <header class="doc-head">
-    <p class="kicker">Tutorial 20 · Organize</p>
+    <p class="kicker">Tutorial 21 · Organize</p>
     <h1>What you left while reading, in one place: Notes</h1>
     <p class="lead">After a week of reading, your words are in many places: a sentence on a highlight in one paper, a sticky note in the margin of another, a few lines under “My notes” on the Info tab of a third. Before the lab meeting you want to go over them, and until now that meant remembering which paper each one was in. This tutorial lists them in one table with Notes in the library's sidebar: by kind, searched for a word, and with a click back to the place in the text; then all the notes of one paper; then the notes of two libraries together on the home page; and last, the few no longer needed, ticked and deleted together.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>Six papers in the single-cell library carry 16 notes between them: highlights, underlines, sticky notes and “My notes”; the root hair library has 2 more. Go over them before the lab meeting and find the sentences about the circadian clock.</dd></div>
-      <div><dt>Needs</dt><dd>A library you have read and marked. No model is used.</dd></div>
+      <div><dt>Needs</dt><dd>A library you have read and marked. No model is used, except for the answer that section 7 exports.</dd></div>
       <div><dt>Time</dt><dd>About 5 minutes.</dd></div>
     </dl>
   </header>
@@ -58,7 +58,8 @@
         <li><a href="#s4">From a paper to its notes</a></li>
         <li><a href="#s5">The notes of all libraries</a></li>
         <li><a href="#s6">Delete several at once</a></li>
-        <li><a href="#s7">Good to know</a></li>
+        <li><a href="#s7">Send answers and notes with the PDF</a></li>
+        <li><a href="#s8">Good to know</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -166,7 +167,27 @@
       </section>
 
       <section id="s7">
-        <h2><i>7</i>Good to know</h2>
+        <h2><i>7</i>Send answers and notes with the PDF</h2>
+        <p>In Wisp Study a click on any citation in your notes and answers leads back to the text. Sent as Markdown to someone who does not have it, those clicks are lost. Since v0.44.0 they can be exported as a web page with the PDF: the reader clicks a source in the browser and sees the same sentence, marked.</p>
+        <p>Another paper serves here: in “Ask” on an atlas of Arabidopsis trichomes, the question was which stages of development it tells apart and what their marker genes are, with a quoted sentence in every row. When the answer is there, click “Save / Export” above the conversation (it is also beside “My notes” on the Info tab). Choose “Web page” as the place to save, tick the answers to take along, and tick “Include my notes” if you wrote any:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/notes-12-export.jpg" width="1372" height="870" loading="lazy" alt="The Save conversation dialog (in Chinese): the places are Notion, Obsidian, local file and web page, with web page chosen; the title is filled in, one question is ticked, below it Include my notes, then two lines saying that a folder is saved and that the whole folder is to be shared; at the bottom right, close and Export web page.">
+          <figcaption><b>Figure 12.</b> Choose “Web page”, tick the answers to take along, and click “Export web page”.</figcaption>
+        </figure>
+
+        <p>Click “Export web page” and choose a place. You get a folder: a web page, and copies of the PDFs that were cited. The dialog says how many PDFs went along and how many passages were marked, with “Open web page” below; here it was 1 PDF and 4 passages. Click a source in the page:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/notes-13-page.jpg" width="1372" height="870" loading="lazy" alt="The web page in a browser: at the left the question and a table with a row for each of three stages, each with sources such as Chen et al., 2026 · p.8, the one clicked marked yellow; at the right the PDF open at page 8 with two sentences highlighted.">
+          <figcaption><b>Figure 13.</b> A click on a source opens page 8 of the PDF beside it, with the sentences the answer rests on highlighted.</figcaption>
+        </figure>
+
+        <p>The page ends with each paper and the sentences quoted from it, and says which of them were not found word for word in the PDF. Share the whole folder, and have it unpacked before the page is opened; it holds the full paper, so make sure you may share it. The PDF in your library is not changed. To teach from a paper, see <a href="webslides.html">Slides that open the paper when you click</a>.</p>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>Good to know</h2>
         <ul>
           <li><strong>Change them where they are</strong>: highlights, underlines and sticky notes are changed on the PDF, “My notes” on the Info tab, and the table follows. In the table notes can be deleted, not changed.</li>
           <li><strong>The home page's table is for reading</strong>: in the table of all libraries nothing can be ticked or deleted. To delete one, first click “Open in its library”.</li>
@@ -186,14 +207,15 @@
           <li>“All notes N”, or right-click and “Show this paper's notes”, shows only one paper's.</li>
           <li>The notebook on the home page puts every library's together: a click opens a note at the right, “Open in its library” leaves, and “Notes” comes back.</li>
           <li>Tick several in a library's table to delete them together, with an Undo; changes are made on the PDF and the Info tab.</li>
+          <li>To send them to someone: “Save / Export” and “Web page” give a web page and a copy of the PDF with the sentences marked; send the whole folder.</li>
         </ul>
       </section>
     </article>
   </div>
 
   <nav class="pager" aria-label="Previous and next">
-    <a class="prev" href="extract.html"><small>Previous · 19</small><strong>Read a batch of papers into one table</strong></a>
-    <a class="next" href="obsidian.html"><small>Next · 21</small><strong>Bring your reading notes into Obsidian</strong></a>
+    <a class="prev" href="extract.html"><small>Previous · 20</small><strong>Read a batch of papers into one table</strong></a>
+    <a class="next" href="obsidian.html"><small>Next · 22</small><strong>Bring your reading notes into Obsidian</strong></a>
   </nav>
 </main>
 
@@ -208,7 +230,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots come from one real run on December 7, 2026 on macOS with v0.33.0 and the Chinese interface, so the pictures show Chinese; there are no English pictures of this tutorial yet. The two libraries are demo data, 28 papers on plant single-cell transcriptomics and 20 on root hair development, with real papers as PDFs; the highlights, underlines, sticky notes and paper notes were written into the library by a script at the places of their text on the page, stored just as those drawn in the window are. Figures 10 and 11 were added on December 12, 2026 with v0.37.0 on the same data, when “Obsidian export and sync” had come to the top right of the table. No model was used.</p>
+      <p><b>About this tutorial.</b> The screenshots come from one real run on December 7, 2026 on macOS with v0.33.0 and the Chinese interface, so the pictures show Chinese; there are no English pictures of this tutorial yet. The two libraries are demo data, 28 papers on plant single-cell transcriptomics and 20 on root hair development, with real papers as PDFs; the highlights, underlines, sticky notes and paper notes were written into the library by a script at the places of their text on the page, stored just as those drawn in the window are. Figures 10 and 11 were added on December 12, 2026 with v0.37.0 on the same data, when “Obsidian export and sync” had come to the top right of the table. Section 7 (Figures 12 and 13) was made on December 26, 2026 with v0.44.0; its answer was written by GPT-6.1 Sol through a local gateway, and the page was opened in Chrome. The other sections used no model.</p>
     </div>
   </div>
 </footer>
