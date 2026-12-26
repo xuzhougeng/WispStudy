@@ -54,10 +54,30 @@ impl CiteAs {
     }
 }
 
-/// The rows that copy the papers as lines. The text is written once a row is chosen (`Workspace::copy_cited`): a menu
+/// The two ways to copy papers as lines. The text is written once a row is chosen (`Workspace::copy_cited`): a menu
 /// over a whole library opens without it.
 fn cite_items(ids: Rc<[String]>) -> [MenuItem; 2] {
-    [(t("复制完整引用"), CiteAs::Full), (t("复制简短引用"), CiteAs::Brief)].map(|(label, way)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::CopyCited(ids.clone(), way) })
+    [(t("完整引用"), CiteAs::Full), (t("简短引用"), CiteAs::Brief)].map(|(label, way)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::CopyCited(ids.clone(), way) })
+}
+
+/// 复制, for one paper or several: what is copied stands on the second level.
+fn copy_item(papers: &[&wisp_core::model::Paper]) -> Option<MenuItem> {
+    let item = |label: &str, cmd: Cmd| MenuItem { label: label.to_string().into(), checked: false, note: None, cmd };
+    let ids: Rc<[String]> = papers.iter().map(|paper| paper.id.clone()).collect();
+    let mut items = vec![item(t("题目"), Cmd::CopyText(papers.iter().map(|paper| paper.title.as_str()).collect::<Vec<_>>().join("\n")))];
+    if let [paper] = papers && !paper.doi.is_empty() { items.push(item("DOI", Cmd::CopyText(paper.doi.clone()))) }
+    items.extend(cite_items(ids.clone()));
+    items.push(item("BibTeX", Cmd::CopyCited(ids, CiteAs::Bibtex)));
+    MenuItem::fold(t("复制"), items)
+}
+
+/// 标为, for one paper or several: the reading states on the second level, the one they all have ticked there and said
+/// on the row.
+fn reading_item(papers: &[&wisp_core::model::Paper], cmd: impl Fn(String) -> Cmd) -> Option<MenuItem> {
+    let all = |value: &str| papers.iter().all(|paper| paper.reading == value);
+    let items = READINGS.iter().map(|(value, label)| MenuItem { label: t(label).into(), checked: all(value), note: None, cmd: cmd(value.to_string()) }).collect();
+    let note = READINGS.iter().find(|(value, _)| all(value)).map(|(_, label)| t(label).into());
+    MenuItem::fold(t("标为"), items).map(|item| MenuItem { note, ..item })
 }
 
 impl Workspace {
@@ -236,53 +256,46 @@ impl Workspace {
             MenuKind::Paper(id) => {
                 let Some(p) = lib.paper(id) else { return (items, breaks) };
                 let pdf = lib.pdf_file(id);
-                if let Some(file) = pdf {
+                if pdf.is_some() {
                     items.push(item(t("打开 PDF"), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
-                    items.extend(self.phone_file_items(&file.id));
                 } else if let Some(file) = lib.book_file(id) {
                     items.push(item(&tf!("打开 {}", "Open {}", t(wisp_core::flowing::label(&file.format))), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
                 }
-                // Its PDF in a tab of the reading window, the library's window left free (#194, #874).
-                if pdf.is_some() { items.push(item(t("在阅读窗口中打开"), Cmd::PaperWindow(id.clone()))) }
                 items.push(item(t("查看信息"), Cmd::OpenPaper(id.clone(), Tab::Info)));
+                // Anywhere but in its place beside the list.
+                let mut elsewhere = vec![];
+                // Its PDF in a tab of the reading window, the library's window left free (#194, #874).
+                if pdf.is_some() { elsewhere.push(item(t("在阅读窗口中打开"), Cmd::PaperWindow(id.clone()))) }
+                // Beside another paper on show: this one in a pane of its own, to read the two side by side (#194).
+                let beside = lib.pins.iter().any(|pin| &pin.paper == id);
+                if !beside && pdf.is_some() && lib.selected.as_ref().is_some_and(|shown| shown != id) && lib.pins.len() < crate::app::MAX_PINS { elsewhere.push(item(t("放在旁边一栏对照"), Cmd::PanePaper(id.clone()))) }
+                if !p.link().is_empty() { elsewhere.push(item(t("打开网页"), Cmd::OpenLink(id.clone()))) }
+                if let Some(file) = pdf { elsewhere.push(item(reveal_label(), Cmd::RevealFile(file.id.clone()))) }
+                items.extend(MenuItem::fold(t("在别处打开"), elsewhere));
+                if beside { items.push(item(t("关掉旁边这一栏"), Cmd::ClosePane(id.clone()))) }
+                if let Some(file) = pdf { items.extend(MenuItem::fold(t("发送到手机"), self.phone_file_items(&file.id))) }
                 items.push(item(t("就这篇提问"), Cmd::OpenPaper(id.clone(), Tab::Ask)));
                 items.push(item(t("从这篇出发探索…"), Cmd::Explore(crate::explore::Do::Start(vec![id.clone()]))));
                 // From the paper to what was written and marked in it (`notebook.rs`), once there is something.
                 if let Some(n) = lib.notebook.noted.get(id) { items.push(MenuItem { label: t("查看这篇的笔记").into(), checked: false, note: Some(n.to_string().into()), cmd: Cmd::Notebook(crate::notebook::Do::Of(Some(id.clone()))) }) }
-                // Beside another paper on show: this one in a pane of its own, to read the two side by side (#194).
-                if lib.pins.iter().any(|pin| &pin.paper == id) {
-                    items.push(item(t("关掉旁边这一栏"), Cmd::ClosePane(id.clone())));
-                } else if pdf.is_some() && lib.selected.as_ref().is_some_and(|shown| shown != id) && lib.pins.len() < crate::app::MAX_PINS {
-                    items.push(item(t("放在旁边一栏对照"), Cmd::PanePaper(id.clone())));
-                }
 
                 breaks.push(items.len());
                 items.push(item(if p.starred { t("取消收藏") } else { t("收藏") }, Cmd::ToggleStar(id.clone())));
-                for (value, label) in READINGS {
-                    let label = t(label);
-                    items.push(MenuItem { label: tf!("标为{label}", "Mark as {label}").into(), checked: p.reading == value, note: None, cmd: Cmd::SetReading(id.clone(), value.into()) });
-                }
+                items.extend(reading_item(&[p], |value| Cmd::SetReading(id.clone(), value)));
                 // The dialog of several papers marked, for this one (#412): where it stands in that menu.
                 items.push(item(t("管理标签…"), Cmd::TagPapers(vec![id.clone()])));
+                items.extend(copy_item(&[p]));
 
                 breaks.push(items.len());
                 items.push(item(t("编辑题目、信息与词条…"), Cmd::EditPaper(id.clone())));
-                if p.doi.is_empty() && p.pmid.is_empty() { items.push(item(t("按题目补全…"), Cmd::CompletePaper(id.clone()))) } else { items.push(item(if p.doi.is_empty() { t("按 PMID 补全…") } else { t("按 DOI 补全…") }, Cmd::CompleteById(id.clone()))) }
+                let mut filled = vec![if p.doi.is_empty() && p.pmid.is_empty() { item(t("按题目补全…"), Cmd::CompletePaper(id.clone())) } else { item(if p.doi.is_empty() { t("按 PMID 补全…") } else { t("按 DOI 补全…") }, Cmd::CompleteById(id.clone())) }];
+                if pdf.is_none() && wisp_core::openaccess::lookable(p) { filled.push(item(t("查找开放全文"), Cmd::FindPdfs(Some(id.clone())))) }
+                if !p.doi.is_empty() { filled.push(item(t("核对撤稿"), Cmd::Retractions(crate::retractions::Do::Check(vec![id.clone()])))) }
+                if !lib.fields.is_empty() { filled.push(item(t("让助手填写词条…"), Cmd::Extract(crate::extract::Do::Open(Some(vec![id.clone()]))))) }
+                items.extend(MenuItem::fold(t("补全与核对"), filled));
                 items.push(item(if pdf.is_some() { t("再添加一个文件…") } else { t("添加 PDF 或附件…") }, Cmd::AttachPdf(id.clone())));
                 // A supplement taken in on its own: its file under the paper it belongs to.
                 if self.can_file(std::slice::from_ref(id)) { items.push(item(t("归入已有文献…"), Cmd::AskFileInto(vec![id.clone()]))) }
-                if pdf.is_none() && wisp_core::openaccess::lookable(p) { items.push(item(t("查找开放全文"), Cmd::FindPdfs(Some(id.clone())))) }
-                if !p.doi.is_empty() { items.push(item(t("核对撤稿"), Cmd::Retractions(crate::retractions::Do::Check(vec![id.clone()])))) }
-                if !lib.fields.is_empty() { items.push(item(t("让助手填写词条…"), Cmd::Extract(crate::extract::Do::Open(Some(vec![id.clone()]))))) }
-
-                breaks.push(items.len());
-                items.push(item(t("复制题目"), Cmd::CopyText(p.title.clone())));
-                if !p.doi.is_empty() { items.push(item(t("复制 DOI"), Cmd::CopyText(p.doi.clone()))) }
-                let one: Rc<[String]> = Rc::new([id.clone()]);
-                items.extend(cite_items(one.clone()));
-                items.push(item(t("复制 BibTeX"), Cmd::CopyCited(one, CiteAs::Bibtex)));
-                if !p.link().is_empty() { items.push(item(t("打开网页"), Cmd::OpenLink(id.clone()))) }
-                if let Some(file) = pdf { items.push(item(reveal_label(), Cmd::RevealFile(file.id.clone()))) }
 
                 breaks.push(items.len());
                 // The one PDF read in a conversation of its own goes by the name its button has.
@@ -322,31 +335,25 @@ impl Workspace {
                 breaks.push(items.len());
                 let starred = papers.iter().all(|p| p.starred);
                 items.push(item(if starred { t("取消收藏") } else { t("收藏") }, Cmd::StarPapers(ids.clone(), !starred)));
-                for (value, label) in READINGS {
-                    let label = t(label);
-                    items.push(MenuItem { label: tf!("标为{label}", "Mark as {label}").into(), checked: papers.iter().all(|p| p.reading == value), note: None, cmd: Cmd::ReadPapers(ids.clone(), value.into()) });
-                }
+                items.extend(reading_item(&papers, |value| Cmd::ReadPapers(ids.clone(), value)));
                 items.push(item(t("管理标签…"), Cmd::TagPapers(ids.clone())));
+                items.extend(copy_item(&papers));
+
+                breaks.push(items.len());
                 if self.can_file(ids) { items.push(item(t("归入已有文献…"), Cmd::AskFileInto(ids.clone()))) }
+                let mut filled = vec![];
                 // Those without a PDF that have a number to be looked up by.
                 let with_pdf: HashSet<&str> = lib.files.iter().filter(|f| f.format == "pdf").map(|f| f.paper_id.as_str()).collect();
                 let lacking: Vec<String> = papers.iter().filter(|p| !with_pdf.contains(p.id.as_str()) && wisp_core::openaccess::lookable(p)).map(|p| p.id.clone()).collect();
-                if !lacking.is_empty() { items.push(MenuItem { label: t("查找开放全文").into(), checked: false, note: Some(tf!("{} 篇缺 PDF", "{} missing PDFs", lacking.len()).into()), cmd: Cmd::FindPdfsOf(lacking) }) }
+                if !lacking.is_empty() { filled.push(MenuItem { label: t("查找开放全文").into(), checked: false, note: Some(tf!("{} 篇缺 PDF", "{} missing PDFs", lacking.len()).into()), cmd: Cmd::FindPdfsOf(lacking) }) }
                 // Those without an abstract or a number: their records looked up, and a table to go over (批量补全).
                 let wanting: Vec<String> = papers.iter().filter(|p| crate::complete_many::wanting(p)).map(|p| p.id.clone()).collect();
-                if !wanting.is_empty() { items.push(MenuItem { label: t("补全题录").into(), checked: false, note: Some(tf!("{} 篇缺摘要或编号", "{} missing abstract or ID", wanting.len()).into()), cmd: Cmd::CompleteMany(crate::complete_many::Do::Start(wanting)) }) }
-                if papers.iter().any(|p| !p.doi.is_empty()) { items.push(item(t("核对撤稿"), Cmd::Retractions(crate::retractions::Do::Check(ids.clone())))) }
-
-                breaks.push(items.len());
-                items.push(item(t("批量翻译标题"), Cmd::TranslatePapers(ids.clone(), wisp_core::translation::Field::Title)));
-                items.push(item(t("批量翻译摘要"), Cmd::TranslatePapers(ids.clone(), wisp_core::translation::Field::Abstract)));
-                items.push(item(t("让助手填写词条…"), Cmd::Extract(crate::extract::Do::Open(Some(ids.clone())))));
-
-                breaks.push(items.len());
-                items.push(item(t("复制题目"), Cmd::CopyText(papers.iter().map(|p| p.title.as_str()).collect::<Vec<_>>().join("\n"))));
-                let all: Rc<[String]> = ids.as_slice().into();
-                items.extend(cite_items(all.clone()));
-                items.push(item(t("复制 BibTeX"), Cmd::CopyCited(all, CiteAs::Bibtex)));
+                if !wanting.is_empty() { filled.push(MenuItem { label: t("补全题录").into(), checked: false, note: Some(tf!("{} 篇缺摘要或编号", "{} missing abstract or ID", wanting.len()).into()), cmd: Cmd::CompleteMany(crate::complete_many::Do::Start(wanting)) }) }
+                if papers.iter().any(|p| !p.doi.is_empty()) { filled.push(item(t("核对撤稿"), Cmd::Retractions(crate::retractions::Do::Check(ids.clone())))) }
+                filled.push(item(t("让助手填写词条…"), Cmd::Extract(crate::extract::Do::Open(Some(ids.clone())))));
+                items.extend(MenuItem::fold(t("补全与核对"), filled));
+                let translate = |field| Cmd::TranslatePapers(ids.clone(), field);
+                items.extend(MenuItem::fold(t("批量翻译"), vec![item(t("题目"), translate(wisp_core::translation::Field::Title)), item(t("摘要"), translate(wisp_core::translation::Field::Abstract))]));
 
                 breaks.push(items.len());
                 if !self.move_targets().is_empty() { items.push(item(&tn!("把 {n} 篇移到文献库…", "Move {n} to library…", count, "paper"), Cmd::AskMovePapers(ids.clone()))) }
@@ -453,19 +460,9 @@ impl Workspace {
 
     /// An arrow key, Enter or Delete that no text field took.
     pub fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
-        // An open menu has the keys: up and down along its items, Enter takes one.
+        // An open menu has the keys: up and down along its items, → and ← into its second level and out, Enter takes one.
         if let Some(menu) = self.menu.as_mut() {
-            let count = menu.items.len();
-            match nav {
-                Nav::Down => menu.light(menu.active.map_or(0, |at| (at + 1) % count)),
-                Nav::Up => menu.light(menu.active.map_or(count - 1, |at| (at + count - 1) % count)),
-                Nav::First => menu.light(0),
-                Nav::Last => menu.light(count - 1),
-                Nav::Open => {
-                    if let Some(cmd) = menu.active.and_then(|at| menu.items.get(at)).map(|item| item.cmd.clone()) { self.run(cmd, window, cx) }
-                }
-                _ => {}
-            }
+            if let Some(cmd) = menu.key(nav) { self.run(cmd, window, cx) }
             return cx.notify();
         }
         // A game of the researcher's has them all (`play.rs`).

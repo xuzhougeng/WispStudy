@@ -1112,22 +1112,24 @@ impl Workspace {
                 if level < manuscript::MOST_LEVELS { items.push(item(t("添加小节…").into(), false, Cmd::AddSubsection(id.clone()))) }
                 // A section moves among those beside it, with its subsections; up and down a level, the order stays.
                 let (before, after) = (manuscript::sibling(&m.sections, at, false), manuscript::sibling(&m.sections, at, true));
-                if before.is_some() || after.is_some() || level > 1 { breaks.push(items.len()) }
-                if before.is_some() { items.push(item(t("前移").into(), false, Cmd::MoveSection(id.clone(), -1))) }
-                if after.is_some() { items.push(item(t("后移").into(), false, Cmd::MoveSection(id.clone(), 1))) }
-                if before.is_some() && deepest < manuscript::MOST_LEVELS { items.push(item(t("降为上一节的小节").into(), false, Cmd::IndentSection(id.clone(), true))) }
-                if level > 1 { items.push(item(t("升一级").into(), false, Cmd::IndentSection(id.clone(), false))) }
+                let mut moves = vec![];
+                if before.is_some() { moves.push(item(t("前移").into(), false, Cmd::MoveSection(id.clone(), -1))) }
+                if after.is_some() { moves.push(item(t("后移").into(), false, Cmd::MoveSection(id.clone(), 1))) }
+                if before.is_some() && deepest < manuscript::MOST_LEVELS { moves.push(item(t("降为上一节的小节").into(), false, Cmd::IndentSection(id.clone(), true))) }
+                if level > 1 { moves.push(item(t("升一级").into(), false, Cmd::IndentSection(id.clone(), false))) }
+                items.extend(MenuItem::fold(t("移动"), moves));
                 breaks.push(items.len());
                 items.push(item(t("历史版本…").into(), false, Cmd::WriteHistory));
                 // It alone, with what is under it, as 导出 › 只导出一节… has it (#825).
-                if manuscript::written_under(&m.sections, at) { items.push(item(t("导出这一节…").into(), false, Cmd::OpenMenu(MenuKind::SectionExport(id.clone())))) }
+                if manuscript::written_under(&m.sections, at) { items.extend(MenuItem::fold(t("导出这一节"), self.manuscript_menu(&MenuKind::SectionExport(id.clone()), cx).0)) }
                 // The cuts of a section are made where the caret is: in the section being written, while it is the text on show.
                 let cuts = *id == writing.section_id && !writing.reading && !writing.editor.read(cx).text().trim().is_empty();
                 if cuts || at > 0 { breaks.push(items.len()) }
                 if cuts {
-                    items.push(item(t("把光标所在的一段设为标题").into(), false, Cmd::SplitSection(manuscript::Cut::Heading)));
-                    if level < manuscript::MOST_LEVELS { items.push(item(t("把光标所在的一段设为小节标题").into(), false, Cmd::SplitSection(manuscript::Cut::Subheading))) }
-                    items.push(item(t("从光标所在的一段拆成新节").into(), false, Cmd::SplitSection(manuscript::Cut::Paragraph)));
+                    let mut parts = vec![item(t("设为标题").into(), false, Cmd::SplitSection(manuscript::Cut::Heading))];
+                    if level < manuscript::MOST_LEVELS { parts.push(item(t("设为小节标题").into(), false, Cmd::SplitSection(manuscript::Cut::Subheading))) }
+                    parts.push(item(t("从这里拆成新节").into(), false, Cmd::SplitSection(manuscript::Cut::Paragraph)));
+                    items.extend(MenuItem::fold(t("光标所在的一段"), parts));
                 }
                 if at > 0 { items.push(item(t("并入上一节").into(), false, Cmd::MergeSection(id.clone()))) }
                 if m.sections.len() > 1 { breaks.push(items.len()) }
