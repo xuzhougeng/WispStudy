@@ -38,7 +38,7 @@
   <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>写作</nav>
 
   <header class="doc-head">
-    <p class="kicker">教程 23　·　写作</p>
+    <p class="kicker">教程 24　·　写作</p>
     <h1>写论文：候选句、配引用与出处</h1>
     <p class="lead">数据分析做完了，要动笔写自己论文的引言。这一篇在写作页上走一遍：先用中文把意思写下来，看文献库里的论文在引言里怎么写，给段落配上引用，再逐条核对每条引用依据的是原文哪一句；也可以交代一句话，让助手直接写进稿件。最后写一张表，在「预览」里按读者看到的样子检查，导出成 Word。</p>
     <dl class="facts">
@@ -62,6 +62,8 @@
         <li><a href="#s8">写表格，按导出的样子预览</a></li>
         <li><a href="#s9">导出</a></li>
         <li><a href="#s10">整篇：各节连成一页写</a></li>
+        <li><a href="#s11">打 @ 引用一篇文献</a></li>
+        <li><a href="#s12">引用 fastp、Seurat 这类软件</a></li>
         <li class="plain"><a href="#recap">回顾</a></li>
       </ol>
     </nav>
@@ -301,6 +303,32 @@
         </ul>
       </section>
 
+      <section id="s11">
+        <h2><i>11</i>打 @ 引用一篇文献</h2>
+        <p>已经知道要引哪一篇时，不用离开正文去找。v0.44.0 起，写到要引用的地方打一个 <code>@</code>，接着打作者的姓、题目里的词或年份，光标下面就列出文献库里对得上的：</p>
+
+        <figure class="shot">
+          <img src="../img/t/write-21-at.jpg" width="1372" height="870" loading="lazy" alt="「引言」一节，正文写到「拟南芥根尖的细胞类型已经有了比较完整的图谱」，后面打着 @root 2022。光标下面的列表有两篇：A single-cell Arabidopsis root atlas reveals developmental trajectori… Shahan 2022，和 Transcriptional landscapes of de novo root regeneration… Liu 2022；最下面写着 ↑↓ 选择、Enter 或 Tab 确认、Esc 关闭。">
+          <figcaption><b>图 21</b>　打 <code>@root 2022</code>，文献库里对得上的有两篇。</figcaption>
+        </figure>
+
+        <p>按 <kbd>↑</kbd> <kbd>↓</kbd> 选，<kbd>Enter</kbd> 确认，正文里就是 (Shahan et al., 2022)。列得太多，就多打一个词，姓加年份最快（<code>@zhang 2024</code>）；没有对得上的，列表不出现，打的字原样留着。紧跟在一处引用后面再打 <code>@</code>，两篇并成一组。</p>
+        <p>这样引用的还没有出处，稿件下方写着「这处引用还没有记下出处。」要补上依据的原句，点那一行末尾的星形，和第 5 节一样。</p>
+      </section>
+
+      <section id="s12">
+        <h2><i>12</i>引用 fastp、Seurat 这类软件</h2>
+        <p>方法一节里总要引软件的论文，可它们往往不在文献库里。不用先去导入：照样打 <code>@</code> 加软件的名字。</p>
+
+        <figure class="shot">
+          <img src="../img/t/write-22-software.jpg" width="1372" height="870" loading="lazy" alt="「方法」一节，正文是「原始测序数据用 fastp @fastp 去除接头和低质量序列」。光标下面的列表写着「常用软件 · 选中后收进文献库并引用」，三行：fastp · 1.0，Chen 2025 · iMeta；fastp · 2023 年的新版，Chen 2023 · iMeta；fastp · 2018，Chen 2018 · Bioinformatics。">
+          <figcaption><b>图 22</b>　<code>@fastp</code> 列出三个版本的论文，现在该引的在最前。</figcaption>
+        </figure>
+
+        <p>选中第一行，应用按 DOI 联网取回这篇的完整记录，收进文献库，正文写成「fastp (Chen, 2025)」。同一个软件有几篇论文时，引你分析时用的那个版本。</p>
+        <p>随应用带着 306 个常用软件，以组学和单细胞为主。FastQC、Picard 这类没有论文、只有网页的不在表里。没有联网时会提示，稿件不改动。</p>
+      </section>
+
       <section id="recap" class="recap">
         <h2>回顾</h2>
         <ul>
@@ -314,6 +342,7 @@
           <li>表格用竖线写在正文里，第二行的冒号定各列对齐；「预览」把表格、引用和文末参考文献按导出的样子排出来。</li>
           <li>稿件里的引用按这份稿件的引用样式显示（「导出」里的「引用样式…」），导出的 Word 文件按它写引用并列出参考文献，表格是 Word 里真正的表格；「所引文献」把引用的文献连同引用键存成 BibTeX 或 EndNote 文件。</li>
           <li>「整篇」把各节连成一页，点到哪里写到哪里，适合改前后衔接。</li>
+          <li>知道要引哪一篇，在正文里打 <code>@</code> 加姓和年份；常用软件打 <code>@fastp</code> 这样的名字，论文自动收进文献库。</li>
           <li>和合作者来回改稿，接着读<a href="revise.html">和合作者改稿</a>；只想先搭一篇综述的框架，回到<a href="review.html">分阶段写一篇综述</a>。</li>
         </ul>
       </section>
@@ -321,8 +350,8 @@
   </div>
 
   <nav class="pager" aria-label="上一篇和下一篇">
-    <a class="prev" href="review.html"><small>上一篇 · 22</small><strong>分阶段写一篇综述</strong></a>
-    <a class="next" href="latex.html"><small>下一篇 · 24</small><strong>用 LaTeX 写稿件</strong></a>
+    <a class="prev" href="review.html"><small>上一篇 · 23</small><strong>分阶段写一篇综述</strong></a>
+    <a class="next" href="latex.html"><small>下一篇 · 25</small><strong>用 LaTeX 写稿件</strong></a>
   </nav>
 </main>
 
@@ -338,7 +367,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月在 macOS 上用 v0.10.0 的一次实际操作；图 4、第 7 节和图 13 是 v0.17.0 上一份演示稿件的操作；第 8 节和图 16 是 2026 年 11 月 23 日在 v0.18.0 上新建的一份演示稿件，没有用到模型，图 16 是用 LibreOffice 打开导出的 Word 文件截的；第 6 节（图 10–13）、图 9 和图 18 是 2026 年 11 月 29 日用 v0.24.0 发布前的版本重拍的：同一份稿件回到第 5 节结束时的样子，再照第 6 节做一遍，模型是 Claude Sonnet 5.5，经本机的网关调用。模型每次的回答不一样，你照做时措辞和数字会有出入，步骤是一样的。图 20 是 2026 年 12 月 24 日在 v0.43.0 上截的，用的是另一份为演示写的短稿件，没有用到模型。</p>
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月在 macOS 上用 v0.10.0 的一次实际操作；图 4、第 7 节和图 13 是 v0.17.0 上一份演示稿件的操作；第 8 节和图 16 是 2026 年 11 月 23 日在 v0.18.0 上新建的一份演示稿件，没有用到模型，图 16 是用 LibreOffice 打开导出的 Word 文件截的；第 6 节（图 10–13）、图 9 和图 18 是 2026 年 11 月 29 日用 v0.24.0 发布前的版本重拍的：同一份稿件回到第 5 节结束时的样子，再照第 6 节做一遍，模型是 Claude Sonnet 5.5，经本机的网关调用。模型每次的回答不一样，你照做时措辞和数字会有出入，步骤是一样的。图 20 是 2026 年 12 月 24 日在 v0.43.0 上截的，用的是另一份为演示写的短稿件，没有用到模型。图 21、图 22 是 2026 年 12 月 26 日在 v0.44.0 上截的，也是为演示写的短稿件，没有用到模型。</p>
       <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
     </div>
   </div>

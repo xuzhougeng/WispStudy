@@ -1,5 +1,5 @@
 // Progressive enhancement for Wisp Study's project site (home, tutorial shelf,
-// and all 37 bilingual tutorials). Every page stays completely readable without
+// and all 38 bilingual tutorials). Every page stays completely readable without
 // this file; with it, readers gain full-site ⌘K search with verbatim arrival
 // highlights, a three-column tutorial shelf with ScrollSpy & figure index,
 // screenshot Lightbox, copyable code & section links, shelf/tool filtering,
@@ -46,7 +46,7 @@
     shelfOpen: 'All tutorials',
     shelfClose: 'Close tutorial list',
     // Search palette
-    searchPlaceholder: 'Search 37 tutorials, 311 sections, tools and FAQ…',
+    searchPlaceholder: 'Search 38 tutorials, 322 sections, tools and FAQ…',
     searchClear: 'Clear search',
     searchLoading: 'Loading index…',
     searchFailed: 'Search index is only available on the built site.',
@@ -65,7 +65,7 @@
     ],
     popular: ['Zotero', 'impact factor', 'Word track changes', 'MCP', 'mind map', 'citation check', 'no model', 'shortcuts'],
     // Three-column reading & TOC
-    allTutorials: 'ALL 37 TUTORIALS',
+    allTutorials: 'ALL 38 TUTORIALS',
     railFilter: 'Filter tutorials…',
     railEmpty: 'No matching tutorials',
     focusOn: 'Focus',
@@ -104,7 +104,7 @@
     shelfAll: 'All',
     shelfNoModel: 'No model needed',
     shelfShown: (n, total) => `Showing ${n} of ${total} tutorials`,
-    shelfFullSearch: 'Search inside all 311 sections',
+    shelfFullSearch: 'Search inside all 322 sections',
     shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 276 tutorial sections instead.`,
     shelfReset: 'Reset filter',
     // BYOK Web Assistant entry
@@ -116,10 +116,10 @@
     // Default phase labels for homepage guides fallback before nav-en.json loads
     phases: [
       { num: 'I', name: 'Collect', range: [0, 6] },
-      { num: 'II', name: 'Read', range: [6, 17] },
-      { num: 'III', name: 'Organise', range: [17, 21] },
-      { num: 'IV', name: 'Write', range: [21, 29] },
-      { num: 'V', name: 'Follow', range: [29, 37] },
+      { num: 'II', name: 'Read', range: [6, 18] },
+      { num: 'III', name: 'Organise', range: [18, 22] },
+      { num: 'IV', name: 'Write', range: [22, 30] },
+      { num: 'V', name: 'Follow', range: [30, 38] },
     ],
   } : {
     chip: label => '收录：' + label,
@@ -140,7 +140,7 @@
     toLight: '切换到浅色纸面',
     shelfOpen: '全部教程',
     shelfClose: '收起教程目录',
-    searchPlaceholder: '检索 37 篇教程、311 个小节、工具与问答…',
+    searchPlaceholder: '检索 38 篇教程、322 个小节、工具与问答…',
     searchClear: '清空搜索',
     searchLoading: '正在载入索引…',
     searchFailed: '检索索引需在构建后的站点中加载。',
@@ -158,7 +158,7 @@
       ['idea', '理念'],
     ],
     popular: ['Zotero', '影响因子', 'Word 修订', 'MCP', '思维导图', '引文核查', '不需要模型', '快捷键'],
-    allTutorials: '全部 37 篇教程',
+    allTutorials: '全部 38 篇教程',
     railFilter: '筛选教程…',
     railEmpty: '没有匹配的教程',
     focusOn: '专注阅读',
@@ -193,8 +193,8 @@
     shelfAll: '全部',
     shelfNoModel: '无需模型',
     shelfShown: (n, total) => `显示 ${n} / ${total} 篇教程`,
-    shelfFullSearch: '在 311 个小节正文里全文检索',
-    shelfEmptyText: q => `37 篇教程标题和简介里没有找到「${q}」，可以到全部 311 个小节正文里检索。`,
+    shelfFullSearch: '在 322 个小节正文里全文检索',
+    shelfEmptyText: q => `38 篇教程标题和简介里没有找到「${q}」，可以到全部 322 个小节正文里检索。`,
     shelfReset: '显示全部',
     askFab: '助手',
     askFabBusy: '回答中…',
@@ -203,10 +203,10 @@
     askFromSearchTag: '网页 API →',
     phases: [
       { num: '一', name: '收集', range: [0, 6] },
-      { num: '二', name: '阅读', range: [6, 17] },
-      { num: '三', name: '整理', range: [17, 21] },
-      { num: '四', name: '写作', range: [21, 29] },
-      { num: '五', name: '跟进', range: [29, 37] },
+      { num: '二', name: '阅读', range: [6, 18] },
+      { num: '三', name: '整理', range: [18, 22] },
+      { num: '四', name: '写作', range: [22, 30] },
+      { num: '五', name: '跟进', range: [30, 38] },
     ],
   };
 
@@ -1484,7 +1484,7 @@
       if (box.top < 80 || box.bottom > innerHeight - 40) mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }));
 
-    // 4. Homepage 37 tutorials (.guides) — calm 5-phase tabbed showcase
+    // 4. Homepage 38 tutorials (.guides) — calm 5-phase tabbed showcase
     const guides = $('.guides');
     if (guides) {
       const guideLinks = $$('a', guides);

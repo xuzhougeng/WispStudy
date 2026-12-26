@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/webslides.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/webslides.html">
+<title>讲文献时点一下就看到原文：网页幻灯片 · Wisp Study 教程</title>
+<meta name="description" content="用 /webslides 把一篇文献做成在浏览器里放映的幻灯片：点一条要点或一张图，旁边打开 PDF 的那一页，原句已经标成高亮；4:3 和 16:9 的屏幕都铺满，右上角调字号、换模板，课后模式连成一页往下滚，带讲稿和拓展内容，整个文件夹可以发给学生。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/webslides.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>阅读</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 17　·　阅读</p>
+    <h1>讲文献时点一下就看到原文：网页幻灯片</h1>
+    <p class="lead">下周的课上要讲一篇论文，学生总会问「这句话原文是怎么说的」。本篇把一篇文献做成在浏览器里放映的幻灯片：点一条要点，旁边打开 PDF 的那一页，依据的原句已经标成高亮；点一张图，翻到它在论文里的位置。教室的 4:3 投影仪和会议室的 16:9 屏幕都铺满，下课后把整个文件夹发给学生，他们切到「课后模式」往下滚着读。要在 PowerPoint 里接着改的，用<a href="slides.html">上一篇</a>的 <code>/slides</code>。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>给本科生讲一篇拟南芥毛状体单细胞核图谱，40 分钟，重点是几个发育阶段怎么分出来的。</dd></div>
+      <div><dt>需要</dt><dd>v0.44.0 或以后的版本；一篇带 PDF 的文献，PDF 里的文字能选中；一个在「设置 › AI」里配置好的模型服务；放映的电脑上有浏览器。</dd></div>
+      <div><dt>用时</dt><dd>约 10 分钟，其中助手写幻灯片不到两分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">先收下要讲的图</a></li>
+        <li><a href="#s2">输入 /webslides，说清讲给谁</a></li>
+        <li><a href="#s3">点要点，点图，看到原文</a></li>
+        <li><a href="#s4">换一块屏幕：4:3、16:9 和字号</a></li>
+        <li><a href="#s5">四种模板</a></li>
+        <li><a href="#s6">课后模式和拓展内容</a></li>
+        <li><a href="#s7">发给学生</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>先收下要讲的图</h2>
+        <p>要讲的是 2026 年发表在 BMC Plant Biology 上的 Comprehensive insights into the development of arabidopsis trichomes by single-nucleus RNA-seq，全文 16 页，库里已存了 PDF。在列表上方搜索 <code>trichomes</code>，点这一篇，切到「PDF」。</p>
+        <p>和做 PowerPoint 时一样，幻灯片里的图只从图片库里来。这篇的图都要用，不必一张张框：点工具栏「导图」右边的「图片」，旁边开出一栏，列出这篇 PDF 里找到的 6 张图。点栏头的「全部收藏」，图号、图注和页码跟着一起存好。只想要其中几张，就点那张图下面的星形；找得不对的，像<a href="slides.html#s1">上一篇第 1 节</a>那样自己框。</p>
+
+        <figure class="shot">
+          <img src="../img/t/webslides-01-collect.jpg" width="1372" height="870" loading="lazy" alt="文献打开在 PDF 上，右边是「图片」一栏，栏头写着 6 张图和「全部收藏」；下面是 Fig. 1，写着第 3 页和图注的第一句，图号右边有收藏用的星形，再下面是下一张图。">
+          <figcaption><b>图 1</b>　「图片」一栏列出 PDF 里的图。「全部收藏」把 6 张一次收进图片库。</figcaption>
+        </figure>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>输入 /webslides，说清讲给谁</h2>
+        <p>切到「提问」，输入 <code>/webslides</code>，后面写上模板和要求。写清讲给谁、讲多久、重点在哪，助手会照着分配每一页的时间：</p>
+        <blockquote><cite>提问</cite><p>/webslides 课堂模板，给本科生讲 40 分钟；讲清楚毛状体的几个发育阶段是怎么分出来的</p></blockquote>
+        <p>助手先读文献，查图片库里收了哪些图，说出打算怎么排，再动手写。</p>
+
+        <figure class="shot">
+          <img src="../img/t/webslides-02-ask.jpg" width="1372" height="870" loading="lazy" alt="单篇文献的「提问」：问题是 /webslides 课堂模板，给本科生讲 40 分钟；讲清楚毛状体的几个发育阶段是怎么分出来的。助手读取文献、查询图片库，说图片库里已收藏 Fig. 1–6，课件将做成 12 页，包含标题页、4 页分节页和 7 页讲授内容。右边是这篇的 PDF。">
+          <figcaption><b>图 2</b>　助手查到收藏的 6 张图，先说清打算：12 页，时间主要留给「阶段是怎么定的」。</figcaption>
+        </figure>
+
+        <p>写好以后弹出保存对话框，选一个位置。得到的不是一个文件，是一个文件夹：里面有一个网页，和一个 <code>papers</code> 文件夹，放着这篇 PDF 的副本。库里的 PDF 不会改动。</p>
+        <p>助手接着报告结果，这几个数字值得看一眼：本例共 12 页，放了 6 处图（Fig. 4 分在两页讲，Fig. 2 没有用），27 条要点全部能点到原文，没有哪一句是在 PDF 里没逐字找到的。有找不到的，助手会列出来，那几条只能翻到页，要自己核对。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>点要点，点图，看到原文</h2>
+        <p>双击文件夹里的网页，它在浏览器里打开。方向键、空格和翻页笔都能翻页，按 <kbd>F</kbd> 全屏。翻到第 8 页，这一页讲三个阶段的名字从哪里来。学生问「GL1 只在 C16 表达，原文是这么说的吗」，点一下那条要点：</p>
+
+        <figure class="shot">
+          <img src="../img/t/webslides-03-point.jpg" width="1372" height="772" loading="lazy" alt="浏览器里的幻灯片第 8 页，标题是「结果二：三阶段命名依赖排序与标记表达」。左边第三条要点「GL1 的表达局限于 C16，而 MYB106 在 C16、C12 表达并在 C10 缺失」标成黄色；右边打开了 PDF 的第 8 页，几句原文标着黄色高亮，顶上一行写着 Chen et al., 2026 · p.8 和依据的原句。">
+          <figcaption><b>图 3</b>　点第三条要点，右边打开 PDF 第 8 页。点过的要点也标成黄色，上方那一行写着它依据的原句。</figcaption>
+        </figure>
+
+        <p>这一页上有好几条要点的依据，所以高亮不止一处；要找的是哪一句，看 PDF 上方那一行。按 <kbd>Esc</kbd> 或点一下空白处，PDF 收起，接着讲。</p>
+        <p>图也能点。点 Fig. 4，翻到它所在的第 9 页，外面有一个方框：</p>
+
+        <figure class="shot">
+          <img src="../img/t/webslides-04-figure.jpg" width="1372" height="772" loading="lazy" alt="同一页幻灯片，右边的 PDF 翻到第 9 页，整张 Fig. 4 外面有一圈红色方框，上方写着 Chen et al., 2026 · Fig. 4 · p.9。">
+          <figcaption><b>图 4</b>　点图，翻到它在论文里的那一页。投影上看不清的小图，在 PDF 里放大了讲。</figcaption>
+        </figure>
+
+        <aside class="note"><b>提示</b>PDF 由浏览器自带的阅读器打开，本例用的是 Chrome。用别的浏览器，上课前先点几条试试能不能翻到那一页；翻不到时，点 PDF 上方的「在新标签页打开」。</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>换一块屏幕：4:3、16:9 和字号</h2>
+        <p>同一份网页，拿到教室的 4:3 投影仪和试讲会议室的 16:9 屏幕上都是铺满的：文字用多大、图留多宽，按当时的窗口现排，不用做两份。坐在后排的看不清，点右上角的「A+」，或者按 <kbd>+</kbd>：</p>
+
+        <figure class="shot">
+          <img src="../img/t/webslides-05-sizes.jpg" width="1372" height="526" loading="lazy" alt="同一页幻灯片在 4:3 的窗口里的两种样子：左边是原来的字号，四条要点和图都在一屏里；右边点了三次 A+，字大了一圈，第三条要点以下要滚动才看得到。">
+          <figcaption><b>图 5</b>　4:3 的屏幕。右边点了三次「A+」：字大了，最下面的要点要滚动才看得到。</figcaption>
+        </figure>
+
+        <p>放大到一屏放不下时，要点那一栏可以滚动。「A−」缩小，「A」回到原来的大小。</p>
+        <p>讲的时候还用得上几个键：输入页码再按 <kbd>Enter</kbd> 跳到那一页，<kbd>G</kbd> 看总览，<kbd>N</kbd> 显示讲稿。讲稿就显示在这个窗口里，投影时学生也看得到，适合自己先练一遍。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>四种模板</h2>
+        <p>右上角的下拉框换模板，内容不变，随时可以换：</p>
+
+        <figure class="shot">
+          <img src="../img/t/webslides-06-looks.jpg" width="1372" height="785" loading="lazy" alt="同一页幻灯片的四种模板：左上「默认」，白底蓝色短线；右上「课堂」，米色底，页顶一排各部分的名字，正在讲的「主要结果」是深红色；左下「深色」，黑底白字；右下「期刊」，衬线字体，标题下有一条细线。">
+          <figcaption><b>图 6</b>　同一页的四种模板：默认、课堂、深色、期刊。</figcaption>
+        </figure>
+
+        <ul>
+          <li><strong>默认</strong>：白底，适合组会。</li>
+          <li><strong>课堂</strong>：页顶列出各部分，讲到哪一部分就亮哪一个，学生走神回来也知道讲到了哪里。</li>
+          <li><strong>深色</strong>：黑底，适合暗的会议室。</li>
+          <li><strong>期刊</strong>：衬线字体，像读论文。</li>
+        </ul>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>课后模式和拓展内容</h2>
+        <p>学生复习时不想一页一页地翻。点右上角的「课后模式」，所有页连成一页，从上往下滚；手机上打开网页，直接就是这个样子。这时每一页的下面多了两样东西：讲稿，和放映时不显示的「拓展内容」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/webslides-07-read.jpg" width="1372" height="772" loading="lazy" alt="课后模式：Fig. 4 的图注下面是这一页的讲稿，再下面一个浅红色的框是「拓展内容」，第一条带着 Chen et al., 2026 · p.8 的出处，第二条注明是补充教学背景，非本文实验结果，最后是一个复习问题；接着就是下一页「结果三」。右上角的按钮变成「回到放映」。">
+          <figcaption><b>图 7</b>　课后模式：图下面是讲稿，框里是「拓展内容」。</figcaption>
+        </figure>
+
+        <p>拓展内容是给课后自己读的：背景知识、方法细节、值得接着想的问题。出自论文的带着出处，不是出自论文的，这次助手都写明了「补充教学背景（非本文实验结果）」。最后一页的拓展内容里还有一条提醒：论文的背景一节写的是 31 天，结果和图注里是 30 天。对照原文，确实如此。</p>
+        <p>想多给一些，在同一次对话里接着说，让它重做一份，例如「拓展内容里加上内复制是什么、怎么测 DNA 含量」。</p>
+        <aside class="note warn"><b>注意</b>发给学生之前，把讲稿和拓展内容通读一遍。它们是模型写的：带出处的可以点开对照，标着「补充」的没有原文可对，要靠你把关。讲稿里有「用时 9 分钟，这是核心页」这样写给老师的话，学生在课后模式里也会看到。</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>发给学生</h2>
+        <p>把整个文件夹压缩了发出去，本例压缩前约 17 MB。对方不用装 Wisp Study，但有两件事要说清：</p>
+        <ul>
+          <li><strong>先解压，再打开网页</strong>。在压缩包里直接双击，网页找不到旁边的 PDF，点要点就打不开原文。</li>
+          <li><strong>网页和 <code>papers</code> 文件夹要放在一起</strong>。只发网页，字和图都在，但点不到原文。</li>
+        </ul>
+        <p>文件夹里是论文全文，发之前先确认可以分享。开放获取的论文一般在第一页写着许可，各家不一样：本例这篇是 CC BY-NC-ND，限制商业使用，也不允许传播改编过的版本。不能分享全文时，在课上放映就好，论文给学生一个 DOI。</p>
+        <p>只想发一段问答或自己的笔记，不用做成幻灯片，见<a href="notes.html#s7">读时留下的话收在一处</a>的第 7 节。</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>在 PDF 旁的「图片」一栏点「全部收藏」，图就能进幻灯片；没有收藏的图不会出现。</li>
+          <li><code>/webslides</code> 后面写上模板、讲给谁、讲多久、重点在哪；得到一个文件夹，里面是网页和带高亮的 PDF 副本。</li>
+          <li>点要点或图，旁边翻到 PDF 的那一页；<kbd>Esc</kbd> 或点空白处收起。</li>
+          <li>4:3 和 16:9 都铺满；右上角「A+」调字号，下拉框换模板。</li>
+          <li>「课后模式」连成一页往下滚，带讲稿和「拓展内容」；发出去之前自己通读一遍。</li>
+          <li>分享时发整个文件夹，对方先解压；里面是论文全文，确认可以分享再发。</li>
+          <li>下一步：把问题扩大到整个文献库，见<a href="ask.html">向整个文献库提问</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="slides.html"><small>上一篇 · 16</small><strong>把一篇文献讲成组会幻灯片</strong></a>
+    <a class="next" href="ask.html"><small>下一篇 · 18</small><strong>向整个文献库提问</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 26 日在 macOS 上用 v0.44.0 的一次实际操作，文献库是示例数据，PDF 是真实的论文。幻灯片由 GPT-6.1 Sol 写成，经本机的网关调用；模型每次写的不一样，你照做时页数、措辞和要点的条数会有出入，步骤是一样的。放映的截图是在 Chrome 里截的，图 5 和图 6 各由几张拼成。Firefox、Edge 和 Windows 上没有试过。</p>
+      <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>

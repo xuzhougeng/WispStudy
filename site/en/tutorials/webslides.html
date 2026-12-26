@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/webslides.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/webslides.html">
+<title>Slides that open the paper when you click: web slides · Wisp Study tutorials</title>
+<meta name="description" content="Use /webslides to turn a paper into slides shown in a browser: click a point or a figure and the PDF opens beside it at that page, the sentence already highlighted. It fills 4:3 and 16:9 screens, changes text size and template from the top right, and has a reading mode with notes and further reading; send students the whole folder.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/webslides.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Read</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 17 · Read</p>
+    <h1>Slides that open the paper when you click: web slides</h1>
+    <p class="lead">You teach a paper next week, and students always ask “what does the paper actually say there?” This tutorial turns a paper into slides shown in a browser. Click a point and the PDF opens beside it at that page, the sentence it rests on already highlighted; click a figure and you are at its place in the paper. The slides fill the 4:3 projector of a classroom and the 16:9 screen of a meeting room, and after class you send students the whole folder, which they can scroll through as one page. For slides to go on editing in PowerPoint, use <code>/slides</code> in the <a href="slides.html">previous tutorial</a>.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>A 40-minute class for undergraduates on a single-nucleus atlas of Arabidopsis trichomes, mainly on how its stages of development were told apart.</dd></div>
+      <div><dt>You need</dt><dd>v0.44.0 or later; a paper with a PDF whose text can be selected; a model provider set up in “Settings › AI”; a browser on the computer you present from.</dd></div>
+      <div><dt>Time</dt><dd>About 10 minutes, of which the assistant writes for less than two.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Keep the figures first</a></li>
+        <li><a href="#s2">Type /webslides and say who it is for</a></li>
+        <li><a href="#s3">Click a point, click a figure, see the paper</a></li>
+        <li><a href="#s4">Another screen: 4:3, 16:9 and text size</a></li>
+        <li><a href="#s5">Four templates</a></li>
+        <li><a href="#s6">Read mode and further reading</a></li>
+        <li><a href="#s7">Send it to students</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Keep the figures first</h2>
+        <p>The paper is Comprehensive insights into the development of arabidopsis trichomes by single-nucleus RNA-seq, BMC Plant Biology, 2026, 16 pages, with its PDF in the library. Search for <code>trichomes</code> above the list, click the paper and go to “PDF”.</p>
+        <p>As with PowerPoint slides, figures come only from the figure library. All of this paper's figures are wanted, so there is no need to cut them one by one: click “Figures”, to the right of “Map” in the toolbar, and a column opens with the 6 figures found in this PDF. Click “Keep all” at its top, and number, caption and page are kept with each. For only some of them, click the star under a figure; for one that was found wrongly, cut it yourself as in <a href="slides.html#s1">section 1 of the previous tutorial</a>.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/webslides-01-collect.jpg" width="1372" height="870" loading="lazy" alt="The paper open on its PDF, with the Figures column at the right: its head says 6 figures and Keep all (in Chinese); below is Fig. 1 with page 3 and the first sentence of its caption, a star to keep it, and the next figure under it.">
+          <figcaption><b>Figure 1.</b> The Figures column lists the figures of the PDF. “Keep all” puts all 6 into the figure library at once.</figcaption>
+        </figure>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Type /webslides and say who it is for</h2>
+        <p>Go to “Ask” and type <code>/webslides</code>, followed by the template and what you want. Say who it is for, how long it is and what matters most, and the assistant divides the time between the slides:</p>
+        <blockquote><cite>Question</cite><p>/webslides Classroom template, 40 minutes for undergraduates; make clear how the stages of trichome development were told apart</p></blockquote>
+        <p>The assistant reads the paper, looks up which figures are kept, says how it means to arrange the slides, and then writes them.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/webslides-02-ask.jpg" width="1372" height="870" loading="lazy" alt="The Ask tab of the paper (the Chinese interface): the question with /webslides; the assistant has read the paper and looked in the figure library, and says that Fig. 1–6 are kept and that there will be 12 slides, a title, 4 section slides and 7 with content. The PDF is at the right.">
+          <figcaption><b>Figure 2.</b> The assistant finds the 6 figures and says what it plans: 12 slides, most of the time for how the stages were defined. In the run shown the question was in Chinese, and so are the slides.</figcaption>
+        </figure>
+
+        <p>When the slides are written, a save dialog opens; choose a place. What you get is a folder, not a file: a web page, and a folder <code>papers</code> with a copy of the PDF. The PDF in your library is not changed.</p>
+        <p>The assistant then reports, and its numbers are worth a look. Here there were 12 slides with 6 figures on them (Fig. 4 is on two slides, Fig. 2 was not used), all 27 points lead to the paper, and no quoted sentence was missing from the PDF. If some are, the assistant lists them: those points lead only to the page, and are yours to check.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Click a point, click a figure, see the paper</h2>
+        <p>Double-click the web page in the folder and it opens in the browser. The arrow keys, the space bar and a presenter turn the slides; <kbd>F</kbd> is full screen. Slide 8 is about where the names of the three stages come from. A student asks whether the paper really says that GL1 is expressed only in C16. Click that point:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/webslides-03-point.jpg" width="1372" height="772" loading="lazy" alt="Slide 8 in the browser. At the left the third point, that GL1 is limited to C16 while MYB106 is expressed in C16 and C12 and absent from C10, is marked yellow; at the right the PDF is open at page 8 with several sentences highlighted, and a line above it reads Chen et al., 2026 · p.8 and the sentence the point rests on.">
+          <figcaption><b>Figure 3.</b> A click on the third point opens page 8 of the PDF. The point is marked too, and the line above the PDF gives the sentence it rests on.</figcaption>
+        </figure>
+
+        <p>This page holds the sentences of several points, so there is more than one highlight; the line above the PDF tells you which one to look for. <kbd>Esc</kbd>, or a click on an empty spot, closes the PDF and you go on.</p>
+        <p>Figures can be clicked too. A click on Fig. 4 leads to page 9, with a box around it:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/webslides-04-figure.jpg" width="1372" height="772" loading="lazy" alt="The same slide with the PDF at page 9: a red box around the whole of Fig. 4, and above it Chen et al., 2026 · Fig. 4 · p.9.">
+          <figcaption><b>Figure 4.</b> A click on a figure leads to its page in the paper. Panels too small to read on the projector can be enlarged in the PDF.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>The PDF is shown by the browser's own reader; Chrome was used here. With another browser, click a few points before class to see that they reach the page; if they do not, use “Open in a new tab” above the PDF.</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Another screen: 4:3, 16:9 and text size</h2>
+        <p>The same web page fills the 4:3 projector of a classroom and the 16:9 screen of a meeting room: the size of the text and the width of the figure are worked out for the window it is in, so there is no second version to make. If the back row cannot read it, click “A+” at the top right, or press <kbd>+</kbd>:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/webslides-05-sizes.jpg" width="1372" height="526" loading="lazy" alt="The same slide twice in a 4:3 window: at the left in its own size, with four points and the figure on one screen; at the right after three clicks on A+, with larger text, where the points after the third have to be scrolled to.">
+          <figcaption><b>Figure 5.</b> A 4:3 screen. At the right, after three clicks on “A+”: the text is larger, and the last points have to be scrolled to.</figcaption>
+        </figure>
+
+        <p>When the text no longer fits, the points scroll. “A−” makes it smaller and “A” goes back to the size it had.</p>
+        <p>A few more keys help while you talk: type a slide's number and press <kbd>Enter</kbd> to go to it, <kbd>G</kbd> for the overview, <kbd>N</kbd> for the notes. The notes appear in this same window, so students see them on the projector; they are for practising beforehand.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Four templates</h2>
+        <p>The menu at the top right changes the template, at any time, with the content as it was:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/webslides-06-looks.jpg" width="1372" height="785" loading="lazy" alt="One slide in four templates: Default at the top left, white with a short blue line; Classroom at the top right, cream, with the parts of the talk along the top and the present one in dark red; Dark at the bottom left, white on black; Journal at the bottom right, in a serif face with a thin line under the title.">
+          <figcaption><b>Figure 6.</b> One slide in the four templates: Default, Classroom, Dark, Journal.</figcaption>
+        </figure>
+
+        <ul>
+          <li><strong>Default</strong>: white, for group meetings.</li>
+          <li><strong>Classroom</strong>: the parts of the talk stand along the top with the present one lit, so a student who lost the thread sees where you are.</li>
+          <li><strong>Dark</strong>: black, for a dark room.</li>
+          <li><strong>Journal</strong>: a serif face, like reading a paper.</li>
+        </ul>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Read mode and further reading</h2>
+        <p>Students going over it again do not want to turn slides one by one. Click “Read” at the top right, and all the slides become one page to scroll; on a phone the web page opens like this by itself. Under each slide there are now two more things: the notes, and further reading that is not shown while you present.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/webslides-07-read.jpg" width="1372" height="772" loading="lazy" alt="Read mode: under the caption of Fig. 4 come the notes of this slide, then a pale red box with further reading. Its first item has the source Chen et al., 2026 · p.8, the second says it is background and not a result of this paper, and it ends with a question for review; the next slide follows. The button at the top right now goes back to presenting.">
+          <figcaption><b>Figure 7.</b> Read mode: the notes under the figure, and further reading in the box.</figcaption>
+        </figure>
+
+        <p>Further reading is for after class: background, details of the methods, questions worth thinking about. What comes from the paper has its source; what does not, the assistant marked this time as “background for teaching, not a result of this paper”. On the last slide it also pointed out that the paper's Background says 31 days where the results and captions say 30. Held against the paper, that is so.</p>
+        <p>To give more, go on in the same conversation and have it made again, for example “in the further reading, add what endoreplication is and how DNA content is measured”.</p>
+        <aside class="note warn"><b>Note</b>Read the notes and the further reading through before you send them. A model wrote them: what has a source can be opened and compared, what is marked as background has nothing to compare it with and depends on you. The notes also hold words meant for the teacher, such as “9 minutes, this is the main slide”, and students see them in read mode.</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>Send it to students</h2>
+        <p>Compress the whole folder and send it; this one was about 17 MB before that. Nobody needs Wisp Study to open it, but tell them two things:</p>
+        <ul>
+          <li><strong>Unpack it first, then open the web page</strong>. Opened from inside the archive, the page cannot find the PDF beside it, and a click on a point does not reach the paper.</li>
+          <li><strong>Keep the web page and the folder <code>papers</code> together</strong>. The web page alone has all its text and figures, but nothing to click through to.</li>
+        </ul>
+        <p>The folder holds the full paper, so make sure you may share it. Open-access papers usually state their licence on the first page, and licences differ: this one is CC BY-NC-ND, which limits commercial use and does not allow passing on adapted versions. If the full text may not be shared, present it in class and give students the DOI.</p>
+        <p>To send only an answer or your own notes, without slides, see section 7 of <a href="notes.html#s7">What you left while reading, in one place</a>.</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>“Keep all” in the Figures column beside the PDF makes the figures available to slides; a figure that was not kept does not appear.</li>
+          <li>After <code>/webslides</code> write the template, who it is for, how long, and what matters most; you get a folder with a web page and a highlighted copy of the PDF.</li>
+          <li>Click a point or a figure and the PDF opens at its page; <kbd>Esc</kbd> or a click on an empty spot closes it.</li>
+          <li>It fills 4:3 and 16:9 screens; “A+” at the top right enlarges the text, and the menu changes the template.</li>
+          <li>“Read” makes one page to scroll, with the notes and further reading; read it through before you send it.</li>
+          <li>Share the whole folder, and have it unpacked first; it holds the full paper, so make sure you may share it.</li>
+          <li>Next: ask the whole library, see <a href="ask.html">Ask the whole library, and check the answers</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="slides.html"><small>Previous · 16</small><strong>Turn a paper into lab-meeting slides</strong></a>
+    <a class="next" href="ask.html"><small>Next · 18</small><strong>Ask the whole library, and check the answers</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page can do (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots and numbers come from one real run on December 26, 2026 on macOS with v0.44.0 and the Chinese interface, so the pictures show Chinese; there are no English pictures of this tutorial yet. The library is demo data and the PDF a real paper. GPT-6.1 Sol wrote the slides, called through a local gateway; a model writes something different each time, so the number of slides and points and the wording will differ when you follow along, but the steps are the same. The slides were shown in Chrome, and Figures 5 and 6 are each put together from several pictures. Firefox, Edge and Windows were not tried.</p>
+      <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>
