@@ -341,6 +341,20 @@ struct TextLayoutInner {
     look_up: Option<Hitbox>,
 }
 
+/// quiet.md: where the last line of a text shaped with `line_clamp` passes `width`, in bytes of the text; `None` when it fits.
+fn clamped_end(lines: &[WrappedLine], width: Pixels) -> Option<usize> {
+    let mut start = 0;
+    for line in lines {
+        let layout = &line.unwrapped_layout;
+        let from = line.wrap_boundaries.last().map_or(crate::px(0.), |at| layout.runs[at.run_ix].glyphs[at.glyph_ix].position.x);
+        if layout.width - from > width {
+            return Some(start + layout.index_for_x(from + width).unwrap_or(layout.len));
+        }
+        start += layout.len + 1;
+    }
+    None
+}
+
 impl TextLayout {
     fn layout(
         &self,
@@ -440,7 +454,12 @@ impl TextLayout {
                                 lines.iter().any(|line| line.size(line_height).width > width)
                             })
                         });
-                    if !too_wide || tries >= 24 {
+                    // quiet.md: with `line_clamp` the last line allowed is not wrapped again and ran on past the width: lines
+                    // that break at words hold less than `truncate_line` counts on. It is cut where that line ends.
+                    let over = wrap_width
+                        .filter(|_| text_style.line_clamp.is_some() && truncate_width.is_some())
+                        .and_then(|width| clamped_end(shaped.as_ref()?, width));
+                    if (!too_wide && over.is_none()) || tries >= 24 {
                         break shaped;
                     }
                     let kept = if cut {
@@ -448,9 +467,12 @@ impl TextLayout {
                     } else {
                         &text
                     };
-                    let Some((last, _)) = kept.char_indices().next_back() else {
+                    let Some((mut last, _)) = kept.char_indices().next_back() else {
                         break shaped;
                     };
+                    if let Some(over) = over {
+                        last = last.min(kept.floor_char_boundary(over));
+                    }
                     let shorter = SharedString::from(format!("{}{}", &kept[..last], truncation_suffix));
                     runs = whole_runs.clone();
                     crate::update_runs_after_truncation(&shorter, &truncation_suffix, &mut runs);

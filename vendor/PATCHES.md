@@ -68,6 +68,7 @@ diff -ru $R/pdf-extract-0.9.0/src vendor/pdf-extract/src
 | 37 | `platform/windows/util.rs` | `load_cursor`：`OpenHand`、`ClosedHand` 用系统的四向箭头（`IDC_SIZEALL`），原来落到普通箭头 | Windows 没有张开和握住的手；能拖的地方、正在拖的时候指针要说出来（拖动换位、浮动的对话、放大后的图、手形工具） |
 | 38 | `elements/div.rs`、`elements/list.rs` | 能上下滚动、内容又比自己高的容器和列表，收到滚轮事件时调用 `window.prevent_default()` | 发一个长度为 0 的滚轮事件，从 `DispatchEventResult::default_prevented` 就知道那个位置有没有东西可以滚：中键滚动（`src/autoscroll.rs`）只在有的地方开始 |
 | 39 | `platform/mac/platform.rs` | `CursorStyle::None` 用一个 1 像素的透明指针（`empty_cursor`），原来是 `setHiddenUntilMouseMoves` | 原来鼠标每动一下，上一个指针都会露出来，直到下一帧再藏起来。中键滚动时指针由窗口自己画 |
+| 40 | `elements/text.rs` | 限定行数又带省略号的文字（`line_clamp` + `text_ellipsis`）排完版后，如果最后一行比给的宽度宽，就从那一行到头的地方截断、补上省略号重排，直到放得下（`clamped_end`，和第 28 条同一个循环） | `truncate_line` 按「行宽 × 行数」截断，没算上按词换行时每行末尾空出来的地方；最后一行不再换行，伸到框外被切掉半个字，省略号也看不到（配引用卡片里的题目和原句） |
 
 
 ## taffy 0.9.0

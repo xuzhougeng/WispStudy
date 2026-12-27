@@ -712,10 +712,11 @@ impl Workspace {
             };
             div().id("write-assist-where").flex_none().min_w_0().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(said).tooltip(ui::tip(tip))
         });
+        // The card is no taller than the room the panel has left: what it came to gives way and scrolls, the buttons under it stay in view.
         let card_el = div()
             .flex()
             .flex_col()
-            .flex_none()
+            .min_h_0()
             .w(px(width - 20.))
             .gap(px(8.))
             .mx(px(10.))
@@ -729,6 +730,7 @@ impl Workspace {
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap(px(6.))
                     .child(ui::icon(if card.cite.is_some() { "library" } else { "sparkle" }, 13., Theme::accent()))
@@ -747,9 +749,9 @@ impl Workspace {
             )
             // A request refused before it was sent has nothing to show.
             .children(body)
-            .when(!card.note.is_empty(), |d| d.child(div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_tertiary()).child(card.note.clone())))
-            .when(!card.error.is_empty(), |d| d.child(ui::error_line(t(&card.error))))
-            .children(actions)
+            .when(!card.note.is_empty(), |d| d.child(div().flex_none().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_tertiary()).child(card.note.clone())))
+            .when(!card.error.is_empty(), |d| d.child(div().flex_none().child(ui::error_line(t(&card.error)))))
+            .children(actions.map(|actions| actions.flex_none()))
             .children(self.render_assist_remembered(card, cx));
         Some(card_el.into_any_element())
     }
@@ -763,6 +765,7 @@ impl Workspace {
             div()
                 .id("write-assist-remembered")
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(4.))
                 .h(text_px(18.))
@@ -792,17 +795,25 @@ impl Workspace {
             .id("write-assist-body")
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .min_h_0()
             .max_h(px(380.))
             .overflow_y_scroll()
-            .child(label(t("原文")))
-            .child(div().px(px(10.)).py(px(8.)).rounded(px(8.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text_secondary()).child(before))
-            .child(div().flex().items_center().gap(px(6.)).child(label(match card.assist { Assist::Translate => t("译文"), Assist::Own(_) => t("结果"), _ => t("改后") })).children((done && !matches!(card.assist, Assist::Own(_))).then(|| lack_mark("write-assist-lack".into(), card, card.result.trim())).flatten()))
-            .child(if card.result.trim().is_empty() && card.busy {
-                div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(crate::mascot::inline("write-assist-wait", crate::mascot::Activity::Writing)).child(if card.note.is_empty() { t("正在写…") } else { "" })
-            } else {
-                div().text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()).child(after)
-            })
+            // As in `render_versions`: one column that keeps its height.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(px(8.))
+                    .child(label(t("原文")))
+                    .child(div().px(px(10.)).py(px(8.)).rounded(px(8.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text_secondary()).child(before))
+                    .child(div().flex().items_center().gap(px(6.)).child(label(match card.assist { Assist::Translate => t("译文"), Assist::Own(_) => t("结果"), _ => t("改后") })).children((done && !matches!(card.assist, Assist::Own(_))).then(|| lack_mark("write-assist-lack".into(), card, card.result.trim())).flatten()))
+                    .child(if card.result.trim().is_empty() && card.busy {
+                        div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(crate::mascot::inline("write-assist-wait", crate::mascot::Activity::Writing)).child(if card.note.is_empty() { t("正在写…") } else { "" })
+                    } else {
+                        div().text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()).child(after)
+                    }),
+            )
     }
 
     /// The versions of an answer, each with how it differs, what it lacks (a mark), a copy button, and a click that
@@ -888,6 +899,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(8.))
+            .min_h_0()
             .max_h(px(460.))
             .overflow_y_scroll()
             // What scrolls is one column that keeps its height: the versions are not squeezed into the room.

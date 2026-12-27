@@ -1639,7 +1639,7 @@
   "原始研究": "Original study",
   "这几句是作者对本文工作的说明，不需要配引用。": "These sentences describe the authors' own work and need no citation.",
   "模型没有选出可以直接引用的文献，但找到了转述这些内容的文献：出处是它们所引的文献。": "The model chose no paper to cite directly, but found papers that restate this: the sources are the works they cite.",
-  "勾选的是模型核对后认为可以引用的文献；每篇下面是它自己的原句，点一下可以取消或另选。": "The ticked papers are the ones the model takes to fit after checking; under each is a sentence of its own. Click to untick or to pick another.",
+  "勾选的是模型核对后认为可以引用的文献；每篇下面是它自己的原句，点一下可以取消或另选。勾好后点下面的「插入」，引用才会加到句末。": "The ticked papers are the ones the model takes to fit after checking; under each is a sentence of its own. Click to untick or to pick another. Nothing is cited until you click Insert below, which adds the citations at the sentence ends.",
   "看相近的": "Show similar papers",
   "在 PDF 里看这句原文": "See this sentence in the PDF",
   "打开这篇文献": "Open this paper",
