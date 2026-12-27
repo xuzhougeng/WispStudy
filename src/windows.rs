@@ -41,8 +41,9 @@ pub fn holder(library: &str, me: EntityId, cx: &mut App) -> Option<(AnyWindowHan
     })
 }
 
-fn options(bounds: WindowBounds, display_id: Option<DisplayId>) -> WindowOptions {
+fn options(bounds: WindowBounds, display_id: Option<DisplayId>, show: bool) -> WindowOptions {
     WindowOptions {
+        show,
         window_bounds: Some(bounds),
         display_id,
         app_id: Some(crate::APP_ID.into()),
@@ -55,10 +56,17 @@ fn options(bounds: WindowBounds, display_id: Option<DisplayId>) -> WindowOptions
 }
 
 /// The window the app starts with: where it stood when it was last seen (`frames.rs`), back where it was left
-/// (`start_session`), and the one that is handed the files the system opens with the app.
-pub fn open_first(inbox: async_channel::Receiver<Vec<PathBuf>>, cx: &mut App) {
-    let (bounds, display_id) = crate::frames::main_opening(cx);
-    let window = cx.open_window(options(bounds, display_id), |window, cx| cx.new(|cx| Workspace::new(true, window, cx))).expect("open window");
+/// (`start_session`), and the one that is handed the files the system opens with the app: `named` came with the start,
+/// others come through `inbox`. Started to read one PDF, the app shows that and not this window (`background::away`).
+pub fn open_first(named: Vec<PathBuf>, inbox: async_channel::Receiver<Vec<PathBuf>>, cx: &mut App) {
+    let (mut bounds, display_id) = crate::frames::main_opening(cx);
+    let quiet = crate::background::SUPPORTED && crate::open_file::one_to_read(&named);
+    if quiet {
+        crate::background::start_away();
+        // Filling the screen would show it: that waits until it is asked for (`background::come_front`).
+        if let WindowBounds::Fullscreen(stood) = bounds { bounds = WindowBounds::Windowed(stood) }
+    }
+    let window = cx.open_window(options(bounds, display_id, !quiet), |window, cx| cx.new(|cx| Workspace::new(true, window, cx))).expect("open window");
     window
         .update(cx, |workspace, window, cx| {
             let own = (window.window_handle(), cx.weak_entity());
@@ -66,7 +74,7 @@ pub fn open_first(inbox: async_channel::Receiver<Vec<PathBuf>>, cx: &mut App) {
             crate::background::watch(cx.entity(), true, window, cx);
             workspace.start_session(window, cx);
             // After the session is back: a file handed over at the start is what is read.
-            workspace.listen_for_files(inbox, window, cx);
+            workspace.listen_for_files(named, inbox, window, cx);
             // What other programs (`wisp`, an extension) wrote is taken up when the window comes back; they are told where `wisp` is.
             workspace.watch_outside(window, cx);
             #[cfg(debug_assertions)]
@@ -84,7 +92,7 @@ pub fn open_another(from: &Window, cx: &mut App) -> Option<Entity<Workspace>> {
         if let Ok(frame) = handle.update(cx, |_, window, cx| crate::frames::frame_of(window, cx)) { taken.push(frame) }
     }
     let (bounds, display_id) = crate::frames::another_opening(from, &taken, cx);
-    let window = cx.open_window(options(bounds, display_id), |window, cx| cx.new(|cx| Workspace::new(false, window, cx))).ok()?;
+    let window = cx.open_window(options(bounds, display_id, true), |window, cx| cx.new(|cx| Workspace::new(false, window, cx))).ok()?;
     window
         .update(cx, |workspace, window, cx| {
             let own = (window.window_handle(), cx.weak_entity());
@@ -160,7 +168,7 @@ impl Workspace {
             handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |workspace, cx| workspace.open_library(&library, window, cx));
-                    window.activate_window();
+                    crate::background::come_front(workspace.read(cx).first, window);
                 })
                 .ok();
         });

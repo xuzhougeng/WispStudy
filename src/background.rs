@@ -2,9 +2,17 @@
 //! the window does not quit. The window and everything under way in it (a
 //! screening run, an import, the scheduled searches that `watch_searches`
 //! looks at once a minute) stay as they are, only out of sight: on macOS the
-//! app is hidden and its Dock icon brings it back; on Windows the window is
-//! hidden and an icon in the notification area brings it back, restarts it or
+//! window leaves the screen and the app's Dock icon brings it back; on Windows the
+//! window is hidden and an icon in the notification area brings it back, restarts it or
 //! quits. ⌘Q (macOS) and the tray's 退出 quit. Elsewhere closing quits as before.
+//!
+//! The first window may be off the screen while a PDF is read in the reading window (`away`): put away before the PDF
+//! was opened, or never shown, the app having been started by the PDF (`start_away`). The reading window comes alone
+//! then, and only what asks for the first window brings it (`come_front`: the Dock, the tray, 打开主窗口, 主窗口 on the
+//! reading window). The last PDF closed, the app is as it was: in the background, or, with 后台 off, gone (`left_alone`).
+//!
+//! A window that closes leaves the screen first (`out`), and what is to be kept or cleared away is done after that
+//! (`GONE`), so nothing of it is waited for with the window standing there.
 //!
 //! Quitting while the assistant answers (closing the window without 后台, ⌘Q, the tray's 退出) asks first: the
 //! answer would be cut off. What it did is kept, and the conversation offers to go on when it is opened again.
@@ -12,18 +20,43 @@
 
 use gpui::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-actions!(app, [Quit, HideApp, HideOthers, ShowAll]);
+actions!(app, [Quit, HideApp, HideOthers, ShowAll, ShowMain]);
+
+/// How long a window that leaves the screen has to be gone before what its closing brings is done.
+pub const GONE: Duration = Duration::from_millis(60);
+
+/// The first window is off the screen: put away, or not shown yet.
+static AWAY: AtomicBool = AtomicBool::new(false);
+/// It was not shown since the start: whether it is to fill the screen is settled when it first comes.
+static UNSEEN: AtomicBool = AtomicBool::new(false);
+
+pub fn away() -> bool {
+    AWAY.load(Ordering::SeqCst)
+}
+
+/// The first window is in front, however it came there.
+pub fn seen() {
+    AWAY.store(false, Ordering::SeqCst)
+}
+
+/// The app was started to read a PDF: its first window is made and not shown.
+pub fn start_away() {
+    AWAY.store(true, Ordering::SeqCst);
+    UNSEEN.store(true, Ordering::SeqCst);
+}
 
 /// Whether this platform has a place for an app without a window to come back from.
 pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// The app-wide part, before any window opens: the app menu's actions.
 pub fn install(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| quit(cx, |cx| cx.quit()));
+    cx.on_action(|_: &Quit, cx| quit(cx, leave));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &ShowMain, cx| show_main(cx));
 }
 
 /// macOS: the Dock icon of a hidden app (or the app launched again) brings the window back.
@@ -40,6 +73,7 @@ pub fn set_menus(cx: &mut App) {
         items: vec![
             MenuItem::action(t("设置…"), crate::shortcuts::ShowSettings),
             MenuItem::action(t("新建窗口"), crate::shortcuts::NewWindow),
+            MenuItem::action(t("打开主窗口"), ShowMain),
             MenuItem::separator(),
             MenuItem::action(t("隐藏 Wisp Study"), HideApp),
             MenuItem::action(t("隐藏其他"), HideOthers),
@@ -48,6 +82,8 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action(t("退出 Wisp Study"), Quit),
         ],
     }]);
+    // With a PDF being read, a click on the Dock icon brings that and not the window put away: its menu has the way there.
+    cx.set_dock_menu(vec![MenuItem::action(t("打开主窗口"), ShowMain)]);
 }
 
 /// The fixed keys of the app menu, added to every rebuild of the bindings.
@@ -60,8 +96,8 @@ pub fn bindings() -> Vec<KeyBinding> {
 /// the window puts the app away instead of quitting while the setting says so.
 pub fn watch(workspace: Entity<crate::app::Workspace>, first: bool, window: &mut Window, cx: &mut App) {
     set_menus(cx);
-    #[cfg(target_os = "windows")]
     if first {
+        #[cfg(target_os = "windows")]
         tray::start(window, cx);
         cx.set_global(Main(workspace.downgrade()));
     }
@@ -80,22 +116,111 @@ pub fn should_close(workspace: &Entity<crate::app::Workspace>, first: bool, wind
                 window.remove_window();
             }).ok();
         };
-        if ask(workspace.read(cx).answering(), Ends::Window, window, cx, close) { return false }
-        workspace.update(cx, |workspace, cx| workspace.wind_up(cx));
-        return true;
+        if ask(workspace.read(cx).answering(), Ends::Window, window, cx, close.clone()) { return false }
+        out(window, cx);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(GONE).await;
+            cx.update(close).ok();
+        })
+        .detach();
+        return false;
     }
     let keep = workspace.read(cx).settings.keep_running;
-    // Put away, the window would come back on a PDF that was looked at and done with.
-    if SUPPORTED && keep { workspace.update(cx, |workspace, cx| workspace.leave_glance(window, cx)) }
     // Closed, the app quits, the windows opened beside this one with it: not before the person said so while an
     // answer is under way in any of them.
     let answering = workspace.update(cx, |workspace, cx| workspace.answering_everywhere(cx));
-    if !(SUPPORTED && keep) && ask_first(answering, window, cx, |cx| cx.quit()) { return false }
+    if !(SUPPORTED && keep) && ask_first(answering, window, cx, leave) { return false }
     let others = workspace.update(cx, |workspace, cx| workspace.has_other_windows(cx));
-    let closes = close(keep, others, window, cx);
     // The first window is the app: closed for good, the windows opened beside it go with it, as they do on 退出.
-    if closes && others { cx.quit() }
-    closes
+    if close(keep, others, window, cx) {
+        out(window, cx);
+        leave(cx);
+        return false;
+    }
+    // Put away, the window would come back on a PDF that was looked at and done with.
+    let (handle, workspace) = (window.window_handle(), workspace.clone());
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(GONE).await;
+        handle.update(cx, |_, window, cx| if away() || !window.is_window_active() { workspace.update(cx, |workspace, cx| workspace.leave_glance(window, cx)) }).ok();
+    })
+    .detach();
+    false
+}
+
+/// Quit, the windows off the screen first: what the app keeps as it ends is not waited for in front of them.
+pub fn leave(cx: &mut App) {
+    // The window this is asked in is being worked in, and heard once that is over.
+    cx.defer(|cx| {
+        for handle in cx.windows() { handle.update(cx, |_, window, cx| out(window, cx)).ok(); }
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(GONE).await;
+            cx.update(|cx| cx.quit()).ok();
+        })
+        .detach();
+    });
+}
+
+/// A window leaves the screen. One that fills it on macOS has a space of its own, which only its closing takes away: it stays.
+pub fn out(window: &Window, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    if !window.is_fullscreen() && let Some(window) = mac::window(window) {
+        // Not in the middle of the app's own turn: the window that comes to the front draws itself at once.
+        cx.spawn(async move |_| mac::order_out(&window)).detach();
+    }
+    #[cfg(target_os = "windows")]
+    tray::hide(window);
+    let _ = (window, cx);
+}
+
+/// A workspace's window comes to the front, on the screen again if it was off it (`first`: the app's first window).
+pub fn come_front(first: bool, window: &mut Window) {
+    if first { seen() }
+    let unseen = first && UNSEEN.swap(false, Ordering::SeqCst);
+    // One not shown yet is put where it belongs by its first activation, and is not to be seen elsewhere before.
+    #[cfg(target_os = "windows")]
+    if !unseen { tray::reveal(window) }
+    window.activate_window();
+    if unseen && crate::frames::filled() { window.toggle_fullscreen() }
+    window.refresh();
+}
+
+/// 打开主窗口: the first window, wherever it is.
+fn show_main(cx: &mut App) {
+    let Some(workspace) = cx.try_global::<Main>().and_then(|main| main.0.upgrade()) else { return };
+    let handle = workspace.read(cx).main_window;
+    cx.activate(true);
+    cx.defer(move |cx| { handle.update(cx, |_, window, _| come_front(true, window)).ok(); });
+}
+
+/// The last window beside the first closed while that one is away: with 后台 on the app rests as it did before, else
+/// there is nothing left of it to see, and it ends.
+pub fn left_alone(keep_running: bool, cx: &mut App) {
+    if !away() || cx.windows().len() > 1 { return }
+    if !keep_running { return quit(cx, leave) }
+    #[cfg(target_os = "macos")]
+    cx.hide();
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use gpui::Window;
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    /// The system's window of one of ours.
+    pub fn window(window: &Window) -> Option<Retained<AnyObject>> {
+        // GPUI's own `Window::window_handle` (an `AnyWindowHandle`) would win over the trait's.
+        let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else { return None };
+        // SAFETY: the view is the open window's, asked on the main thread, where windows are.
+        unsafe { msg_send![handle.ns_view.as_ptr().cast::<AnyObject>(), window] }
+    }
+
+    pub fn order_out(window: &AnyObject) {
+        // SAFETY: an `NSWindow`, held by the caller, on the main thread.
+        let () = unsafe { msg_send![window, orderOut: None::<&AnyObject>] };
+    }
 }
 
 /// The workspace of the first window, where quitting asks, set once its window is there.
@@ -110,7 +235,11 @@ pub fn quit(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     let answering = workspace.update(cx, |workspace, cx| workspace.answering_everywhere(cx));
     if answering == 0 || AGREED.load(Ordering::SeqCst) { return then(cx) }
     // The window is the dialog's place; without one there is nobody to ask.
-    if handle.update(cx, |_, window, cx| ask_first(answering, window, cx, then)).is_err() { cx.quit() }
+    let asked = handle.update(cx, |_, window, cx| {
+        if away() { come_front(true, window) }
+        ask_first(answering, window, cx, then)
+    });
+    if asked.is_err() { cx.quit() }
 }
 
 /// The person said to quit while an answer was under way: it is not asked again.
@@ -149,31 +278,36 @@ fn ask(answering: usize, ends: Ends, window: &mut Window, cx: &mut App, then: im
 }
 
 /// What the first window's close button does; true lets the window close (and the app quit with it). Put away while
-/// other windows are open (`others`), it alone goes: on macOS into the Dock, since hiding the app would take the
-/// others along, on Windows behind the tray icon as ever.
+/// other workspaces are open (`others`), it alone goes: on macOS into the Dock, where it is found again beside them, on
+/// Windows behind the tray icon as ever. A PDF read in the reading window is read on. On macOS the app is hidden too when
+/// nothing of it is left to see, so the one behind it comes to the front.
 pub fn close(keep_running: bool, others: bool, _window: &mut Window, _cx: &mut App) -> bool {
     if !SUPPORTED || !keep_running { return true }
     #[cfg(target_os = "macos")]
-    if others { _window.minimize_window() } else { _cx.hide() }
+    if others {
+        _window.minimize_window()
+    } else if _window.is_fullscreen() {
+        _cx.hide()
+    } else {
+        AWAY.store(true, Ordering::SeqCst);
+        out(_window, _cx);
+        // After it is out: hidden while it still stood there, the app would bring it back with the next PDF.
+        if _cx.windows().len() <= 1 { _cx.spawn(async move |cx| cx.update(|cx| cx.hide()).ok()).detach() }
+    }
     #[cfg(target_os = "windows")]
-    tray::hide(_window);
+    {
+        AWAY.store(true, Ordering::SeqCst);
+        tray::hide(_window);
+    }
     let _ = others;
     false
 }
 
-/// Brings the window back to the front.
+/// Brings the windows back to the front.
 fn show(cx: &mut App) {
     cx.activate(true);
-    for handle in cx.windows() {
-        handle
-            .update(cx, |_, window, _| {
-                #[cfg(target_os = "windows")]
-                tray::reveal(window);
-                window.activate_window();
-                window.refresh();
-            })
-            .ok();
-    }
+    let main = cx.try_global::<Main>().and_then(|main| main.0.upgrade()).map(|workspace| workspace.read(cx).main_window);
+    for handle in cx.windows() { handle.update(cx, |_, window, _| come_front(Some(handle) == main, window)).ok(); }
 }
 
 /// Windows: before the app starts, hand over to an instance already running for the same
@@ -183,7 +317,13 @@ pub fn hand_over() -> bool {
     tray::hand_over()
 }
 
-/// Windows: the PDFs a second launch (Explorer's 打开方式) left for this window, taken once.
+/// Windows: hears each time a second launch left files for this one (`take_handed`).
+#[cfg(target_os = "windows")]
+pub fn told() -> async_channel::Receiver<()> {
+    tray::told()
+}
+
+/// Windows: the PDFs a second launch (Explorer's 打开方式) left for this one, taken once.
 #[cfg(target_os = "windows")]
 pub fn take_handed() -> Vec<std::path::PathBuf> {
     tray::take_handed()
@@ -203,8 +343,13 @@ mod tray {
     use std::path::PathBuf;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, IsWindow, GetWindowThreadProcessId, IsIconic, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow};
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, GWLP_WNDPROC, GetClassNameW, GetWindowThreadProcessId, HWND_MESSAGE, IsIconic, IsWindow, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, WM_APP};
+
+    /// What a second launch posts to `letterbox` once it left its files.
+    const HANDED: u32 = WM_APP + 17;
+    static TOLD: OnceLock<async_channel::Sender<()>> = OnceLock::new();
 
     enum Event {
         Show,
@@ -239,10 +384,36 @@ mod tray {
         }
     }
 
-    /// The tray icon with its menu, and the file that tells a second launch where this window is.
+    /// A window nobody sees, for messages only, where a second launch says that it left files: said to the app's own
+    /// window, that would have to come to the front to hear it, and a PDF is read without it. Null when there is none.
+    fn letterbox() -> HWND {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        // SAFETY: a system class, no parent but the message-only one, and a procedure that lives as long as the program.
+        unsafe {
+            let hwnd = CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+            if !hwnd.is_null() { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, heard as *const () as isize); }
+            hwnd
+        }
+    }
+
+    unsafe extern "system" fn heard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if message == HANDED {
+            if let Some(told) = TOLD.get() { told.try_send(()).ok(); }
+            return 0;
+        }
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    pub fn told() -> async_channel::Receiver<()> {
+        let (send, receive) = async_channel::unbounded();
+        TOLD.set(send).ok();
+        receive
+    }
+
+    /// The tray icon with its menu, and the file that tells a second launch where this window and its letterbox are.
     pub fn start(window: &Window, cx: &mut App) {
         if let Some(hwnd) = hwnd(window) {
-            std::fs::write(marker(), format!("{} {}", std::process::id(), hwnd as isize)).ok();
+            std::fs::write(marker(), format!("{} {} {}", std::process::id(), hwnd as isize, letterbox() as isize)).ok();
         }
         let (send, receive) = async_channel::unbounded::<Event>();
         let open = MenuItem::new(crate::i18n::t("打开 Wisp Study"), true, None);
@@ -274,7 +445,7 @@ mod tray {
                         Event::Restart => restart(cx),
                         Event::Quit => super::quit(cx, |cx| {
                             std::fs::remove_file(marker()).ok();
-                            cx.quit()
+                            super::leave(cx)
                         }),
                     })
                     .is_err();
@@ -313,8 +484,8 @@ mod tray {
         std::fs::remove_file(marker()).ok();
     }
 
-    /// The files a second launch was given, one path a line, beside the marker: the window reads them when it
-    /// comes to the front (`open_file::listen_for_files`).
+    /// The files a second launch was given, one path a line, beside the marker: read when the letterbox is told, or, left
+    /// by a launch that found none, when the window comes to the front (`open_file::listen_for_files`).
     fn handed() -> PathBuf {
         marker().with_extension("open")
     }
@@ -328,6 +499,7 @@ mod tray {
     pub fn hand_over() -> bool {
         let Ok(text) = std::fs::read_to_string(marker()) else { return false };
         let mut words = text.split_whitespace().map(|w| w.parse::<isize>().ok());
+        let letterbox = text.split_whitespace().nth(2).and_then(|w| w.parse::<isize>().ok()).unwrap_or_default() as HWND;
         let (Some(Some(pid)), Some(Some(handle))) = (words.next(), words.next()) else { return false };
         let hwnd = handle as HWND;
         unsafe {
@@ -340,12 +512,20 @@ mod tray {
             let length = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
             if String::from_utf16_lossy(&class[..length.max(0) as usize]) != "Zed::Window" { return false }
         }
-        // A PDF this launch was given is left for that window, which reads it once it is in front.
+        // A PDF this launch was given is left for that instance and told to it, which brings up the window it is read in: this
+        // launch, which the person just made, gives it the right to. An instance without a letterbox reads it once its window is in front.
         let named = crate::open_file::from_args();
         if !named.is_empty() {
             use std::io::Write;
             let lines: String = named.iter().map(|path| format!("{}\n", path.display())).collect();
             if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(handed()) { file.write_all(lines.as_bytes()).ok(); }
+            let mut owner = 0u32;
+            unsafe {
+                if !letterbox.is_null() && IsWindow(letterbox) != 0 && GetWindowThreadProcessId(letterbox, &mut owner) != 0 && owner as isize == pid {
+                    AllowSetForegroundWindow(owner);
+                    if PostMessageW(letterbox, HANDED, 0, 0) != 0 { return true }
+                }
+            }
         }
         bring_up(hwnd);
         true

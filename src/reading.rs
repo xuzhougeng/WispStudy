@@ -103,8 +103,12 @@ impl Workspace {
 
     /// A file handed over that a library holds already: its paper there, in a tab.
     pub(crate) fn tab_held(&mut self, library: &str, paper: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // On show in the library's window with its pages in sight, it is read there already.
-        if self.lib.as_ref().is_some_and(|lib| lib.info.id == library && lib.selected.as_deref() == Some(paper) && lib.pdf.is_some() && lib.pdf_on_show()) { return window.activate_window() }
+        // On show in the library's window with its pages in sight, it is read there already. With that window off the
+        // screen they are in nobody's sight: it is read here, at the place it was at there.
+        if self.lib.as_ref().is_some_and(|lib| lib.info.id == library && lib.selected.as_deref() == Some(paper) && lib.pdf.is_some() && lib.pdf_on_show()) {
+            if self.first && crate::background::away() { return self.open_paper_tab(paper.to_string(), window, cx) }
+            return crate::background::come_front(self.first, window);
+        }
         // Another window has its library (`windows.rs`), and a library is in one window at a time: it is read there,
         // where its marks are kept, and that window comes to the front.
         if let Some((handle, workspace)) = crate::windows::holder(library, cx.entity_id(), cx) {
@@ -147,7 +151,7 @@ impl Workspace {
     pub(crate) fn read_elsewhere(&mut self, library: &str, paper: &str, page: Option<usize>, quote: String, window: &mut Window, cx: &mut Context<Self>) {
         let scripted = wisp_core::settings::env("DEV").is_some();
         if self.lib.as_ref().is_some_and(|lib| lib.info.id == library) {
-            if !scripted { window.activate_window() }
+            if !scripted { crate::background::come_front(self.first, window) }
             return self.run(Cmd::GotoFile(paper.to_string(), None, page, quote), window, cx);
         }
         let Some(name) = self.libraries.iter().find(|info| info.id == library && !info.draft).map(|info| info.name.clone()) else { return self.fail(tf!("这篇文献所在的文献库已经不在了。", "The library this paper is in is no longer there."), cx) };
@@ -310,8 +314,17 @@ impl Workspace {
         // Read there for long, it was no look.
         lib.sat.join(spent);
         drop(closed);
-        self.settle_aside(library, cx);
         cx.notify();
+        // Once the window is off the screen: what the library leaves behind is looked through and cleared away then.
+        let library = library.to_string();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::background::GONE).await;
+            this.update(cx, |this, cx| {
+                this.settle_aside(&library, cx);
+                cx.notify();
+            }).ok();
+        })
+        .detach();
     }
 
     /// A library kept off screen for the reading window has no paper there any more, and nothing going on: it is left,
@@ -334,6 +347,14 @@ impl Workspace {
     pub(crate) fn reader_gone(&mut self, gone: AnyWindowHandle, cx: &mut Context<Self>) {
         if self.reading.map(AnyWindowHandle::from) == Some(gone) { self.reading = None }
         cx.notify();
+        if !self.first { return }
+        // The last one, with the library's window off the screen: after what it left is settled, unless the next PDF is on its way.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::background::GONE * 3).await;
+            let keep = this.read_with(cx, |this, _| (this.handing == 0).then_some(this.settings.keep_running)).ok().flatten();
+            if let Some(keep) = keep { cx.update(|cx| crate::background::left_alone(keep, cx)).ok(); }
+        })
+        .detach();
     }
 
     /// A paper's tab is taken out of the reading window, which goes with its last: the paper is no longer read there.
@@ -360,7 +381,7 @@ impl Workspace {
         } else if self.lib.as_ref().is_some_and(|lib| lib.paper(paper).is_some()) {
             self.show_reading(paper, window, cx);
         }
-        window.activate_window();
+        crate::background::come_front(self.first, window);
     }
 
     /// The tabs of a library's papers (of one, or of all) are taken off them, the papers about to be somewhere else:

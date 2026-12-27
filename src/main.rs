@@ -215,7 +215,10 @@ fn main() {
     });
     app.run(|cx: &mut App| {
         background::install(cx);
-        windows::open_first(inbox, cx);
+        // What the app was started with: on the command line, or, macOS, handed over while it started.
+        let mut named = open_file::from_args();
+        while let Ok(paths) = inbox.try_recv() { named.extend(paths) }
+        windows::open_first(named, inbox, cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() { cx.quit() }
         })

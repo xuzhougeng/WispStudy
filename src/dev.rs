@@ -1341,6 +1341,11 @@ impl Workspace {
                     });
                     return;
                 }
+                // `showmain`: 打开主窗口 of the app's menu, for a start that was handed one PDF and shows only that.
+                "showmain" => {
+                    cx.defer(|cx| cx.dispatch_action(&crate::background::ShowMain));
+                    return;
+                }
                 // `windowsize:<w>;<h>` sizes the last paper window, as a drag of its corner does: where it stands is kept (`frames.rs`).
                 "windowsize" => {
                     let Some(handle) = self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)).or(self.reading.map(AnyWindowHandle::from)) else { eprintln!("windowsize: no paper window"); return };
@@ -2976,8 +2981,8 @@ impl Workspace {
                 // asking while an answer is under way (`background::ask_first`; the system's dialog, out of a `shot:`).
                 "close" => {
                     let keep = crate::background::SUPPORTED && self.settings.keep_running;
-                    if !keep && crate::background::ask_first(self.answering_everywhere(cx), window, cx, |cx| cx.quit()) { return }
-                    if crate::background::close(self.settings.keep_running, false, window, cx) { window.remove_window() }
+                    if !keep && crate::background::ask_first(self.answering_everywhere(cx), window, cx, crate::background::leave) { return }
+                    if crate::background::close(self.settings.keep_running, false, window, cx) { crate::background::leave(cx) }
                     return;
                 }
                 // `addid:<DOI or PMID>` opens 通过 DOI / PMID 添加 with that typed; `submit` then looks it up.

@@ -108,7 +108,7 @@ impl Workspace {
         let (window, this) = (self.main_window, cx.weak_entity());
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
-                if apart { window.activate_window() }
+                if apart { crate::background::come_front(this.read_with(cx, |this, _| this.first).unwrap_or(false), window) }
                 this.update(cx, |this, cx| {
                     this.cite_check_room(window, cx);
                     if !this.in_draft() { this.run(Cmd::SetPage(Page::Ask), window, cx) }
