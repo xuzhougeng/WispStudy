@@ -417,6 +417,9 @@ impl Workspace {
                 _ => side.child(self.render_references(width, window, cx)),
             };
         }
+        // A drawer has no height for both: the card has it to itself until it is closed.
+        let card = self.render_assist_card(width, window, cx);
+        if stacked && card.is_some() { return side.child(div().flex_none().h(px(10.))).children(card) }
         side
             .child(
                 div()
@@ -455,7 +458,7 @@ impl Workspace {
                     .child(self.render_narrowing(cx))
                     .child(self.render_groundwork(width, cx)),
             )
-            .children(self.render_assist_card(width, window, cx))
+            .children(card)
             .when(!heading.is_empty(), |d| d.child(div().flex_none().px(px(14.)).pb(px(6.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).truncate().child(heading)))
             .child(match empty {
                 Some(empty) => div().flex().flex_col().flex_1().min_h_0().px(px(14.)).child(empty).into_any_element(),

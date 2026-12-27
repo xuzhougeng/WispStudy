@@ -477,8 +477,9 @@ impl Workspace {
         // The model looked and chose nothing: one line says so, and the papers found by their words come up only when asked for.
         let none = found.judged && first.is_empty();
         let chose = found.rows.iter().flat_map(|row| &row.offers).any(|offer| offer.chosen);
-        let about = (!card.busy && found.judged && !none).then(|| if chose { t("勾选的是模型核对后认为可以引用的文献；每篇下面是它自己的原句，点一下可以取消或另选。") } else { t("模型没有选出可以直接引用的文献，但找到了转述这些内容的文献：出处是它们所引的文献。") });
-        let mut body = div().id("write-cite-body").flex().flex_col().gap(px(10.)).max_h(px(480.)).overflow_y_scroll().children(waiting).children(about.map(|text| div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_tertiary()).child(text)));
+        let about = (!card.busy && found.judged && !none).then(|| if chose { t("勾选的是模型核对后认为可以引用的文献；每篇下面是它自己的原句，点一下可以取消或另选。勾好后点下面的「插入」，引用才会加到句末。") } else { t("模型没有选出可以直接引用的文献，但找到了转述这些内容的文献：出处是它们所引的文献。") });
+        // What scrolls is one column that keeps its height, in what height the panel leaves: 插入 under it stays in view (render_assist_card).
+        let mut body = div().flex().flex_col().flex_none().gap(px(10.)).children(waiting).children(about.map(|text| div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_tertiary()).child(text)));
         for n in &first {
             body = body.child(self.render_cite_row(*n, &found.rows[*n], found, cx));
         }
@@ -513,7 +514,7 @@ impl Workspace {
             let lacking = if found.without_text > 0 { tf!("；其中 {} 篇没有全文，只查了题录和摘要。", "; {} of them have no full text and were searched by record and abstract only.", found.without_text) } else { tf!("。", ".") };
             body = body.child(div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_tertiary()).child(format!("{scope}{lacking}")));
         }
-        body
+        div().id("write-cite-body").flex().flex_col().min_h_0().max_h(px(480.)).overflow_y_scroll().child(body)
     }
 
     /// One sentence of the text and the papers found for it.
