@@ -26,6 +26,10 @@ pub struct Glance {
     pub name: String,
     /// Its paper as the app wrote it (`print`).
     pub paper: String,
+    /// The copy and the file it was made from as they stood when they were known to be the same (`stamps`): standing so
+    /// still, neither is read again to tell. Empty when that was not known, and in what an earlier build wrote.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stamps: Vec<String>,
 }
 
 /// The tables the app writes as it opens and reads a file: the paper and its file (looked at one by one), the text
@@ -45,8 +49,30 @@ fn print(store: &Store) -> Option<String> {
 /// itself filled the record (the DOI's lookup), by whoever found it `untouched` before that.
 pub fn mark(info: &mut LibraryInfo, store: &Store, source: &Path) -> Result<()> {
     let paper = print(store).context("这次对话里不是正好一篇文献。")?;
-    info.glance = Some(Glance { source: source.to_path_buf(), name: info.name.clone(), paper });
+    let stamps = copied(store, source).unwrap_or_default();
+    info.glance = Some(Glance { source: source.to_path_buf(), name: info.name.clone(), paper, stamps });
     libraries::save(info)
+}
+
+/// The stamps of the one file and of `source`, when the one is known to be a copy of the other without reading them:
+/// taken in as it was (`Store::import_file_as` may keep something else than it was given), and `source` not written since.
+fn copied(store: &Store, source: &Path) -> Option<Vec<String>> {
+    let files = store.list_files().ok()?;
+    let [file] = files.as_slice() else { return None };
+    if !store.former_of(&file.id).ok()?.is_empty() { return None }
+    let copy = store.file_path(file);
+    let (made, from) = (std::fs::metadata(&copy).ok()?, std::fs::metadata(source).ok()?);
+    if made.len() != from.len() || from.modified().ok()? > made.modified().ok()? { return None }
+    stamps(&copy, source)
+}
+
+/// How large two files are and when each was last written, a word each.
+fn stamps(copy: &Path, source: &Path) -> Option<Vec<String>> {
+    [copy, source].into_iter().map(|path| {
+        let file = std::fs::metadata(path).ok()?;
+        let written = file.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(format!("{}:{}", file.len(), written.as_nanos()))
+    }).collect()
 }
 
 /// It is to stay, whatever else: something was done that leaves no row (its file shown in the folder, opened elsewhere).
@@ -80,6 +106,8 @@ fn still(info: &LibraryInfo, store: &Store) -> Result<bool> {
     let [file] = files.as_slice() else { return Ok(false) };
     let (copy, source) = (store.file_path(file), &glance.source);
     if !file.note.is_empty() || source.canonicalize()?.starts_with(info.dir.canonicalize()?) { return Ok(false) }
+    // Asked as a window closes, on its thread: a large file, or one on a slow or a distant disk, is not read for it.
+    if !glance.stamps.is_empty() && stamps(&copy, source).as_ref() == Some(&glance.stamps) { return Ok(true) }
     same(&copy, source)
 }
 
@@ -210,6 +238,47 @@ mod tests {
         assert_eq!(sweep(&desk.root), 1);
         assert!(libraries::list(&desk.root).is_empty() && std::fs::read_dir(&desk.root).unwrap().count() == 0);
         assert!(desk.source.exists());
+    }
+
+    /// As a window closes neither file is read while both stand as they did: a large one, or one on a distant disk,
+    /// held the window for seconds. Told here by a copy whose bytes changed and whose length and time did not.
+    #[test]
+    fn files_that_stand_as_they_did_are_not_read() {
+        let desk = Desk::new("stamps");
+        let (mut info, store, _) = desk.read();
+        assert_eq!(info.glance.as_ref().unwrap().stamps.len(), 2);
+        let written = std::fs::metadata(&desk.source).unwrap().modified().unwrap();
+        let mut bytes = std::fs::read(&desk.source).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&desk.source, &bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&desk.source).unwrap();
+        file.set_modified(written).unwrap();
+        assert!(untouched(&info, &store));
+        // Written at another time they are read, and in what an earlier build wrote, always.
+        file.set_modified(written + std::time::Duration::from_secs(9)).unwrap();
+        assert!(!untouched(&info, &store));
+        file.set_modified(written).unwrap();
+        info.glance.as_mut().unwrap().stamps.clear();
+        assert!(!untouched(&info, &store));
+    }
+
+    /// A file written after its copy was made, or kept here as something else than it was, is not taken for the same.
+    #[test]
+    fn a_stamp_is_only_of_a_true_copy() {
+        let desk = Desk::new("true-copy");
+        let (_, store, _) = desk.read();
+        assert!(copied(&store, &desk.source).is_some());
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&desk.source).unwrap().set_modified(later).unwrap();
+        assert!(copied(&store, &desk.source).is_none());
+        let lifted = Desk::new("lifted");
+        let info = libraries::create_draft(&lifted.root, "发票").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        let mut paper = Paper { title: "发票".into(), ..Default::default() };
+        store.save_paper(&mut paper).unwrap();
+        let other = vec![b'x'; std::fs::metadata(&lifted.source).unwrap().len() as usize];
+        store.import_file_as(&paper.id, &lifted.source, "fulltext", Some(&other)).unwrap();
+        assert!(copied(&store, &lifted.source).is_none());
     }
 
     #[test]

@@ -178,7 +178,7 @@ impl Workspace {
             Some(to) => self.shelve_into(from, to, window, cx),
             None => self.shelve_new(from, window, cx),
         }
-        if self.modal.is_some() { window.activate_window() }
+        if self.modal.is_some() { crate::background::come_front(self.first, window) }
     }
 
     pub(crate) fn shelve_do(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {

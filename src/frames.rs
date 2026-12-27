@@ -85,6 +85,12 @@ pub fn main_opening(cx: &App) -> (WindowBounds, Option<DisplayId>) {
     (bounds, display)
 }
 
+/// Whether the library's window filled its screen when it was last seen: opened off the screen (`background::start_away`),
+/// it is made to when it first comes to the front.
+pub fn filled() -> bool {
+    !scripted() && Session::load(&wisp_core::settings::session_file()).window.state == "fullscreen"
+}
+
 /// Where a window opened beside another (新建窗口, `windows.rs`) stands: in the middle of another screen than `from`
 /// is on while there is one, else of that one, a step aside from the windows (`taken`) that stand where it would.
 pub fn another_opening(from: &Window, taken: &[Frame], cx: &App) -> (WindowBounds, Option<DisplayId>) {

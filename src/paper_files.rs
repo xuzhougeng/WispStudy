@@ -189,8 +189,8 @@ impl Workspace {
         self.modal_error.clear();
         self.modal = Some(Modal::Confirm { title: t("移除这个附件？").into(), message, action: t("移除").into(), cmd: Cmd::RemoveFile(id) });
         if self.speaking.is_some() {
-            let window = self.main_window;
-            cx.defer(move |cx| { let _ = window.update(cx, |_, window, _| window.activate_window()); });
+            let (window, first) = (self.main_window, self.first);
+            cx.defer(move |cx| { let _ = window.update(cx, |_, window, _| crate::background::come_front(first, window)); });
         }
         cx.notify();
     }

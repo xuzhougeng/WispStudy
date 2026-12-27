@@ -700,6 +700,8 @@ pub struct Workspace {
     pub(crate) phones: crate::remote::Phones,
     /// The TeX of this computer, once something asked for it (`tex_page.rs`).
     pub(crate) tex_found: crate::tex_page::Found,
+    /// How many files handed over are on their way to a window (`open_file.rs`).
+    pub(crate) handing: usize,
     /// What the system opens PDFs with, as it last said (`default_reader.rs`).
     pub(crate) default_reader: Option<crate::default_reader::Reader>,
     /// 设置, shown instead of the home page or the library while it is open.
@@ -1188,7 +1190,7 @@ impl Workspace {
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
         let autoscroll = crate::autoscroll::Autoscroll::new(window, cx);
-        let mut this = Workspace { focus, autoscroll, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), elsewhere: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, toolbox: false, file_translate: Default::default(), mcp: Default::default(), phones: Default::default(), tex_found: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, autoscroll, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), elsewhere: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, toolbox: false, file_translate: Default::default(), mcp: Default::default(), phones: Default::default(), tex_found: Default::default(), handing: 0, default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if first && this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1225,6 +1227,7 @@ impl Workspace {
         self.watch_frames(window, cx);
         if self.settings.restore_session && wisp_core::settings::env("DEV").is_none() { self.restore_session(window, cx) }
         cx.observe_self(|this, cx| this.keep_session(cx)).detach();
+        cx.observe_window_activation(window, |_, window, _| if window.is_window_active() { crate::background::seen() }).detach();
         self.wind_up_on_quit(cx);
     }
 

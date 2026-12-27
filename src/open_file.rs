@@ -34,6 +34,12 @@ pub fn from_args() -> Vec<PathBuf> {
     std::env::args_os().skip(1).map(PathBuf::from).filter(|path| is_pdf(path) || link_of(path).is_some()).collect()
 }
 
+/// Whether these are one PDF to be read, which the reading window does by itself: several go to PDF 模式's page and a link
+/// to a library, both in the library's window.
+pub fn one_to_read(paths: &[PathBuf]) -> bool {
+    matches!(paths, [one] if link_of(one).is_none() && is_pdf(one))
+}
+
 /// What macOS hands over as an address, as it travels to the window: a file's path, or a link as it is.
 pub fn handed_of(url: &str) -> Option<PathBuf> {
     if openlink::is_link(url) { return Some(PathBuf::from(url)) }
@@ -99,7 +105,7 @@ impl Workspace {
         let pdfs: Vec<PathBuf> = paths.into_iter().filter(|path| is_pdf(path)).collect();
         let Some(first) = pdfs.first().cloned() else { return };
         if pdfs.len() == 1 { return self.read_pdf(first, true, window, cx) }
-        window.activate_window();
+        crate::background::come_front(self.first, window);
         self.settings_view = None;
         self.modal = None;
         self.run(Cmd::GoHome, window, cx);
@@ -161,14 +167,20 @@ impl Workspace {
             let pages = held.is_none().then(|| wisp_core::fulltext::file_pages(&file));
             (held, pages)
         });
+        self.handing += 1;
         cx.spawn_in(window, async move |this, cx| {
             let (held, pages) = work.await;
-            this.update_in(cx, |this, window, cx| match (held, pages) {
-                (Some((library, paper)), _) if apart => this.tab_held(&library, &paper, window, cx),
-                (Some((library, paper)), _) => this.read_held(&library, &paper, window, cx),
-                (None, Some(pages)) if apart => this.tab_new(&path, pages, window, cx),
-                (None, Some(pages)) => this.read_new(&path, pages, window, cx),
-                (None, None) => {}
+            this.update_in(cx, |this, window, cx| {
+                this.handing -= 1;
+                match (held, pages) {
+                    (Some((library, paper)), _) if apart => this.tab_held(&library, &paper, window, cx),
+                    (Some((library, paper)), _) => this.read_held(&library, &paper, window, cx),
+                    (None, Some(pages)) if apart => this.tab_new(&path, pages, window, cx),
+                    (None, Some(pages)) => this.read_new(&path, pages, window, cx),
+                    (None, None) => {}
+                }
+                // It could not be opened, and nothing of the app is on the screen: why is said in this window.
+                if apart && crate::background::away() && cx.windows().len() <= 1 { crate::background::come_front(this.first, window) }
             })
             .ok();
         })
@@ -179,7 +191,7 @@ impl Workspace {
     /// its page as a citation of the conversation opens it, or a figure of the 图片库 in its dialog. What is no longer
     /// there is said, and the window stays where it was.
     pub(crate) fn open_link(&mut self, target: openlink::Target, window: &mut Window, cx: &mut Context<Self>) {
-        window.activate_window();
+        crate::background::come_front(self.first, window);
         let wanted = target.library.trim();
         let Some(info) = self.libraries.iter().find(|l| l.id == wanted).or_else(|| self.libraries.iter().find(|l| l.name.trim() == wanted)).cloned() else {
             return self.fail(tf!("链接里的文献库「{wanted}」不在这里了。", "The library “{wanted}” of the link is not here any more."), cx);
@@ -292,10 +304,9 @@ impl Workspace {
     }
 
     /// Files handed over while the app runs: macOS's open events (through `inbox`), and on Windows the
-    /// files a second launch left for this window when it brought it to the front. The files named at
+    /// files a second launch left, which it tells without this window coming to the front. The files `named` at
     /// this start are read first.
-    pub(crate) fn listen_for_files(&mut self, inbox: async_channel::Receiver<Vec<PathBuf>>, window: &mut Window, cx: &mut Context<Self>) {
-        let named = from_args();
+    pub(crate) fn listen_for_files(&mut self, named: Vec<PathBuf>, inbox: async_channel::Receiver<Vec<PathBuf>>, window: &mut Window, cx: &mut Context<Self>) {
         if !named.is_empty() { self.open_handed(named, window, cx) }
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(paths) = inbox.recv().await {
@@ -304,17 +315,33 @@ impl Workspace {
         })
         .detach();
         #[cfg(target_os = "windows")]
-        cx.observe_window_activation(window, |_, window, cx| {
-            if !window.is_window_active() { return }
-            let mut paths = crate::background::take_handed();
-            if paths.is_empty() { return }
-            // Explorer starts the app once for each of several files opened together: those that come right after are waited for.
+        {
+            let told = crate::background::told();
             cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
-                paths.extend(crate::background::take_handed());
-                this.update_in(cx, |this, window, cx| this.open_handed(paths, window, cx)).ok();
+                while told.recv().await.is_ok() {
+                    if this.update_in(cx, |this, window, cx| this.take_left(window, cx)).is_err() { break }
+                }
             })
             .detach();
+            // Left by a launch that could not tell it.
+            cx.observe_window_activation(window, |this, window, cx| if window.is_window_active() { this.take_left(window, cx) }).detach();
+        }
+    }
+
+    /// Windows: the files a second launch left are read.
+    #[cfg(target_os = "windows")]
+    fn take_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut paths = crate::background::take_handed();
+        if paths.is_empty() { return }
+        // Explorer starts the app once for each of several files opened together: those that come right after are waited for.
+        self.handing += 1;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+            paths.extend(crate::background::take_handed());
+            this.update_in(cx, |this, window, cx| {
+                this.handing -= 1;
+                this.open_handed(paths, window, cx)
+            }).ok();
         })
         .detach();
     }
@@ -322,8 +349,21 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::file_url_path;
+    use super::{file_url_path, one_to_read};
     use std::path::PathBuf;
+
+    /// Only one PDF is read without the library's window: several, a link and a file that is gone need it.
+    #[test]
+    fn one_pdf_is_read_alone() {
+        let dir = std::env::temp_dir().join(format!("wisp-one-to-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.pdf"), dir.join("b.PDF"));
+        for file in [&a, &b] { std::fs::write(file, b"%PDF-1.4").unwrap() }
+        assert!(one_to_read(std::slice::from_ref(&a)) && one_to_read(std::slice::from_ref(&b)));
+        assert!(!one_to_read(&[]) && !one_to_read(&[a, b]) && !one_to_read(&[dir.join("gone.pdf")]));
+        assert!(!one_to_read(&["wisp-study://open?library=L-1&paper=P-1".into()]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn file_addresses_become_paths() {

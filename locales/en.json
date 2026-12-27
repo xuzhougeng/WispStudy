@@ -4202,6 +4202,7 @@
   "分段小标题": "Titled parts",
   "格子里只写 <，就并入左边一格；只写 ^，就并入上面一格。": "A cell with only < joins the one to its left; one with only ^ joins the one above it.",
   "新建窗口": "New window",
+  "打开主窗口": "Open main window",
   "新建窗口：再开一个 Wisp Study 窗口": "New window: another Wisp Study window",
   "无法打开新窗口。": "Cannot open a new window.",
   "它正在另一个窗口里，先在那个窗口回到首页。": "It is open in another window. Go back to the home page there first.",
