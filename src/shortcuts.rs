@@ -234,6 +234,7 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
     bindings.push(KeyBinding::new(crate::reader::CLOSE_KEY, crate::reader::CloseLeaf, Some("Reader")));
     bindings.push(KeyBinding::new("ctrl-tab", crate::reader::NextLeaf, Some("Reader")));
     bindings.push(KeyBinding::new("ctrl-shift-tab", crate::reader::PrevLeaf, Some("Reader")));
+    bindings.extend(crate::media::bindings());
     // The same key in a PDF with the keyboard looks in the file: the deeper context is heard first. A paper's own
     // window has nothing else to look in, so there the key is the file's wherever the keyboard is.
     let search = key_of("search", custom);

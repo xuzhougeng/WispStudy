@@ -442,6 +442,8 @@ pub enum Cmd {
     OpenLink(String),
     AttachPdf(String),
     OpenFile(String),
+    /// 播放: a video or a sound in a window of its own (`media.rs`).
+    PlayMedia(String),
     /// Show a stored file in the file manager.
     RevealFile(String),
     /// 移除附件: the dialog that asks first (#778, `Workspace::ask_remove_file`), and the removal it leads to.
@@ -1188,6 +1190,7 @@ impl Workspace {
                 if self.elsewhere(&id, cx) { return }
                 // The database must be closed before its folder can move; one answering off screen goes with it.
                 self.tabs_gone(&id, cx);
+                self.close_media(&id, None, cx);
                 if self.lib.as_ref().is_some_and(|l| l.info.id == id) && let Some(mut lib) = self.lib.take() { lib.let_pictures_go(cx) }
                 self.parked.retain(|lib| lib.info.id != id);
                 self.bell.forget(Some(&id));
@@ -1917,6 +1920,7 @@ impl Workspace {
                 }
             }
             Cmd::AttachPdf(id) => self.pick_attachment(id, None, cx),
+            Cmd::PlayMedia(id) => self.play_media(&id, window, cx),
             Cmd::OpenFile(id) => {
                 self.keep_glance();
                 if let Some(lib) = &self.lib && let Some(file) = lib.files.iter().find(|f| f.id == id) { self.open_elsewhere(&lib.store.file_path(file), cx) }
@@ -2008,6 +2012,7 @@ impl Workspace {
                     let paused = reading.status().paused;
                     reading.pause(!paused);
                     lib.aloud_shown = Some(reading.status());
+                    if paused { self.hush_media(cx) }
                 }
                 cx.notify();
             }

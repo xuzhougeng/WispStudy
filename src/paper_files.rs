@@ -198,6 +198,7 @@ impl Workspace {
     /// What the dialog of `ask_remove_file` leads to.
     pub(crate) fn remove_file(&mut self, id: String, cx: &mut Context<Self>) {
         self.modal = None;
+        if let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) { self.close_media(&library, Some(&id), cx) }
         if self.change(cx, |lib| lib.store.remove_file(&id)) {
             self.reopen_viewers(cx);
             self.say(t("附件已移除（文件移到了 removed 文件夹）。"), cx);
@@ -220,6 +221,7 @@ impl Workspace {
     /// attachment number, and is read anew; the one it replaces goes to `removed/`.
     pub(crate) fn swap_file(&mut self, id: String, path: &std::path::Path, cx: &mut Context<Self>) {
         let mut swapped = None;
+        if let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) { self.close_media(&library, Some(&id), cx) }
         if !self.change(cx, |lib| lib.store.swap_file(&id, path).map(|file| swapped = Some(file))) { return }
         let Some(file) = swapped else { return };
         // The file chosen to read in its paper is the one in its place now.

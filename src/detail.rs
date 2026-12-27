@@ -534,6 +534,7 @@ impl Workspace {
                             // A PDF is read in the viewer here, an attachment as well as the main text.
                             .when(heavy && !shrinking, |d| d.child(small(("file-compress", i), t("压缩")).tooltip(ui::tip(t("把过大的图片缩小，文字、页面和标注不变。原文件移到 removed 文件夹。"))).on_click(self.on(Cmd::CompressFile(file.id.clone()), cx))))
                             .when(crate::book::opens(&file.format), |d| d.child(small(("file-read", i), crate::i18n::tc("阅读·打开文件", "阅读")).on_click(self.on(Cmd::ReadFile(file.id.clone()), cx))))
+                            .when(crate::media::plays(&file.format), |d| d.child(small(("file-play", i), t("播放")).on_click(self.on(Cmd::PlayMedia(file.id.clone()), cx))))
                             .child(ui::ghost_button(("file-open", i), Some("link"), None).tooltip(ui::tip(t("用系统应用打开"))).on_click(self.on(Cmd::OpenFile(file.id.clone()), cx)))
                             // The file's menu, as its right click opens it: 换成另一个文件…, 备注 and the rest (#359).
                             .child(ui::ghost_button(("file-more", i), Some("ellipsis"), None).tooltip(ui::tip(t("更多操作"))).on_click(self.on_menu(MenuKind::File(file.id.clone()), cx)))

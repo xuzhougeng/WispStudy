@@ -553,6 +553,9 @@ pub struct Session {
     /// Where a tab moved to a window of its own last stood (移到单独窗口): the next one opens there.
     #[serde(skip_serializing_if = "frame_unkept")]
     pub reader: crate::screens::Frame,
+    /// Where the window a video plays in last stood (`media`): the next one opens there.
+    #[serde(skip_serializing_if = "frame_unkept")]
+    pub player: crate::screens::Frame,
     /// Where the reading window last stood (the papers read apart from the library's window, a tab each): it opens there.
     #[serde(skip_serializing_if = "frame_unkept")]
     pub tabs: crate::screens::Frame,
@@ -1542,7 +1545,7 @@ mod tests {
         // Where the window was is kept beside it; a file that cannot be read is the home page.
         let frame = crate::screens::Frame { screen: "S1".into(), x: -200, y: 40, w: 1200, h: 800, state: "maximized".into() };
         let readers = vec![crate::screens::PaperFrame { paper: "P2".into(), file: "F2".into(), frame: crate::screens::Frame { state: String::new(), ..frame.clone() } }];
-        let session = Session { library: "L1".into(), page: "write".into(), paper: "P1".into(), tab: "pdf".into(), wide: true, reading: false, conversation: "C1".into(), window: frame.clone(), reader: Default::default(), tabs: crate::screens::Frame { state: String::new(), x: 300, ..frame }, readers, tab_papers: vec![crate::screens::TabKept { library: "L2".into(), paper: "P7".into(), file: "F7".into() }, crate::screens::TabKept { library: "L1".into(), paper: "P1".into(), file: "F1".into() }], tab_on: 1 };
+        let session = Session { library: "L1".into(), page: "write".into(), paper: "P1".into(), tab: "pdf".into(), wide: true, reading: false, conversation: "C1".into(), window: frame.clone(), reader: Default::default(), player: Default::default(), tabs: crate::screens::Frame { state: String::new(), x: 300, ..frame }, readers, tab_papers: vec![crate::screens::TabKept { library: "L2".into(), paper: "P7".into(), file: "F7".into() }, crate::screens::TabKept { library: "L1".into(), paper: "P1".into(), file: "F1".into() }], tab_on: 1 };
         session.save(&dir.join("session.json")).unwrap();
         assert_eq!(Session::load(&dir.join("session.json")), session);
         // No tabs, and the first of them read, are not written; one of an earlier build has none.

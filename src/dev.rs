@@ -23,6 +23,16 @@ use wisp_core::zotero;
 /// Debug builds only: `WISP_STUDY_DEV=open:0,select:1,tab:pdf` puts the
 /// window into a state at start, for screenshots while developing.
 #[cfg(debug_assertions)]
+/// A window drawn off the screen into a PNG: what `shot`, `windowshot` and `media:shot` do.
+fn shoot(step: &str, path: &std::path::Path, window: &mut Window, cx: &mut App) {
+    let Some((width, height, mut pixels)) = window.render_offscreen(cx) else { return eprintln!("{step}: this platform cannot render off the screen") };
+    for pixel in pixels.as_chunks_mut::<4>().0 { pixel.swap(0, 2) }
+    match image::RgbaImage::from_raw(width as u32, height as u32, pixels).map(|picture| picture.save(path)) {
+        Some(Ok(())) => eprintln!("{step}: {}", path.display()),
+        other => eprintln!("{step}: not written ({other:?})"),
+    }
+}
+
 impl Workspace {
     pub fn dev_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(steps) = wisp_core::settings::env("DEV") else { return };
@@ -1410,6 +1420,37 @@ impl Workspace {
                 // `stand` anywhere among the steps: the windows open where `session.json` keeps them, as in a start
                 // that is not scripted (`frames::scripted` reads it before there is a window). Nothing to do here.
                 "stand" => return,
+                // `media:open;<n>` plays the n-th video or sound of the library's files in its window (`media.rs`), as 播放 does;
+                // `media:pause`, `media:seek;<seconds>`, `media:speed;<n>`, `media:speeds` (its menu), `media:volume;<0 to 1>`,
+                // `media:mute` and `media:key;<key>` (`cmd-w` closes it) work the window opened last, `media:say` prints what it is
+                // at and `media:shot;<file.png>` draws it. A window off the screen draws no frames: a picture comes with
+                // the second `media:shot`, a moment after the first.
+                "media" => {
+                    let (what, value) = arg.split_once(';').unwrap_or((arg, ""));
+                    if what == "open" {
+                        let file = self.lib.as_ref().and_then(|lib| lib.files.iter().filter(|file| crate::media::plays(&file.format)).nth(value.parse().unwrap_or(0)).map(|file| file.id.clone()));
+                        return match file { Some(file) => self.run(Cmd::PlayMedia(file), window, cx), None => eprintln!("media: no such file") };
+                    }
+                    let Some(open) = self.media.last().map(|open| open.window) else { return eprintln!("media: no window") };
+                    let (what, value) = (what.to_string(), value.to_string());
+                    cx.defer(move |cx| match what.as_str() {
+                        "shot" => { AnyWindowHandle::from(open).update(cx, |_, window, cx| shoot("media", std::path::Path::new(&value), window, cx)).ok(); }
+                        // `media:press;<x>;<y>`, `media:move;…` and `media:release;…`: the pointer in that window.
+                        "press" | "move" | "release" => {
+                            let (x, y) = value.split_once(';').unwrap_or((&value, "0"));
+                            let position = point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
+                            let event = match what.as_str() {
+                                "press" => PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }),
+                                "move" => PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }),
+                                _ => PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 }),
+                            };
+                            AnyWindowHandle::from(open).update(cx, |_, window, cx| { window.dispatch_event(event, cx); }).ok();
+                        }
+                        "key" => if let Ok(stroke) = Keystroke::parse(&value) { AnyWindowHandle::from(open).update(cx, |_, window, cx| { window.dispatch_keystroke(stroke, cx); }).ok(); },
+                        _ => { open.update(cx, |media, _, cx| media.dev(&what, &value, cx)).ok(); }
+                    });
+                    return;
+                }
                 "windowshot" => {
                     let (apart, arg) = arg.strip_prefix("apart;").map_or((false, arg), |rest| (true, rest));
                     let path = PathBuf::from(arg);
@@ -1419,30 +1460,13 @@ impl Workspace {
                     let handle = if apart { moved_out } else { self.lib.as_ref().and_then(|l| l.windows.last()).map(|w| AnyWindowHandle::from(w.window)).or(gathered) };
                     let Some(handle) = handle else { eprintln!("windowshot: no paper window"); return };
                     cx.defer(move |cx| {
-                        handle.update(cx, |_, window, cx| {
-                            let Some((width, height, mut pixels)) = window.render_offscreen(cx) else { return eprintln!("windowshot: this platform cannot render off the screen") };
-                            for pixel in pixels.as_chunks_mut::<4>().0 { pixel.swap(0, 2) }
-                            match image::RgbaImage::from_raw(width as u32, height as u32, pixels).map(|picture| picture.save(&path)) {
-                                Some(Ok(())) => eprintln!("windowshot: {}", path.display()),
-                                other => eprintln!("windowshot: not written ({other:?})"),
-                            }
-                        })
-                        .ok();
+                        handle.update(cx, |_, window, cx| shoot("windowshot", &path, window, cx)).ok();
                     });
                     return;
                 }
                 "shot" => {
                     let path = PathBuf::from(arg);
-                    window.defer(cx, move |window, cx| {
-                        let Some((width, height, mut pixels)) = window.render_offscreen(cx) else { return eprintln!("shot: this platform cannot render off the screen") };
-                        for pixel in pixels.as_chunks_mut::<4>().0 {
-                            pixel.swap(0, 2);
-                        }
-                        match image::RgbaImage::from_raw(width as u32, height as u32, pixels).map(|picture| picture.save(&path)) {
-                            Some(Ok(())) => eprintln!("shot: {}", path.display()),
-                            other => eprintln!("shot: not written ({other:?})"),
-                        }
-                    });
+                    window.defer(cx, move |window, cx| shoot("shot", &path, window, cx));
                     return;
                 }
                 // `memos` / `memos:<label>`: how often each memo (memo.rs) was asked since the last `memos`, and how often it

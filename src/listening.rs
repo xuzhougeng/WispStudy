@@ -147,6 +147,7 @@ impl Workspace {
     /// plays on when its paper is left (a bar at the window's foot leads back), and its sound is kept
     /// once all of it came.
     fn follow_reading(&mut self, reading: crate::read_aloud::Reading, cx: &mut Context<Self>) {
+        self.hush_media(cx);
         let Some(lib) = self.lib.as_mut() else { return };
         lib.stop_reading(cx);
         reading.set_speed(self.settings.play_speed);
