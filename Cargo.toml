@@ -41,12 +41,17 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSFileManager", "NSProcessInfo", "NSString", "NSURL"] }
 # The window behind one of GPUI's, to take it off the screen (`src/background.rs`).
 raw-window-handle = "0.6"
+# A video's picture as AVFoundation hands it over and GPUI's `surface` draws it (`src/media/macos.rs`); both in the tree through GPUI.
+core-foundation = "0.10"
+core-video = "0.4.3"
 
 # The tray icon that a window closed into the background comes back from (`src/background.rs`).
 [target.'cfg(target_os = "windows")'.dependencies]
 tray-icon = { version = "0.25", default-features = false }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# The system's own player for an audio attachment (`src/media/windows.rs`), the version the tree already holds.
+windows = { version = "0.61", features = ["Foundation", "Media_Core", "Media_Playback", "Storage_Streams"] }
 
 # GPUI 0.2.2 / taffy 0.9.0 / xattr 0.2.3 with the quiet-md patches (Windows
 # IME, CJK line breaking, …), lopdf 0.36.0 reading large files in seconds and

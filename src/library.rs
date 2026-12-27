@@ -1492,7 +1492,7 @@ impl Workspace {
     }
 
     /// A file of a paper unfolded, under the paper's row and as tall: its name where the titles are, then what
-    /// it is to the paper and how large. A click reads it (a PDF) or opens it; a right click is the file's menu.
+    /// it is to the paper and how large. A click reads it (a PDF), plays it (`media.rs`) or opens it; a right click is the file's menu.
     #[allow(clippy::too_many_arguments)]
     fn render_file_row(&self, lib: &Library, file: &wisp_core::model::PaperFile, row: usize, columns: &[Column], width: f32, row_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let pdf = file.format == "pdf";
@@ -1531,7 +1531,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(|s| s.bg(Theme::hover()))
             .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::File(file.id.clone()), cx))
-            .on_click(self.on(if pdf { Cmd::ReadFile(file.id.clone()) } else { Cmd::OpenFile(file.id.clone()) }, cx))
+            .on_click(self.on(if pdf { Cmd::ReadFile(file.id.clone()) } else if crate::media::plays(&file.format) { Cmd::PlayMedia(file.id.clone()) } else { Cmd::OpenFile(file.id.clone()) }, cx))
             .children(cells)
             .into_any_element()
     }

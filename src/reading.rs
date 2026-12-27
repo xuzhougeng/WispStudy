@@ -431,12 +431,13 @@ impl Workspace {
     }
 
     /// The reading window goes, with every tab, and the windows tabs were moved out to: the libraries are of another
-    /// folder now, or the library's window closed.
+    /// folder now, or the library's window closed. The videos and sounds in windows of their own go with them.
     pub(crate) fn close_reading(&mut self, cx: &mut App) {
         let mut open: Vec<AnyWindowHandle> = self.reading.take().into_iter().map(AnyWindowHandle::from).collect();
         for lib in self.lib.iter_mut().chain(self.parked.iter_mut()) {
             for gone in lib.windows.drain(..) { if !open.contains(&gone.window.into()) { open.push(gone.window.into()) } }
         }
+        open.extend(self.media.drain(..).map(|media| AnyWindowHandle::from(media.window)));
         for window in open { window.update(cx, |_, window, _| window.remove_window()).ok(); }
     }
 

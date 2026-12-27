@@ -28,6 +28,8 @@ pub struct Frames {
     pub reader: Frame,
     /// The reading window (`reading.rs`): it opens where it last stood.
     pub reading: Frame,
+    /// The window a video plays in (`media.rs`): the next one opens there.
+    pub player: Frame,
     /// The write that waits for a moved window to come to rest.
     due: Option<Task<()>>,
 }
@@ -104,7 +106,7 @@ impl Workspace {
     /// over, and from now on the window says where it is moved to.
     pub(crate) fn watch_frames(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let kept = Session::load(&wisp_core::settings::session_file());
-        (self.frames.window, self.frames.reader, self.frames.reading) = (kept.window, kept.reader, kept.tabs);
+        (self.frames.window, self.frames.reader, self.frames.reading, self.frames.player) = (kept.window, kept.reader, kept.tabs, kept.player);
         cx.observe_window_bounds(window, |this, window, cx| {
             let frame = frame_of(window, cx);
             this.frame_moved(frame, cx);
@@ -127,6 +129,20 @@ impl Workspace {
             self.frames.reader = Frame { state: String::new(), ..frame };
         }
         self.frame_due(cx);
+    }
+
+    /// A video's window was moved or sized: the next one opens there, as a window among others.
+    pub(crate) fn player_moved(&mut self, frame: Frame, cx: &mut Context<Self>) {
+        if frame.kept() { self.frames.player = Frame { state: String::new(), ..frame } }
+        self.frame_due(cx);
+    }
+
+    /// Where a window something plays in opens (`media.rs`): a video where one last stood, as large as the person had
+    /// it; with no place kept, and for a sound, as large as `size` in the middle of another screen while there is one.
+    pub(crate) fn player_opening(&self, sound: bool, size: (i32, i32), least: (i32, i32), away_from: Option<DisplayId>, taken: &[Frame], cx: &App) -> (WindowBounds, Option<DisplayId>) {
+        let (kept, away_from) = if scripted() { (Frame::default(), None) } else if sound { (Frame::default(), away_from) } else { (self.frames.player.clone(), away_from) };
+        let (bounds, display, _) = opening(&kept, size, least, away_from, taken, cx);
+        (bounds, display)
     }
 
     fn frame_due(&mut self, cx: &mut Context<Self>) {
@@ -156,7 +172,7 @@ impl Workspace {
     /// The windows as `session.json` keeps them. Where the library's window and the windows of papers stand is kept
     /// whatever the settings say; the tabs of the reading window belong to where the window was (`restore`).
     pub(crate) fn frames_into(&self, session: &mut Session, restore: bool, cx: &App) {
-        (session.window, session.reader, session.tabs) = (self.frames.window.clone(), self.frames.reader.clone(), self.frames.reading.clone());
+        (session.window, session.reader, session.tabs, session.player) = (self.frames.window.clone(), self.frames.reader.clone(), self.frames.reading.clone(), self.frames.player.clone());
         if restore { (session.tab_papers, session.tab_on) = self.tabs_kept(cx) }
     }
 }

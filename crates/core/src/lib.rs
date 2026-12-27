@@ -63,6 +63,7 @@
 //! - `settings` settings.json, and where it and the libraries live
 //! - `storage`  存储空间: what each library takes on the disk, and what in it takes the space
 //! - `tools`    what an agent can do with a library: the one table behind the command line, MCP and the assistant
+//! - `media`    视频和音频: which attachments the window plays itself on which system, and the sums of its player
 //! - `mcp`      the Model Context Protocol replies for those tools
 //! - `memory`   记忆: the person's conventions for the assistant, 关于我 as Markdown files and 关于这个文献库 as rows, and what a conversation is given of them
 //! - `mention`  @ in the assistant's question box: tokens naming a paper or a library, what the popup offers, what the model is told
@@ -153,6 +154,7 @@ pub mod threeway;
 pub mod markdown;
 pub mod math;
 pub mod mcp;
+pub mod media;
 pub mod memory;
 pub mod mention;
 pub mod mermaid;
