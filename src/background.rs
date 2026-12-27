@@ -196,9 +196,7 @@ fn show_main(cx: &mut App) {
 /// there is nothing left of it to see, and it ends.
 pub fn left_alone(keep_running: bool, cx: &mut App) {
     if !away() || cx.windows().len() > 1 { return }
-    if !keep_running { return quit(cx, leave) }
-    #[cfg(target_os = "macos")]
-    cx.hide();
+    if !keep_running { quit(cx, leave) } else if cfg!(target_os = "macos") { cx.hide() }
 }
 
 #[cfg(target_os = "macos")]
