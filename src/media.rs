@@ -38,6 +38,8 @@ pub struct Opened {
     pub shape: Option<(f32, f32)>,
 }
 
+// Elsewhere nothing is opened (`media/other.rs`).
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub enum Opening {
     Waiting,
     Ready(Opened),
