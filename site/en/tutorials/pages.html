@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/pages.html">
 <link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/pages.html">
 <title>Put your PDFs in order · Wisp Study tutorials</title>
-<meta name="description" content="Drop a few PDFs on the PDF page of the home page, take pages out, turn and move them, merge them into one file or split them, and compress the pictures on export. The originals are not changed, and no library or model is needed.">
+<meta name="description" content="Drop a few PDFs on the PDF page of the home page, take pages out, turn and move them, merge them into one file or split them, and make PDF, Word, PowerPoint and Excel files that are too large smaller with Compress files. The originals are not changed, and no library or model is needed.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -56,9 +56,9 @@
         <li><a href="#s2">Turn the sideways scan</a></li>
         <li><a href="#s3">Take out the pages you do not want</a></li>
         <li><a href="#s4">Change the order</a></li>
-        <li><a href="#s5">Export as one file, and compress it</a></li>
+        <li><a href="#s5">Export as one file, and compress it if it is too large</a></li>
         <li><a href="#s6">The other way round: split, or only a few pages</a></li>
-        <li><a href="#s7">Compress several files at once</a></li>
+        <li><a href="#s7">Several files too large: Compress files</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -66,18 +66,18 @@
     <article class="prose">
       <section id="s1">
         <h2><i>1</i>Put the PDFs in</h2>
-        <p>There is a row of icons at the top right of the home page. The toolbox to the right of the pencil is “Tools” (the name shows when the pointer rests on it). Click it, then click the “PDF” card. Versions up to v0.41.0 have no “Tools”: two stacked sheets stand in that place and open “PDF” directly, as in the picture below:</p>
+        <p>There is a row of icons at the top right of the home page. The toolbox to the right of the pencil is “Tools” (the name shows when the pointer rests on it). Click it, then click the “PDF” card. Versions up to v0.41.0 have no “Tools”: two stacked sheets stand in that place and open “PDF” directly.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/pages-01-home.jpg" width="1372" height="870" loading="lazy" alt="The home page of Wisp Study: a line of explanation under the title; at the top right a row of icons: a book (tutorials), a star (favorites), a pencil (writing), two stacked sheets (PDF), cards and list, import a library, data folder, settings; below, the card of the library Plant single-cell transcriptomics with 29 papers and a dashed card for a new library; the blue assistant button at the bottom right.">
-          <figcaption><b>Figure 1.</b> The home page of v0.41.0. The two sheets to the right of the pencil are “PDF”; later versions have “Tools” in that place.</figcaption>
+          <img src="../../img/en/t/pages-10-tools.jpg" width="1372" height="870" loading="lazy" alt="The Tools page with its three cards: PDF, Translate documents and Compress files, each with a line saying what it does.">
+          <figcaption><b>Figure 1.</b> The three cards under “Tools”. Sections 1 to 6 use “PDF”, section 7 uses “Compress files”.</figcaption>
         </figure>
 
         <p>An empty page opens and asks you to drop PDFs on it. Drag in all the files you want to use, or choose them with “Add files”. A folder stands for the PDFs inside it. This example uses four files: two Nature Communications papers, one Frontiers paper and a scan of three pages.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/pages-02-grid.jpg" width="1372" height="870" loading="lazy" alt="The PDF page: Back at the top left, Add files and a blue Export… at the top right. Under them the four files: a blue dot, Wang 2026 maize ligule.pdf, 17 pages, 11.3 MB; a green dot, Zha 2023 rice leaf sheath.pdf, 13 pages, 13.8 MB; a brown dot, Chau 2025 marker groups.pdf, 11 pages, 2.1 MB; a red dot, scan 2022.pdf, 3 pages, 6.2 MB, each with an ×; at the right the field Pages, e.g. 3-5, 9. Below, the grid of pages, eight to a row, each with a small dot and a number under it. At the foot: 44 pages · originals 33.4 MB, and the box Compress pictures on export, not ticked.">
-          <figcaption><b>Figure 2.</b> The 44 pages of the four files in one grid. This is what will be exported.</figcaption>
+          <figcaption><b>Figure 2.</b> The 44 pages of the four files in one grid. This is what will be exported. The box at the bottom right was removed in v0.45.0.</figcaption>
         </figure>
 
         <p>The small dot under a page has the color of the dot before its file's name, so you can see which file it comes from. The number is its place now. Rest the pointer on a page to see the file's name and the page's original number. The foot says how many pages there are and how large the originals are.</p>
@@ -122,23 +122,23 @@
       </section>
 
       <section id="s5">
-        <h2><i>5</i>Export as one file, and compress it</h2>
-        <p>The four files come to 33.4 MB, too much for a group chat, so first tick “Compress pictures on export” at the bottom right. Pictures with a side longer than 2400 pixels are made smaller and photographs are stored as JPEG; the text and the layout stay as they are. The tick is remembered for next time.</p>
-        <p>Then click “Export…” at the top right. There are three ways to save:</p>
+        <h2><i>5</i>Export as one file, and compress it if it is too large</h2>
+        <p>Click “Export…” at the top right. There are three ways to save:</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/pages-06-export.jpg" width="1372" height="870" loading="lazy" alt="The menu of Export…: As one PDF…, Split every N pages…, Each original as its own file…. In the grid, pages 28 to 30 are the scan that was just moved and page 31 is the first page of the third paper. Compress pictures on export is ticked at the bottom right.">
-          <figcaption><b>Figure 6.</b> Three ways to save. “Compress pictures on export” is ticked at the bottom right.</figcaption>
+          <img src="../../img/en/t/pages-06-export.jpg" width="1372" height="870" loading="lazy" alt="The menu of Export…: As one PDF…, Split every N pages…, Each original as its own file…. In the grid, pages 28 to 30 are the scan that was just moved and page 31 is the first page of the third paper.">
+          <figcaption><b>Figure 6.</b> Three ways to save.</figcaption>
         </figure>
 
-        <p>Choose “As one PDF…”, pick a place and name it <code>reading-pack.pdf</code>. A few seconds later a message at the top says how large it was and how large it is now:</p>
+        <p>Choose “As one PDF…”, pick a place and name it <code>reading-pack.pdf</code>. A few seconds later a message at the top says that it is saved and how large it is. The 40 pages of this example came to 32.5 MB, too much for a group chat. When the result is 10 MB or more, the message offers “Compress”. The picture shows another file, a scan of 23.0 MB, after its export:</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/pages-07-saved.jpg" width="1372" height="870" loading="lazy" alt="The message at the top of the page: Saved as “reading-pack.pdf”: 32.5 MB → 12.4 MB, followed by Read it and Show in Finder.">
-          <figcaption><b>Figure 7.</b> 32.5 MB became 12.4 MB. “Read it” opens the file in reading mode, and “Show in Finder” finds it on the disk.</figcaption>
+          <img src="../../img/en/t/pages-11-saved.jpg" width="1372" height="870" loading="lazy" alt="The PDF page with the 12 pages of a scan in the grid. The message at the top: Saved as “reading-pack.pdf”, 23.0 MB, followed by Compress and Show in Finder.">
+          <figcaption><b>Figure 7.</b> The message after saving. “Compress” hands the result to “Compress files”, and “Show in Finder” finds it on the disk.</figcaption>
         </figure>
 
-        <p>We checked the file with PyMuPDF, a separate PDF library. It has exactly 40 pages and the scan is upright. The pages taken out are not just hidden: searching the new file for the text of page 41 finds nothing. 455 of the papers' links still work. The four originals have the same checksums as before; not a byte of them changed.</p>
+        <p>Click “Compress” and a second file, <code>reading-pack (compressed).pdf</code>, appears beside the one you exported, which stays. <a href="#s7">Section 7</a> says how it is compressed.</p>
+        <p>We checked the exported pages with PyMuPDF, a separate PDF library. There are exactly 40 and the scan is upright. The pages taken out are not just hidden: searching the new file for the text of page 41 finds nothing. 455 of the papers' links still work. The four originals have the same checksums as before; not a byte of them changed.</p>
         <aside class="note warn"><b>Note</b>Bookmarks (the outline at the side of a PDF reader) are not carried over: the third paper had 27 of them, and the new file has none. What was filled into a form can be seen but no longer edited.</aside>
       </section>
 
@@ -157,15 +157,20 @@
       </section>
 
       <section id="s7">
-        <h2><i>7</i>Compress several files at once</h2>
-        <p>Sometimes there is nothing to merge, and a few PDFs are simply too large. Put them in together, change nothing, keep “Compress pictures on export” ticked, choose “Each original as its own file…” and pick a folder:</p>
+        <h2><i>7</i>Several files too large: Compress files</h2>
+        <p>Sometimes there is nothing to merge, and a few files are simply too large for an e-mail or a submission system. For these, use another card under “Tools”, “Compress files”. It takes PDF, Word, PowerPoint and Excel files. Drop them in together and it starts; there is nothing to choose:</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/pages-09-each.jpg" width="1372" height="870" loading="lazy" alt="The four originals are in again, 44 pages. The message at the top: Saved as 4 files in “compressed”: 32.6 MB → 12.5 MB, followed by Show in Finder.">
-          <figcaption><b>Figure 9.</b> A compressed copy of each of the four files: 32.6 MB in all became 12.5 MB.</figcaption>
+          <img src="../../img/en/t/pages-12-compress.jpg" width="1372" height="870" loading="lazy" alt="Four rows on the Compress files page: Thesis proposal.docx, 35.8 MB → 3.4 MB, 90% smaller; Group meeting December.pptx, 18.4 MB → 2.3 MB, 87% smaller; Lab notes scan.pdf, 23.0 MB → 7.0 MB, 69% smaller, each with the name of the new file ending in (compressed) and a folder icon; Table S1.xlsx, No copy made: its pictures have little to compress, less than a tenth in all.">
+          <figcaption><b>Figure 9.</b> Three files became smaller. The spreadsheet had nothing to compress, so no copy was made.</figcaption>
         </figure>
 
-        <p>The names get <code>_compressed</code> at the end. Files with many pictures shrink the most: Zha 2023 went from 13.8 MB to 4.2 MB and the scan from 6.2 MB to 1.8 MB. Chau 2025 was small already and went from 2.1 MB to 1.9 MB.</p>
+        <p>The compressed file is saved beside the original with “(compressed)” after its name, and the original is not changed. Click the new file's name to open it, or the folder icon to see where it is.</p>
+        <ul>
+          <li>Only pictures change. Those with a side longer than 2400 pixels are brought down to 2400, and photographs are stored as JPEG; charts and screenshots stay lossless. Text, layout, comments, tracked changes and equations stay as they are.</li>
+          <li>A file that would save less than a tenth gets no copy, like <code>Table S1.xlsx</code> here.</li>
+          <li>Save old <code>.doc</code>, <code>.ppt</code> and <code>.xls</code> files in the new format first. Files with a password, restricted permissions or a digital signature are not compressed, and their row says why.</li>
+        </ul>
         <aside class="note"><b>Tip</b>A PDF that is already in a library does not have to come here to be compressed. Compress it in the library, where its record and annotations stay with it; see section 7 of <a href="migrate.html#s7">Bring in the papers you already have</a>.</aside>
       </section>
 
@@ -175,7 +180,7 @@
           <li>“PDF” under “Tools” at the top right of the home page: drop files in and every page stands in one grid, which is what will be exported.</li>
           <li>Click pages, choose a range with <kbd>Shift</kbd>, or type page numbers into “Pages”. Chosen pages can be rotated, removed or dragged elsewhere, and every step can be undone.</li>
           <li>“Export…” saves one file, a file for every N pages, or one for each original. For just a few pages, use “Export only these…”.</li>
-          <li>With “Compress pictures on export” ticked, PDFs with many pictures become much smaller, and the text and layout stay the same.</li>
+          <li>When an exported PDF is 10 MB or more, the message offers “Compress”. Drop other PDFs and Word, PowerPoint or Excel files on “Tools › Compress files”. Only the pictures get smaller; the text and layout stay the same.</li>
           <li>The result is always a new file and the originals are not changed. Pages you remove are really not in the new file. Bookmarks are not carried over.</li>
           <li>Next: to have them in Chinese or English, see <a href="files.html">Translate a file and keep its layout</a>; to read just one of them, see <a href="pdf.html">Just one PDF to read</a>; to read in a library, see <a href="read.html">Read one paper closely</a>.</li>
         </ul>
@@ -195,13 +200,14 @@
       <h2>References</h2>
       <ol>
         <li><a href="index.html">All tutorials</a></li>
-        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#pdf合并拆分删页">Features: merging, splitting and compressing PDFs (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#pdf合并拆分删页">Features: merging and splitting PDFs (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#压缩文档pdfwordpptexcel">Features: compressing files (in Chinese)</a></li>
         <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
         <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots and numbers come from a real run on December 2, 2026 on macOS with v0.27.0, with the English interface; no model was used. The three papers are real open access articles. The scan was made for the demo: the first three pages of another paper were drawn as pictures and laid on their side. The run was scripted, so putting the files in and choosing where to save did not go through the system's own file dialogs. The text uses the labels of the English interface (Settings › General › Interface language).</p>
+      <p><b>About this tutorial.</b> Figures 2 to 6, Figure 8 and the numbers in sections 1 to 6 come from a real run on December 2, 2026 on macOS with v0.27.0, with the English interface; no model was used. The PDF page then had a box “Compress pictures on export” at the bottom right; v0.45.0 removed it, and compressing is now done in “Compress files”. Figures 1, 7 and 9 and section 7 come from a run on December 28, 2026 with v0.45.0. Its four files were made for the demo, with pictures drawn by a program. The compressed Word and PowerPoint files were checked by a program for their text and number of pictures; they were not opened in Word or PowerPoint. The three papers are real open access articles. The scan was made for the demo: the first three pages of another paper were drawn as pictures and laid on their side. Both runs were scripted, so putting the files in and choosing where to save did not go through the system's own file dialogs. The text uses the labels of the English interface (Settings › General › Interface language).</p>
       <p><b>Look before you send.</b> Open the exported file once and check the number of pages and their order before you pass it on.</p>
     </div>
   </div>
