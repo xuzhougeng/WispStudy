@@ -675,6 +675,11 @@ pub fn judge(request: HttpRequest) -> Result<Value, String> {
     post_json(&request, Duration::from_secs(60))
 }
 
+/// Ask a service that searches before it answers (`xposts`): one JSON document, which may be minutes in coming.
+pub fn ask_json(request: &HttpRequest) -> Result<Value, String> {
+    post_json(request, Duration::from_secs(300))
+}
+
 /// POST a request whose answer is one JSON document, waiting `answer` for it to begin (`post_retrying`).
 fn post_json(request: &HttpRequest, answer: Duration) -> Result<Value, String> {
     let mut response = post_retrying(request, answer)?;

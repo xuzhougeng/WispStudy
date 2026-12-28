@@ -849,6 +849,7 @@ impl Workspace {
             if !self.libraries.iter().any(|info| info.id == row.library && !info.draft) { continue }
             let (what, conversation, paper) = match &row.spot {
                 Spot::Run { paper, .. } => (remote::Noticed::Run, String::new(), paper.clone()),
+                Spot::Bulletin { .. } => (remote::Noticed::Run, String::new(), String::new()),
                 Spot::Answer { talk, chat, paper } => {
                     let what = if row.waits.is_some() { remote::Noticed::Waits } else { remote::Noticed::Answer };
                     (what, if *talk == Talk::Write { String::new() } else { chat.clone() }, paper.clone())

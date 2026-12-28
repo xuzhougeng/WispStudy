@@ -262,6 +262,8 @@ pub fn catalog() -> Vec<ToolDef> {
             }),
             &["paperId"],
         ),
+        scoped("list_bulletins", "已出的简报", "列出文献库已出的简报（日报、周报、月报、季报、年报），新的在前：编号、级别、起止时间、题目、摘要、新到篇数，seen 是用户看过没有。简报由窗口定期写成，这里只读。", json!({"level": {"type": "string", "enum": ["daily", "weekly", "monthly", "quarterly", "yearly"], "description": "只列这一级；省略时列出全部"}, "limit": {"type": "integer", "description": "最多返回多少期，默认 20，最多 200。"}}), &[]),
+        scoped("read_bulletin", "读一期简报", "读一期简报的全文，markdown 是排好的正文，可以直接转发。", json!({"id": {"type": "string", "description": "简报编号，见 list_bulletins；省略时读最新的一期"}, "level": {"type": "string", "enum": ["daily", "weekly", "monthly", "quarterly", "yearly"], "description": "没给编号时，读这一级里最新的一期"}}), &[]),
         scoped(
             "list_podcasts",
             "播客",
@@ -1279,12 +1281,13 @@ pub const LOOK: [&str; 2] = ["view_figure", "view_page"];
 
 /// The tools that hand a front end a list a person reads as a page of its own: 筛选's queue (`screening_queue`, which a
 /// phone decides on), 笔记 (`list_notes`) and 播客
-/// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows, a PDF's
+/// (`list_podcasts`, `read_podcast`: the podcasts kept, and one's script timed against its sound), which the phone shows, 简报
+/// (`list_bulletins`, `read_bulletin`, for a bot that passes an issue on), a PDF's
 /// translation as the reader lays it over the page (`read_pdf_translation`), and the columns, figures and citations of a
 /// PDF its reader follows (`read_layout`), and an EPUB piece by piece (`read_book`). An assistant reads the same through `get_paper`,
 /// `list_pdf_annotations` and `view_figure`, so neither assistant of the
 /// window is given them and its requests stay as they were.
-pub const PAGES: [&str; 7] = ["screening_queue", "list_notes", "list_podcasts", "read_podcast", "read_pdf_translation", "read_layout", "read_book"];
+pub const PAGES: [&str; 9] = ["screening_queue", "list_notes", "list_bulletins", "read_bulletin", "list_podcasts", "read_podcast", "read_pdf_translation", "read_layout", "read_book"];
 
 /// The tools only the window's assistant has a use for: `offer_action` puts buttons under its answer, which no client
 /// outside draws. MCP does not list them (`mcp::handle`).
@@ -2103,6 +2106,8 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "list_introductions" => list_excerpts(store, info, crate::excerpt::INTRO, args),
         "list_pdf_annotations" => list_pdf_annotations(store, args),
         "list_notes" => list_notes(store, info, args),
+        "list_bulletins" => list_bulletins(store, args),
+        "read_bulletin" => read_bulletin(store, args),
         "list_podcasts" => list_podcasts(store, args),
         "read_podcast" => read_podcast(store, args),
         "read_pdf_translation" => facing::read_pdf_translation(store, info, args),
@@ -2467,6 +2472,24 @@ fn podcast_row(paper: &Paper, sound: &PaperFile, script: Option<&PaperFile>) -> 
     let seconds = crate::podcast::samples(sound.size_bytes) as f64 / crate::speech::SAMPLE_RATE as f64;
     json!({"paperId": paper.id, "title": paper.title, "authors": paper.authors, "journal": paper.journal, "year": paper.year,
         "sound": {"file": sound.id, "bytes": sound.size_bytes, "seconds": (seconds * 10.).round() / 10., "at": sound.added_at}, "script": script.map(|f| f.id.as_str())})
+}
+
+fn bulletin_level(args: &Value) -> Result<Option<crate::bulletin::Level>> {
+    let key = text(args, "level")?;
+    if key.is_empty() { return Ok(None) }
+    crate::bulletin::Level::from_key(key).map(Some).ok_or_else(|| anyhow!("没有这一级简报：{key}。可用的有 {}。", crate::bulletin::Level::ALL.map(crate::bulletin::Level::key).join("、")))
+}
+
+fn list_bulletins(store: &Store, args: &Value) -> Result<Value> {
+    let issues = store.bulletins(bulletin_level(args)?)?;
+    let rows: Vec<Value> = issues.iter().take(number(args, "limit", 20, 200)?).map(|b| json!({"id": b.id, "level": b.level.key(), "heading": b.heading(), "from": b.from, "to": b.to, "title": b.title, "summary": b.summary, "came": b.came, "seen": b.seen})).collect();
+    Ok(json!({"total": issues.len(), "bulletins": rows}))
+}
+
+fn read_bulletin(store: &Store, args: &Value) -> Result<Value> {
+    let (id, issues) = (text(args, "id")?, store.bulletins(bulletin_level(args)?)?);
+    let issue = if id.is_empty() { issues.first().ok_or_else(|| anyhow!("还没有出过简报。在窗口的「简报」页打开要出的级别。"))? } else { issues.iter().find(|b| b.id == id).ok_or_else(|| anyhow!("没有这期简报：{id}"))? };
+    Ok(json!({"id": issue.id, "level": issue.level.key(), "heading": issue.heading(), "title": issue.title, "from": issue.from, "to": issue.to, "papers": issue.papers, "markdown": issue.markdown()}))
 }
 
 /// 播客 as the phone lists it: each paper's latest kept podcast.

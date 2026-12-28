@@ -110,7 +110,7 @@
           <img src="../img/t/follow-03-auto.jpg" width="1372" height="870" loading="lazy" alt="检索页：自动更新选中了「每周」；第三条检索式写着上次运行命中 53 篇、取回 20 篇、新增 0 篇、跳过已有的 20 篇，下面是「新带来的 14 篇：待判断 14」；下方运行记录的第二行写着新增 14 篇，右侧是「14 篇在筛选里等你判断」「过标题」和「撤销」。侧栏里全部文献 30，筛选 14。">
           <figcaption><b>图 3</b>　自动更新设为「每周」。运行记录最上面两行是同一条检索式的两次运行：第一次新增 14 篇，它们在筛选里等着；第二次新增 0 篇，所以没有「撤销」。往下第四行是准备文献库时 Europe PMC 一时返回 503 的那次失败，随后重跑成功（第三行）。</figcaption>
         </figure>
-        <p>自动更新带进来的新文献同样先进「筛选」，在运行记录里也各有一行。</p>
+        <p>自动更新带进来的新文献同样先进「筛选」，在运行记录里也各有一行。v0.45.0 起，还可以让它每周写成一份「简报」，说出新文献和库里原有的有什么关系，见<a href="bulletin.html">每周一份简报</a>。</p>
       </section>
 
       <section id="s3">
@@ -305,6 +305,7 @@
           <li>自动更新设为每周；窗口关着时由 cron 执行 <code>wisp sync_searches</code>，只运行到期的检索式。</li>
           <li>从运行记录的「过标题」只看这次带来的 14 篇；助手建议已纳入 13 篇、不确定 1 篇，逐篇看过那一篇后，在「确认建议」页一次写入：已纳入的 13 篇进了文献列表（30 → 43），不确定的那篇留在「筛选」里，等「开始下一轮」再看。</li>
           <li>同一个库在终端里用 <code>wisp</code> 查、在外部客户端里用 <code>wisp mcp --read-only</code> 读（也可以由应用启动 MCP 服务），导出成 EndNote XML 交给用 EndNote 的人；收录判断始终在窗口里由你做。</li>
+          <li>想先知道哪篇值得读，给这个文献库开一份<a href="bulletin.html">简报</a>。</li>
           <li>新文献进来之后，回到<a href="ask.html">向整个文献库提问</a>或<a href="extract.html">把一批文献读成一张表</a>。</li>
           <li>不只交给别的工具，还要交给组里的人：共享文件夹和 <code>wisp serve</code> 见<a href="share.html">几个人合用一个文献库</a>。</li>
         </ul>
@@ -314,7 +315,7 @@
 
   <nav class="pager" aria-label="上一篇和下一篇">
     <a class="prev" href="referee.html"><small>上一篇 · 30</small><strong>审一份稿件</strong></a>
-    <a class="next" href="mcp.html"><small>下一篇 · 32</small><strong>在别的 AI 客户端里接着谈</strong></a>
+    <a class="next" href="bulletin.html"><small>下一篇 · 32</small><strong>每周一份简报</strong></a>
   </nav>
 </main>
 

@@ -435,6 +435,8 @@ impl Workspace {
                     if added > 0 { this.say(tn!("自动更新：新增 {n} 篇待判断的文献", "Automatic update: {n} awaiting screening", added, "new paper"), cx) }
                 });
                 if alive.is_err() { break }
+                // What came is told of once it is all in.
+                Self::bulletins_due(&this, cx).await;
                 cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
             }
         })

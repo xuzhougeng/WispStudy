@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/bulletin.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/bulletin.html">
+<title>A weekly report · Wisp Study tutorials</title>
+<meta name="description" content="Turn on a weekly report for a library: new papers from your searches set beside the ones you have, which agree, which disagree and which to read first; check the quotations and figures, include or exclude on the spot, and manage several libraries from the home page.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/bulletin.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 32 · Follow</p>
+    <h1>A weekly report: new papers set beside your library</h1>
+    <p class="lead">Your searches bring in a batch of new papers every week. You go through the titles, and at the end you still cannot say how they relate to what you have read. “Reports” takes that first step: it sets the new papers beside those already in the library, says which bear them out and which disagree, and names the one to read if you have time for only one. This tutorial turns on a weekly report for one library, reads it, checks a few sentences, and takes in the new papers along the way.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>“<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics) has 43 included papers, and a half-written review cites 3 of them. The search has just brought 9 new ones, and you want to know which to look at first.</dd></div>
+      <div><dt>Needs</dt><dd>v0.45.0 or later; a library with a saved search, and a model provider.</dd></div>
+      <div><dt>Time</dt><dd>About 5 minutes, then one report a week.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Choose which reports</a></li>
+        <li><a href="#s2">Make one now</a></li>
+        <li><a href="#s3">Which to read first, and a quick check</a></li>
+        <li><a href="#s4">Include or exclude on the spot</a></li>
+        <li><a href="#s5">Several libraries from the home page</a></li>
+        <li><a href="#s6">Optional: listen to X, or hand it to your own bot</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Choose which reports</h2>
+        <p>A report is written from the new papers your saved searches bring in, so the library needs one enabled search first; if it has none, see section 1 of <a href="follow.html#s1">Keep up with new papers</a>. Open “Reports” on the left, click the sliders icon next to “Make one now” at the top right, and choose in the row “Regularly”. This example uses “Weekly report”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/bulletin-01-levels.jpg" width="1372" height="870" loading="lazy" alt="The Reports page in the Chinese interface. At the top right, the sliders icon and Make one now. Below, the row Regularly with five buttons, daily, weekly, monthly, quarterly and yearly report, with weekly chosen in green; a line saying that reports come only when there are new papers; a row for X, which is off. The middle of the page says there are no reports yet.">
+          <figcaption><b>Figure 1.</b> “Weekly report” is chosen. None has been made yet, so the page is empty.</figcaption>
+        </figure>
+        <ul>
+          <li>You can choose several. A longer report is built on the shorter ones: a weekly report uses that week's daily reports and a monthly one uses the weekly reports. Any stretch without a report is read from the papers directly.</li>
+          <li>When a new week begins and the app is open, the report is written after the scheduled searches have run. Reports missed while the computer was off come as one. With no new papers there is no report and no reminder.</li>
+          <li>If “Automatic updates” of the searches is off, choosing any report sets it to daily, and the page says so.</li>
+          <li>With nothing chosen, nothing is written and no model is paid for.</li>
+        </ul>
+        <aside class="note warn"><b>Note</b>Writing a report sends the library's topic and inclusion criteria, the titles and abstracts of the new papers, and the titles, abstracts and reading status of similar papers in the library to the model you chose for questions. Quarterly and yearly reports also send your notes on the papers you included and the discussion sections of their full texts.</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Make one now</h2>
+        <p>If you do not want to wait for next week, click “Make one now” and choose “Weekly report”. In this example the search had just brought 9 papers from Europe PMC, and all of them were still waiting in “Screening”. About a minute later the report was ready:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/bulletin-02-issue.jpg" width="1372" height="870" loading="lazy" alt="A weekly report, no. 1, December 21 to 27, 2026, in Chinese. Its title says that a tomato adventitious root atlas checked its protoplast results against nuclei. An abstract of three lines with green numbers [1] to [5]; below it four points set beside the library, two borne out and two new ground. A column on the right names the library paper for each; the first is marked as read closely and cited in a manuscript, and the two new-ground points say the library has nothing close.">
+          <figcaption><b>Figure 2.</b> Weekly report no. 1. On the left, what the new papers say; on the right, the paper the library already had.</figcaption>
+        </figure>
+        <p>Start with “Abstract”, which covers the week in three sentences. “Beside your library” sorts its points into three kinds:</p>
+        <ul>
+          <li><b>Borne out</b>: a new paper agrees with one in the library. The first point here is a Nature Methods article on single-cell metabolomics atlases for plants; on the right is Singh 2026 from the library, marked as read closely and cited in a manuscript.</li>
+          <li><b>In question</b>: a new paper disagrees with one in the library. This report has none.</li>
+          <li><b>New ground</b>: a direction the library has nothing on yet. Here that is the tomato shoot apex and the leaf primordia of Cardamine, and two papers on bryophytes.</li>
+        </ul>
+        <p>The column on the right is what makes this more than a summary of each new abstract: how closely you read a paper and whether a manuscript cites it are records of this library. Marking papers as read when you have read them makes the reports more useful.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Which to read first, and a quick check</h2>
+        <p>Next comes “Read this one first”. Here it is the single-cell atlas of tomato adventitious roots. The reason given is that it asks a question close to that of Hui 2026, which the manuscript cites, and that it uses nuclei to tell which expression may come from preparing protoplasts:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/bulletin-03-first.jpg" width="1372" height="870" loading="lazy" alt="Further down the same report: the paper to read first, Single-cell atlas of vascular-associated programs in tomato adventitious root formation, Yang and others, 2026, Plant Physiology, abstract read; the reason, and the buttons Open, Included and Excluded. Below it the list of the papers of this report, one to a row, with Included and Excluded at the right.">
+          <figcaption><b>Figure 3.</b> “Read this one first”, and the list “Papers”. Each says whether its abstract was read or only its title.</figcaption>
+        </figure>
+        <p>A model writes the report, and the program checks some of it for you:</p>
+        <ul>
+          <li>Sentences on yellow are copied word for word from a paper. One that cannot be found in the source is not shown. This report has none.</li>
+          <li>A point “In question” stays only if the sentences of both papers, the new and the old, can be found.</li>
+          <li>A figure in the text has to be found in the paper it is said to come from; otherwise that sentence is taken out.</li>
+        </ul>
+        <p>These checks cover quotations and figures. Whether the meaning is right is still for you to see. We held this report against the abstract: it says that the protoplasting response “was confined to protoplasts” and that the phloem and stele programs were recovered in nuclei, which is what the report says.</p>
+        <aside class="note"><b>Tip</b>The first run of a search brings in many papers from earlier years. Only papers published this year or last year count as new. Older ones are left out of the text, and “Methods” at the end says how many there were.</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Include or exclude on the spot</h2>
+        <p>The new papers are still in “Screening”. You do not have to go there: click “Included” or “Excluded” at the right of its row under “Papers”. In this example the tomato root and the single-cell metabolomics papers were included, and the one on Marchantia spores was excluded because it is not a transcriptome study:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/bulletin-04-decide.jpg" width="1372" height="870" loading="lazy" alt="The list of papers: [1] and [2] are marked included in green at the right, [6] RHO GTPase of plants… is marked excluded in red, and the other rows still have both buttons. At the end, 2 more papers and the Methods line. In the sidebar, all papers 45 and Screening 6. Below, the list of all reports with this one.">
+          <figcaption><b>Figure 4.</b> Three papers decided: all papers went from 43 to 45, and “Screening” from 9 to 6.</figcaption>
+        </figure>
+        <p>When you are not sure, click the title. The paper opens beside the report, with its abstract:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/bulletin-05-beside.jpg" width="1372" height="870" loading="lazy" alt="The list of papers of the report on the left; on the right, the details of the tomato adventitious root paper: authors, journal, impact factor and zone, reading status and decision, tags, abstract and notes.">
+          <figcaption><b>Figure 5.</b> Click the title of [1] and its details open beside the report.</figcaption>
+        </figure>
+        <p>“Methods” at the end says how the report was made: how many searches, how many abstracts were read, and which model wrote it. Earlier reports are under “All reports”; click one to go back to it. The download icon at the top right is “Save as a web page”, which saves one HTML file you can send to someone without Wisp Study.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Several libraries from the home page</h2>
+        <p>With several libraries you do not have to open each one. Go back to the home page and click “Reports” in the row of icons at the top right:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/bulletin-06-shelf.jpg" width="1372" height="870" loading="lazy" alt="The Reports page of the home page: under Libraries, two rows. The single-cell library has weekly chosen and shows its latest report; the spatial library has weekly and monthly chosen and no report yet. Each row ends with X and a triangle button. Under Latest reports, one row with the weekly report of the single-cell library.">
+          <figcaption><b>Figure 6.</b> A row for each library, where you choose its reports. The triangle at the end is “Make one now”.</figcaption>
+        </figure>
+        <p>“Latest reports” below lists the newest from every library; click one to read it in its library. A new report also leaves a line under the bell. When no window is in front the system shows a notification, and a paired phone gets one too.</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Optional: listen to X, or hand it to your own bot</h2>
+        <p>The “X” row is “Off” to begin with. Open it, enter your own Grok API key and name accounts or keywords, and the report also looks at which papers those people recommended on X. The papers it finds go to “Screening” like those from a search, with a note of who mentioned them. Without a key, reports come as usual.</p>
+        <aside class="note warn"><b>Note</b>Once this is on, the accounts and keywords you entered and the library's topic are sent to xAI, which bills by the posts read. Each library reads at most 600 posts in 30 days.</aside>
+        <p>To have reports appear in your group's chat, let a bot of your own fetch them on the command line:</p>
+        <figure class="code">
+          <figcaption>Command line</figcaption>
+<pre><code><span class="p">$</span> wisp read_bulletin --library 植物单细胞转录组
+{
+  "id": "BU-1798430807721-4f27283e97ea5e62",
+  "level": "weekly",
+  "heading": "周报 第 1 期 · 2026.12.21 – 12.27",
+  "title": "番茄不定根图谱用细胞核数据核对了原生质体结果",
+  …
+  "markdown": "# 番茄不定根图谱用细胞核数据核对了原生质体结果\n\n周报 第 1 期 · …"
+}</code></pre>
+        </figure>
+        <p>Without <code>--id</code> it reads the latest one; <code>wisp list_bulletins</code> lists them all. Both commands only read. The window writes the reports, so running <code>wisp sync_searches</code> in the background alone makes no new ones.</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>Choose “Weekly report” under “Reports” in a library, and one comes with each new week that has new papers. To see one now, click “Make one now”.</li>
+          <li>Beside each point stands the paper your library already had, with how closely you read it and whether a manuscript cites it.</li>
+          <li>The program checks quotations and figures. Look at the abstract yourself for the meaning; what to include is always your decision.</li>
+          <li>Click “Included” or “Excluded” at the right of each new paper, or click its title to open it beside the report.</li>
+          <li>“Reports” on the home page covers every library; “Save as a web page” makes a file to send.</li>
+          <li>For adding and tuning the searches, see <a href="follow.html">Keep up with new papers</a>; when they bring too many, see <a href="learn.html">Too many results: screen them with Learn</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="follow.html"><small>Previous · 31</small><strong>Keep up with new papers</strong></a>
+    <a class="next" href="mcp.html"><small>Next · 33</small><strong>Go on in another AI client</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#简报">Features: reports (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots and numbers come from a scripted run on December 28, 2026 on macOS with v0.45.0, in the Chinese interface; the text uses the labels of the English one. The papers are real and were found on Europe PMC that day: 45 papers from 2025 up to December 6, 2026 were imported as the library's own (2 of them excluded), and then a search without a date limit brought 9 new ones. Which papers had been read, and the outline of a review citing 3 of them, were set up for the demo. The report was written by Claude Sonnet 5.6 through a gateway on this machine. A model writes differently each time, so your wording and the number of points will differ; the steps are the same. Only this one weekly report was made. Daily, monthly, quarterly and yearly reports, reports that come on schedule, X, system notifications and reminders on the phone are described from the feature guide and were not tried here, and neither was “Save as a web page”.</p>
+      <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>

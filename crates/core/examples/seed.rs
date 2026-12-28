@@ -1,6 +1,6 @@
 //! Fill a data folder with two sample libraries, for trying the app out:
 //!
-//!     cargo run -p wisp_core --example seed -- <data folder> [--screening] [a.pdf] [more.pdf …] [--supplement s1.pdf …]
+//!     cargo run -p wisp_core --example seed -- <data folder> [--screening] [--bulletins] [a.pdf] [more.pdf …] [--supplement s1.pdf …]
 //!
 //! The first PDF is attached to the first paper of the first library; any
 //! further ones become papers of the second library, each with its PDF as
@@ -9,7 +9,8 @@
 //! library gets three figures, methods (one linked to the first of them) and introductions.
 //! Both libraries get conversations (with the library and with a paper), and the home side one of its own, so
 //! 历史, 最近对话 and their searches have something to show; 「位置编码」 is said once, in the middle of a long one.
-//! `--screening` adds a third library halfway through its screening.
+//! `--screening` adds a third library halfway through its screening. `--bulletins` adds one for 简报: papers read and cited,
+//! and nine weeks of what its search brought, the last of them setting one of the older papers in question.
 
 use wisp_core::annotation::{Kind, TextStyle};
 use wisp_core::figure::Figure;
@@ -25,7 +26,8 @@ fn main() -> anyhow::Result<()> {
         None => vec![],
     };
     let screening = args.iter().any(|a| a == "--screening");
-    args.retain(|a| a != "--screening");
+    let bulletins = args.iter().any(|a| a == "--bulletins");
+    args.retain(|a| a != "--screening" && a != "--bulletins");
     let mut args = args.into_iter();
     let root = std::path::PathBuf::from(args.next().expect("usage: seed <data folder> [a.pdf]"));
     let pdf = args.next().map(std::path::PathBuf::from);
@@ -166,6 +168,7 @@ fn main() -> anyhow::Result<()> {
     let own = libraries::create_draft(&root, "帮我调研根毛发育的调控网络")?;
     seed_conversation(&mut Store::open(&own.dir)?, "", &[("帮我调研根毛发育的调控网络", "可以从三条线入手：决定细胞命运的 WER–GL2 通路，启动根毛的 RHD6 及其下游的 RSL4，以及生长素和乙烯对它们的调节。需要的话，我去检索近五年的综述。")])?;
     if screening { seed_screening(&root)? }
+    if bulletins { seed_bulletins(&root)? }
     println!("seeded {}", root.display());
     Ok(())
 }
@@ -241,6 +244,51 @@ fn seed_screening(root: &std::path::Path) -> anyhow::Result<()> {
         };
         let mut suggestion = wisp_core::store::Suggestion { paper_id: paper.id.clone(), verdict: verdict.into(), reason: reason.into(), excerpt: excerpt.into(), basis: "abstract".into(), confidence: Some(sure), author: "demo".into(), ..Default::default() };
         store.save_suggestion(&mut suggestion)?;
+    }
+    Ok(())
+}
+
+/// A library with something to report (`--bulletins`). Every paper in it is made up.
+fn seed_bulletins(root: &std::path::Path) -> anyhow::Result<()> {
+    let mut info = libraries::create(root, "植物再生", "植物细胞如何重新获得多能性：愈伤组织形成、芽再生中的染色质与激素调控。", "teal")?;
+    info.auto_sync_hours = 0;
+    libraries::save(&info)?;
+    let mut store = Store::open(&info.dir)?;
+    let held = [
+        ("Wounding alone does not open chromatin at pluripotency genes", "Ito, K; Sugi, M", 2023, "Plant Cell", "read", "Callus forms at wound sites and on auxin-rich medium. We mapped accessible chromatin after wounding in Arabidopsis leaves. Wounding alone did not open chromatin at WOX5, PLT1 or PLT2 within 48 hours; exogenous auxin was required. We conclude that hormone, not injury, gives access to pluripotency genes."),
+        ("PLT genes establish shoot regeneration competence in two steps", "Kareem, A; Prasad, K", 2015, "Current Biology", "read", "PLT3, PLT5 and PLT7 regulate de novo shoot regeneration. They first activate PLT1 and PLT2 to establish pluripotency, then CUC2 to complete the shoot programme. Triple mutants form callus but fail to regenerate shoots."),
+        ("A single-cell atlas of Arabidopsis callus", "Zhai, N; Xu, L", 2021, "Nature Plants", "skimmed", "Single-cell RNA sequencing of callus shows that its middle cell layer has a transcriptome like that of the quiescent centre. WOX5 and PLT1/2 are co-expressed in this layer, which gives rise to regenerated shoots."),
+        ("Histone deacetylation limits callus formation", "Lee, K; Seo, P", 2022, "New Phytologist", "unread", "Loss of HDA9 increases callus formation. H3K9 acetylation rises at auxin-responsive loci in the mutant, and regeneration is faster."),
+    ];
+    let result = store.import_records(held.map(|(title, authors, year, journal, reading, text)| Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: journal.into(), reading: reading.into(), screening: "included".into(), abstract_text: text.into(), ..Default::default() }).into())?;
+    let kept: std::collections::BTreeMap<String, String> = Default::default();
+    let papers = store.list_papers()?;
+    let index = wisp_core::cite::Index::new(&papers, [], &kept);
+    let key = index.key(&result.added[0].id).unwrap_or_default().to_string();
+    store.create_manuscript_from_sections("叶片再生的综述", "zh", &[("引言".into(), format!("受伤本身不足以打开多能性基因的染色质 [@{key}]。"))], &[(result.added[0].id.clone(), key.clone())])?;
+    let mut search = wisp_core::store::SavedSearch { kind: "pubmed".into(), name: "植物再生".into(), query: "(callus OR \"shoot regeneration\") AND chromatin".into(), max_results: 100, enabled: true, ..Default::default() };
+    store.save_search(&mut search)?;
+    let latest = [
+        ("Injury opens chromatin at WOX5 within hours, independently of auxin", "Moreau, C; Dubois, L; Petit, A", "Nature Plants", "How injury starts regeneration is unclear. Using ATAC-seq at 30-minute intervals in Arabidopsis leaves, we show that wounding opens chromatin at WOX5 and PLT1 within 4 hours, in the presence of the auxin transport inhibitor NPA and in tir1 afb2 mutants. Accessibility at these loci rose 3.8-fold and closed again after 36 hours unless auxin was supplied. Injury therefore gives access, and auxin keeps it."),
+        ("PLT1 and PLT2 are activated by PLT7 in tomato callus", "Rossi, G; Bianchi, F", "Plant Physiology", "Shoot regeneration differs between crops. In tomato, SlPLT7 binds the promoters of SlPLT1 and SlPLT2 and activates them before shoots appear. slplt7 mutants formed callus of normal size but regenerated 82% fewer shoots, as reported for Arabidopsis plt3 plt5 plt7."),
+        ("Mechanical compression primes regeneration through chromatin loosening", "Nakamura, H; Ito, K", "Developmental Cell", "Tissue is compressed when it is cut. We compressed leaf explants without cutting them and found that 12.5 kPa applied for 2 hours loosened heterochromatin and doubled callus formation. The effect needed the mechanosensitive channel MSL10."),
+        ("Osmotic stress memory in callus depends on H3K27 demethylation", "Fischer, J; Braun, T", "The EMBO Journal", "Callus grown under brief osmotic stress regenerated shoots faster 14 days later. This memory needed the H3K27 demethylase REF6 and was lost in ref6 mutants. Mechanical and osmotic cues may thus set regeneration competence through chromatin."),
+        ("Genotype-independent transformation of maize with a WOX5 fusion", "Chen, R; Liu, Y", "bioRxiv", "Most maize inbreds do not regenerate. A fusion of ZmWOX5 to a transcriptional activator raised transformation frequency from 2.1% to 37.4% on average across 19 inbreds, without visible defects in the regenerated plants."),
+        ("Field performance of regenerated banana plants", "Okafor, B; Mensah, E", "Scientia Horticulturae", "Tissue-cultured banana plants were compared with suckers in three field trials. Yield did not differ in the second cycle."),
+    ];
+    let old = ["Cytokinin", "Auxin transport", "WIND1", "Sucrose", "Light quality", "Ethylene", "Reactive oxygen", "Nitrogen"];
+    let bring = |store: &mut Store, days: i64, papers: Vec<Paper>| -> anyhow::Result<()> {
+        let (batch, _) = store.import_batch(&search.id, "PubMed：植物再生", wisp_core::sources::Found { total: Some(papers.len() as u64), papers, ..Default::default() }, 100, true)?;
+        let at = wisp_core::time::iso_at(std::time::SystemTime::now() - std::time::Duration::from_secs(days as u64 * 86_400 + 3600));
+        rusqlite::Connection::open(info.dir.join("wisp-paper.sqlite"))?.execute("UPDATE import_batches SET started_at = ?1 WHERE id = ?2", [&at, &batch.id])?;
+        Ok(())
+    };
+    for (week, n) in [(9, 3), (8, 2), (7, 5), (6, 3), (5, 4), (4, 7), (3, 4), (2, 5), (1, 3)] {
+        let papers = (0..n).map(|i| Paper { title: format!("{} and callus growth in species {}", old[(week + i) % old.len()], week * 10 + i), authors: "Smith, J; Tan, W".into(), year: Some(2026), journal: "Plant Science".into(), abstract_text: format!("{} changed callus growth in the species tested. Shoot regeneration was not followed.", old[(week + i) % old.len()]), ..Default::default() }).collect();
+        bring(&mut store, week as i64 * 7, papers)?;
+    }
+    for (n, chunk) in latest.chunks(2).enumerate() {
+        bring(&mut store, 1 + n as i64 * 2, chunk.iter().map(|(title, authors, journal, text)| Paper { title: title.to_string(), authors: authors.to_string(), year: Some(2026), journal: journal.to_string(), abstract_text: text.to_string(), ..Default::default() }).collect())?;
     }
     Ok(())
 }

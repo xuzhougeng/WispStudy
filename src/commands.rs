@@ -141,6 +141,10 @@ pub enum Cmd {
     ClearSettingsFind,
     /// 铃铛 on the home page: its list, and a row of it (`bell.rs`).
     Bell(crate::bell::Do),
+    /// 简报: its page (`bulletins.rs`).
+    Bulletin(crate::bulletins::Do),
+    /// An issue of it, from wherever it was announced.
+    ReadBulletin(String),
     /// 教程: the book beside the bell, and the tutorials it opens (`tutorial.rs`).
     Tutorial(crate::tutorial::Do),
     /// 收藏 of every library: the star beside the book, and the page it opens (`collected.rs`).
@@ -1121,6 +1125,8 @@ impl Workspace {
                 self.collected_read(cx);
                 // And on 笔记 of every library: a note may have been written, changed or removed there.
                 self.notebooks_read(cx);
+                // And on 简报 of every library: one was read there, or what comes out was changed.
+                self.bulletin_shelf_read(cx);
                 // And on 写作's list of every manuscript: what was written there is said by its row.
                 self.written_read(cx);
                 // And on 所有对话: a conversation gone to from it may have been spoken in since.
@@ -1230,6 +1236,11 @@ impl Workspace {
             }
             Cmd::Tour(what) => self.tour_do(what, window, cx),
             Cmd::Bell(what) => self.bell_do(what, window, cx),
+            Cmd::Bulletin(what) => self.bulletin_do(what, window, cx),
+            Cmd::ReadBulletin(id) => {
+                self.run(Cmd::SetPage(Page::Bulletins), window, cx);
+                self.bulletin_do(crate::bulletins::Do::Show(id), window, cx);
+            }
             Cmd::Tutorial(what) => self.tutorial_do(what, window, cx),
             Cmd::Collected(what) => self.collected_do(what, window, cx),
             Cmd::Hidden(what) => self.hidden_do(what, window, cx),
@@ -1613,6 +1624,7 @@ impl Workspace {
                     }
                 }
                 if page == Page::Screen { self.round_arrived(window, cx) }
+                if page == Page::Bulletins { self.bulletin_page(window, cx) }
             }
             Cmd::WriteSection(_) | Cmd::PickSection(_) | Cmd::PickHeading(..) | Cmd::WriteManuscript(_) | Cmd::NewManuscript | Cmd::AskRemoveManuscript(_) | Cmd::RemoveManuscript(_) | Cmd::WriteLanguage(_) | Cmd::EditSection(_) | Cmd::AddSubsection(_) | Cmd::PickSectionKind(_) | Cmd::MoveSection(..) | Cmd::IndentSection(..) | Cmd::AskRemoveSection(_) | Cmd::RemoveSection(_) | Cmd::SplitSection(_) | Cmd::MergeSection(_) | Cmd::Unmerge(_) | Cmd::WriteReading(_) | Cmd::LeaveWrite | Cmd::ExportManuscript(_) | Cmd::ExportPart(..) | Cmd::InsertTable(_) | Cmd::WriteHistory | Cmd::HistoryPick(_) => self.run_manuscript(cmd, window, cx),
             Cmd::FigureTag(_) | Cmd::OpenFigure(_) | Cmd::FigureSource(_) | Cmd::AskFigure(_) | Cmd::CopyFigure(_) | Cmd::SaveFigure(_) | Cmd::AskRemoveFigure(_) | Cmd::RemoveFigure(_) | Cmd::FigureAddTag(_) | Cmd::FigureInfer(_) | Cmd::DrawFigure | Cmd::FigureDraw | Cmd::FigureShape(_) => self.run_figures(cmd, window, cx),
@@ -3084,6 +3096,8 @@ impl Workspace {
         } else if self.notebooks.is_some() && self.lib.is_none() {
             // 笔记 of every library: its search first, then the page.
             self.notebooks_up(window, cx);
+        } else if self.press.shelf.is_some() && self.lib.is_none() {
+            self.run(Cmd::Bulletin(crate::bulletins::Do::Shelf(crate::bulletin_shelf::Do::Close)), window, cx);
         } else if self.written.is_some() && self.lib.is_none() {
             // 写作's list of every manuscript: its search first, then the page.
             self.written_up(window, cx);

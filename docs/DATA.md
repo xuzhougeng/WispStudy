@@ -72,6 +72,8 @@
 | 向导拟检索式 | 文献库的名称、主题和你写的关键词 | 你为提问指定的模型服务 |
 | 核对发表版摘要 | 所查文献的 DOI | Crossref、Europe PMC |
 | 整篇引文核查 | 引用句、相关原文及附件中的证据，按需查看的 PDF 页面图片 | 你为提问指定的模型服务 |
+| 简报（选了级别的文献库定期，或你点「现在出一份」时） | 文献库的主题和收录标准，新文献的题目和摘要，库里相近文献的题目、摘要和阅读状态；季报和年报另有你纳入的文献的笔记和全文讨论部分 | 你为提问指定的模型服务 |
+| 简报里的 X（默认关闭，要你自己的 Grok Key） | 你填的账号和关键词，文献库的主题 | xAI |
 | 助手筛选 | 筛选目标和每篇文献的记录、摘要、全文 | 你为批量筛选指定的模型服务 |
 | 翻译 | 文献的题目和摘要，以及翻译的要求 | 你为翻译指定的模型服务 |
 | 提问 | 问题和随它粘贴的图片、相关文献的记录、笔记、全文页面，以及助手通过工具读取的 PDF 标注和标注笔记 | 你为提问指定的模型服务 |
@@ -82,5 +84,7 @@
 检查更新只读取 `releases/latest` 跳转到的版本号，不上传任何内容；可在「设置 › 通用」关闭。开着「自动下载更新」时（macOS 和 Windows，默认开），新版本的安装包在后台下载，与发布页的 SHA-256 校验值核对（macOS 还要求签名与当前应用同属一个开发者），解开后暂存在应用旁边的 `.wisp-study-update` 文件夹里，等你点「重启并更新」才替换当前应用；被替换下来的旧应用在下次启动时清掉。Windows 的安装版和便携版都这样更新。关掉它，新版本只提示，需要自己到发布页下载安装。
 
 ## API Key
+
+简报里听 X 用的 Grok Key 也以明文保存在 `settings.json`（`xKey`），留空则读 `XAI_API_KEY`。X 上的帖子原文不保存，只留下是谁提到了哪篇论文、一句转述和帖子的链接。
 
 API Key 以明文保存在 `settings.json`。留空则读取环境变量：预设的服务读它自己的那个（`DEEPSEEK_API_KEY`、`MOONSHOT_API_KEY`、`ZHIPUAI_API_KEY`、`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`GEMINI_API_KEY`、`ARK_API_KEY`、`TYPESAFE_API_KEY`），自己填地址的服务按接口读 `ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY`。「设置 › 网络」的代理地址（`proxy`，暂时停用时 `proxyOff` 为 true）、「文献数据库」的联系邮箱和 NCBI API Key 同样以明文保存在这里（`contactEmail`、`ncbiApiKey`）；邮箱只随请求发给 PubMed（NCBI）、Crossref 和 Europe PMC，Key 只发给 NCBI，留空时读 `NCBI_API_KEY`。

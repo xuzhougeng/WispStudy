@@ -68,6 +68,7 @@ impl Workspace {
         if self.lib.as_ref().is_some_and(|lib| self.settings.hides(&lib.info.id)) { self.run(Cmd::GoHome, window, cx) }
         self.collected_read(cx);
         self.notebooks_read(cx);
+        self.bulletin_shelf_read(cx);
         self.written_read(cx);
         self.talks_read(cx);
         let typed = self.home.talks.find.read(cx).text().to_string();

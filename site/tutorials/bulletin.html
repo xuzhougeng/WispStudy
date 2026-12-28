@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/bulletin.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/bulletin.html">
+<title>每周一份简报 · Wisp Study 教程</title>
+<meta name="description" content="给文献库开周报：把检索式带来的新文献和库里原有的放在一起看，哪些印证、哪些不一致、先读哪一篇；核对引文和数字，直接纳入或排除，再在首页管几个文献库。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/bulletin.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>跟进</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 32　·　跟进</p>
+    <h1>每周一份简报：新文献和你的文献库放在一起看</h1>
+    <p class="lead">检索式每周带回一批新文献，逐篇看题目，看完也说不清它们和自己读过的有什么关系。「简报」替你先做这一步：把新来的和文献库里原有的放在一起，说出哪些印证了已有的、哪些和它不一致，只有时间读一篇的话先读哪篇。这一篇给一个文献库开周报，读一期，核对几句，顺手把新文献收进来。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>「植物单细胞转录组」里有 43 篇纳入的文献，一份写到一半的综述引用了其中 3 篇。检索式这次带来 9 篇新的，想知道先看哪篇。</dd></div>
+      <div><dt>需要</dt><dd>v0.45.0 或以后的版本；一个有检索式的文献库，一个模型服务。</dd></div>
+      <div><dt>用时</dt><dd>约 5 分钟，之后每周读一期。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">选出哪几级</a></li>
+        <li><a href="#s2">现在就出一份</a></li>
+        <li><a href="#s3">先读哪一篇，核对一眼</a></li>
+        <li><a href="#s4">直接纳入或排除</a></li>
+        <li><a href="#s5">在首页管几个文献库</a></li>
+        <li><a href="#s6">可选：听 X，或者交给自己的机器人</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>选出哪几级</h2>
+        <p>简报写的是检索式找来的新文献，所以文献库里要先有一条启用的检索式，没有的话见<a href="follow.html#s1">跟进新文献</a>的第 1 节。打开左侧的「简报」，点右上角「现在出一份」旁边的调节图标，在「定期出」那一行选。本例选「周报」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/bulletin-01-levels.jpg" width="1372" height="870" loading="lazy" alt="「简报」页：右上角是调节图标和「现在出一份」；下面一条是「定期出」，日报、周报、月报、季报、年报五个按钮，周报是选中的绿色；一行说明「只在有新文献时出；电脑关着时错过的几期合成一期。」；再下面一行是 X，「不听」，说明「看关注的人在 X 上推荐了哪些论文。要一个 Grok 的 API Key。」；页面中间写着「还没有简报」。">
+          <figcaption><b>图 1</b>　选了「周报」。还没有出过，页面是空的。</figcaption>
+        </figure>
+        <ul>
+          <li>可以同时选几级。长的一级在短的一级基础上写：周报用这一周的日报，月报用周报；中间没有出的那段，直接读文献补上。</li>
+          <li>到了新的一周，应用开着时，定期检索跑完就写。电脑关着时错过的几期合成一期；没有新文献就不出，也不提醒。</li>
+          <li>检索式的「自动更新」还关着时，选了任何一级，它会设为每天，页面上有提示。</li>
+          <li>都不选就不出，也不花模型的钱。</li>
+        </ul>
+        <aside class="note warn"><b>注意</b>写一期会把文献库的主题和收录标准、新文献的题目和摘要、库里相近文献的题目、摘要和阅读状态发给你为提问指定的模型。季报和年报还会带上你纳入的文献的笔记和全文的讨论部分。</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>现在就出一份</h2>
+        <p>不想等到下周，点「现在出一份」，选「周报」。本例的检索式刚从 Europe PMC 带来 9 篇，都还在「筛选」里等着判断。一分钟左右，写好了：</p>
+
+        <figure class="shot">
+          <img src="../img/t/bulletin-02-issue.jpg" width="1372" height="870" loading="lazy" alt="一期周报：「植物单细胞转录组 周报 第 1 期 · 2026.12.21 – 12.27」，标题「番茄不定根图谱用细胞核数据核对了原生质体结果」；摘要三行，带绿色的编号 [1] 到 [5]；下面「和你的文献库放在一起看」有四条：两条印证、两条新路，右边一栏是库里对应的文献，第一条写着「已精读 · 稿件引用过」，两条新路写着「库里还没有相近的文献」。">
+          <figcaption><b>图 2</b>　第 1 期周报。左边是新文献说了什么，右边是库里原有的那一篇。</figcaption>
+        </figure>
+        <p>先看「摘要」，三句话说完这一周。「和你的文献库放在一起看」把每条分成三种：</p>
+        <ul>
+          <li><b>印证</b>：新文献和库里的某一篇说到了一起。本例第一条是 Nature Methods 上讲植物单细胞代谢组图谱的那篇，右边是库里 Singh 2026 那篇，写着「已精读 · 稿件引用过」。</li>
+          <li><b>松动</b>：新文献和库里的某一篇不一致。本例这一期没有。</li>
+          <li><b>新路</b>：库里还没有人做的方向。本例是番茄茎尖和碎米荠的叶原基，还有两篇苔藓植物的。</li>
+        </ul>
+        <p>右边那一栏是它和「把新文献的摘要各写一遍」不同的地方：读到什么程度、稿件引用过没有，都是这个文献库里的记录。所以平时把读过的标成「已精读」，简报会更有用。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>先读哪一篇，核对一眼</h2>
+        <p>往下是「先读这一篇」。本例挑的是番茄不定根的单细胞图谱，理由写着它和稿件里引用过的 Hui 2026 问的是相近的问题，另外还用细胞核数据区分了哪些表达可能来自原生质体制备：</p>
+
+        <figure class="shot">
+          <img src="../img/t/bulletin-03-first.jpg" width="1372" height="870" loading="lazy" alt="同一期往下：「先读这一篇」Single-cell atlas of vascular-associated programs in tomato adventitious root formation，Yang, Shipeng 等，2026，Plant physiology，读了摘要；下面是理由，和「打开」「纳入」「排除」三个按钮；再下面是「本期文献」，每篇一行，右边是「纳入」「排除」。">
+          <figcaption><b>图 3</b>　「先读这一篇」和「本期文献」。每篇后面写着是「读了摘要」还是只看了题目。</figcaption>
+        </figure>
+        <p>简报里的话是模型写的，程序替你核过一遍：</p>
+        <ul>
+          <li>黄底的句子是逐字抄自文献的，在原文里找不到就不显示。本例这一期没有这样的句子。</li>
+          <li>「松动」一条，要新旧两边的原句都找得到才留下。</li>
+          <li>正文里的数字要在所说的那篇文献里找得到，找不到的那一句会删去。</li>
+        </ul>
+        <p>核对只管原句和数字，意思对不对还得自己看。本例拿摘要对了一遍：摘要里说原生质体化的响应程序「was confined to protoplasts」，韧皮部和中柱的程序在细胞核里也能找到，和简报写的一致。</p>
+        <aside class="note"><b>提示</b>检索式头一次运行会带回很多往年的文献。只有今年和去年发表的算「新到」，更早的不写进正文，只在最下面的「方法」里记一笔有多少篇。</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>直接纳入或排除</h2>
+        <p>新文献都还在「筛选」里。不用换页，在「本期文献」每一行的右边点「纳入」或「排除」就行。本例纳入了番茄不定根和单细胞代谢组两篇，排除了地钱孢子那一篇，它不是转录组研究：</p>
+
+        <figure class="shot">
+          <img src="../img/t/bulletin-04-decide.jpg" width="1372" height="870" loading="lazy" alt="「本期文献」的列表：[1] 和 [2] 右边是绿色的「纳入」，[6] RHO GTPase of plants… 右边是红色的「排除」，其余几行还是「纳入」「排除」两个按钮；最下面是「还有 2 篇」和「方法」一行；左侧栏全部文献 45，筛选 6。再往下是「各期」，列着这一期周报。">
+          <figcaption><b>图 4</b>　判断了三篇：全部文献从 43 变成 45，「筛选」从 9 变成 6。</figcaption>
+        </figure>
+        <p>拿不准的，点题目，在旁边打开来看摘要，简报还留在左边：</p>
+
+        <figure class="shot">
+          <img src="../img/t/bulletin-05-beside.jpg" width="1372" height="870" loading="lazy" alt="左边是简报的「本期文献」，右边打开了番茄不定根那篇的「信息」页：作者、期刊、影响因子和分区、「未读」「纳入」、标签、摘要和「我的笔记」。">
+          <figcaption><b>图 5</b>　点第 [1] 篇的题目，它的信息页在旁边打开。</figcaption>
+        </figure>
+        <p>最下面的「方法」写着这一期怎么来的：几条检索式、读了几篇摘要、由哪个模型写成。以前各期都在「各期」里，点一行就回去看。右上角的下载图标是「存为网页」，存成一个 HTML 文件，可以发给没有装 Wisp Study 的人。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>在首页管几个文献库</h2>
+        <p>文献库多了，不用逐个进去设。回到首页，右上角那一排图标里的「简报」把它们放在一页：</p>
+
+        <figure class="shot">
+          <img src="../img/t/bulletin-06-shelf.jpg" width="1372" height="870" loading="lazy" alt="首页的「简报」页：「各文献库」下面两行，植物单细胞转录组选中了周报，下面写着「周报 2026.12.21 – 12.27」；植物空间转录组选中了周报和月报，写着「还没有简报」；每行右边还有 X 和一个三角形的按钮。「最近的简报」下面是一行：植物单细胞转录组，周报，番茄不定根图谱用细胞核数据核对了原生质体结果。">
+          <figcaption><b>图 6</b>　每个文献库一行，直接选出哪几级；右端的三角是「现在出一份」。</figcaption>
+        </figure>
+        <p>下面的「最近的简报」列着各库新出的几期，点一条就到它所在的文献库里读。新出的一期也会在铃铛里记一条；窗口不在前面时发系统通知，配对的手机也会收到。</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>可选：听 X，或者交给自己的机器人</h2>
+        <p>「X」那一行默认是「不听」。点开它，填上自己的 Grok API Key，再写上关注的账号或关键词，简报会多看一眼这些人在 X 上推荐了哪些论文。找到的论文和检索来的一样先进「筛选」，并注明是谁提到的。没有 Key，简报照常出。</p>
+        <aside class="note warn"><b>注意</b>打开之后，你填的账号、关键词和文献库的主题会发给 xAI，按读到的帖子计费，每个文献库 30 天最多读 600 条。</aside>
+        <p>想让简报出现在组里的聊天群里，可以让自己的机器人用命令行取：</p>
+        <figure class="code">
+          <figcaption>命令行</figcaption>
+<pre><code><span class="p">$</span> wisp read_bulletin --library 植物单细胞转录组
+{
+  "id": "BU-1798430807721-4f27283e97ea5e62",
+  "level": "weekly",
+  "heading": "周报 第 1 期 · 2026.12.21 – 12.27",
+  "title": "番茄不定根图谱用细胞核数据核对了原生质体结果",
+  …
+  "markdown": "# 番茄不定根图谱用细胞核数据核对了原生质体结果\n\n周报 第 1 期 · …"
+}</code></pre>
+        </figure>
+        <p>不写 <code>--id</code> 时读最新的一期；<code>wisp list_bulletins</code> 列出各期。这两条命令只读。简报由窗口来写，只在后台跑 <code>wisp sync_searches</code> 不会出新的一期。</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>在文献库的「简报」里选「周报」，到了新的一周、有新文献就出；想现在看，点「现在出一份」。</li>
+          <li>「印证」「松动」「新路」的右边是库里原有的那一篇，写着读到什么程度、稿件引用过没有。</li>
+          <li>引文和数字由程序核过，意思对不对自己看一眼摘要；判断收不收的始终是你。</li>
+          <li>每篇新文献右边直接「纳入」「排除」，点题目在旁边打开。</li>
+          <li>首页的「简报」一页管所有文献库；「存为网页」发给别人。</li>
+          <li>检索式本身怎么加、怎么调，见<a href="follow.html">跟进新文献</a>；带来的太多时，见<a href="learn.html">检索太多时用归纳筛</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="follow.html"><small>上一篇 · 31</small><strong>跟进新文献</strong></a>
+    <a class="next" href="mcp.html"><small>下一篇 · 33</small><strong>在别的 AI 客户端里接着谈</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#简报">功能详解：简报</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 28 日在 macOS 上用 v0.45.0 的一次操作，由脚本完成。文献都是真实的，当天从 Europe PMC 检索得来：先把 2025 年到 2026 年 12 月 6 日之间的 45 篇作为原有的文献导入（排除 2 篇），再用一条不限日期的检索式带来 9 篇新的。哪些读过、一份引用了 3 篇的综述提纲，是为演示设的。简报由 Claude Sonnet 5.6 写成，经本机的网关调用；模型每次写的不一样，你照做时措辞和条数会有出入，步骤是一样的。只出过这一期周报：日报、月报、季报、年报、自动到点出、X、系统通知和手机提醒，照的是功能说明，本例没有试；「存为网页」也没有试。</p>
+      <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>

@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/pages.html">
 <link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/pages.html">
 <title>整理手头的 PDF · Wisp Study 教程</title>
-<meta name="description" content="把几个 PDF 拖到首页的「PDF」页，删页、转正、换顺序，合并成一个或拆成几个，导出时压缩图片；原文件不动，不用先放进文献库，也不用模型。">
+<meta name="description" content="把几个 PDF 拖到首页的「PDF」页，删页、转正、换顺序，合并成一个或拆成几个；太大的 PDF、Word、PPT 和 Excel 用「压缩文档」变小；原文件不动，不用先放进文献库，也不用模型。">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -56,9 +56,9 @@
         <li><a href="#s2">把横着的扫描件转正</a></li>
         <li><a href="#s3">拿掉不要的页</a></li>
         <li><a href="#s4">换顺序</a></li>
-        <li><a href="#s5">导出成一个，顺便压缩</a></li>
+        <li><a href="#s5">导出成一个，太大就压缩</a></li>
         <li><a href="#s6">反过来：拆开，或只要几页</a></li>
-        <li><a href="#s7">一次压缩几个文件</a></li>
+        <li><a href="#s7">几个文件都太大：压缩文档</a></li>
         <li class="plain"><a href="#recap">回顾</a></li>
       </ol>
     </nav>
@@ -66,18 +66,18 @@
     <article class="prose">
       <section id="s1">
         <h2><i>1</i>把几个 PDF 放进来</h2>
-        <p>首页右上角有一排图标，铅笔右边的工具箱是「工具」（鼠标停上去会写出名字）。点它，再点「PDF」那张卡片。v0.41.0 及更早的版本没有「工具」，那个位置是叠着的两张纸，点它直接就是「PDF」，下图是那时的样子：</p>
+        <p>首页右上角有一排图标，铅笔右边的工具箱是「工具」（鼠标停上去会写出名字）。点它，再点「PDF」那张卡片。v0.41.0 及更早的版本没有「工具」，那个位置是叠着的两张纸，点它直接就是「PDF」。</p>
 
         <figure class="shot">
-          <img src="../img/t/pages-01-home.jpg" width="1372" height="870" loading="lazy" alt="Wisp Study 首页：标题下一行说明；右上角一排图标，依次是书本（教程）、星形（收藏）、铅笔（写作）、叠着的两张纸（PDF）、卡片和列表两种排法、导入文献库、数据目录、设置；下面是文献库卡片「植物单细胞转录组」，29 篇文献，旁边是新建文献库的虚线卡片；右下角是蓝色的助手按钮。">
-          <figcaption><b>图 1</b>　v0.41.0 的首页。右上角铅笔右边的两张纸是「PDF」；之后的版本在这个位置是「工具」。</figcaption>
+          <img src="../img/t/pages-10-tools.jpg" width="1372" height="870" loading="lazy" alt="「工具」页的三张卡片：「PDF」「翻译文档」「压缩文档」，每张下面一行说明它做什么。">
+          <figcaption><b>图 1</b>　「工具」里的三张卡片。前六节用「PDF」，第 7 节用「压缩文档」。</figcaption>
         </figure>
 
         <p>打开的是一张空白页，写着「把 PDF 拖到这里」。把要用的文件一起拖进去，或者点「添加文件」来选；拖一个文件夹，放进来的是里面的 PDF。本例放了四个：两篇 Nature Communications 和一篇 Frontiers 的论文，加上一份三页的扫描件。</p>
 
         <figure class="shot">
           <img src="../img/t/pages-02-grid.jpg" width="1372" height="870" loading="lazy" alt="「PDF」页：左上角「← 返回」，右上角「添加文件」和蓝色的「导出…」。下面一行是四个文件：蓝点 Wang 2026 maize ligule.pdf 17 页 11.3 MB，绿点 Zha 2023 rice leaf sheath.pdf 13 页 13.8 MB，棕点 Chau 2025 marker groups.pdf 11 页 2.1 MB，红点 scan 2022.pdf 3 页 6.2 MB，每个后面有 ×；右边是「选页」输入框，写着例如 3-5, 9。中间是页面的网格，一排八页，每页下面一个小圆点和页号。底部写着「共 44 页 · 原文件 33.4 MB」，右边是没有勾上的「导出时压缩图片」。">
-          <figcaption><b>图 2</b>　四个文件的 44 页，按顺序排成一张网格。这就是要导出的内容。</figcaption>
+          <figcaption><b>图 2</b>　四个文件的 44 页，按顺序排成一张网格。这就是要导出的内容。右下角的勾在 v0.45.0 去掉了。</figcaption>
         </figure>
 
         <p>每一页下面的小圆点和文件名前的圆点同色，看得出它来自哪个文件；数字是它现在排第几。鼠标停在一页上，写着文件名和它原来的页码。底部写着一共多少页、原文件多大。</p>
@@ -122,23 +122,23 @@
       </section>
 
       <section id="s5">
-        <h2><i>5</i>导出成一个，顺便压缩</h2>
-        <p>这四个文件合起来 33.4 MB，发到群里太大了，所以先勾上右下角的「导出时压缩图片」：长边超过 2400 像素的图片会缩小，照片存成 JPEG，文字和版面不变。这个勾会记住，下次打开还是勾着的。</p>
-        <p>再点右上角的「导出…」，有三种存法：</p>
+        <h2><i>5</i>导出成一个，太大就压缩</h2>
+        <p>点右上角的「导出…」，有三种存法：</p>
 
         <figure class="shot">
-          <img src="../img/t/pages-06-export.jpg" width="1372" height="870" loading="lazy" alt="点开「导出…」的菜单：存成一个 PDF…、每 N 页拆成一个文件…、每份来源文件各存一份…。网格里第 28 到 30 页是刚拖过来的扫描件，第 31 页是第三篇论文的首页；右下角的「导出时压缩图片」已经勾上。">
-          <figcaption><b>图 6</b>　三种存法。右下角的「导出时压缩图片」勾上了。</figcaption>
+          <img src="../img/t/pages-06-export.jpg" width="1372" height="870" loading="lazy" alt="点开「导出…」的菜单：存成一个 PDF…、每 N 页拆成一个文件…、每份来源文件各存一份…。网格里第 28 到 30 页是刚拖过来的扫描件，第 31 页是第三篇论文的首页。">
+          <figcaption><b>图 6</b>　三种存法。</figcaption>
         </figure>
 
-        <p>选「存成一个 PDF…」，选好位置，起名 <code>组会阅读材料.pdf</code>。几秒钟后，顶上提示从多大变成了多大：</p>
+        <p>选「存成一个 PDF…」，选好位置，起名 <code>组会阅读材料.pdf</code>。几秒钟后顶上提示存好了，并写着有多大。本例的 40 页有 32.5 MB，发到群里太大了。结果有 10 MB 以上时，提示里直接有「压缩」，下图是另一份 23.0 MB 的扫描件导出后的样子：</p>
 
         <figure class="shot">
-          <img src="../img/t/pages-07-saved.jpg" width="1372" height="870" loading="lazy" alt="页面顶部的提示：已存为「组会阅读材料.pdf」：32.5 MB → 12.4 MB，后面是「打开阅读」和「在访达中显示」。">
-          <figcaption><b>图 7</b>　32.5 MB 变成 12.4 MB。「打开阅读」直接进入阅读模式，「在访达中显示」找到这个文件。</figcaption>
+          <img src="../img/t/pages-11-saved.jpg" width="1372" height="870" loading="lazy" alt="PDF 页，网格里是 12 页扫描件；页面顶部的提示：已存为「组会阅读材料.pdf」，23.0 MB，后面是「压缩」和「在访达中显示」。">
+          <figcaption><b>图 7</b>　存好之后的提示。「压缩」把这份结果交给「压缩文档」，「在访达中显示」找到这个文件。</figcaption>
         </figure>
 
-        <p>拿独立的 PDF 库 PyMuPDF 打开核对：正好 40 页，扫描件是正的；拿掉的那几页不只是看不见，在新文件里搜第 41 页的文字，搜不到；论文里的链接还有 455 个能点。四个原文件的校验和与开始前一样，一个字节都没动。</p>
+        <p>点「压缩」，旁边会多出一份 <code>组会阅读材料（压缩）.pdf</code>，刚导出的那份还在。它怎么压缩，见<a href="#s7">第 7 节</a>。</p>
+        <p>导出的内容拿独立的 PDF 库 PyMuPDF 打开核对过：正好 40 页，扫描件是正的；拿掉的那几页不只是看不见，在新文件里搜第 41 页的文字，搜不到；论文里的链接还有 455 个能点。四个原文件的校验和与开始前一样，一个字节都没动。</p>
         <aside class="note warn"><b>注意</b>书签（阅读器左边的目录）带不过来：本例第三篇原来有 27 条书签，新文件里没有。表单里填好的内容看得到，但不能再改。</aside>
       </section>
 
@@ -157,15 +157,20 @@
       </section>
 
       <section id="s7">
-        <h2><i>7</i>一次压缩几个文件</h2>
-        <p>有时不想合并，只是几个 PDF 都太大。把它们一起放进来，什么都不改，勾着「导出时压缩图片」，选「每份来源文件各存一份…」，再选一个文件夹：</p>
+        <h2><i>7</i>几个文件都太大：压缩文档</h2>
+        <p>有时不想合并，只是几个文件都太大，邮件或投稿系统收不下。这时用「工具」里的另一张卡片「压缩文档」，PDF、Word、PPT 和 Excel 都行。把文件一起拖进去就开始，没有要选的：</p>
 
         <figure class="shot">
-          <img src="../img/t/pages-09-each.jpg" width="1372" height="870" loading="lazy" alt="四个原文件又放进来，44 页；顶部的提示：已在「压缩后」里存为 4 个文件：32.6 MB → 12.5 MB，后面是「在访达中显示」。">
-          <figcaption><b>图 9</b>　四个文件各存一份压缩过的，一共从 32.6 MB 变成 12.5 MB。</figcaption>
+          <img src="../img/t/pages-12-compress.jpg" width="1372" height="870" loading="lazy" alt="「压缩文档」页的四行：开题报告.docx，35.8 MB → 3.4 MB，小了 90%；组会 12 月.pptx，18.4 MB → 2.3 MB，小了 87%；实验记录扫描.pdf，23.0 MB → 7.0 MB，小了 69%，每行下面是带「（压缩）」的新文件名和文件夹图标；附表 S1.xlsx，没有另存：图片没有什么可压缩的，省不下一成。">
+          <figcaption><b>图 9</b>　三个文件变小了，表格没有什么可压缩的，就不另存。</figcaption>
         </figure>
 
-        <p>文件名后面加了 <code>_压缩</code>。图多的省得多：Zha 2023 从 13.8 MB 变成 4.2 MB，扫描件从 6.2 MB 变成 1.8 MB；Chau 2025 本来就不大，从 2.1 MB 变成 1.9 MB。</p>
+        <p>压缩好的存在原文件旁边，名字后面加「（压缩）」，原文件不动。点新文件的名字打开它，点文件夹图标看它在哪里。</p>
+        <ul>
+          <li>只改图片：长边超过 2400 像素的缩到 2400 像素，照片存成 JPEG，图表和截图保持无损。文字、版面、批注、修订和公式都不变。</li>
+          <li>省不下一成的不另存，像本例的 <code>附表 S1.xlsx</code>。</li>
+          <li>旧的 <code>.doc</code>、<code>.ppt</code>、<code>.xls</code> 先另存为新格式；带密码、权限保护或数字签名的文件不压缩，那一行会写明原因。</li>
+        </ul>
         <aside class="note"><b>提示</b>已经在文献库里的 PDF，不用拿到这里来压缩：在文献库里直接压缩它，条目、标注都还在，见<a href="migrate.html#s7">把已有的文献搬进来</a>的第 7 节。</aside>
       </section>
 
@@ -175,7 +180,7 @@
           <li>首页右上角「工具」里的「PDF」：把文件拖进来，所有页面排成一张网格，这就是要导出的内容。</li>
           <li>点选、<kbd>Shift</kbd> 选一段，或者在「选页」里写页号；选中的页可以旋转、移出、拖到别处，每一步都能撤销。</li>
           <li>「导出…」可以存成一个，每 N 页拆一个，或者每份来源各存一份；只要几页，用「只导出这几页…」。</li>
-          <li>勾上「导出时压缩图片」，图多的 PDF 会小很多，文字和版面不变。</li>
+          <li>导出的 PDF 有 10 MB 以上时，提示里有「压缩」；别的 PDF 和 Word、PPT、Excel 文件，拖进「工具 › 压缩文档」。只有图片变小，文字和版面不变。</li>
           <li>结果总是新文件，原文件不动；移出的页真的不在新文件里。书签带不过来。</li>
           <li>下一步：把这些文件译成中文或英文，见<a href="files.html">把文件译成另一种语言</a>；只想读其中一篇，见<a href="pdf.html">只想读一个 PDF</a>；在文献库里读，见<a href="read.html">精读一篇文献</a>。</li>
         </ul>
@@ -195,13 +200,14 @@
       <h2>参考</h2>
       <ol>
         <li><a href="index.html">全部教程</a></li>
-        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#pdf合并拆分删页">功能详解：PDF 的合并、拆分、删页和压缩</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#pdf合并拆分删页">功能详解：PDF 的合并、拆分和删页</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#压缩文档pdfwordpptexcel">功能详解：压缩文档</a></li>
         <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
         <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
       </ol>
     </div>
     <div class="colophon">
-      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 2 日在 macOS 上用 v0.27.0 的一次实际操作，没有用到模型。三篇论文是真实的开放获取文章；扫描件是为演示做的，把另一篇论文的前三页画成图片，再放倒。这次操作由脚本完成，把文件放进来和选保存位置时，没有经过系统的选文件窗口。</p>
+      <p><b>关于这篇教程</b>　图 2 到图 6、图 8 和第 1 到第 6 节的数字来自 2026 年 12 月 2 日在 macOS 上用 v0.27.0 的一次实际操作，没有用到模型；那时 PDF 页的右下角还有一个「导出时压缩图片」的勾，v0.45.0 起去掉了，压缩改在「压缩文档」里做。图 1、图 7、图 9 和第 7 节是 2026 年 12 月 28 日在 v0.45.0 上的操作，用的四个文件是为演示做的，图片由程序生成。压缩后的 Word 和 PPT 用程序核对过文字和图片的数目，没有在 Word、PowerPoint 里打开看。三篇论文是真实的开放获取文章；扫描件是为演示做的，把另一篇论文的前三页画成图片，再放倒。两次操作都由脚本完成，把文件放进来和选保存位置时，没有经过系统的选文件窗口。</p>
       <p><b>核对一眼再发</b>　导出的文件发出去之前，打开看一遍页数和顺序。</p>
     </div>
   </div>

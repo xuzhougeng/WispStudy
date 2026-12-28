@@ -53,6 +53,12 @@ pub struct LibraryInfo {
     pub criteria: String,
     /// Run the enabled saved searches on their own every this many hours; 0 is never.
     pub auto_sync_hours: u32,
+    /// The levels of 简报 made here on their own (`bulletin`). Not written while there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bulletins: Vec<crate::bulletin::Level>,
+    /// Whom 简报 listens to on X (`xposts`). Not written while it was never set.
+    #[serde(skip_serializing_if = "crate::xposts::Watch::is_off")]
+    pub x: crate::xposts::Watch,
     /// The paper list's last order (`Filters::sort`), so the library opens as it was left.
     pub sort: String,
     /// How 筛选's queue is ordered (`screening::ORDERS`): empty is by the assistant's suggestions. Not written
