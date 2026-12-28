@@ -519,6 +519,16 @@ pub fn cache_folder() -> PathBuf {
     }
 }
 
+/// Where models that run on this computer are kept (`doclayout`): they are large and can be fetched again, but only
+/// by the person asking, so not in the cache, which the system empties; and not in the folder of the settings, which
+/// Windows carries from computer to computer.
+pub fn models_folder() -> PathBuf {
+    match home_override() {
+        Some(home) => home.join("models"),
+        None => dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join(FOLDER).join("models"),
+    }
+}
+
 pub fn settings_file() -> PathBuf {
     match home_override() {
         Some(home) => home.join("settings.json"),

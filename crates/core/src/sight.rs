@@ -5,7 +5,11 @@
 //! `pdftext` makes a page's text of, so that a page read off a picture is cut
 //! into paragraphs and headings by the same rules as one that gave its own
 //! text. Nothing here asks the system: `wisp_net::sight` does.
+//!
+//! Where the person has the layout model (`doclayout`), what it said of the page goes before what the boxes of
+//! lines let guess: the pieces of the page and their order are its (`placed`).
 
+use crate::doclayout::{Kind, Region};
 use crate::pdftext::Mark;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +33,13 @@ pub struct Word {
 pub struct Seen {
     pub size: [f32; 2],
     pub lines: Vec<Vec<Word>>,
+    /// The pieces of the page in the order they are read, when the layout model looked at it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout: Vec<Region>,
+    /// The page was read set upright (it lay on its side, or leaned): `size` and every box here are of the page as
+    /// it was read, and this matrix, by rows, takes a point of it to the page as the file shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned: Option<[f32; 9]>,
 }
 
 /// A word of a recognised line of text: where it starts in the line and how long it is, both in UTF-16 units
@@ -120,7 +131,105 @@ pub fn kept(raw: &str) -> Option<Seen> {
 /// The text of a page as it is kept and asked about: one line of text per line of the page, a blank line
 /// wherever the page shows a break (`pdftext::page_text`).
 pub fn text(seen: &Seen) -> String {
-    crate::pdftext::page_text(&marks(seen))
+    let stretches = stretches(seen);
+    let Some(placed) = placed(seen, &stretches) else { return crate::pdftext::page_text(&marks(seen)) };
+    let usual = usual_height(&stretches);
+    let mut out: Vec<String> = vec![];
+    for (kind, lines) in placed {
+        // What stands around the text is no part of it: a paragraph that goes on over the page would be cut by it.
+        if kind.is_some_and(Kind::furniture) { continue }
+        let text = match kind {
+            Some(Kind::Table) => table(&stretches, &lines),
+            kind => {
+                let text = crate::pdftext::page_text(&marks_of(&stretches, &lines, usual));
+                // One paragraph is one, whatever the engine's boxes make of the gaps between its lines.
+                if kind.is_some_and(Kind::one_piece) { text.lines().filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n") } else { text }
+            }
+        };
+        if !text.trim().is_empty() { out.push(text.trim().to_string()) }
+    }
+    out.join("\n\n")
+}
+
+/// The rows of a table a line each, what stands apart on a row parted by ` | `, as `ocr::plain` writes one.
+fn table(stretches: &[Stretch], lines: &[usize]) -> String {
+    let mut out = String::new();
+    let mut last: Option<&[f32; 4]> = None;
+    for line in lines {
+        let rect = &stretches[*line].rect;
+        // `rows` has put a row together from its left; the next begins where a line stands further left or lower.
+        let same = last.is_some_and(|last| rect[0] >= last[2] - 1. && (middle(rect) - middle(last)).abs() <= (last[3] - last[1]).max(rect[3] - rect[1]) * 0.6);
+        if last.is_some() { out.push_str(if same { " | " } else { "\n" }) }
+        out.push_str(&said(stretches[*line].words));
+        last = Some(rect);
+    }
+    out
+}
+
+/// What words of a line say together.
+fn said(words: &[Word]) -> String {
+    words.iter().fold(String::new(), |said, word| if said.is_empty() || word.joined { said + &word.text } else { said + " " + &word.text })
+}
+
+/// The share of a page's letters that have to stand in the pieces the layout model found: a model that saw next to
+/// nothing on a page full of text is not gone by.
+const SEEN_ENOUGH: f32 = 0.6;
+
+/// The lines of a page by the pieces they stand in, in the order those are read, and what each piece is (none for
+/// lines in no piece, which come beside the piece nearest to them). None for a page without a layout to go by.
+fn placed(seen: &Seen, stretches: &[Stretch]) -> Option<Vec<(Option<Kind>, Vec<usize>)>> {
+    if seen.layout.is_empty() || stretches.is_empty() { return None }
+    let letters = |words: &[Word]| words.iter().map(|word| word.text.chars().count()).sum::<usize>() as f32;
+    let mut held: Vec<Vec<usize>> = vec![vec![]; seen.layout.len()];
+    let mut loose: Vec<usize> = vec![];
+    let (mut within, mut all) = (0., 0.);
+    for (index, stretch) in stretches.iter().enumerate() {
+        let weight = letters(stretch.words);
+        all += weight;
+        match piece_of(&seen.layout, &stretch.rect) {
+            Some(at) => {
+                held[at].push(index);
+                within += weight;
+            }
+            None => loose.push(index),
+        }
+    }
+    if within < all * SEEN_ENOUGH { return None }
+    // Where a line in no piece is read: just before the nearest piece when it stands over it, else just after.
+    let mut beside: Vec<Vec<usize>> = vec![vec![]; seen.layout.len() * 2];
+    for index in loose {
+        let rect = &stretches[index].rect;
+        let away = |region: &Region| (region.rect[0] - rect[2]).max(rect[0] - region.rect[2]).max(0.).hypot((region.rect[1] - rect[3]).max(rect[1] - region.rect[3]).max(0.));
+        let nearest = (0..seen.layout.len()).filter(|at| !seen.layout[*at].kind.furniture()).min_by(|a, b| away(&seen.layout[*a]).total_cmp(&away(&seen.layout[*b])))?;
+        beside[nearest * 2 + usize::from(middle(rect) >= middle(&seen.layout[nearest].rect))].push(index);
+    }
+    let rects: Vec<[f32; 4]> = stretches.iter().map(|stretch| stretch.rect).collect();
+    let ordered = |mut lines: Vec<usize>| {
+        lines.sort_by(|a, b| middle(&rects[*a]).total_cmp(&middle(&rects[*b])));
+        let mut out = vec![];
+        rows(&rects, lines, &mut out);
+        out
+    };
+    let mut out = vec![];
+    for (at, region) in seen.layout.iter().enumerate() {
+        for (kind, lines) in [(None, std::mem::take(&mut beside[at * 2])), (Some(region.kind), std::mem::take(&mut held[at])), (None, std::mem::take(&mut beside[at * 2 + 1]))] {
+            if !lines.is_empty() { out.push((kind, ordered(lines))) }
+        }
+    }
+    Some(out)
+}
+
+/// The piece a line stands in: the one that holds most of it, and of several that hold it as well the smallest (an
+/// entry within the list of references). None when no piece holds half.
+fn piece_of(layout: &[Region], rect: &[f32; 4]) -> Option<usize> {
+    let size = |r: &[f32; 4]| (r[2] - r[0]).max(0.) * (r[3] - r[1]).max(0.);
+    let share = |region: &Region| {
+        let r = &region.rect;
+        size(&[r[0].max(rect[0]), r[1].max(rect[1]), r[2].min(rect[2]), r[3].min(rect[3])]) / size(rect).max(0.1)
+    };
+    let most = layout.iter().map(share).fold(0., f32::max);
+    if most < 0.5 { return None }
+    (0..layout.len()).filter(|at| share(&layout[*at]) > most - 0.15).min_by(|a, b| size(&layout[*a].rect).total_cmp(&size(&layout[*b].rect)))
 }
 
 /// A stretch of a recognised line that is read as one: the line, or a part of one that an engine drew across
@@ -353,19 +462,25 @@ fn straightened(lines: &mut [(f32, f32, f32, f32)]) {
 /// selection, a quotation looked up and a figure's number go by on a page that gave its own text.
 pub fn marks(seen: &Seen) -> Vec<Mark> {
     let stretches = stretches(seen);
-    let rects: Vec<[f32; 4]> = stretches.iter().map(|stretch| stretch.rect).collect();
-    let usual = usual_height(&stretches);
-    let order = reading_order(&rects, seen.size[0]);
-    let mut lines: Vec<(f32, f32, f32, f32)> = order.iter().map(|index| (rects[*index][0], middle(&rects[*index]), rects[*index][2], size(&stretches[*index], usual))).collect();
+    let order = match placed(seen, &stretches) {
+        Some(placed) => placed.into_iter().flat_map(|(_, lines)| lines).collect(),
+        None => reading_order(&stretches.iter().map(|stretch| stretch.rect).collect::<Vec<_>>(), seen.size[0]),
+    };
+    marks_of(&stretches, &order, usual_height(&stretches))
+}
+
+/// The marks of these lines of a page, in this order; `usual` is the height most of the page's text stands in.
+fn marks_of(stretches: &[Stretch], order: &[usize], usual: f32) -> Vec<Mark> {
+    let mut lines: Vec<(f32, f32, f32, f32)> = order.iter().map(|index| &stretches[*index]).map(|stretch| (stretch.rect[0], middle(&stretch.rect), stretch.rect[2], size(stretch, usual))).collect();
     straightened(&mut lines);
     let mut out: Vec<Mark> = vec![];
-    for (index, (left, middle, _, size)) in order.into_iter().zip(lines) {
+    for (index, (left, middle, _, size)) in order.iter().copied().zip(lines) {
         let stretch = &stretches[index];
         // The middle of a line's box is a little above the middle of its letters' height: the baseline under it.
         let y = middle + size * 0.3;
         // No engine says which lines are bold. A line that names a part of the paper (`3. Results`, `1 引言`) is a
         // heading whatever it looks like, and is marked the way a page marks one, so that it stands by itself.
-        let said = stretch.words.iter().fold(String::new(), |said, word| if said.is_empty() || word.joined { said + &word.text } else { said + " " + &word.text });
+        let said = said(stretch.words);
         let bold = said.chars().count() <= 60 && crate::structure::canonical(&said).is_some();
         let mut last: Option<f32> = None;
         for word in stretch.words {
@@ -411,7 +526,7 @@ mod tests {
     }
 
     fn words(lines: &[Vec<Word>]) -> Vec<String> {
-        let seen = Seen { size: [600., 800.], lines: lines.to_vec() };
+        let seen = Seen { size: [600., 800.], lines: lines.to_vec(), ..Default::default() };
         let stretches = stretches(&seen);
         let rects: Vec<[f32; 4]> = stretches.iter().map(|stretch| stretch.rect).collect();
         reading_order(&rects, 600.).into_iter().map(|index| stretches[index].words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ")).collect()
@@ -496,7 +611,7 @@ mod tests {
         lines.push(line("2. Methods", 49.4, 156., 10.));
         lines.extend([line("Seeds were sown on plates and kept", 50., 168., 10.), line("in the dark for two days before use.", 51., 180.5, 10.)]);
         lines.extend((0..3).map(|row| line(&format!("right line number {row} of the column"), 320., 120. + row as f32 * 12., 10.)));
-        let seen = Seen { size: [600., 800.], lines };
+        let seen = Seen { size: [600., 800.], lines, ..Default::default() };
         let made = text(&seen);
         // The title alone, since it is set larger; the lines of a paragraph together whatever their boxes; the
         // heading by itself; and the columns one after the other.
@@ -517,13 +632,41 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_read_by_its_layout_where_there_is_one() {
+        let at = |kind: Kind, rect: [f32; 4]| Region { kind, rect };
+        // A running head; two paragraphs with no gap between them; a table of two columns; a legend; a line the
+        // model passed over; and the paragraph that goes on at the head of the right column.
+        let lines = vec![
+            line("Journal of Root Biology", 50., 30., 8.),
+            line("Root hairs grow longer when phosphate", 50., 100., 10.), line("is scarce.", 50., 112., 10.),
+            line("They stop soon in rich media and the", 50., 124., 10.),
+            line("Gene", 50., 200., 10.), line("Change", 200., 200., 10.), line("RSL4", 50., 212., 10.), line("2.4", 200., 212., 10.),
+            line("Table 1. Genes that change.", 50., 180., 10.),
+            line("n = 3", 50., 230., 10.),
+            line("shoot is short.", 320., 100., 10.),
+            line("12", 300., 780., 8.),
+        ];
+        let layout = vec![at(Kind::Header, [48., 20., 300., 32.]), at(Kind::Text, [48., 88., 290., 113.]), at(Kind::Text, [48., 113.5, 290., 126.]), at(Kind::Text, [318., 88., 560., 102.]), at(Kind::FigureTitle, [48., 168., 290., 182.]), at(Kind::Table, [48., 188., 290., 214.]), at(Kind::Number, [298., 770., 312., 782.])];
+        let seen = Seen { size: [600., 800.], lines, layout, turned: None };
+        assert_eq!(text(&seen), "Root hairs grow longer when phosphate\nis scarce.\n\nThey stop soon in rich media and the\n\nshoot is short.\n\nTable 1. Genes that change.\n\nGene | Change\nRSL4 | 2.4\n\nn = 3");
+        // What is left out of the text is still among the marks, in its place.
+        assert!(crate::pdftext::marks_text(&marks(&seen)).starts_with("Journal of Root Biology"));
+        // Kept with the page and read back; a page kept before there was a layout reads as it did.
+        assert_eq!(kept(&page(&seen).raw), Some(seen.clone()));
+        assert_eq!(kept(r#"{"size":[600.0,800.0],"lines":[]}"#), Some(Seen { size: [600., 800.], ..Default::default() }));
+        // A layout that misses most of the page is not gone by.
+        let blind = Seen { layout: vec![at(Kind::Number, [298., 770., 312., 782.])], ..seen.clone() };
+        assert_eq!(text(&blind), text(&Seen { layout: vec![], ..seen }));
+    }
+
+    #[test]
     fn a_heading_in_chinese_stands_by_itself() {
         // A letter a word, as an engine gives a line of Chinese.
         let zh = |text: &str, x: f32, foot: f32| -> Vec<Word> {
             text.chars().filter(|c| !c.is_whitespace()).enumerate().map(|(n, c)| Word { text: c.to_string(), rect: [x + n as f32 * 10., foot - 12., x + n as f32 * 10. + 9.5, foot], joined: n > 0 }).collect()
         };
         let lines = vec![zh("根毛最终的长度可以通过两种方式改变细胞可以", 50., 100.), zh("长得更快也可以长得更久。", 50., 115.), zh("2材料与方法", 50., 130.), zh("野生型种子经表面消毒后在低温黑暗中放置两天", 50., 145.), zh("播种在二分之一浓度培养基的平板上。", 50., 160.)];
-        assert_eq!(text(&Seen { size: [600., 800.], lines }), "根毛最终的长度可以通过两种方式改变细胞可以\n长得更快也可以长得更久。\n\n2材料与方法\n\n野生型种子经表面消毒后在低温黑暗中放置两天\n播种在二分之一浓度培养基的平板上。");
+        assert_eq!(text(&Seen { size: [600., 800.], lines, ..Default::default() }), "根毛最终的长度可以通过两种方式改变细胞可以\n长得更快也可以长得更久。\n\n2材料与方法\n\n野生型种子经表面消毒后在低温黑暗中放置两天\n播种在二分之一浓度培养基的平板上。");
     }
 
     #[test]
@@ -566,7 +709,7 @@ mod tests {
         // Chinese, a letter a word as an engine gives it, with a Latin word and a figure among them.
         let letter = |text: &str, x: f32, joined: bool| Word { text: text.into(), rect: [x, 100., x + if text.chars().count() > 1 { 22. } else { 10. }, 112.], joined };
         let lines = vec![vec![letter("低", 50., false), letter("磷", 62.5, true), letter("条", 75., true), letter("件", 87.5, true), letter("下", 100., true), letter("RSL4", 114., false), letter("的", 140., false), letter("表", 152.5, true), letter("达", 165., true), letter("。", 176., true)]];
-        let seen = Seen { size: [600., 800.], lines };
+        let seen = Seen { size: [600., 800.], lines, ..Default::default() };
         assert_eq!(text(&seen), "低磷条件下 RSL4 的表达。");
         // One mark a letter, a space between words, and a line's marks on one baseline.
         let made = marks(&seen);

@@ -22,6 +22,11 @@ getrandom = "0.3"
 hayro = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
 
+# The layout model (`doclayout`) run on the processor: an ONNX runtime in Rust, no library of its own to ship. MIT OR
+# Apache-2.0. The model itself is no part of the app.
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+
 # The system's own text recognition (`sight`): Vision on macOS, Windows.Media.Ocr on Windows. The versions the
 # tree already holds through the sound and the window.
 [target.'cfg(target_os = "macos")'.dependencies]

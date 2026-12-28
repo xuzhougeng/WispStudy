@@ -71,6 +71,10 @@ pub struct OcrSettings {
     pub engine: String,
     /// The key stored for an engine, by `Engine::key`. DeepSeek's may be left out: the DeepSeek model service's is used.
     pub keys: BTreeMap<String, String>,
+    /// The layout model (`doclayout`) is there and not to be used.
+    pub layout_off: bool,
+    /// A file of the layout model the person has already, used in place of the one the app fetches.
+    pub layout_file: String,
 }
 
 pub fn engine(key: &str) -> Option<&'static Engine> {
@@ -86,6 +90,8 @@ pub struct Ready {
     pub proxy: String,
     /// The address of the model service whose key it borrows; empty is the engine's own.
     pub base: String,
+    /// The layout model the system's engine reads a page by (`doclayout::file`), when there is one.
+    pub layout: Option<std::path::PathBuf>,
 }
 
 impl Ready {
@@ -113,7 +119,9 @@ fn key_from(settings: &Settings, engine: &'static Engine, env: &dyn Fn(&str) -> 
 /// The engine a file is read with: `asked` (an `Engine::key`) when given, else the one chosen in settings, else
 /// the first that can be asked. The error is a sentence for the person or the model, saying what is missing.
 pub fn ready(settings: &Settings, asked: &str) -> Result<Ready, String> {
-    ready_from(settings, asked, &|name| std::env::var(name).ok(), system_reads())
+    let ready = ready_from(settings, asked, &|name| std::env::var(name).ok(), system_reads())?;
+    let layout = if ready.engine.key == SYSTEM { crate::doclayout::file(settings) } else { None };
+    Ok(Ready { layout, ..ready })
 }
 
 /// `ready` with the environment and the system given: `system` is whether the system reads pages itself.
@@ -123,18 +131,18 @@ fn ready_from(settings: &Settings, asked: &str, env: &dyn Fn(&str) -> Option<Str
     let wanted = if asked.trim().is_empty() { chosen } else { asked.trim() };
     let one = |engine: &'static Engine| -> Result<Ready, String> {
         if engine.key == SYSTEM {
-            return if system { Ok(Ready { engine, key: String::new(), proxy: String::new(), base: String::new() }) } else { Err("这个系统没有自带的文字识别（macOS 和 Windows 有）：请用 DeepSeek OCR 或看图模型。".into()) };
+            return if system { Ok(Ready { engine, key: String::new(), proxy: String::new(), base: String::new(), layout: None }) } else { Err("这个系统没有自带的文字识别（macOS 和 Windows 有）：请用 DeepSeek OCR 或看图模型。".into()) };
         }
         if engine.key == MODEL {
             // A model that cannot be asked yet says what it lacks; whether it sees pictures only a request tells.
             return match settings.profile_for(Task::Structure).filter(|profile| profile.missing().is_none()) {
-                Some(_) => Ok(Ready { engine, key: String::new(), proxy: String::new(), base: String::new() }),
+                Some(_) => Ok(Ready { engine, key: String::new(), proxy: String::new(), base: String::new(), layout: None }),
                 None => Err("看图模型读页面需要一个能看图的模型：在「设置 › AI」配置，并指给「整理全文」这项任务。".into()),
             };
         }
         let (key, proxy, base) = key_from(settings, engine, env);
         if key.is_empty() { return Err(format!("{} 需要 API Key：在「设置 › AI › 模型」的 DeepSeek 服务里填写，或设置环境变量 {}（在 {} 申请）。", engine.name, engine.key_env, engine.site)) }
-        Ok(Ready { engine, key, proxy, base })
+        Ok(Ready { engine, key, proxy, base, layout: None })
     };
     if !wanted.is_empty() {
         let Some(engine) = engine(wanted) else { return Err(format!("没有这个文字识别引擎：{wanted}。可用的有 {}。", names())) };
@@ -641,7 +649,7 @@ mod tests {
     fn settings_with(engine: &str, keys: &[(&str, &str)]) -> Settings {
         let mut settings = Settings::default();
         settings.providers.clear();
-        settings.ocr = OcrSettings { engine: engine.into(), keys: keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        settings.ocr = OcrSettings { engine: engine.into(), keys: keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..Default::default() };
         settings
     }
 
@@ -721,7 +729,7 @@ mod tests {
 
     #[test]
     fn a_file_goes_up_as_a_form() {
-        let deepseek = Ready { engine: engine("deepseek").unwrap(), key: "k".into(), proxy: "direct".into(), base: String::new() };
+        let deepseek = Ready { engine: engine("deepseek").unwrap(), key: "k".into(), proxy: "direct".into(), base: String::new(), layout: None };
         let upload = request(&deepseek, "扫描 的\"论文\".pdf", b"%PDF-1.7\r\nbytes").unwrap();
         assert!(upload.headers.contains(&("Authorization".into(), "Bearer k".into())) && upload.proxy == "direct");
         let kind = &upload.headers.iter().find(|(name, _)| name == "Content-Type").unwrap().1;
@@ -734,7 +742,7 @@ mod tests {
         let large = vec![0u8; (100 << 20) + 1];
         let refused = request(&deepseek, "big.pdf", &large).unwrap_err();
         assert!(refused.contains("100 MB") && refused.contains("101 MB") && refused.contains("压缩 PDF"), "{refused}");
-        let model = Ready { engine: engine(MODEL).unwrap(), key: String::new(), proxy: String::new(), base: String::new() };
+        let model = Ready { engine: engine(MODEL).unwrap(), key: String::new(), proxy: String::new(), base: String::new(), layout: None };
         assert!(request(&model, "a.pdf", b"x").unwrap_err().contains("图片"));
     }
 
