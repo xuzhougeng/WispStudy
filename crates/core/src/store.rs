@@ -851,6 +851,7 @@ impl Store {
         db.execute_batch(crate::zotero::since::SCHEMA)?;
         db.execute_batch(crate::tracking::SCHEMA)?;
         db.execute_batch(crate::follow::SCHEMA)?;
+        db.execute_batch(crate::bulletin::SCHEMA)?;
         db.execute_batch(crate::comment::SCHEMA)?;
         db.execute_batch(crate::passage::SCHEMA)?;
         db.execute_batch(crate::review::SCHEMA)?;

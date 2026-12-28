@@ -190,6 +190,8 @@ What you have kept is one click away too: the star at the top right of the home 
 
 So is what you wrote down while reading: each library's Notes lists the papers' notes and the comments, highlights and underlines on their PDFs as one list. A click opens the paper beside it at that place, a paper leads back to all of its notes, and the notebook after the star on the home page lists the notes of every library.
 
+Reports tell you what is new. Per library you choose daily, weekly, monthly, quarterly or yearly ones, a longer one made out of the shorter: what your searches brought is set beside what the library holds (borne out, in question, new ground), with one paper to read first. Quotations and figures are checked against the papers, nothing new means no report, and with a Grok key of your own it also hears which papers people recommend on X. The reports of every library, and which come out, are set in one place from the home page.
+
 Writing need not wait for a tidy library either: the pen beside the star lists every manuscript, and New manuscript starts one right away, with no library chosen. Have the assistant look things up as you write, then bind the manuscript to a library you already have (the manuscript, its conversations and the papers gathered go into it, and every paper of that library can be cited), or make a new library of what was gathered; an article that cites nothing can stay in no library.
 
 ### Why not one big library that holds every paper, as in Zotero?

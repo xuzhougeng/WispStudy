@@ -994,6 +994,36 @@ impl Workspace {
                     }
                 }
                 "page" => Some(Cmd::SetPage(Page::from_key(arg))),
+                // 简报 of the open library: `bulletin:level=weekly` turns a level on or off, `bulletin:make=weekly` makes one now,
+                // `bulletin:show=1` is the second newest, `bulletin:x`, `bulletin:setup` and `bulletin:all` are the page's buttons; `bulletin:scroll=600` goes down the page. `bulletin:shelf` is the home page's list of every library, where
+                // `bulletin:level=2;weekly`, `make=2;weekly`, `x=2;` and `listen=2;` are the row of the third and `bulletin:go` opens the latest issue.
+                "bulletin" => {
+                    use crate::bulletins::Do;
+                    use crate::bulletin_shelf::Do as Shelf;
+                    let (what, which) = arg.split_once('=').unwrap_or((arg, ""));
+                    // On the home page the n-th library: `bulletin:level=2;weekly`.
+                    let (at, which) = which.split_once(';').unwrap_or(("0", which));
+                    let library = self.lib.as_ref().map(|lib| lib.info.id.clone()).or_else(|| Some(self.settings.shelf(&self.libraries).get(at.parse::<usize>().ok()?)?.id.clone())).unwrap_or_default();
+                    let level = wisp_core::bulletin::Level::from_key(which);
+                    let issue = self.lib.as_ref().and_then(|lib| lib.bulletins.issues.get(which.parse::<usize>().ok()?)).map(|issue| issue.id.clone());
+                    if what == "scroll" {
+                        if let Some(lib) = &self.lib { lib.bulletins.scroll.set_offset(gpui::point(px(0.), px(-which.parse().unwrap_or(0.)))) }
+                        cx.notify();
+                        return;
+                    }
+                    match what {
+                        "shelf" => Some(Do::Shelf(Shelf::Open)),
+                        "listen" => Some(Do::Shelf(Shelf::Listen(library))),
+                        "go" => self.press.shelf.as_ref().and_then(|shelf| shelf.first()).map(|(library, issue)| Do::Shelf(Shelf::Go(library, issue))),
+                        "level" => level.map(|level| Do::Level(library, level)),
+                        "make" => level.map(|level| Do::Make(library, level)),
+                        "show" => issue.map(Do::Show),
+                        "x" => Some(Do::X(library)),
+                        "all" => Some(Do::All),
+                        _ => Some(Do::Setup),
+                    }
+                    .map(Cmd::Bulletin)
+                }
                 // `restore` goes back to where `session.json` says the window was, as a start that is not scripted does.
                 "restore" => {
                     self.restore_session(window, cx);

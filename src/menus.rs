@@ -171,6 +171,9 @@ pub enum MenuKind {
     PodcastFiles(String),
     /// 播客's playlist: every podcast kept in the library, the latest first.
     Podcasts,
+    /// 现在出一份: which level of 简报 (`bulletins.rs`).
+    /// 现在出一份 of a library, by its id.
+    Bulletins(String),
     /// The speeds 朗读 and 播客 play at (`playback::SPEEDS`).
     PlaySpeed,
     /// The player's ⋯ for the podcast of a paper (its id): make it anew, save its sound or its script.
@@ -809,6 +812,9 @@ impl Workspace {
                 if kept.0.is_some() || kept.1.is_some() { breaks.push(items.len()) }
                 if kept.0.is_some() { items.push(item(t("保存播客音频（WAV）…"), Cmd::SavePodcast(paper.clone(), true))) }
                 if kept.1.is_some() { items.push(item(t("保存播客稿子（Markdown）…"), Cmd::SavePodcast(paper.clone(), false))) }
+            }
+            MenuKind::Bulletins(library) => {
+                for level in wisp_core::bulletin::Level::ALL { items.push(MenuItem { label: t(level.label()).into(), checked: false, note: None, cmd: Cmd::Bulletin(crate::bulletins::Do::Make(library.clone(), level)) }) }
             }
             MenuKind::Podcasts => {
                 let Some(lib) = &self.lib else { return };

@@ -34,7 +34,7 @@ impl Workspace {
     /// Another page over the home page opens: one at a time.
     pub(crate) fn leave_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
-        (self.toolbox, self.file_translate.open) = (false, false);
+        (self.toolbox, self.file_translate.open, self.press.shelf) = (false, false, None);
     }
 
     /// The home side with none of its other pages open, for one of 工具's to be opened: from 设置, the palette, a toast.
@@ -45,7 +45,7 @@ impl Workspace {
         if self.lib.is_some() { self.run(Cmd::GoHome, window, cx) }
         if self.collected.is_some() { self.run(Cmd::Collected(crate::collected::Do::Close), window, cx) }
         if self.written.is_some() { self.run(Cmd::Written(crate::written::Do::Close), window, cx) }
-        (self.home.talks.every, self.notebooks) = (None, None);
+        (self.home.talks.every, self.notebooks, self.press.shelf) = (None, None, None);
         self.home.open = false;
         if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
         self.file_translate.open = false;

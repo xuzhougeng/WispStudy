@@ -242,6 +242,7 @@ impl Workspace {
             fixed.extend([
                 ("sparkle", "助手", "ask", Cmd::SetPage(Page::Ask)),
                 ("search", "检索", "", Cmd::SetPage(Page::Sources)),
+                ("scroll-text", "简报", "", Cmd::SetPage(Page::Bulletins)),
                 ("list-todo", "筛选", "", Cmd::SetPage(Page::Screen)),
                 ("scan-text", "提取", "", Cmd::SetPage(Page::Extract)),
                 ("pen-line", "写作", "", Cmd::SetPage(Page::Write)),
@@ -282,6 +283,7 @@ impl Workspace {
             fixed.push(("library", "导入文献库", "", Cmd::ImportLibrary));
             fixed.push(("folder-open", "加入共享文件夹", "", Cmd::ShareJoin));
             fixed.push(("star", "所有文献库的收藏", "", Cmd::Collected(crate::collected::Do::Open)));
+            fixed.push(("scroll-text", "所有文献库的简报", "", Cmd::Bulletin(crate::bulletins::Do::Shelf(crate::bulletin_shelf::Do::Open))));
             fixed.push(("notebook-text", "所有文献库的笔记", "", Cmd::Notebook(crate::notebook::Do::Open)));
             fixed.push(("pen-line", "写作：所有稿件", "", Cmd::Written(crate::written::Do::Open)));
             fixed.push(("files", "PDF：合并、拆分、删页、签名、压缩", "", Cmd::PdfMode(crate::pdf_mode::Do::Open)));
