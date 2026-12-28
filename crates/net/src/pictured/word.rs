@@ -63,7 +63,7 @@ fn emf_pdf(mut bytes: &[u8]) -> Option<&[u8]> {
         if number(record, 0)? != 70 { continue }
         let data = record.get(12..)?.get(..number(record, 8)?)?;
         if !data.starts_with(b"GDIC") || number(data, 4)? != 0x40000004 { continue }
-        for entry in data.get(28..)?.chunks_exact(16).take(number(data, 24)?) {
+        for entry in data.get(28..)?.as_chunks::<16>().0.iter().take(number(data, 24)?) {
             if !entry.starts_with(b" FDP") { continue }
             let pdf = data.get(number(entry, 12)?..)?.get(..number(entry, 8)?)?;
             if pdf.starts_with(b"%PDF-") { return Some(pdf) }

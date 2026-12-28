@@ -321,11 +321,14 @@ impl Roundtable {
         let en = self.plan.language == "en";
         let ledger = self.ledger();
         let mut out = format!("<!DOCTYPE html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{STYLE}</style></head><body><main>", if en { "en" } else { "zh" }, escape(&self.title));
-        let kind = self.report.as_ref().map_or(w(en, "圆桌讨论记录", "Round table record"), |report| {
+        let kind = if self.ranking() { w(en, "文献排名", "Paper ranking") } else { self.report.as_ref().map_or(w(en, "圆桌讨论记录", "Round table record"), |report| {
             let state = if report.confirmed { w(en, "已定稿", "final") } else { w(en, "草稿", "draft") };
             format!("{} · {} · {state}", w(en, "圆桌讨论", "Round table"), if en { if report.aim == super::Aim::Insight { "Insight report".to_string() } else { "Action report".to_string() } } else { report.aim.label().to_string() })
-        });
+        }) };
         out.push_str(&format!("<header><p class=\"kicker\">{}</p><h1>{}</h1><p>{}{}</p>", escape(&kind), escape(&self.title), w(en, "问题：", "Question: "), escape(&self.plan.question)));
+        if self.ranking() && self.report.is_none() {
+            for (i, paper) in self.papers.iter().enumerate() { out.push_str(&format!("<p>M{} · {}</p>", i + 1, escape(&paper.name))) }
+        }
         if !byline.is_empty() { out.push_str(&format!("<p class=\"by\">{}{}</p>", w(en, "联合署名：", "By: "), escape(&byline.join(if en { "; " } else { "、" })))) }
         out.push_str("</header><nav>");
         let mut nav = vec![];
@@ -333,8 +336,10 @@ impl Roundtable {
         if !ledger.is_empty() { nav.push(("#focuses".to_string(), w(en, "讨论焦点", "Focuses"))) }
         nav.push(("#guests".to_string(), w(en, "嘉宾", "Guests")));
         for round in &self.rounds { nav.push((format!("#round-{}", round.n), if en { format!("Round {}", round.n) } else { format!("第 {} 轮", round.n) })) }
-        nav.push(("#references".to_string(), w(en, "参考文献", "References")));
-        nav.push(("#evidence".to_string(), w(en, "出处核实", "Sources checked")));
+        if !self.ranking() {
+            nav.push(("#references".to_string(), w(en, "参考文献", "References")));
+            nav.push(("#evidence".to_string(), w(en, "出处核实", "Sources checked")));
+        }
         for (href, words) in nav { out.push_str(&format!("<a href=\"{href}\">{}</a>", escape(&words))) }
         out.push_str("</nav>");
         if let Some(report) = &self.report {
@@ -384,6 +389,10 @@ impl Roundtable {
             if let Some(digest) = &round.digest { out.push_str(&format!("<div class=\"card\"><strong>{}</strong>{}</div>", w(en, "主持人小结：", "The host: "), escape(&digest.summary))) }
             out.push_str("</section>");
         }
+        if self.ranking() {
+            out.push_str("</main></body></html>");
+            return out;
+        }
         out.push_str(&format!("<section id=\"references\"><h2>{}</h2><ol>", w(en, "参考文献", "References")));
         for (n, cite) in self.references().iter().enumerate() {
             let words = escape(&cite_words(cite, &self.sources));
@@ -401,6 +410,7 @@ impl Roundtable {
 
     /// The report and the record as Markdown: the byline, the report, the focuses, the references, then every round.
     pub fn markdown(&self, byline: &[String]) -> String {
+        if self.ranking() { return self.ranking_record() }
         let en = self.plan.language == "en";
         let mut out = format!("# {}\n\n{}{}\n", self.title, w(en, "问题：", "Question: "), self.plan.question);
         if !byline.is_empty() { out.push_str(&format!("\n{}{}\n", w(en, "联合署名：", "By: "), byline.join(if en { "; " } else { "、" }))) }
