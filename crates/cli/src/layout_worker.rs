@@ -10,6 +10,7 @@
 //! and has the rest if it says the same (`Numbers::agrees`) in less time.
 
 use ort::environment::Environment;
+#[cfg(any(target_os = "macos", windows))]
 use ort::ep;
 use ort::session::Session;
 use ort::session::builder::SessionBuilder;
