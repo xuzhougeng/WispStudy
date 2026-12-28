@@ -49,12 +49,75 @@ impl Leaf {
 /// A row of 收进文献库's menu: a library by id, its name and how many papers it holds.
 pub type Shelf = (String, SharedString, SharedString);
 
+/// The strip stays in opening order. A comparison only changes which leaves are on screen.
+#[derive(Default)]
+struct Tabs {
+    on: usize,
+    previous: Option<usize>,
+    /// Left and right, one of them always `on`.
+    pair: Option<[usize; 2]>,
+}
+
+#[derive(Clone, Copy)]
+enum Side { Left, Right }
+
+impl Tabs {
+    fn turn(&mut self, to: usize) {
+        if to == self.on { return }
+        if let Some([left, right]) = &mut self.pair && to != *left && to != *right {
+            if *left == self.on { *left = to } else { *right = to }
+        }
+        self.previous = Some(self.on);
+        self.on = to;
+    }
+
+    /// A visible tab dragged across swaps sides. A third tab replaces only the side it lands on.
+    fn split(&mut self, at: usize, side: Side) {
+        let other = match self.pair {
+            Some([left, right]) if at == left => right,
+            Some([left, right]) if at == right => left,
+            Some([left, right]) => match side { Side::Left => right, Side::Right => left },
+            None if at != self.on => self.on,
+            None => self.previous.unwrap_or(if at == 0 { 1 } else { at - 1 }),
+        };
+        self.pair = Some(match side { Side::Left => [at, other], Side::Right => [other, at] });
+        self.turn(at);
+    }
+
+    /// Closing either half leaves the other in front, even with unrelated tabs after it.
+    fn remove(&mut self, at: usize, remaining: usize) {
+        let shift = |i: usize| if i > at { i - 1 } else { i };
+        self.previous = self.previous.filter(|&i| i != at).map(shift);
+        if let Some([left, right]) = self.pair && (left == at || right == at) {
+            self.on = if left == at { right } else { left };
+            self.pair = None;
+        }
+        self.pair = self.pair.map(|pair| pair.map(shift));
+        self.on = shift(self.on).min(remaining - 1);
+        self.previous = self.previous.filter(|&i| i != self.on);
+    }
+}
+
+#[derive(Clone)]
+struct TabDrag {
+    view: EntityId,
+    label: SharedString,
+}
+
+impl Render for TabDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().flex().items_center().gap(px(6.)).h(text_px(28.)).max_w(px(240.)).px(px(10.))
+            .rounded(px(6.)).bg(Theme::bg_body()).border_1().border_color(Theme::line_strong()).shadow(theme::shadow_panel())
+            .child(ui::icon("columns-2", 14., Theme::accent()))
+            .child(div().min_w_0().truncate().text_size(text_px(12.)).child(ui::one_line(&self.label)))
+    }
+}
+
 pub struct Reader {
     workspace: WeakEntity<Workspace>,
     /// The papers read here, a tab each once there are two.
     leaves: Vec<Leaf>,
-    /// Which of them is read.
-    on: usize,
+    tabs: Tabs,
     focus: FocusHandle,
     /// Scrolling with the middle button (`autoscroll.rs`).
     autoscroll: Entity<crate::autoscroll::Autoscroll>,
@@ -88,7 +151,7 @@ impl Reader {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let autoscroll = crate::autoscroll::Autoscroll::new(window, cx);
-        Reader { workspace, leaves: vec![leaf], on: 0, focus, autoscroll, shelves: None, shelve_at: Default::default(), menu: None, toast: None }
+        Reader { workspace, leaves: vec![leaf], tabs: Tabs::default(), focus, autoscroll, shelves: None, shelve_at: Default::default(), menu: None, toast: None }
     }
 
     fn at(&self, library: &str, paper: &str) -> Option<usize> {
@@ -114,10 +177,13 @@ impl Reader {
 
     pub(crate) fn turn(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
         if to >= self.leaves.len() { return }
-        // The one left is no longer in front.
-        if let Some(left) = self.leaves.get_mut(self.on).filter(|_| to != self.on) { left.sat.note(Instant::now(), false) }
-        (self.on, self.shelves, self.menu) = (to, None, None);
-        window.set_window_title(&self.leaves[to].title);
+        self.tabs.turn(to);
+        self.focus_tab(window, cx);
+    }
+
+    fn focus_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.shelves, self.menu) = (None, None);
+        window.set_window_title(&self.leaves[self.tabs.on].title);
         window.focus(&self.focus);
         cx.notify();
         // Which tab is read is kept for the next start (`Workspace::keep_session`), once this turn is over: the
@@ -126,14 +192,25 @@ impl Reader {
         cx.defer(move |cx| { workspace.update(cx, |_, cx| cx.notify()).ok(); });
     }
 
+    fn split(&mut self, at: usize, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leaves.len() < 2 || at >= self.leaves.len() { return }
+        self.tabs.split(at, side);
+        self.focus_tab(window, cx);
+    }
+
+    fn unsplit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.pair = None;
+        self.focus_tab(window, cx);
+    }
+
     /// The tabs in their order, each by its library and paper, and which is read: what the next start opens again.
     pub(crate) fn tabs(&self) -> (Vec<(String, String)>, usize) {
-        (self.leaves.iter().map(|leaf| (leaf.library.clone(), leaf.paper.clone())).collect(), self.on)
+        (self.leaves.iter().map(|leaf| (leaf.library.clone(), leaf.paper.clone())).collect(), self.tabs.on)
     }
 
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.leaves.len() as isize;
-        if count > 1 { self.turn((self.on as isize + by).rem_euclid(count) as usize, window, cx) }
+        if count > 1 { self.turn((self.tabs.on as isize + by).rem_euclid(count) as usize, window, cx) }
     }
 
     /// A paper is where another was, in its tab: taken into a library, or put back out of one (`shelve.rs`). It was
@@ -142,7 +219,7 @@ impl Reader {
         let Some(at) = self.at(library, paper) else { return };
         leaf.sat = std::mem::take(&mut self.leaves[at].sat);
         self.leaves[at] = leaf;
-        if at == self.on { window.set_window_title(&self.leaves[at].title) }
+        if at == self.tabs.on { window.set_window_title(&self.leaves[at].title) }
         cx.notify();
     }
 
@@ -161,10 +238,8 @@ impl Reader {
             window.remove_window();
             return leaf;
         }
-        // The tab after it takes its place; the last one closed, the one before it.
-        let on = if at < self.on { self.on - 1 } else { self.on.min(self.leaves.len() - 1) };
-        self.on = usize::MAX;
-        self.turn(on, window, cx);
+        self.tabs.remove(at, self.leaves.len());
+        self.focus_tab(window, cx);
         leaf
     }
 
@@ -172,7 +247,7 @@ impl Reader {
     pub(crate) fn retitle(&mut self, library: &str, paper: &str, (title, label): (SharedString, SharedString), loose: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.at(library, paper) else { return };
         (self.leaves[at].title, self.leaves[at].label, self.leaves[at].loose) = (title, label, loose);
-        if at == self.on { window.set_window_title(&self.leaves[at].title) }
+        if at == self.tabs.on { window.set_window_title(&self.leaves[at].title) }
         cx.notify();
     }
 
@@ -219,7 +294,7 @@ impl Reader {
 
     /// The paper read goes to the library's window, where it is asked about.
     pub(crate) fn show_in_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.in_main(self.on, window, cx)
+        self.in_main(self.tabs.on, window, cx)
     }
 
     /// 主窗口, and 在主窗口打开 of a tab's menu: the paper of the tab `at` is read in the library's window instead.
@@ -250,7 +325,7 @@ impl Reader {
 
     /// 在访达中显示: the file read, by the library's window, which keeps it.
     pub(crate) fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(leaf) = self.leaves.get(self.on) else { return };
+        let Some(leaf) = self.leaves.get(self.tabs.on) else { return };
         let (library, file) = (leaf.library.clone(), leaf.view.read(cx).resource_id().to_string());
         self.ask(window, cx, move |workspace, _, cx| { workspace.in_library(&library, cx, |this, cx| this.reveal_file(&file, cx)); });
     }
@@ -269,7 +344,7 @@ impl Reader {
     pub(crate) fn shelve_into(&mut self, to: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.shelves = None;
         cx.notify();
-        let Some(from) = self.leaves.get(self.on).filter(|leaf| leaf.loose).map(|leaf| leaf.library.clone()) else { return };
+        let Some(from) = self.leaves.get(self.tabs.on).filter(|leaf| leaf.loose).map(|leaf| leaf.library.clone()) else { return };
         self.ask(window, cx, move |workspace, window, cx| workspace.shelve_from_tab(from, to, window, cx));
     }
 
@@ -282,7 +357,7 @@ impl Reader {
     /// The viewer of the tab read, for a scripted run that selects, marks or quotes in it.
     #[cfg(debug_assertions)]
     pub(crate) fn viewer(&self) -> Option<Entity<PdfView>> {
-        self.leaves.get(self.on).map(|leaf| leaf.view.clone())
+        self.leaves.get(self.tabs.on).map(|leaf| leaf.view.clone())
     }
 
     /// The button of what is being said here, pressed by a scripted run.
@@ -296,18 +371,25 @@ impl Reader {
     /// The tab read was in front for so many minutes more, for a scripted run.
     #[cfg(debug_assertions)]
     pub(crate) fn sat_add(&mut self, minutes: u64) {
-        if let Some(leaf) = self.leaves.get_mut(self.on) { leaf.sat.add(minutes) }
+        if let Some(leaf) = self.leaves.get_mut(self.tabs.on) { leaf.sat.add(minutes) }
     }
 
     /// The tabs as a line, for a scripted run: each as its tab says it, the one read starred, one in no library in brackets, and what is being said.
     #[cfg(debug_assertions)]
-    pub(crate) fn said(&self) -> String {
-        let tabs: Vec<String> = self.leaves.iter().enumerate().map(|(at, leaf)| format!("{}{}{}{}", if at == self.on { "*" } else { "" }, if leaf.loose { "[" } else { "" }, leaf.label, if leaf.loose { "]" } else { "" })).collect();
-        format!("{} | toast: {} | menu: {}", tabs.join(" | "), self.toast.as_ref().map_or("-".into(), |toast| toast.message.to_string()), self.shelves.as_ref().map_or("-".into(), |shelves| shelves.iter().map(|(_, name, _)| name.to_string()).collect::<Vec<_>>().join(", ")))
+    pub(crate) fn said(&self, cx: &App) -> String {
+        let tabs: Vec<String> = self.leaves.iter().enumerate().map(|(at, leaf)| format!("{}{}{}{}", if at == self.tabs.on { "*" } else { "" }, if leaf.loose { "[" } else { "" }, leaf.label, if leaf.loose { "]" } else { "" })).collect();
+        let pair = self.tabs.pair.map_or(String::new(), |[left, right]| {
+            let place = |at: usize| {
+                let pdf = self.leaves[at].view.read(cx);
+                format!("p{} {:.0}%", pdf.current_page(), pdf.percent())
+            };
+            format!(" | split: {left}, {right} ({} / {})", place(left), place(right))
+        });
+        format!("{}{pair} | toast: {} | menu: {}", tabs.join(" | "), self.toast.as_ref().map_or("-".into(), |toast| toast.message.to_string()), self.shelves.as_ref().map_or("-".into(), |shelves| shelves.iter().map(|(_, name, _)| name.to_string()).collect::<Vec<_>>().join(", ")))
     }
 
     fn zoom(&mut self, to: ZoomTo, cx: &mut Context<Self>) {
-        if let Some(leaf) = self.leaves.get(self.on) { leaf.view.update(cx, |pdf, cx| pdf.zoom_to(to, cx)) }
+        if let Some(leaf) = self.leaves.get(self.tabs.on) { leaf.view.update(cx, |pdf, cx| pdf.zoom_to(to, cx)) }
         cx.notify();
     }
 
@@ -316,7 +398,8 @@ impl Reader {
     /// under the pointer. A right click is the tab's menu.
     fn render_tabs(&self, cx: &mut Context<Self>) -> Div {
         div().flex_1().min_w_0().h_full().flex().items_center().gap(px(2.)).overflow_hidden().children(self.leaves.iter().enumerate().map(|(at, leaf)| {
-            let on = at == self.on;
+            let on = at == self.tabs.on;
+            let side = self.tabs.pair.and_then(|pair| pair.iter().position(|&i| i == at));
             div()
                 .id(("reader-tab", at))
                 .group("reader-tab")
@@ -335,6 +418,7 @@ impl Reader {
                 .when(on, |d| d.bg(Theme::hover()).text_color(Theme::text()).font_weight(FontWeight::MEDIUM))
                 .when(!on, |d| d.text_color(Theme::text_secondary()).hover(|s| s.bg(Theme::hover())))
                 .tooltip(ui::tip(leaf.title.to_string()))
+                .on_drag(TabDrag { view: leaf.view.entity_id(), label: leaf.label.clone() }, |drag, _, _, cx| cx.new(|_| drag.clone()))
                 .on_click(cx.listener(move |this, _, window, cx| this.turn(at, window, cx)))
                 .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -344,10 +428,12 @@ impl Reader {
                     cx.stop_propagation();
                     this.open_menu(at, ev.position, cx);
                 }))
+                .when_some(side, |d, side| d.child(ui::icon(if side == 0 { "panel-left" } else { "panel-right" }, 14., if on { Theme::accent() } else { Theme::text_secondary() })))
                 .child(div().flex_1().min_w_0().truncate().child(ui::one_line(&leaf.label)))
                 .child(
                     div()
                         .id(("reader-tab-close", at))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .flex()
                         .flex_none()
                         .items_center()
@@ -366,6 +452,38 @@ impl Reader {
         }))
     }
 
+    /// These two hitboxes sit above the pages without occluding them. A press makes the side
+    /// current before the viewer handles the same press (text selection, focus, scrolling).
+    fn drop_half(&self, side: Side, cx: &mut Context<Self>) -> Div {
+        let (index, group, sign, hint) = match side {
+            Side::Left => (0, "reader-left", "reader-left-hint", t("松开，在左侧分屏")),
+            Side::Right => (1, "reader-right", "reader-right-hint", t("松开，在右侧分屏")),
+        };
+        div().group(group).flex_1().min_w_0().h_full().relative()
+            .when_some(self.tabs.pair, |d, pair| {
+                let at = pair[index];
+                if self.tabs.on == at {
+                    d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(Theme::accent()))
+                } else {
+                    let activate = move |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| this.turn(at, window, cx);
+                    d.on_mouse_down(MouseButton::Left, cx.listener(activate))
+                        .on_mouse_down(MouseButton::Middle, cx.listener(activate))
+                        .on_mouse_down(MouseButton::Right, cx.listener(activate))
+                }
+            })
+            .on_drop(cx.listener(move |this, drag: &TabDrag, window, cx| {
+                if let Some(at) = this.leaves.iter().position(|leaf| leaf.view.entity_id() == drag.view) {
+                    this.split(at, side, window, cx);
+                }
+            }))
+            .child(div().group(sign).absolute().inset(px(5.)).flex().items_center().justify_center()
+                .border_2().border_color(Theme::accent()).rounded(px(8.)).bg(Theme::accent().opacity(0.1))
+                .invisible().group_drag_over::<TabDrag>(group, |style| style.visible())
+                .child(div().flex().items_center().gap(px(6.)).rounded(px(8.)).px(px(12.)).py(px(7.))
+                    .bg(Theme::bg_body()).text_color(Theme::accent()).shadow(theme::shadow_panel())
+                    .child(ui::icon("columns-2", 16., Theme::accent())).child(hint)))
+    }
+
     /// A tab's menu, where it was clicked: out of this window into one of its own, to the library's window, closed.
     fn render_tab_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (at, by) = self.menu.filter(|(at, _)| *at < self.leaves.len())?;
@@ -376,12 +494,20 @@ impl Reader {
                 what(this, at, window, cx)
             })).into_any_element()
         };
-        let rows = vec![
+        let mut rows = vec![
+            row("reader-tab-left", t("在左侧分屏"), |this, at, window, cx| this.split(at, Side::Left, window, cx), cx),
+            row("reader-tab-right", t("在右侧分屏"), |this, at, window, cx| this.split(at, Side::Right, window, cx), cx),
+        ];
+        if self.tabs.pair.is_some() {
+            rows.push(row("reader-tab-unsplit", t("退出分屏"), |this, _, window, cx| this.unsplit(window, cx), cx));
+        }
+        rows.extend([
+            div().flex_none().h(px(1.)).mx(px(6.)).my(px(4.)).bg(Theme::line()).into_any_element(),
             row("reader-tab-apart", t("移到单独窗口"), Self::apart, cx),
             row("reader-tab-main", t("在主窗口打开"), Self::in_main, cx),
             div().flex_none().h(px(1.)).mx(px(6.)).my(px(4.)).bg(Theme::line()).into_any_element(),
             row("reader-tab-shut", t("关闭标签"), Self::close, cx),
-        ];
+        ]);
         let close = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
             this.menu = None;
             cx.notify();
@@ -433,7 +559,7 @@ impl Reader {
     /// As the library's window says it (`render_toast`); its buttons are done there.
     fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
-        if let crate::app::ToastKind::Passage(view) = toast.kind && self.leaves.get(self.on)?.view.entity_id() != view { return None }
+        if let crate::app::ToastKind::Passage(view) = toast.kind && self.leaves.get(self.tabs.on)?.view.entity_id() != view { return None }
         let (mark, color) = toast.mark();
         let button = |id: &'static str, (label, cmd): (SharedString, Cmd), cx: &mut Context<Self>| {
             div().id(id).flex_none().px(px(8.)).py(px(2.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).font_weight(FontWeight::MEDIUM).hover(|s| s.bg(Theme::hover())).child(label).on_click(cx.listener(move |this, _, window, cx| {
@@ -482,13 +608,18 @@ pub const CLOSE_KEY: &str = "secondary-w";
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The colour of the library of the paper read: of the tab in front, in the reading window.
-        if let Some(leaf) = self.leaves.get(self.on) { theme::set_accent(&leaf.accent) }
+        if let Some(leaf) = self.leaves.get(self.tabs.on) { theme::set_accent(&leaf.accent) }
         let width = f32::from(window.viewport_size().width);
         let in_front = window.is_window_active();
-        let Some(leaf) = self.leaves.get_mut(self.on) else { return div().id("reader").size_full().bg(Theme::bg_body()) };
-        leaf.sat.note(Instant::now(), in_front);
+        let now = Instant::now();
+        let pane_width = if self.tabs.pair.is_some() { (width - 1.) / 2. } else { width };
+        for (at, leaf) in self.leaves.iter_mut().enumerate() {
+            let visible = at == self.tabs.on || self.tabs.pair.is_some_and(|pair| pair.contains(&at));
+            leaf.sat.note(now, visible && in_front);
+            if visible { leaf.view.update(cx, |pdf, _| pdf.set_width(pane_width)) }
+        }
+        let Some(leaf) = self.leaves.get(self.tabs.on) else { return div().id("reader").size_full().bg(Theme::bg_body()) };
         let (view, loose) = (leaf.view.clone(), leaf.loose);
-        view.update(cx, |pdf, _| pdf.set_width(width));
         let (page, count, percent, zoom, overview, finding, turned, trimmed) = { let view = view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.overview_open(), view.finding(), view.page_turned(), view.trimmed()) };
         // Asked of the pages: the workspace may be in the middle of its own update while this window is drawn.
         let color = view.read(cx).color();
@@ -497,20 +628,25 @@ impl Render for Reader {
         // The tabs, once there are two, have the window's title bar to themselves: sharing it with the tools left each
         // of five tabs the width of a word. The paper read and the tools are then a row under them.
         let tabs = many.then(|| {
-            ui::title_strip()
+            ui::title_strip().h(px(ui::TITLE_H))
                 .pl(px(12. + ui::traffic_lights_width()))
                 .pr(px(if cfg!(target_os = "windows") { 3. * ui::CONTROL_W + 8. } else { 12. }))
                 .text_size(text_px(12.))
                 .child(self.render_tabs(cx))
+                .when(self.tabs.pair.is_some(), |d| d.child(
+                    ui::ghost_button("reader-unsplit", Some("columns-2"), (width >= 640.).then(|| t("退出分屏").into()))
+                        .occlude().tooltip(ui::tip(t("退出分屏")))
+                        .on_click(cx.listener(|this, _, window, cx| this.unsplit(window, cx)))
+                ))
         });
-        let head = div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(ui::one_line(&self.leaves[self.on].title));
+        let head = div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(ui::one_line(&self.leaves[self.tabs.on].title));
         let tool = |id: &'static str, icon: &'static str| ui::ghost_button(id, Some(icon), None).h(text_px(24.)).min_w(px(24.)).occlude();
         let on = |to: ZoomTo| cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| this.zoom(to, cx));
-        let pdf = |f: fn(&mut PdfView, &mut Window, &mut Context<PdfView>)| cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| if let Some(leaf) = this.leaves.get(this.on) { leaf.view.update(cx, |pdf, cx| f(pdf, window, cx)) });
+        let pdf = |f: fn(&mut PdfView, &mut Window, &mut Context<PdfView>)| cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| if let Some(leaf) = this.leaves.get(this.tabs.on) { leaf.view.update(cx, |pdf, cx| f(pdf, window, cx)) });
         let back = ui::ghost_button("reader-main", Some("app-window"), Some(t("主窗口").into())).tooltip(ui::tip(t("在主窗口里打开这篇：向助手提问，用上全部工具")));
         let shelve_at = self.shelve_at.clone();
         // Over the pages, a strip that is the window's title bar (under the tabs, a row of the window): the paper, where it is read, its size, and the way to the library's window.
-        let strip = if many { div().flex().flex_none().items_center().w_full().h(px(ui::strip_h())).px(px(12.)) } else { ui::title_strip().pl(px(12. + ui::traffic_lights_width())).pr(px(if cfg!(target_os = "windows") { 3. * ui::CONTROL_W + 8. } else { 12. })) };
+        let strip = if many { div().flex().flex_none().items_center().w_full().h(px(ui::TITLE_H)).px(px(12.)) } else { ui::title_strip().pl(px(12. + ui::traffic_lights_width())).pr(px(if cfg!(target_os = "windows") { 3. * ui::CONTROL_W + 8. } else { 12. })) };
         let strip = strip
             .gap(px(8.))
             .border_b_1()
@@ -519,7 +655,7 @@ impl Render for Reader {
             .text_color(Theme::text_tertiary())
             .child(head)
             .when(count > 0, |d| {
-                d.child(ui::ghost_button(if finding { "reader-find-close" } else { "reader-find" }, None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("search", 14., if finding { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(find_tip)).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| if let Some(leaf) = this.leaves.get(this.on) { leaf.view.update(cx, |pdf, cx| pdf.show_finder(!finding, window, cx)) })))
+                d.child(ui::ghost_button(if finding { "reader-find-close" } else { "reader-find" }, None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("search", 14., if finding { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(find_tip)).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| if let Some(leaf) = this.leaves.get(this.tabs.on) { leaf.view.update(cx, |pdf, cx| pdf.show_finder(!finding, window, cx)) })))
                     .child(ui::ghost_button("reader-overview", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("layout-grid", 14., if overview { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("页面总览"))).on_click(pdf(|view, _, cx| view.toggle_overview(cx))))
                     .child(div().flex_none().child(tf!("{page} / {count} 页", "{page} / {count} pages")))
                     .child(tool("reader-zoom-out", "minus").on_click(on(ZoomTo::Out)))
@@ -547,9 +683,9 @@ impl Render for Reader {
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(ZoomTo::Out, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.zoom(ZoomTo::Set(Zoom::FitWidth), cx)))
             // The search key anywhere in the window: the viewer hears it itself once it has the keyboard.
-            .on_action(cx.listener(|this, _: &crate::pdf::FindInPdf, window, cx| if let Some(leaf) = this.leaves.get(this.on) { leaf.view.update(cx, |pdf, cx| pdf.show_finder(true, window, cx)) }))
+            .on_action(cx.listener(|this, _: &crate::pdf::FindInPdf, window, cx| if let Some(leaf) = this.leaves.get(this.tabs.on) { leaf.view.update(cx, |pdf, cx| pdf.show_finder(true, window, cx)) }))
             // The tabs' keys. With one paper the key that closes a tab closes the window.
-            .on_action(cx.listener(|this, _: &CloseLeaf, window, cx| this.close(this.on, window, cx)))
+            .on_action(cx.listener(|this, _: &CloseLeaf, window, cx| this.close(this.tabs.on, window, cx)))
             .on_action(cx.listener(|this, _: &NextLeaf, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &PrevLeaf, window, cx| this.step(-1, window, cx)))
             .relative()
@@ -564,7 +700,15 @@ impl Render for Reader {
             .child(crate::autoscroll::Autoscroll::ear(&self.autoscroll))
             .children(tabs)
             .child(strip)
-            .child(div().flex_1().min_w_0().min_h_0().child(view))
+            .child(div().relative().flex().flex_1().min_w_0().min_h_0()
+                .map(|d| if let Some([left, right]) = self.tabs.pair {
+                    let pane = |at: usize| div().flex_1().min_w_0().h_full().overflow_hidden().child(self.leaves[at].view.clone());
+                    d.child(pane(left)).child(div().flex_none().w(px(1.)).h_full().bg(Theme::line_strong())).child(pane(right))
+                } else {
+                    d.child(view)
+                })
+                .when(many, |d| d.child(div().absolute().inset_0().flex()
+                    .child(self.drop_half(Side::Left, cx)).child(self.drop_half(Side::Right, cx)))))
             .children(self.render_shelves(window, cx))
             .children(self.render_tab_menu(cx))
             .children(self.render_toast(cx))
@@ -584,5 +728,53 @@ pub(crate) fn reader_options(title: SharedString, bounds: WindowBounds, display_
         // A scripted debug start must not take the keyboard from whatever the user is doing.
         focus: focus && wisp_core::settings::env("DEV").is_none(),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Side, Tabs};
+
+    #[test]
+    fn drag_a_background_tab_or_the_current_one() {
+        let mut tabs = Tabs::default();
+        tabs.turn(2);
+        tabs.split(1, Side::Left);
+        assert_eq!((tabs.on, tabs.pair), (1, Some([1, 2])));
+        tabs.pair = None;
+        tabs.split(1, Side::Right);
+        assert_eq!(tabs.pair, Some([2, 1]));
+        let mut first = Tabs::default();
+        first.split(0, Side::Right);
+        assert_eq!(first.pair, Some([1, 0]));
+    }
+
+    #[test]
+    fn turning_and_dropping_replace_only_the_intended_half() {
+        let mut tabs = Tabs::default();
+        tabs.split(1, Side::Right);
+        tabs.turn(0);
+        assert_eq!((tabs.on, tabs.pair), (0, Some([0, 1])));
+        tabs.turn(2);
+        assert_eq!(tabs.pair, Some([2, 1]));
+        tabs.split(0, Side::Right);
+        assert_eq!((tabs.on, tabs.pair), (0, Some([2, 0])));
+        tabs.split(2, Side::Right);
+        assert_eq!((tabs.on, tabs.pair), (2, Some([0, 2])));
+    }
+
+    #[test]
+    fn removing_tabs_keeps_indices_and_the_surviving_document() {
+        let mut tabs = Tabs::default();
+        tabs.turn(3);
+        tabs.split(1, Side::Left);
+        tabs.remove(0, 3);
+        assert_eq!((tabs.on, tabs.pair), (0, Some([0, 2])));
+        tabs.remove(0, 2);
+        assert_eq!((tabs.on, tabs.pair), (1, None));
+        tabs.split(1, Side::Left);
+        assert_eq!(tabs.pair, Some([1, 0]));
+        tabs.remove(0, 1);
+        assert_eq!((tabs.on, tabs.pair), (0, None));
     }
 }

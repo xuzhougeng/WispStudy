@@ -1444,7 +1444,7 @@ impl Workspace {
                                     _ => pdf.quote(false, cx),
                                 })
                             }
-                            "say" => eprintln!("tabs: {}", reader.said()),
+                            "say" => eprintln!("tabs: {}", reader.said(cx)),
                             other => eprintln!("tabs: unknown step “{other}”"),
                         })
                         .ok();
@@ -1620,7 +1620,13 @@ impl Workspace {
                     return;
                 }
                 // The middle button (autoscroll.rs): `mpress:x;y`, `mmove:x;y` (held), `mrelease:x;y`; a click is a press and a release, two steps.
-                "mpress" | "mmove" | "mrelease" | "press" | "move" | "hover" | "release" | "click" | "click2" | "click3" | "rclick" | "wheel" | "lookup" => {
+                "windowmouse" | "mpress" | "mmove" | "mrelease" | "press" | "move" | "hover" | "release" | "click" | "click2" | "click3" | "rclick" | "wheel" | "lookup" => {
+                    // `windowmouse:press;x;y` and friends dispatch the same pointer events to the reading window.
+                    let reader = name == "windowmouse";
+                    let (name, arg) = if reader {
+                        let Some(parts) = arg.split_once(';') else { return };
+                        parts
+                    } else { (name, arg) };
                     let mut numbers = arg.split(';');
                     let mut number = || numbers.next().and_then(|n| n.parse::<f32>().ok()).unwrap_or(0.);
                     let position = point(px(number()), px(number()));
@@ -1639,17 +1645,20 @@ impl Workspace {
                         "rclick" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position, modifiers, click_count: 1, first_mouse: false }), PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position, modifiers, click_count: 1 })],
                         "lookup" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), PlatformInput::LookUp(LookUpEvent { position, modifiers })],
                         "wheel" => vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), PlatformInput::ScrollWheel(ScrollWheelEvent { position, delta: ScrollDelta::Pixels(point(px(0.), px(turned))), modifiers, touch_phase: TouchPhase::Moved })],
-                        _ => vec![
+                        "click" | "click2" | "click3" => vec![
                             PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }),
                             PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: count, first_mouse: false }),
                             PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: count }),
                         ],
+                        _ => return,
                     };
-                    window.defer(cx, move |window, cx| {
-                        for event in events {
-                            window.dispatch_event(event, cx);
-                        }
-                    });
+                    let send = move |window: &mut Window, cx: &mut App| for event in events { window.dispatch_event(event, cx); };
+                    if reader {
+                        let Some(open) = self.reading.map(AnyWindowHandle::from) else { return eprintln!("windowmouse: no reading window") };
+                        cx.defer(move |cx| { open.update(cx, |_, window, cx| send(window, cx)).ok(); });
+                    } else {
+                        window.defer(cx, send);
+                    }
                     return;
                 }
                 "textless" => Some(Cmd::ShowTextless),
