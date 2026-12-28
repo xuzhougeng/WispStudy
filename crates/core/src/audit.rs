@@ -41,6 +41,7 @@ pub mod dataset;
 pub mod digits;
 pub mod drawn;
 pub mod exploration;
+mod formulas;
 pub mod gray;
 pub mod handed;
 pub mod marks;
@@ -200,6 +201,8 @@ pub struct Candidate {
     pub width: usize,
     /// How many of its columns are mostly numbers.
     pub numeric: usize,
+    /// How many of its data cells contain a workbook formula, with or without a saved value.
+    pub formulas: usize,
     /// Its first rows as a lead's part of a table is kept, each column under its letters and each row under its
     /// number, for a look before choosing.
     pub look: Excerpt,
@@ -265,6 +268,8 @@ pub const EXPLORATORY: &str = "重排、选取子集或尝试多种公式都会�
 pub enum Priority {
     Ordered,
     Direct,
+    /// Stored formulas are checked locally and have no statistical score.
+    Workbook,
     Exploratory,
 }
 
@@ -273,6 +278,7 @@ pub enum Priority {
 fn priority(kind: &str, target: &str, detail: &str, stretches: &[usize]) -> Priority {
     match kind {
         "fixed_relation" | "formula_search" | "reordered" => Priority::Exploratory,
+        "random_formula" | "formula_break" | "formula_cache" => Priority::Workbook,
         "copied_across_sheets" | "copied_values" if !stretches.is_empty() => Priority::Ordered,
         "copied_across_sheets" if detail.contains("按同样的顺序原样出现") => Priority::Ordered,
         // The same readings in two tables, whole or but for the digits before their tails, are no search:
@@ -340,6 +346,10 @@ pub struct Lead {
 }
 
 impl Lead {
+    pub fn strength(&self) -> &'static str {
+        if self.priority() == Priority::Workbook { "人工核对" } else { band_label(self.score) }
+    }
+
     pub fn priority(&self) -> Priority {
         priority(&self.kind, &self.target, &self.detail, &self.stretches)
     }
@@ -657,7 +667,7 @@ impl Auditing {
     /// The strongest lead that still counts: what the whole check is headed by. An explained lead and one struck
     /// out stop counting; many weak ones never add up to a strong one.
     pub fn score(&self) -> f64 {
-        self.leads.iter().filter(|lead| lead.open()).map(|lead| lead.score).fold(0.0, f64::max)
+        self.leads.iter().filter(|lead| lead.open() && lead.priority() != Priority::Workbook).map(|lead| lead.score).fold(0.0, f64::max)
     }
 
     pub fn step(&self, kind: Kind, of: usize) -> Option<&Step> {
@@ -674,7 +684,7 @@ impl Auditing {
     /// The leads a model is asked about, in the parts they are asked in: not the ones that only describe how a
     /// column's digits are spread, the strongest first, and those of one table together.
     pub fn parts(&self) -> Vec<Vec<usize>> {
-        let mut asked: Vec<&Lead> = self.leads.iter().filter(|lead| !WEAK.contains(&lead.kind.as_str()) && lead.score >= REVIEW_FROM).collect();
+        let mut asked: Vec<&Lead> = self.leads.iter().filter(|lead| lead.priority() != Priority::Workbook && !WEAK.contains(&lead.kind.as_str()) && lead.score >= REVIEW_FROM).collect();
         asked.sort_by(|a, b| a.priority().cmp(&b.priority()).then_with(|| b.score.total_cmp(&a.score)).then(a.id.cmp(&b.id)));
         asked.truncate(MOST_REVIEWED);
         // A table's leads in one request as far as they fit: its columns are said once, and one explanation
@@ -836,10 +846,12 @@ impl Auditing {
         if self.exploration.leads.iter().any(|item| item.id == lead.id) {
             return format!("- T{} 〔探索性线索〕{}。{} {}", lead.id, lead.target, lead.detail, EXPLORATORY);
         }
-        let mut words = format!("- T{} 〔{} · {}〕{}：{}", lead.id, kind_label(&lead.kind), band_label(lead.score), lead.target, lead.detail);
+        let mut words = format!("- T{} 〔{} · {}〕{}：{}", lead.id, kind_label(&lead.kind), lead.strength(), lead.target, lead.detail);
         if !lead.evidence.is_empty() {
             const SAID: usize = 16;
-            words.push_str(&format!(" 标出的单元格{}：{}。", if lead.marked > SAID { format!("（共 {} 个，前 {SAID} 个）", lead.marked) } else { String::new() }, lead.evidence.iter().take(SAID).map(|(at, value)| format!("{at}={value}")).collect::<Vec<_>>().join("、")));
+            let workbook = lead.priority() == Priority::Workbook;
+            let cells: Vec<_> = lead.evidence.iter().take(SAID).map(|(at, value)| if workbook && value.is_empty() { format!("{at}（无保存值）") } else { format!("{at}={value}") }).collect();
+            words.push_str(&format!(" 标出的单元格{}：{}。", if lead.marked > SAID { format!("（共 {} 个，前 {SAID} 个）", lead.marked) } else { String::new() }, cells.join("、")));
         }
         if lead.reading != Reading::Unread {
             words.push_str(&format!(" 模型的看法：{}。{}", lead.reading.label(), lead.reason));
@@ -871,7 +883,11 @@ impl Auditing {
         }
         let kept: Vec<&Lead> = self.leads.iter().filter(|lead| !lead.cut).collect();
         let (open, explained, _) = self.counts();
-        record.push_str(&format!("\n## 线索\n\n{}\n", if kept.is_empty() { "规则没有筛出线索。通过筛查不等于数据真实。".to_string() } else { format!("共 {} 条：{open} 条待核对，{explained} 条模型认为有合理解释。{}", kept.len(), screen::conclusion(self.score())) }));
+        let conclusion = if kept.iter().any(|lead| lead.priority() != Priority::Workbook) { screen::conclusion(self.score()) } else { "请对照原工作簿核实公式及其用途。" };
+        let summary = if self.leads.is_empty() { "规则没有筛出线索。通过筛查不等于数据真实。".to_string() }
+            else if kept.is_empty() { "所有线索均已划掉。".to_string() }
+            else { format!("共 {} 条：{open} 条待核对，{explained} 条模型认为有合理解释。{conclusion}", kept.len()) };
+        record.push_str(&format!("\n## 线索\n\n{summary}\n"));
         let first = |l: &Lead| l.open() && l.priority() == Priority::Ordered;
         let mut tables = vec![];
         for lead in &kept {
@@ -932,10 +948,14 @@ pub fn tabled(materials: Vec<Material>, tables: &[(usize, sheet::Table)], mut ch
         findings.sort_by_cached_key(|f| priority(&f.kind, &f.target, &f.detail, &f.stretches));
         let mut counts = [0; 2];
         for finding in findings {
-            let search = priority(&finding.kind, &finding.target, &finding.detail, &finding.stretches) == Priority::Exploratory;
+            let rank = priority(&finding.kind, &finding.target, &finding.detail, &finding.stretches);
+            let search = rank == Priority::Exploratory;
             let (list, omitted) = if search { (&mut exploration.leads, &mut exploration.left_out) } else { (&mut leads, &mut left_out) };
-            counts[search as usize] += 1;
-            if counts[search as usize] > PER_TABLE { *omitted += 1; continue }
+            // The workbook checks have their own per-kind limits.
+            if rank != Priority::Workbook {
+                counts[search as usize] += 1;
+                if counts[search as usize] > PER_TABLE { *omitted += 1; continue }
+            }
             list.push(lead_of(finding, *file, table, &labels));
         }
     }
@@ -982,7 +1002,7 @@ fn read_files(job: &Job, files: &[PathBuf], report: &dyn Fn(Progress)) -> (Vec<M
     for (at, material) in materials.iter_mut().enumerate() {
         report(Progress::File(at, job.materials.len(), material.name.clone()));
         (material.tables, material.error) = (0, String::new());
-        let grids = match files.get(at).ok_or_else(|| "找不到这个文件。".to_string()).and_then(|path| sheet::read_grids(path)) {
+        let grids = match files.get(at).ok_or_else(|| "找不到这个文件。".to_string()).and_then(|path| sheet::screening_grids(path)) {
             Ok(grids) => grids,
             Err(error) => {
                 material.error = error;
@@ -995,7 +1015,7 @@ fn read_files(job: &Job, files: &[PathBuf], report: &dyn Fn(Progress)) -> (Vec<M
         for mut grid in grids {
             if let (Some(kept), Some(own)) = (&kept, &own) && grid.name == *kept { grid.name = own.clone() }
             if grid.cut { checks.push(format!("{} 的工作表 {} 超过 {} 行，只读了前面这些。", material.name, grid.name, sheet::MAX_ROWS)) }
-            let found = sheet::tables_of(&grid.name, grid.rows);
+            let found = grid.tables(&material.name, &mut checks);
             material.tables += found.len();
             tables.extend(found.into_iter().map(|table| (at, table)));
         }
@@ -1036,8 +1056,9 @@ fn candidate(file: usize, table: &sheet::Table) -> Candidate {
     let mut look = screen::opening(&table.columns, &table.place, HEAD_ROWS, HEAD_COLUMNS);
     for column in look.columns.iter_mut() { column.name = short(&column.name) }
     for (cell, _) in look.rows.iter_mut().flat_map(|row| row.cells.iter_mut()) { *cell = short(cell) }
-    let why = if numeric == 0 { "没有成列的数字" } else if rows < 3 { "不到 3 行" } else { "" };
-    Candidate { file, name: table.name.clone(), worksheet: table.worksheet.clone(), range: table.range.clone(), rows, width: table.columns.len(), numeric, look, picked: why.is_empty(), why: why.into(), ..Default::default() }
+    let formulas = table.formulas.len();
+    let why = if formulas > 0 { "" } else if numeric == 0 { "没有成列的数字" } else if rows < 3 { "不到 3 行" } else { "" };
+    Candidate { file, name: table.name.clone(), worksheet: table.worksheet.clone(), range: table.range.clone(), rows, width: table.columns.len(), numeric, formulas, look, picked: why.is_empty(), why: why.into(), ..Default::default() }
 }
 
 /// Read every file and say what tables it holds, screening none. A file that gives none says why on its own line.

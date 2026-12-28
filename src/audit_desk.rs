@@ -826,6 +826,8 @@ impl Workspace {
                         .child(self.selectable("audit-look-name", table.name.clone(), cx).flex_1().min_w_0().text_size(text_px(14.)).line_height(text_px(21.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()))
                         .on_click(self.on(Cmd::Audit(Do::Pick(at, !table.picked)), cx)))
                     .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(format!("{} · {}", run.file_name(table.file), tf!("{} · {} 行 × {} 列，其中 {} 列是数字", "{} · {} rows × {} columns, {} of them numbers", table.range, table.rows, table.width, table.numeric))))
+                    .when(table.formulas > 0, |d| d.child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary())
+                        .child(tf!("含 {} 格公式。将在本地检查随机函数、相邻公式和保存值，空白格可能没有保存结果。", "{} formula cells. Random functions, neighbouring formulas and saved values are checked locally. Blank cells may lack saved results.", table.formulas))))
                     .child(div().flex().flex_none().child(excerpt_grid("audit-look-grid".into(), &opening).max_w(px(room.max(120.)))))
                     .when(!more.is_empty(), |d| d.child(div().text_size(text_px(11.5)).text_color(Theme::text_tertiary()).child(more.join(if crate::i18n::is_english() { "; " } else { "；" })))))
             }

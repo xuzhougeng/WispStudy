@@ -229,6 +229,7 @@ pub fn screen(table: &Table, skip: &[&str]) -> Screened {
             findings.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
     }
+    super::formulas::check(table, &mut findings, &mut checks);
     Screened { findings, checks, score, numeric, rows: table.columns.iter().map(|column| column.cells.len()).max().unwrap_or(0) }
 }
 

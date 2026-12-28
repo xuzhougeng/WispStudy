@@ -43,12 +43,14 @@ fn main() {
     if flag("--tables") {
         // How each file is cut into tables: what the rules are then given.
         for path in &files {
-            let grids = sheet::read_grids(path).unwrap_or_else(|err| fail(&name(path), err));
+            let grids = sheet::screening_grids(path).unwrap_or_else(|err| fail(&name(path), err));
             for grid in grids {
                 println!("=== {} · {}（{} 行{}）", name(path), grid.name, grid.rows.len(), if grid.cut { "，没有读完" } else { "" });
-                for table in sheet::tables_of(&grid.name, grid.rows) {
+                let mut checks = vec![];
+                for table in grid.tables(&name(path), &mut checks) {
                     println!("    {} {}：{} 列 × {} 行｜{}", table.name, table.range, table.columns.len(), table.columns.iter().map(|column| column.cells.len()).max().unwrap_or(0), table.columns.iter().take(8).map(|column| column.name.as_str()).collect::<Vec<_>>().join("、"));
                 }
+                for check in checks { println!("    · {check}") }
             }
         }
         return;
@@ -110,9 +112,11 @@ fn main() {
 
     for step in run.steps.iter().filter(|step| step.state == State::Failed) { println!("!!! {:?}:{} 没有做成：{}", step.kind, step.of, step.error) }
     let (open, explained, cut) = run.counts();
+    let unscored = run.leads.iter().filter(|lead| lead.priority() == audit::Priority::Workbook).count();
+    let strength = if unscored > 0 && unscored == run.leads.len() { "工作簿公式线索不计分".into() } else { format!("最强 {:.0} 分", run.score()) };
     let stats = format!(
-        "{} 张表，线索 {} 条（待核对 {open}，有合理解释 {explained}，划掉 {cut}；另有 {} 条没有列出），最强 {:.0} 分。请求 {} 次，发出约 {} 字，收到约 {} 字，用时 {:.0} 秒。",
-        run.sheets.len(), run.leads.len(), run.left_out, run.score(), run.spent.requests, run.spent.sent, run.spent.received, started.elapsed().as_secs_f32()
+        "{} 张表，线索 {} 条（待核对 {open}，有合理解释 {explained}，划掉 {cut}；另有 {} 条没有列出），{strength}。请求 {} 次，发出约 {} 字，收到约 {} 字，用时 {:.0} 秒。",
+        run.sheets.len(), run.leads.len(), run.left_out, run.spent.requests, run.spent.sent, run.spent.received, started.elapsed().as_secs_f32()
     );
     println!("\n··· {stats}");
     let _ = std::fs::create_dir_all(&out);
@@ -131,7 +135,10 @@ fn said(job: &Job, outcome: &Outcome) {
         Came::Tables(Ok(tabled)) => {
             for material in &tabled.materials { println!("{}：{}", material.name, if material.error.is_empty() { format!("{} 张表", material.tables) } else { format!("!!! {}", material.error) }) }
             for sheet in &tabled.sheets { println!("    {} {}：{} 列 × {} 行，数字列 {}，{:.0} 分", sheet.name, sheet.range, sheet.width, sheet.rows, sheet.numeric, sheet.score) }
-            for lead in &tabled.leads { println!("  T{} {:.0} 〔{}〕{}｜{}\n        {}", lead.id, lead.score, audit::cells::kind_label(&lead.kind), lead.table, lead.target, lead.detail) }
+            for lead in &tabled.leads {
+                let strength = if lead.priority() == audit::Priority::Workbook { lead.strength().into() } else { format!("{:.0}", lead.score) };
+                println!("  T{} {strength} 〔{}〕{}｜{}\n        {}", lead.id, audit::cells::kind_label(&lead.kind), lead.table, lead.target, lead.detail);
+            }
             if !tabled.exploration.empty() {
                 println!("    探索性线索 {} 条，另有 {} 条未列出，不计分。", tabled.exploration.leads.len(), tabled.exploration.left_out);
             }

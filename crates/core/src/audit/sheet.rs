@@ -8,6 +8,7 @@
 //! (`Place`), so a finding can say `C12` and not "the third value".
 
 use super::cells::{Column, Place};
+use super::formulas;
 use super::stats::{self, Block, Groups};
 use crate::table::{self, column_name};
 use regex::Regex;
@@ -56,6 +57,7 @@ pub struct Table {
     pub groups: Groups,
     /// The statistics tables that belong to it.
     pub stats: Vec<Block>,
+    pub(super) formulas: formulas::Data,
 }
 
 /// A sheet as it stands: its name, its rows from the first (an empty row is an empty list), and whether rows past
@@ -64,35 +66,57 @@ pub struct Grid {
     pub name: String,
     pub rows: Vec<Vec<String>>,
     pub cut: bool,
+    pub(super) formulas: formulas::Sheet,
 }
 
 /// Each sheet of a table file as it stands.
 pub fn read_grids(path: &Path) -> Result<Vec<Grid>, String> {
+    grids(path, false)
+}
+
+/// Keep workbook expressions only for the table check. Replot and ordinary readers see saved values alone.
+pub fn screening_grids(path: &Path) -> Result<Vec<Grid>, String> {
+    grids(path, true)
+}
+
+fn grids(path: &Path, inspect: bool) -> Result<Vec<Grid>, String> {
     let book = table::open(path)?;
     let workbook = matches!(path.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref(), Some("xlsx" | "xlsm"));
     let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
     let mut grids = vec![];
     for (at, name) in book.sheets.iter().enumerate() {
         let sheet = book.sheet(at)?;
+        let inspect = inspect && workbook && sheet.may_have_formulas();
         let (mut rows, mut cut): (Vec<Vec<String>>, bool) = (vec![], false);
-        sheet.rows(&mut |number, cells| {
+        let mut formulas = formulas::Sheet::default();
+        sheet.walk(inspect, &mut |number, cells, info| {
             if number > MAX_ROWS {
                 cut = true;
                 return false;
             }
             // A row with nothing in it is passed over by the reader: it stands here, since a blank row parts tables.
             while rows.len() + 1 < number { rows.push(vec![]) }
-            rows.push(cells.iter().map(|cell| cell_text(cell, workbook)).collect());
+            let mut line: Vec<_> = cells.iter().map(|cell| cell_text(cell, workbook)).collect();
+            if inspect { formulas.read(number, info, &cells, &mut line) }
+            rows.push(line);
             true
         });
-        grids.push(Grid { name: if name.is_empty() { stem.clone() } else { name.clone() }, rows, cut });
+        grids.push(Grid { name: if name.is_empty() { stem.clone() } else { name.clone() }, rows, cut, formulas });
     }
     Ok(grids)
 }
 
+impl Grid {
+    pub fn tables(self, file: &str, checks: &mut Vec<String>) -> Vec<Table> {
+        let mut tables = split(&self.name, self.rows, &self.formulas);
+        self.formulas.attach(&mut tables, file, &self.name, checks);
+        tables
+    }
+}
+
 /// The tables of a file, sheet by sheet.
 pub fn load(path: &Path) -> Result<Vec<Table>, String> {
-    Ok(read_grids(path)?.into_iter().flat_map(|grid| tables_of(&grid.name, grid.rows)).collect())
+    Ok(screening_grids(path)?.into_iter().flat_map(|grid| grid.tables("", &mut vec![])).collect())
 }
 
 /// A cell's words as they are compared: spaces of every kind made one, and a workbook's number written with
@@ -126,6 +150,10 @@ pub fn is_number(text: &str) -> bool {
 /// table, tables stacked with their header row repeated (one per gene) still come apart, and a statistics block
 /// labelled with a table's name ("OsCATA") goes to that table.
 pub fn tables_of(name: &str, rows: Vec<Vec<String>>) -> Vec<Table> {
+    split(name, rows, &formulas::Sheet::default())
+}
+
+fn split(name: &str, rows: Vec<Vec<String>>, formulas: &formulas::Sheet) -> Vec<Table> {
     let numbered: Vec<Row> = rows.into_iter().enumerate().map(|(at, cells)| Row { number: at + 1, column: 0, cells }).collect();
     let (grid, mut blocks) = stats::split_sheet(numbered);
     let rects = candidate_blocks(&grid);
@@ -144,10 +172,11 @@ pub fn tables_of(name: &str, rows: Vec<Vec<String>>) -> Vec<Table> {
     // What each table is known by to a labelled statistics block, and the row its title or header stands on.
     let (mut keys, mut tops): (Vec<HashSet<String>>, Vec<usize>) = (vec![], vec![]);
     for (label, (own, part)) in labels.iter().zip(&parts) {
-        let (columns, place) = rows_to_table(part);
+        let first_data = part.iter().find(|row| row.any()).is_some_and(|row| formulas.starts_with_data(row));
+        let (columns, place) = named_table(part, first_data);
         keys.push([norm(own), norm(&title(part, true))].into_iter().filter(|key| !key.is_empty()).collect());
         tops.push(part.iter().find(|row| row.any()).map_or(0, |row| row.number));
-        tables.push(Table { name: if several { format!("{name} · {label}") } else { name.to_string() }, label: own.clone(), worksheet: name.to_string(), range: extent(part, &grid), groups: stats::raw_groups(part), columns, place, stats: vec![] });
+        tables.push(Table { name: if several { format!("{name} · {label}") } else { name.to_string() }, label: own.clone(), worksheet: name.to_string(), range: extent(part, &grid), groups: stats::raw_groups(part), columns, place, ..Default::default() });
     }
     // Statistics only, no raw data: they still get checked against themselves.
     if tables.is_empty() {
@@ -398,23 +427,32 @@ pub fn rows_to_columns(rows: &[Row]) -> Vec<Column> {
 /// Named columns of the cells' words, and where each value sits in the file. A table stored a group per row
 /// ("WT Mock | 2531040 | 1831810 …") is read with each labelled row as a column, and its place says so.
 pub fn rows_to_table(rows: &[Row]) -> (Vec<Column>, Place) {
+    named_table(rows, false)
+}
+
+fn named_table(rows: &[Row], first_data: bool) -> (Vec<Column>, Place) {
     let rows: Vec<&Row> = rows.iter().filter(|row| row.any()).collect();
-    if rows.len() < 2 { return (vec![], Place::default()) }
+    if rows.is_empty() || (!first_data && rows.len() < 2) { return (vec![], Place::default()) }
     // A table beside another starts further right in the file.
     let offset = rows[0].column;
     let header_index = header_index(&rows);
-    if let Some((columns, numbers)) = row_groups(&rows, header_index) {
+    if !first_data && let Some((columns, numbers)) = row_groups(&rows, header_index) {
         let width = columns.iter().map(|column| column.cells.len()).max().unwrap_or(0);
         return (columns, Place { sideways: true, along: (0..width).map(|k| column_name(offset + k + 1)).collect(), across: numbers.iter().map(|number| number.to_string()).collect() });
     }
-    let (header, header_end) = column_headers(&rows, header_index);
+    let (header, body) = if first_data {
+        let width = rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
+        ((0..width).map(|k| header_cell("", k)).collect(), rows.as_slice())
+    } else {
+        let (header, end) = column_headers(&rows, header_index);
+        (header, &rows[end + 1..])
+    };
     let mut seen: HashMap<String, usize> = HashMap::new();
     let names: Vec<String> = header.into_iter().map(|name| {
         let count = seen.entry(name.clone()).or_insert(0);
         *count += 1;
         if *count == 1 { name } else { format!("{name}_{count}") }
     }).collect();
-    let body = &rows[header_end + 1..];
     let (mut columns, mut across) = (vec![], vec![]);
     for (k, name) in names.into_iter().enumerate() {
         let cells: Vec<String> = body.iter().map(|row| row.text(k).to_string()).collect();

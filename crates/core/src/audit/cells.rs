@@ -129,7 +129,7 @@ impl Finding {
 
 /// The kinds of finding, strongest evidence first, with what each is called. The four last describe a label or how a
 /// column's digits are spread, not one impossible number: their score is capped (`WEAK_CAP`).
-pub const KINDS: [(&str, &str); 11] = [
+pub const KINDS: [(&str, &str); 14] = [
     ("copied_values", "数值重复"),
     ("copied_across_sheets", "跨表重复"),
     ("stats_recompute", "统计量复算不符"),
@@ -137,6 +137,9 @@ pub const KINDS: [(&str, &str); 11] = [
     ("fixed_relation", "固定关系"),
     ("grim", "均值不可能（GRIM）"),
     ("stats_internal", "统计表自相矛盾"),
+    ("random_formula", "随机函数"),
+    ("formula_break", "相邻公式不一致"),
+    ("formula_cache", "公式复算与缓存不符"),
     ("stats_labels", "统计标签"),
     ("last_digit", "末位数字分布"),
     ("benford", "首位数字分布"),

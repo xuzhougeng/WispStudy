@@ -9,11 +9,11 @@ use wisp_core::audit::{copies, digits};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
-    Ordered, Shared, Tail, Relation, Distribution, Statistics, Reordered, Formula, Other,
+    Ordered, Shared, Tail, Relation, Distribution, Statistics, Workbook, Reordered, Formula, Other,
 }
 
 impl Group {
-    const ALL: [Self; 9] = [Self::Ordered, Self::Reordered, Self::Formula, Self::Shared, Self::Tail, Self::Relation, Self::Distribution, Self::Statistics, Self::Other];
+    const ALL: [Self; 10] = [Self::Ordered, Self::Reordered, Self::Formula, Self::Shared, Self::Tail, Self::Relation, Self::Distribution, Self::Statistics, Self::Workbook, Self::Other];
 
     fn label(self) -> &'static str {
         match self {
@@ -21,6 +21,7 @@ impl Group {
             Self::Shared => "相同数值",
             Self::Reordered => "重排同值",
             Self::Formula => "公式搜索",
+            Self::Workbook => "工作簿公式",
             Self::Tail => "尾数相同",
             Self::Relation => "固定关系",
             Self::Distribution => "数字分布",
@@ -33,6 +34,7 @@ impl Group {
         match lead.kind.as_str() {
             "reordered" => Self::Reordered,
             "formula_search" => Self::Formula,
+            _ if lead.priority() == audit::Priority::Workbook => Self::Workbook,
             _ if lead.priority() == audit::Priority::Ordered => Self::Ordered,
             "last_digit" | "benford" | "decimal_consistency" | "rounding" => Self::Distribution,
             "stats_labels" | "stats_internal" | "stats_recompute" | "grim" => Self::Statistics,
@@ -195,6 +197,7 @@ fn source(run: &audit::Auditing, file: usize, table: &str) -> String {
 }
 
 fn title(lead: &Lead) -> String {
+    if lead.priority() == audit::Priority::Workbook { return format!("{} · {}", lead.table, lead.target) }
     if lead.matched.is_some() { return lead.target.clone() }
     if lead.sides.is_empty() { return lead.table.clone() }
     lead.sides.iter().map(|s| s.table.as_str()).collect::<Vec<_>>().join(" ↔ ")
@@ -290,9 +293,10 @@ impl Workspace {
         let id = lead.id;
         let selected = ck.current == Some(id);
         let fresh = !ck.exploring && lead.open() && !lead.seen && !selected;
-        let status = if lead.reading == Reading::Unread { t(audit::band_label(lead.score)) } else { t(lead.reading.label()) };
+        let status = if lead.reading == Reading::Unread { t(lead.strength()) } else { t(lead.reading.label()) };
         let ink = if lead.reading == Reading::Unread { band_colour(lead.score) } else { reading_colour(lead.reading) };
         let name = title(lead);
+        let tip = if lead.priority() == audit::Priority::Workbook { name.clone() } else { format!("{name} · {}", lead.target) };
         let priority = lead.open() && lead.priority() == audit::Priority::Ordered;
         div().id(("audit-entry", id)).flex().flex_none().flex_col().gap(px(3.)).px(px(9.)).py(px(8.)).rounded(px(6.)).text_size(text_px(12.))
             .when(selected, |d| d.bg(Theme::accent_soft())).hover(|s| s.bg(Theme::hover()))
@@ -305,7 +309,7 @@ impl Workspace {
                 .when(!lead.cut && !priority && !ck.exploring, |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(ink).child(status)))
                 .when(!lead.cut && lead.matched.is_some(), |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_secondary()).child(tf!("{} 对", "{} pairs", lead.pairs.len()))))
                 .when(lead.cut, |d| d.child(ui::icon_action(("audit-restore", id), "undo-2", Theme::text_secondary(), t("恢复这条线索")).on_click(self.on(Cmd::Audit(Do::Cut(id, false)), cx)))))
-            .child(div().id(("audit-entry-name", id)).truncate().text_color(Theme::text_secondary()).tooltip(ui::tip(format!("{name} · {}", lead.target))).child(SharedString::from(ui::one_line(&name))))
+            .child(div().id(("audit-entry-name", id)).truncate().text_color(Theme::text_secondary()).tooltip(ui::tip(tip)).child(SharedString::from(ui::one_line(&name))))
     }
 
     fn audit_evidence(&self, ck: &Checking, lead: &Lead, width: f32, cx: &mut Context<Self>) -> Div {
@@ -319,7 +323,7 @@ impl Workspace {
                 .child(div().min_w_0().flex_1().text_size(text_px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(format!("T{id}  {}", t(subtype(lead)))))
                 .when(lead.open() && lead.priority() == audit::Priority::Ordered, |d| d.child(ui::chip(t("优先核对"), Theme::accent(), Theme::accent_soft())))
                 .when(ck.exploring, |d| d.child(ui::chip(t("探索 · 不计分"), Theme::text_secondary(), Theme::bg_sunken())))
-                .when(!ck.exploring, |d| d.child(ui::chip(t(audit::band_label(lead.score)), band_colour(lead.score), Theme::bg_sunken())))
+                .when(!ck.exploring, |d| d.child(ui::chip(t(lead.strength()), band_colour(lead.score), Theme::bg_sunken())))
                 .when(lead.reading != Reading::Unread, |d| d.child(ui::chip(t(lead.reading.label()), reading_colour(lead.reading), Theme::bg_sunken())))
                 .child(ui::icon_action(("audit-lead-hand", id), "quote", Theme::text_secondary(), t("把这条线索交给对话")).on_click(self.on(Cmd::Audit(Do::Hand(Some(id))), cx)))
                 .child(ui::icon_action(("audit-lead-cut", id), "x", Theme::text_secondary(), t("划掉（X）：核对过了，或者不必看；交给对话或复制时不带它")).on_click(self.on(Cmd::Audit(Do::Cut(id, true)), cx))))
@@ -501,6 +505,21 @@ fn grid(key: String, excerpt: &screen::Excerpt, selected: Option<&Pair>, side: O
 #[cfg(test)]
 mod tests {
     use super::{Checking, Group, Lead, Reading, audit::{Auditing, Sided}, counts, equal, pairs, screen};
+
+    #[test]
+    fn workbook_evidence_is_distinct_from_an_equation_fitted_to_the_values() {
+        let leads = ["formula_search", "formula_cache", "formula_break", "random_formula", "last_digit"].into_iter().enumerate()
+            .map(|(n, kind)| Lead { id: n + 1, kind: kind.into(), table: "Data".into(), target: "E4".into(), ..Default::default() }).collect();
+        let mut ck = Checking::new(Auditing { leads, ..Default::default() }, None);
+        ck.group = Some(Group::Workbook);
+        assert_eq!(ck.order(), [2, 3, 4]);
+        let first = ck.run.lead(2).unwrap();
+        assert_eq!(super::title(first), "Data · E4");
+        assert_eq!(first.strength(), "人工核对");
+        assert_eq!(Group::of(&ck.run.exploration.leads[0]), Group::Formula);
+        ck.strike(2, true);
+        assert_eq!(ck.order(), [3, 4]);
+    }
 
     #[test]
     fn filtering_and_striking_keep_the_selection_in_the_visible_list() {

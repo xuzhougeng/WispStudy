@@ -94,14 +94,39 @@ impl Book {
 }
 
 impl Sheet<'_> {
+    /// Avoid keeping precision and cell type metadata for whole sheets of measurements.
+    /// In OOXML an expression opens with f or a namespace prefix followed by :f.
+    pub(crate) fn may_have_formulas(&self) -> bool {
+        self.xml.contains("<f") || self.xml.contains(":f")
+    }
+
     /// The sheet's rows from the top, each under the number a spreadsheet gives it (from 1) and without the
     /// empty cells at its end; a row with nothing in it is passed over. `visit` answers whether to go on.
     pub fn rows(&self, visit: &mut dyn FnMut(usize, Vec<String>) -> bool) {
+        self.walk(false, &mut |number, cells, _| visit(number, cells))
+    }
+
+    /// Only a caller inspecting the workbook needs the expressions alongside the saved values.
+    /// A formula without a saved value must still be visited, even on an otherwise empty row.
+    pub(crate) fn walk(&self, formulas: bool, visit: &mut dyn FnMut(usize, Vec<String>, RowInfo) -> bool) {
         match &self.book.source {
-            Source::Text { text, delimiter } => delimited(text, *delimiter, visit),
-            Source::Workbook(book) => book.rows(&self.xml, visit),
+            Source::Text { text, delimiter } => delimited(text, *delimiter, &mut |number, cells| visit(number, cells, RowInfo::default())),
+            Source::Workbook(book) => book.rows(&self.xml, formulas, visit),
         }
     }
+}
+
+#[derive(Default)]
+pub(crate) struct RowInfo {
+    pub formulas: Vec<(usize, Formula)>,
+    /// Text that looks like a number must not be used as a number in a range calculation.
+    pub numeric_text: Vec<usize>,
+}
+
+#[derive(Default)]
+pub(crate) struct Formula {
+    pub text: String,
+    pub shared: Option<u32>,
 }
 
 // ---- Excel workbooks
@@ -326,6 +351,7 @@ struct Cell {
     style: usize,
     value: String,
     inline: String,
+    formula: Option<Formula>,
 }
 
 impl Workbook {
@@ -343,11 +369,12 @@ impl Workbook {
         }
     }
 
-    fn rows(&self, xml: &str, visit: &mut dyn FnMut(usize, Vec<String>) -> bool) {
+    fn rows(&self, xml: &str, formulas: bool, visit: &mut dyn FnMut(usize, Vec<String>, RowInfo) -> bool) {
         let (mut stack, mut at): (Vec<&str>, usize) = (vec![], 0);
         // A row or a cell that does not say where it stands follows the one before it.
         let (mut row, mut cells, mut cell): (usize, Vec<String>, Option<Cell>) = (0, vec![], None);
         let mut column = 0;
+        let mut info = RowInfo::default();
         while let Some((piece, end)) = node(xml, at) {
             at = end;
             match piece {
@@ -363,6 +390,10 @@ impl Workbook {
                             column = here + 1;
                             if matches!(piece, Node::Open(..)) { cell = Some(Cell { column: here, kind: attr(tag, "t").unwrap_or_default(), style: attr(tag, "s").and_then(|s| s.parse().ok()).unwrap_or(0), ..Default::default() }) }
                         }
+                        "f" if formulas && let Some(cell) = cell.as_mut() => {
+                            let shared = if attr(tag, "t").as_deref() == Some("shared") { attr(tag, "si").and_then(|s| s.parse().ok()) } else { None };
+                            cell.formula = Some(Formula { shared, ..Default::default() });
+                        }
                         _ => {}
                     }
                     if matches!(piece, Node::Open(..)) { stack.push(name) }
@@ -371,21 +402,26 @@ impl Workbook {
                     let Some(cell) = cell.as_mut() else { continue };
                     match stack.last() {
                         Some(&"v") => cell.value.push_str(&unescape(text)),
+                        Some(&"f") if let Some(formula) = &mut cell.formula => formula.text.push_str(&unescape(text)),
                         Some(&"t") if !stack.contains(&"rPh") => cell.inline.push_str(&unescape(text)),
                         _ => {}
                     }
                 }
                 Node::Close => match stack.pop() {
                     Some("c") => {
-                        let Some(cell) = cell.take() else { continue };
+                        let Some(mut cell) = cell.take() else { continue };
                         let place = cell.column;
+                        if place >= MAX_COLUMNS { continue }
+                        if let Some(formula) = cell.formula.take() { info.formulas.push((place, formula)) }
+                        let text = formulas && !matches!(cell.kind.as_str(), "" | "n");
                         let said = self.said(cell);
-                        if !said.trim().is_empty() && place < MAX_COLUMNS {
+                        if !said.trim().is_empty() {
+                            if text && said.trim().parse::<f64>().is_ok() { info.numeric_text.push(place) }
                             if cells.len() <= place { cells.resize(place + 1, String::new()) }
                             cells[place] = said;
                         }
                     }
-                    Some("row") if !cells.is_empty() && !visit(row, std::mem::take(&mut cells)) => return,
+                    Some("row") if (!cells.is_empty() || !info.formulas.is_empty()) && !visit(row, std::mem::take(&mut cells), std::mem::take(&mut info)) => return,
                     _ => {}
                 },
             }
