@@ -37,6 +37,9 @@ impl Render for Workspace {
         } else if self.notebooks.is_some() {
             // 笔记 of every library (`notebook.rs`): under whatever was opened from it.
             self.render_notebooks(window, cx)
+        } else if self.press.shelf.is_some() {
+            // 简报 of every library (`bulletin_shelf.rs`): under an issue opened from it.
+            self.render_bulletin_shelf(window, cx)
         } else if self.written.is_some() {
             // 写作's list of every manuscript (`written.rs`): under whatever was opened from it.
             self.render_written(window, cx)
@@ -644,6 +647,8 @@ impl Workspace {
                                     .child(ui::ghost_button("home-collected", Some("star"), None).tooltip(ui::tip(t("所有文献库的收藏"))).on_click(self.on(Cmd::Collected(crate::collected::Do::Open), cx)))
                                     // 笔记 of every library together (`notebook.rs`): what was written down and marked while reading, after what was kept.
                                     .child(ui::ghost_button("home-notebook", Some("notebook-text"), None).tooltip(ui::tip(t("所有文献库的笔记"))).on_click(self.on(Cmd::Notebook(crate::notebook::Do::Open), cx)))
+                                    // 简报 of every library (`bulletin_shelf.rs`): which come out for which library, and the latest of them.
+                                    .child(ui::ghost_button("home-bulletins", Some("scroll-text"), None).tooltip(ui::tip(t("所有文献库的简报"))).on_click(self.on(Cmd::Bulletin(crate::bulletins::Do::Shelf(crate::bulletin_shelf::Do::Open)), cx)))
                                     // 写作 (`written.rs`): every manuscript, in a library or in none, and where a new one begins without a library. 
                                     .child(ui::ghost_button("home-written", Some("pen-line"), None).tooltip(ui::tip(t("写作"))).on_click(self.on(Cmd::Written(crate::written::Do::Open), cx)))
                                     // 工具 (`toolbox.rs`): what is done with files that need no library. The last of those that open something.

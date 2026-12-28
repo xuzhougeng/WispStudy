@@ -41,6 +41,8 @@ pub(crate) enum Spot {
     Run { kind: Kind, paper: String },
     /// A conversation that answered or waits for a yes: in which place, its id, and for one with a paper, the paper.
     Answer { talk: Talk, chat: String, paper: String },
+    /// An issue of 简报 that came out (`bulletins.rs`).
+    Bulletin { id: String },
 }
 
 /// One thing that ended off screen, or a conversation there waiting for the person.
@@ -81,7 +83,7 @@ impl Bell {
         self.done.iter().filter(|done| !done.seen).count()
     }
 
-    fn push(&mut self, mut done: Done) {
+    pub(crate) fn push(&mut self, mut done: Done) {
         self.next += 1;
         done.id = self.next;
         self.done.insert(0, done);
@@ -329,6 +331,7 @@ impl Workspace {
                 self.run(Cmd::SetTab(Tab::Ask), window, cx);
                 if self.lib.as_ref().is_some_and(|lib| lib.paper_chat.id != chat) && !chat.is_empty() { self.run(Cmd::OpenChat(Talk::Paper, chat), window, cx) }
             }
+            Spot::Bulletin { id } => self.run(Cmd::ReadBulletin(id), window, cx),
             Spot::Answer { talk: Talk::Write, .. } => self.run(Cmd::SetPage(Page::Write), window, cx),
             Spot::Answer { talk: Talk::Library, chat, .. } => {
                 if self.asking(window) { self.run(Cmd::LeaveAsk, window, cx) }
@@ -376,7 +379,7 @@ impl Workspace {
     /// The list under the bell: a row for each thing that ended, its library first, then when; what came of it under.
     pub(crate) fn render_bell_list(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let bell = &self.bell;
-        if !bell.open || self.lib.is_some() || self.settings_view.is_some() || self.tutorials.is_some() || self.collected.is_some() || self.notebooks.is_some() || self.written.is_some() || self.home.talks.every.is_some() || self.tools_open() { return None }
+        if !bell.open || self.lib.is_some() || self.settings_view.is_some() || self.tutorials.is_some() || self.collected.is_some() || self.notebooks.is_some() || self.press.shelf.is_some() || self.written.is_some() || self.home.talks.every.is_some() || self.tools_open() { return None }
         let room = LIST_WIDTH - 8. - 16.;
         let rows: Vec<AnyElement> = self.bell_rows().enumerate().map(|(n, done)| {
             let fresh = bell.fresh.contains(&done.id);

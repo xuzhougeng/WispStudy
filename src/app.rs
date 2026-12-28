@@ -60,6 +60,8 @@ pub enum Page {
     Guide,
     /// 检索: saved searches for the literature databases and what they brought in.
     Sources,
+    /// 简报: what came to the library over a day, a week, … set beside what it holds (`src/bulletins.rs`).
+    Bulletins,
     /// 写作: the manuscript, and beside it how the library's papers put the same part.
     Write,
     /// 图片库: the figures cut out of the library's PDFs, the other half of 收藏 (`src/figures.rs`).
@@ -84,6 +86,7 @@ impl Page {
             Page::Screen => "screen",
             Page::Guide => "guide",
             Page::Sources => "sources",
+            Page::Bulletins => "bulletins",
             Page::Write => "write",
             Page::Figures => "figures",
             Page::Methods => "methods",
@@ -95,7 +98,7 @@ impl Page {
 
     /// The page of that word; the papers for any other.
     pub fn from_key(key: &str) -> Page {
-        [Page::Ask, Page::Trash, Page::Screen, Page::Guide, Page::Sources, Page::Write, Page::Figures, Page::Methods, Page::Intros, Page::Extract, Page::Notes].into_iter().find(|page| page.key() == key).unwrap_or(Page::Papers)
+        [Page::Ask, Page::Trash, Page::Screen, Page::Guide, Page::Sources, Page::Bulletins, Page::Write, Page::Figures, Page::Methods, Page::Intros, Page::Extract, Page::Notes].into_iter().find(|page| page.key() == key).unwrap_or(Page::Papers)
     }
 }
 
@@ -579,6 +582,8 @@ pub struct Library {
     /// The file whose paper's own terms are being asked for, before its first paragraph is translated (`settle_terms`).
     pub facing_terms: Option<String>,
     pub searches: Vec<SavedSearch>,
+    /// 简报 (`bulletins.rs`).
+    pub(crate) bulletins: crate::bulletins::Desk,
     /// The latest import batches, newest first.
     pub batches: Vec<ImportBatch>,
     /// The trial run on show: which search, and what it found once it is back.
@@ -673,6 +678,8 @@ pub struct Workspace {
     pub away: bool,
     /// 铃铛: what those libraries finished while off screen, for the home page (`bell.rs`).
     pub(crate) bell: crate::bell::Bell,
+    /// The issue of 简报 being written, whatever library it is of (`bulletins.rs`).
+    pub(crate) press: crate::bulletins::Press,
     /// The list on show at a question box, the slash commands or what `@` names: how far down it is (`offer.rs`).
     pub(crate) offer: crate::offer::Offer,
     /// The papers of every library on the shelf, as `@` finds one of another library (`mention.rs`): read off the main
@@ -1105,6 +1112,7 @@ impl Library {
         self.rounds = self.store.screening_rounds()?;
         self.screen_record = self.store.has_screening_record()?;
         self.searches = self.store.list_searches()?;
+        self.bulletins.issues = self.store.bulletins(None)?;
         self.search_yields = self.store.search_yields()?;
         self.suggestions = self.store.list_suggestions()?.into_iter().map(|s| (s.paper_id.clone(), s)).collect();
         self.batches = self.store.list_batches(30)?;
@@ -1195,7 +1203,7 @@ impl Workspace {
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
         let autoscroll = crate::autoscroll::Autoscroll::new(window, cx);
-        let mut this = Workspace { focus, autoscroll, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), elsewhere: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, toolbox: false, file_translate: Default::default(), compress: Default::default(), mcp: Default::default(), phones: Default::default(), tex_found: Default::default(), handing: 0, default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, media: vec![], media_opening: Default::default(), speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, autoscroll, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), press: Default::default(), offer: Default::default(), elsewhere: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, toolbox: false, file_translate: Default::default(), compress: Default::default(), mcp: Default::default(), phones: Default::default(), tex_found: Default::default(), handing: 0, default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, media: vec![], media_opening: Default::default(), speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if first && this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1727,6 +1735,7 @@ impl Workspace {
             facing_for: String::new(),
             facing_terms: None,
             searches: vec![],
+            bulletins: Default::default(),
             batches: vec![],
             trial: None,
             trial_check: None,
