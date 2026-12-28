@@ -29,6 +29,8 @@ use wisp_core::ai;
 use wisp_core::roundtable::{self, Aim, Angle, Checked, Cite, Crux, Guest, Kind, Outcome, Outside, Pace, Plan, Progress, Retort, Round, Roundtable, Speech, Stance, State, Wait};
 use wisp_core::settings::Task;
 
+mod ranking;
+
 /// Steps done at once: the first round's guests speak side by side.
 const AT_ONCE: usize = 6;
 /// How wide the column's text is read at most.
@@ -37,15 +39,17 @@ const READ_W: f32 = 720.;
 pub(crate) const SEATS: [usize; 3] = [3, 4, 5];
 
 /// What the home page's box holds of a talk before it starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setup {
     pub pace: Pace,
     pub seats: usize,
+    pub reviewers: Option<Vec<String>>,
+    pub reading: bool,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Setup { pace: Pace::Pause, seats: Plan::default().seats }
+        Setup { pace: Pace::Pause, seats: Plan::default().seats, reviewers: None, reading: false }
     }
 }
 
@@ -187,6 +191,7 @@ pub(crate) struct Seating {
     pub(crate) points: Vec<roundtable::Section>,
     /// Every citation of the speeches, once, those not found first.
     pub(crate) evidence: Vec<roundtable::Evidence>,
+    standings: Vec<roundtable::ranking::Standing>,
     /// How the next round is to ask.
     pub(crate) angle: Angle,
     /// 实录 of one round; of what the person said; by the gists.
@@ -233,13 +238,17 @@ impl Seating {
         // What was said before the window had it is not said again.
         let said = run.rounds.iter().flat_map(|round| round.speeches.iter().map(|speech| (round.n, speech.guest))).collect();
         let heard_so_far = run.rounds.iter().map(|round| round.speeches.len()).sum();
-        let mut seating = Seating { run, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, away: false, own, adding: false, say, filter: None, ran: false, scroll: ScrollHandle::new(), entered, entrance: None, said, turns: VecDeque::new(), floor: None, spot: None, spot_round: None, ledger: vec![], points: vec![], evidence: vec![], angle: Angle::Free, rounds_shown: None, yours: false, gists: false, find: None, seek: false, lean: None, lean_input, by_points: false, follow: true, heard: heard_so_far, all_evidence: false, _heard: heard };
+        let mut seating = Seating { run, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, away: false, own, adding: false, say, filter: None, ran: false, scroll: ScrollHandle::new(), entered, entrance: None, said, turns: VecDeque::new(), floor: None, spot: None, spot_round: None, ledger: vec![], points: vec![], evidence: vec![], standings: vec![], angle: Angle::Free, rounds_shown: None, yours: false, gists: false, find: None, seek: false, lean: None, lean_input, by_points: false, follow: true, heard: heard_so_far, all_evidence: false, _heard: heard };
         seating.worked_out();
         seating
     }
 
     /// The focuses and the report's points, worked out again from the record.
     pub(crate) fn worked_out(&mut self) {
+        if self.run.ranking() {
+            self.standings = self.run.standings();
+            return;
+        }
         self.ledger = self.run.ledger();
         self.evidence = self.run.evidence();
         self.points = self.run.report.as_ref().map_or(vec![], |report| roundtable::points(&report.body, &self.run, &self.ledger));
@@ -343,13 +352,18 @@ impl Seating {
     }
 }
 
+/// Seat ids must match exactly (R10 is not R1). Ordinary guests can be addressed by part of a name.
+fn addressed(run: &Roundtable, from: usize, to: &str) -> Option<usize> {
+    let to = to.trim().trim_matches(['「', '」', '“', '”', '"']);
+    if to.is_empty() { return None }
+    let others = || run.guests.iter().filter(|guest| guest.id != from && !guest.name.is_empty());
+    others().find(|g| g.name == to).or_else(|| others().find(|g| !run.ranking() && (to.contains(g.name.as_str()) || g.name.contains(to)))).map(|g| g.id)
+}
+
 /// A speech as the stage says it: its line, and the guest at the table it answers first and how; an objection to
 /// one is shouted before it.
 fn turn_of(run: &Roundtable, round: &Round, speech: &Speech) -> stage::Turn {
-    let answered = speech.replies.iter().find_map(|reply| {
-        let to = reply.to.trim();
-        run.seated().find(|guest| guest.id != speech.guest && !guest.name.is_empty() && !to.is_empty() && (to.contains(guest.name.as_str()) || guest.name.contains(to))).map(|guest| (guest.id, reply.kind))
-    });
+    let answered = speech.replies.iter().find_map(|reply| addressed(run, speech.guest, &reply.to).map(|id| (id, reply.kind)));
     stage::Turn { key: format!("{}-{}", round.n, speech.guest).into(), speaker: speech.guest, to: answered.map(|(id, _)| id), retort: answered.map_or(Retort::Answer, |(_, kind)| kind), gist: speech.gist.clone().into(), shifts: speech.stance == Stance::Shifts, cry: None, tag: None }
 }
 
@@ -370,7 +384,9 @@ fn doing_words(run: &Roundtable, kind: Kind, of: usize, progress: &Progress) -> 
 }
 
 /// Under the home page's box while 开一场圆桌 is chosen: what sending sets going.
-pub(crate) fn setup_line(setup: Setup) -> String {
+pub(crate) fn setup_line(setup: &Setup) -> String {
+    if setup.reading { return t("正在读取文献…").into() }
+    if setup.reviewers.is_some() { return t("添加至少两篇 PDF 或 Word，关注点可留空。每个模型独立初评、讨论、复评。").into() }
     match setup.pace {
         Pace::Pause => tf!("写下要讨论的问题。主持人先查资料、请 {} 位嘉宾，你确认后开始；每轮结束停下来，由你定下一轮问什么", "Write the question. The host looks it up and asks {} guests; you open the table, and after every round you say what the next asks", setup.seats),
         Pace::Auto => tf!("写下要讨论的问题。主持人先查资料、请 {} 位嘉宾，你确认后自动讨论 {} 轮并写报告；随时可以插话", "Write the question. The host looks it up and asks {} guests; once you open the table they talk {} rounds by themselves and the report is written. Speak up at any time", setup.seats, Plan::default().rounds),
@@ -446,17 +462,28 @@ impl Workspace {
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("圆桌需要一个模型服务（{}）。在设置 › AI 里配置后再开始。", "A round table needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
         }
-        let about: String = ui::one_line(&question).chars().take(40).collect();
-        let info = match wisp_core::libraries::create_draft(&self.root, &tf!("圆桌：{}", "Round table: {}", about)) {
+        let language = if crate::i18n::is_english() { "en" } else { "zh" };
+        let plan = Plan { question: question.trim().to_string(), pace: setup.pace, seats: setup.seats, language: language.into(), ..Default::default() };
+        self.open_table(Roundtable::new(plan), window, cx);
+    }
+
+    fn open_table(&mut self, run: Roundtable, window: &mut Window, cx: &mut Context<Self>) {
+        let about: String = ui::one_line(&run.plan.question).chars().take(40).collect();
+        let title = if run.ranking() { format!("{} · {}", run.title, run.papers[0].name) } else { tf!("圆桌：{}", "Round table: {}", about) };
+        let info = match wisp_core::libraries::create_draft(&self.root, &title) {
             Ok(info) => info,
             Err(err) => return self.fail(format!("{err:#}"), cx),
         };
         self.libraries = wisp_core::libraries::list(&self.root);
         self.open_library(&info.id, window, cx);
-        let language = if crate::i18n::is_english() { "en" } else { "zh" };
-        let plan = Plan { question: question.trim().to_string(), pace: setup.pace, seats: setup.seats, language: language.into(), ..Default::default() };
-        let seating = Seating::new(Roundtable::new(plan), true, window, cx);
+        let ranking = run.ranking();
+        let seating = Seating::new(run, true, window, cx);
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == info.id) else { return };
+        if ranking {
+            self.home.roundtable = None;
+            self.home.files.clear();
+            self.home.input.update(cx, |input, cx| input.set_text("", cx));
+        }
         lib.roundtable = Some(seating);
         self.roundtable_pump(cx);
     }
@@ -488,6 +515,11 @@ impl Workspace {
                 let complete = |profile: &wisp_core::ai::Profile, system: &str, prompt: &str| ai::talk_request(profile, system, &[prompt]).and_then(|request| wisp_net::complete(request, profile.protocol));
                 // A guest's own model; when it does not answer, the conversation's once in its place.
                 let ask = |model: &str, system: &str, prompt: &str| -> Result<(String, String, bool), String> {
+                    if !job.papers.is_empty() {
+                        let own = profiles.iter().find(|p| p.id == model && p.model == job.guest.role && p.missing().is_none())
+                            .ok_or_else(|| tf!("请恢复评委模型 {} 的配置后再试。", "Restore the configuration for reviewer {} and retry.", job.guest.role))?;
+                        return complete(own, system, prompt).map(|answer| (answer, own.labelled(), false));
+                    }
                     match profiles.iter().find(|profile| !model.is_empty() && profile.id == model && profile.missing().is_none()) {
                         Some(own) => match complete(own, system, prompt) {
                             Ok(answer) => Ok((answer, own.title(), false)),
@@ -571,6 +603,9 @@ impl Workspace {
         rt.held.came(step);
         let came = rt.run.steps.get(step).map(|step| (step.kind, step.of));
         rt.run.finish(step, outcome);
+        if rt.run.ranking() && rt.run.report.is_some() && rt.spot.is_none() && rt.find.is_none() {
+            (rt.shown, rt.scroll) = (Some(Shown::Report), ScrollHandle::new());
+        }
         if matches!(came, Some((Kind::Digest | Kind::Report, _))) { rt.moved_on() }
         // Guests that just came are spread over the services the person has; the cards say which, to be changed.
         let ids: Vec<usize> = match came {
@@ -831,6 +866,7 @@ impl Workspace {
     /// What the stage shows of the record as it stands; the guests walking in, by when they began to.
     fn roundtable_scene(&mut self, width: f32) -> Option<Scene> {
         let rt = self.lib.as_mut()?.roundtable.as_mut()?;
+        if rt.run.ranking() && width < 52. * (rt.run.guests.len() + 1) as f32 { return None }
         rt.take_turns(Instant::now());
         let run = &rt.run;
         // The speech being said, and the guests whose speeches wait for their turns.
@@ -849,7 +885,7 @@ impl Workspace {
             let moved = last.and_then(|round| round.digest.as_ref()).is_some_and(|digest| digest.moves.iter().any(|m| m.guest == guest.id && !m.holds));
             Figure { id: guest.id, name: guest.name.clone().into(), look: n + 1, doing, moved, intro: guest.intro.clone().into(), queued: queued.contains(&guest.id) }
         }).collect();
-        let cast = run.steps.first().map(|step| step.state);
+        let cast = run.steps.first().filter(|step| step.kind == Kind::Cast).map(|step| step.state);
         let host = if matches!(cast, Some(State::Working | State::Waiting)) && !rt.stopped || working(Kind::Check) {
             Host::Searching
         } else if working(Kind::Digest) || working(Kind::Report) || working(Kind::Guest) {
@@ -876,6 +912,10 @@ impl Workspace {
             Some(t("我来整理一下这一轮…").into())
         } else if working(Kind::Report) {
             Some(t("我来把讨论写成报告…").into())
+        } else if run.ranking() && working(Kind::Speak) {
+            last.map(|round| round.topic.clone())
+        } else if run.ranking() && run.report.is_some() {
+            Some(t("排名已出，点击分数查看理由。").into())
         } else if working(Kind::Speak) {
             Some(if run.rounds.len() <= 1 { t("第一轮，请各位亮观点！").into() } else { tf!("第 {} 轮，有请各位！", "Round {}: over to you!", run.rounds.len()) })
         } else if run.awaiting() == Some(Wait::Next) {
@@ -931,6 +971,9 @@ impl Workspace {
             t("正在停下：等正在做的做完").to_string()
         } else if !rt.held.waiting.is_empty() {
             tn!("{n} 步没有做成，等着再试", "{n} did not come and will be tried again", rt.held.waiting.len(), "step")
+        } else if run.ranking() {
+            let phase = if run.report.is_some() { t("文献排名") } else { run.rounds.last().map_or("", |r| r.topic.as_str()) };
+            tf!("{} 个模型 · {} · {} / {} 步", "{} models · {} · step {} of {}", run.guests.len(), phase, done, total)
         } else if run.guests.is_empty() {
             t("主持人在查资料、请嘉宾").to_string()
         } else if let Some(report) = &run.report {
@@ -1019,7 +1062,7 @@ impl Workspace {
         let showing = rt.showing();
         let speeches: usize = rt.run.rounds.iter().map(|round| round.speeches.len()).sum();
         let mut tabs = vec![(Shown::Overview, t("概览").to_string()), (Shown::Transcript, if speeches > 0 { tf!("实录 {}", "Transcript {}", speeches) } else { t("实录").to_string() })];
-        if rt.run.closing || rt.run.report.is_some() { tabs.push((Shown::Report, t("报告").to_string())) }
+        if rt.run.closing || rt.run.report.is_some() { tabs.push((Shown::Report, if rt.run.ranking() { t("文献排名") } else { t("报告") }.to_string())) }
         // The report is marked while it is a draft.
         let draft = rt.run.report.as_ref().is_some_and(|report| !report.confirmed);
         tabs.into_iter().map(|(shown, words)| {
@@ -1037,6 +1080,7 @@ impl Workspace {
     fn roundtable_foot(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let rt = self.lib.as_ref()?.roundtable.as_ref()?;
         let run = &rt.run;
+        if run.ranking() { return None }
         if rt.adding {
             return Some(div().flex().flex_none().items_center().gap(px(8.)).px(px(16.)).py(px(8.)).border_t_1().border_color(Theme::line())
                 .child(div().flex_1().min_w_0().child(ui::field(&rt.own, window, cx)))
@@ -1092,6 +1136,7 @@ impl Workspace {
             return rows;
         }
         match rt.showing() {
+            shown @ (Shown::Overview | Shown::Report) if run.ranking() => self.ranking_rows(&mut rows, shown, cx),
             Shown::Overview => self.roundtable_overview(&mut rows, found, window, cx),
             Shown::Transcript => self.roundtable_transcript(&mut rows, found, cx),
             Shown::Report => self.roundtable_report(&mut rows, cx),
@@ -1416,9 +1461,7 @@ impl Workspace {
     /// one.
     fn answered(&self, round: usize, to: &str, from: usize) -> Option<(usize, usize)> {
         let run = &self.lib.as_ref()?.roundtable.as_ref()?.run;
-        let to = to.trim().trim_matches(['「', '」', '“', '”', '"']);
-        if to.is_empty() { return None }
-        let guest = run.guests.iter().find(|guest| guest.id != from && !guest.name.is_empty() && (to.contains(guest.name.as_str()) || guest.name.contains(to)))?.id;
+        let guest = addressed(run, from, to)?;
         let spoke = |n: usize| run.rounds.iter().find(|r| r.n == n).is_some_and(|r| r.speeches.iter().any(|speech| speech.guest == guest));
         let n = (1..round).rev().find(|n| spoke(*n)).or_else(|| spoke(round).then_some(round))?;
         Some((n, guest))
@@ -1554,8 +1597,14 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::doing_words;
+    use super::{addressed, doing_words};
     use wisp_core::roundtable::{Guest, Kind, Progress, Roundtable};
+
+    #[test]
+    fn replies_find_the_exact_seat() {
+        let run = Roundtable { guests: (1..=10).map(|id| Guest { id, name: format!("R{id}"), ..Default::default() }).collect(), ..Default::default() };
+        assert_eq!(addressed(&run, 2, "R10"), Some(10));
+    }
 
     #[test]
     fn what_is_being_done_is_said_in_a_few_words() {

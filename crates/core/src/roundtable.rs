@@ -25,6 +25,7 @@
 //! page or as Markdown.
 
 mod ledger;
+pub mod ranking;
 mod written;
 pub use ledger::{Change, ChangeKind, Crux, changes, letter};
 pub use written::{Evidence, Point, Ref, Section, points};
@@ -354,6 +355,9 @@ pub enum Stance {
 #[serde(default)]
 pub struct Speech {
     pub guest: usize,
+    /// In paper order, only for the ranking table. The reasons are in the speech.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scores: Vec<ranking::Score>,
     /// One line, over its head while it is on show.
     pub gist: String,
     /// The speech itself, in Markdown.
@@ -593,6 +597,9 @@ pub struct Report {
 #[serde(default, rename_all = "camelCase")]
 pub struct Roundtable {
     pub id: String,
+    /// The same material for every reviewer. Empty on an ordinary table.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub papers: Vec<ranking::Entry>,
     pub created_at: String,
     /// What the host calls the talk.
     pub title: String,
@@ -628,6 +635,7 @@ pub enum Wait {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
     pub step: usize,
+    pub papers: Vec<ranking::Entry>,
     pub kind: Kind,
     pub round: usize,
     pub of: usize,
@@ -745,6 +753,8 @@ impl Roundtable {
     fn ready(&self, at: usize) -> bool {
         let step = &self.steps[at];
         if step.state != State::Waiting { return false }
+        // Ranking opens a round only when all of the previous ballots are in.
+        if self.ranking() { return step.kind == Kind::Speak }
         let cast = self.steps.first().is_some_and(|first| first.kind == Kind::Cast && first.state == State::Done);
         let of_round = |kind: Kind| (0..self.steps.len()).filter(move |other| self.steps[*other].kind == kind && self.steps[*other].round == step.round);
         match step.kind {
@@ -769,6 +779,7 @@ impl Roundtable {
 
     /// What the table waits for the person to do, once nothing is being done.
     pub fn awaiting(&self) -> Option<Wait> {
+        if self.ranking() { return None }
         let cast = self.steps.first().is_some_and(|first| first.state == State::Done);
         if !cast || self.steps.iter().any(|step| matches!(step.state, State::Waiting | State::Working) && step.kind != Kind::Speak) { return None }
         if !self.confirmed { return (self.seated().count() > 0).then_some(Wait::Cast) }
@@ -787,6 +798,7 @@ impl Roundtable {
             _ => Guest::default(),
         };
         let rounds = match step.kind {
+            Kind::Speak if self.ranking() => self.rounds.iter().take(step.round.saturating_sub(1)).cloned().collect(),
             Kind::Speak | Kind::Check | Kind::Digest => self.rounds.iter().take(step.round).cloned().collect(),
             Kind::Report => self.rounds.clone(),
             _ => vec![],
@@ -799,7 +811,7 @@ impl Roundtable {
             Kind::Report => (self.report.clone().filter(|_| !self.amending.is_empty()), self.amending.clone()),
             _ => (None, String::new()),
         };
-        Some(Job { step: at, kind: step.kind, round: step.round, of: step.of, plan: self.plan.clone(), title: self.title.clone(), aim: self.aim, sources: self.sources.clone(), guests: self.seated().cloned().collect(), guest, rounds, cites, report, amend })
+        Some(Job { step: at, papers: self.papers.clone(), kind: step.kind, round: step.round, of: step.of, plan: self.plan.clone(), title: self.title.clone(), aim: self.aim, sources: self.sources.clone(), guests: self.seated().cloned().collect(), guest, rounds, cites, report, amend })
     }
 
     /// The steps that did not come.
@@ -839,7 +851,8 @@ impl Roundtable {
 
     /// How many steps there are, and how many of them are through.
     pub fn progress(&self) -> (usize, usize) {
-        (self.steps.iter().filter(|step| matches!(step.state, State::Done | State::Failed)).count(), self.steps.len())
+        let total = if self.ranking() { self.guests.len() * self.plan.rounds } else { self.steps.len() };
+        (self.steps.iter().filter(|step| matches!(step.state, State::Done | State::Failed)).count(), total)
     }
 
     /// A guest the person asks for by what they are: the host writes them up from what was found. Only before the
@@ -861,6 +874,7 @@ impl Roundtable {
 
     /// The model a guest speaks with from now on; empty for the conversation's.
     pub fn set_model(&mut self, id: usize, model: &str) {
+        if self.ranking() { return }
         if let Some(guest) = self.guests.iter_mut().find(|guest| guest.id == id) { guest.model = model.to_string() }
     }
 
@@ -890,6 +904,7 @@ impl Roundtable {
     /// What the person says: handed to the guests of the next round as they wrote it. A round that has not begun
     /// takes it.
     pub fn interject(&mut self, words: &str) -> bool {
+        if self.ranking() { return false }
         let words = words.trim().to_string();
         if words.is_empty() || self.report.is_some() { return false }
         let last = self.rounds.len();
@@ -950,6 +965,7 @@ impl Roundtable {
 
     /// The person closes the table: the report is written once what is under way is through.
     pub fn conclude(&mut self) -> bool {
+        if self.ranking() { return false }
         if self.closing || !self.confirmed || self.rounds.is_empty() { return false }
         self.closing = true;
         if !self.steps.iter().any(|step| step.kind == Kind::Report) { self.steps.push(Step { kind: Kind::Report, ..Default::default() }) }
@@ -986,6 +1002,7 @@ impl Roundtable {
     /// Put what a step came to into the record.
     pub fn finish(&mut self, at: usize, outcome: Outcome) {
         let Some(step) = self.steps.get(at).cloned() else { return };
+        if self.ranking() && step.state != State::Working { return }
         self.spent.add(outcome.spent);
         let failed = match outcome.came {
             Came::Cast(Ok(cast)) => {
@@ -1001,6 +1018,7 @@ impl Roundtable {
                 if let Some(guest) = self.guests.iter_mut().find(|guest| guest.id == step.of) { *guest = Guest { id: guest.id, own: true, gone: guest.gone, model: guest.model.clone(), ..made } }
                 None
             }
+            Came::Speak(Ok(speech)) if self.ranking() && (speech.stood_in || speech.scores.len() != self.papers.len() || speech.scores.iter().any(|score| !score.valid())) => Some(ranking::INVALID.into()),
             Came::Speak(Ok(speech)) => {
                 if let Some(round) = self.rounds.get_mut(step.round.saturating_sub(1)) {
                     round.speeches.retain(|said| said.guest != step.of);
@@ -1049,6 +1067,7 @@ impl Roundtable {
             Some(error) => (step.state, step.error) = (State::Failed, error),
             None => step.state = State::Done,
         }
+        if self.ranking() && self.steps.iter().all(|step| step.state == State::Done) { self.advance_ranking() }
     }
 
     /// The sources and works the report cites, numbered as it cites them: the host's sources a speech cited, the
@@ -1085,6 +1104,7 @@ impl Roundtable {
 
     /// The whole record as text, for the conversation or the clipboard.
     pub fn record(&self) -> String {
+        if self.ranking() { return self.ranking_record() }
         let name = |id: usize| self.guest(id).map_or_else(|| "？".to_string(), |guest| guest.name.clone());
         let mut out = format!("# 圆桌：{}\n\n问题：{}\n\n## 嘉宾\n", self.title, self.plan.question);
         for guest in self.seated() { out.push_str(&format!("- **{}**（{}）：{}\n", guest.name, guest.role, guest.stance)) }
@@ -1535,6 +1555,14 @@ pub fn work(job: &Job, outside: &Outside, report: &dyn Fn(Progress)) -> Outcome 
                 check_works(&mut guests, &job.sources, outside.fetch, report);
                 guests.remove(0)
             }))
+        }
+        Kind::Speak if !job.papers.is_empty() => {
+            report(Progress::Asking);
+            let prompt = ranking::prompt(job);
+            let ask = || asked(&job.guest.model, ranking::SYSTEM, &prompt).and_then(|(answer, _, stood_in)| {
+                if stood_in { Err(ranking::INVALID.into()) } else { Ok(answer) }
+            });
+            Came::Speak(twice(ask, |reply| ranking::ballot(job, reply)))
         }
         Kind::Speak => {
             report(Progress::Asking);

@@ -47,7 +47,7 @@ const STARTS: [Start; 8] = [
     Start { icon: "library", label: "问文献库", tip: "问我的文献库：在框里写问题，助手在你的文献库里查，只读不改", words: "在我的文献库里查一查：", pick: false },
     Start { icon: "pen-line", label: "写稿件", tip: "写一篇稿件：新建一份稿件，不必先有文献库", words: "", pick: false },
     Start { icon: "git-branch", label: "探索方向", tip: "探索一个方向：给一个关键词，画布上一步步长出思路和它们的文献，由你取舍", words: "", pick: false },
-    Start { icon: "users", label: "开圆桌", tip: "开一场圆桌：几位嘉宾各持一种观点，围着你的问题讨论，最后写成报告", words: "", pick: false },
+    Start { icon: "users", label: "开圆桌", tip: "讨论一个问题，或让多个模型为一组文献打分排名", words: "", pick: false },
 ];
 /// A start's name on the line: under a context key of its own where the name in another language is shorter than
 /// where the same words stand elsewhere (写稿件 is "Write manuscript" in a menu, "Write" here).
@@ -222,6 +222,8 @@ pub enum Do {
     RefereeBy(wisp_core::referee::Mode),
     /// 开一场圆桌 chosen, or its chip closed; whether the table waits after every round, and how many guests come.
     Roundtable(bool),
+    RankPapers(bool),
+    Reviewer(String),
     RoundPace(wisp_core::roundtable::Pace),
     RoundSeats(usize),
     /// Pick pictures, a Word file, a PDF or a PowerPoint file for the box.
@@ -325,9 +327,27 @@ impl Workspace {
             Do::Start(REVIEW) => return self.run_draft(Do::Refereeing(true), window, cx),
             Do::Start(ROUNDTABLE) => return self.run_draft(Do::Roundtable(true), window, cx),
             Do::Roundtable(on) => {
-                self.home.roundtable = on.then(|| self.home.roundtable.unwrap_or_default());
+                self.home.roundtable = on.then(|| self.home.roundtable.take().unwrap_or_default());
                 if on { (self.home.exploring, self.home.refereeing, self.home.collect) = (None, None, false) }
                 self.home.input.read(cx).focus(window);
+            }
+            Do::RankPapers(on) => {
+                let Some(setup) = self.home.roundtable.as_mut() else { return };
+                if setup.reviewers.is_some() == on { return }
+                setup.reading = false;
+                setup.reviewers = on.then(|| wisp_core::roundtable::ranking::panel(&self.settings.profiles()).into_iter().map(|p| p.id.clone()).collect());
+                if on && STARTS.iter().map(|s| s.words).chain(OPENINGS).any(|words| !words.is_empty() && self.home.input.read(cx).text().trim() == t(words)) {
+                    self.home.input.update(cx, |input, cx| input.set_text("", cx));
+                }
+                self.home.input.read(cx).focus(window);
+            }
+            Do::Reviewer(id) => {
+                let Some(ids) = self.home.roundtable.as_mut().and_then(|s| s.reviewers.as_mut()) else { return };
+                let profiles = self.settings.profiles();
+                let Some(chosen) = profiles.iter().find(|p| p.id == id) else { return };
+                let selected = ids.contains(&id);
+                ids.retain(|other| !profiles.iter().any(|p| &p.id == other && p.model.trim().eq_ignore_ascii_case(chosen.model.trim())));
+                if !selected { ids.push(id) }
             }
             Do::RoundPace(pace) => if let Some(setup) = self.home.roundtable.as_mut() { setup.pace = pace },
             Do::RoundSeats(seats) => if let Some(setup) = self.home.roundtable.as_mut() { setup.seats = seats.clamp(wisp_core::roundtable::LEAST_SEATS, wisp_core::roundtable::MOST_SEATS) },
@@ -444,7 +464,7 @@ impl Workspace {
             for path in docs {
                 if !self.home.files.contains(&path) { self.home.files.push(path) }
             }
-            if self.home.input.read(cx).text().trim().is_empty() && self.home.refereeing.is_none() {
+            if self.home.input.read(cx).text().trim().is_empty() && self.home.refereeing.is_none() && !self.ranking_selected() {
                 let words = if word { STARTS[REVIEW].words } else if deck && paper { OPENINGS[0] } else if deck { OPENINGS[1] } else { OPENINGS[2] };
                 self.home.input.update(cx, |input, cx| input.set_text(t(words), cx));
             }
@@ -455,13 +475,16 @@ impl Workspace {
     }
 
     fn draft_pick(&mut self, words: Option<&'static str>, cx: &mut Context<Self>) {
-        let with_pictures = words.is_none() && self.home.refereeing.is_none();
-        let extensions: Vec<SharedString> = if with_pictures {
+        let ranking = self.ranking_selected();
+        let with_pictures = words.is_none() && self.home.refereeing.is_none() && !ranking;
+        let extensions: Vec<SharedString> = if ranking {
+            vec!["pdf".into(), "docx".into()]
+        } else if with_pictures {
             crate::picture::KINDS.into_iter().chain(["docx", "tex", "pdf", "pptx", "potx"]).map(SharedString::from).collect()
         } else {
             ["docx", "tex", "pdf", "pptx", "potx"].into_iter().map(SharedString::from).collect()
         };
-        let prompt = if with_pictures { t("添加图片、Word、LaTeX、PowerPoint 文件或 PDF") } else { t("选择 Word、LaTeX、PowerPoint 文件或 PDF") };
+        let prompt = if ranking { t("选择要排名的 PDF 或 Word 文献") } else if with_pictures { t("添加图片、Word、LaTeX、PowerPoint 文件或 PDF") } else { t("选择 Word、LaTeX、PowerPoint 文件或 PDF") };
         let picked = self.pick_paths(Pick::ChatFile, Choose::Files, prompt, Some(extensions), cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -501,6 +524,7 @@ impl Workspace {
     /// file as the manuscript to review, a PDF as a paper), and the question waits for them.
     pub(crate) fn draft_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.home.input.read(cx).text().trim().to_string();
+        if self.ranking_selected() { return self.begin_ranking(text, window, cx) }
         let files = self.home.files.clone();
         let has_pastes = !self.home.pastes.is_empty();
         let has_images = !self.home.attachments.is_empty();
@@ -543,7 +567,7 @@ impl Workspace {
             return self.referee_begin(file, setup, journal, text, window, cx);
         }
         // 开一场圆桌: the words are the question, and the conversation opens with the table beside it.
-        if let Some(setup) = self.home.roundtable {
+        if let Some(setup) = self.home.roundtable.clone() {
             if text.is_empty() { return self.fail(t("先写下要讨论的问题。"), cx) }
             self.home.roundtable = None;
             self.home.attachments.clear();
@@ -740,7 +764,8 @@ impl Workspace {
         // With no list at the box, the next one opens at its top.
         if focused && mentioning.is_none() && commands.is_empty() { self.offer.rest() }
         let listed = if commands.is_empty() { mentioning } else { Some(self.render_slash(crate::mention::Place::Home, &commands, self.home.slash, 0., 4., 0., cx)) };
-        let ready = !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty() || !self.home.pastes.is_empty() || !self.home.attachments.is_empty();
+        let ranking = self.ranking_selected();
+        let ready = if ranking { self.ranking_ready() } else { !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty() || !self.home.pastes.is_empty() || !self.home.attachments.is_empty() };
         let profile = self.chat_profile(crate::mention::Place::Home);
         let model = profile.title();
         let journal = self.home.journal.read(cx).text().to_string();
@@ -790,14 +815,16 @@ impl Workspace {
                         .child(div().flex_1().min_w_0().child(self.home.journal.clone()))))
             })
             // 开一场圆桌: the chip, whether the table waits after every round, and how many guests come.
-            .when_some(self.home.roundtable, |d, setup| {
+            .when_some(self.home.roundtable.as_ref(), |d, setup| {
                 use wisp_core::roundtable::Pace;
                 let seats = crate::roundtable::SEATS.iter().map(|n| (number(*n), Cmd::Draft(Do::RoundSeats(*n)))).collect();
                 let at = crate::roundtable::SEATS.iter().position(|n| *n == setup.seats).unwrap_or(usize::MAX);
-                d.child(div().flex().flex_wrap().items_center().gap(px(10.)).px(px(2.)).pt(px(2.))
-                    .child(div().flex().flex_none().items_center().gap(px(5.)).h(text_px(24.)).pl(px(8.)).pr(px(2.)).rounded(px(6.)).bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::accent())
-                        .child(ui::icon("users", 12., Theme::accent())).child(t("圆桌讨论"))
-                        .child(ui::ghost_button("home-roundtable-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Roundtable(false)), cx))))
+                let mode = div().flex().flex_wrap().items_center().gap(px(8.)).px(px(2.)).pt(px(2.))
+                    .child(ui::icon("users", 12., Theme::accent()))
+                    .child(switch("home-roundtable-mode", vec![(t("圆桌讨论"), Cmd::Draft(Do::RankPapers(false))), (t("文献排名"), Cmd::Draft(Do::RankPapers(true)))], usize::from(ranking), self, cx))
+                    .child(ui::ghost_button("home-roundtable-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Roundtable(false)), cx)));
+                if let Some(ids) = &setup.reviewers { return d.child(mode).child(self.ranking_panel(ids, cx)) }
+                d.child(mode
                     .child(div().id("home-roundtable-pace").flex().flex_none().tooltip(ui::tip(t("每轮停下：每轮结束由你定下一轮问什么，适合弄清机理、辨析争议。自动推进：嘉宾自己讨论几轮再写报告，适合方案、设计和决策；随时可以插话"))).child(switch("home-roundtable-by", vec![(t("每轮停下"), Cmd::Draft(Do::RoundPace(Pace::Pause))), (t("自动推进"), Cmd::Draft(Do::RoundPace(Pace::Auto)))], usize::from(setup.pace == Pace::Auto), self, cx)))
                     .child(div().id("home-roundtable-seats").flex().flex_none().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).tooltip(ui::tip(t("请几位嘉宾：每位代表一种观点，可以各用一个模型"))).child(t("嘉宾")).child(switch("home-roundtable-seats-by", seats, at, self, cx))))
             })
@@ -812,7 +839,7 @@ impl Workspace {
                     .flex()
                     .items_end()
                     .gap(px(6.))
-                    .child(ui::ghost_button("home-attach", Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).tooltip(ui::tip(t("添加图片、Word、LaTeX、PowerPoint 文件或 PDF"))).on_click(self.on(Cmd::Draft(Do::Pick), cx)))
+                    .child(ui::ghost_button("home-attach", Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).tooltip(ui::tip(if ranking { t("选择要排名的 PDF 或 Word 文献") } else { t("添加图片、Word、LaTeX、PowerPoint 文件或 PDF") })).on_click(self.on(Cmd::Draft(Do::Pick), cx)))
                     .child(div().id("home-input-scroll").flex().items_start().flex_1().min_w_0().my(px(5.)).max_h(px(170.)).overflow_y_scroll().track_scroll(&self.home.input_scroll).text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(input.clone()))
                     .children(self.voice_control("home-voice".into(), crate::mention::Place::Home, cx))
                     .child(send),
@@ -828,7 +855,7 @@ impl Workspace {
             .gap(px(6.))
             // The list stands by the box itself: near the top of its page it opens under the box, over the lines that follow.
             .child(div().relative().child(card).children(listed))
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if let Some(setup) = self.home.exploring { explore_line(setup) } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else if let Some(setup) = self.home.roundtable { crate::roundtable::setup_line(setup) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if let Some(setup) = self.home.exploring { explore_line(setup) } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else if let Some(setup) = &self.home.roundtable { crate::roundtable::setup_line(setup) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).when(!ranking, |d| d.child(model_button).child(effort_button)))
             // The starts stand where the box's text begins, not at the card's rounded edge.
             .child(div().flex().items_center().gap(px(START_GAP)).ml(px(-8.)).overflow_hidden().children(starts))
     }
@@ -970,6 +997,9 @@ impl Workspace {
             return ui::empty_state("users", t("掼蛋在旁边"), t("牌在旁边打。这里还是你和助手的对话：可以问这手牌该怎么出、规则是怎么定的。")).into_any_element();
         }
         // Beside a round table, where what was said is talked over.
+        if self.lib.as_ref().and_then(|lib| lib.roundtable.as_ref()).is_some_and(|rt| rt.run.ranking()) {
+            return ui::empty_state("users", t("文献排名"), t("在旁边查看各模型的分数和讨论。点引号把记录交给助手，可以接着问评分差异的原因。")).into_any_element();
+        }
         if self.lib.as_ref().is_some_and(|lib| lib.roundtable.is_some()) {
             return ui::empty_state("users", t("圆桌在旁边"), t("嘉宾讨论的时候，这里还是你和助手的对话：把整场记录交给这里（引号按钮），可以问某个分歧该怎么看、让助手按报告列一个实验方案。想对嘉宾说话，用圆桌底部的插话框。")).into_any_element();
         }
