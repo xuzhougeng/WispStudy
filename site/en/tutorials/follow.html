@@ -110,7 +110,7 @@
           <img src="../../img/en/t/follow-03-auto.jpg" width="1372" height="870" loading="lazy" alt="The Search page: Automatic updates is set to “Weekly”; the third query says its last run had 53 results, retrieved 20, added 0 and skipped 20 existing, and below it “Of the 14 it brought: Pending 14”; in the run history below, the second row says 14 were added, with “14 waiting in Screening”, “Title pass” and “Undo” on its right. In the sidebar All papers shows 30 and Screening 14.">
           <figcaption><b>Figure 3.</b> Automatic updates set to “Weekly”. The top two rows of the run history are two runs of the same query: the first added 14 papers, which are waiting in Screening; the second added 0, so it has no “Undo”. The fourth row is the failure when Europe PMC briefly returned 503 while the library was being prepared; the run after it succeeded (the third row).</figcaption>
         </figure>
-        <p>New papers that an automatic update brings in also go to “Screening” first, and each update has its row in the run history.</p>
+        <p>New papers that an automatic update brings in also go to “Screening” first, and each update has its row in the run history. From v0.45.0 on, they can also be written up each week as a report that says how the new papers relate to those you have; see <a href="bulletin.html">A weekly report</a>.</p>
       </section>
 
       <section id="s3">
@@ -306,6 +306,7 @@
           <li>Automatic updates are set to weekly; while the window is closed, cron runs <code>wisp sync_searches</code>, which runs only the queries that are due.</li>
           <li>“Title pass” from the run history showed only the 14 new papers; the assistant suggested Included for 13 and Uncertain for 1, and after you looked at that one one by one, you wrote everything at once on the “Confirm suggestions” page: the 13 Included joined the paper list (30 → 43), and the uncertain paper stays in “Screening” for the next round.</li>
           <li>The same library is queried with <code>wisp</code> in a terminal, read with <code>wisp mcp --read-only</code> in an outside client (the app can start the MCP server too), and exported as EndNote XML for those who use EndNote; the screening decision is always yours, made in the window.</li>
+          <li>To know first which one is worth reading, turn on <a href="bulletin.html">reports</a> for the library.</li>
           <li>Once new papers are in, go back to <a href="ask.html">Ask the whole library, and check the answers</a> or <a href="extract.html">Read a batch of papers into one table</a>.</li>
           <li>To hand the library to the people in your group as well, through a shared folder or <code>wisp serve</code>, see <a href="share.html">Share one library with a group</a>.</li>
         </ul>
@@ -315,7 +316,7 @@
 
   <nav class="pager" aria-label="Previous and next">
     <a class="prev" href="referee.html"><small>Previous · 30</small><strong>Referee a manuscript</strong></a>
-    <a class="next" href="mcp.html"><small>Next · 32</small><strong>Go on in another AI client</strong></a>
+    <a class="next" href="bulletin.html"><small>Next · 32</small><strong>A weekly report</strong></a>
   </nav>
 </main>
 
