@@ -154,16 +154,31 @@ if [[ -n "${identity}" ]]; then
 </dict>
 </plist>
 EOF
+  # The command line runs ONNX Runtime for the layout model when the person fetched it: Microsoft's library, not signed
+  # as the app is. It loads none but the files whose hashes it knows (crates/cli/src/layout_worker.rs); the app's own
+  # binary keeps to libraries of its own.
+  cli_entitlements="${work}/cli-entitlements.plist"
+  cat >"${cli_entitlements}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>
+EOF
   sign=(codesign --force --options runtime --timestamp --sign "${identity}")
   if [[ -n "${CODESIGN_KEYCHAIN:-}" ]]; then sign+=(--keychain "${CODESIGN_KEYCHAIN}"); fi
   app_sign=("${sign[@]}" --entitlements "${entitlements}")
+  cli_sign=("${sign[@]}" --entitlements "${cli_entitlements}")
   echo "signing with ${identity}"
 else
   sign=(codesign --force --sign -)
   app_sign=("${sign[@]}")
+  cli_sign=("${sign[@]}")
   echo "no WISP_MACOS_SIGNING_IDENTITY: signing ad hoc"
 fi
-"${sign[@]}" "${macos_dir}/wisp"
+"${cli_sign[@]}" "${macos_dir}/wisp"
 "${app_sign[@]}" "${macos_dir}/wisp_study"
 "${app_sign[@]}" "${app}"
 codesign --verify --strict "${app}"

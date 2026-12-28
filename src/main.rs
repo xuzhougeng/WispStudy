@@ -59,6 +59,7 @@ mod compare;
 mod context;
 mod custom;
 mod default_reader;
+mod layout_model;
 mod derive;
 mod detail;
 mod diagram;

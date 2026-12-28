@@ -3,6 +3,8 @@
 //! the same tools to an AI client over stdin and stdout. It reads the same
 //! data folder as the app and can run while the app is open.
 
+mod layout_worker;
+
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use wisp_core::settings::{Settings, default_root, settings_file};
@@ -176,6 +178,14 @@ fn main() {
     // The relay reads no settings and no data folder, and writes nothing: it runs on a server, where neither is.
     if words.first().map(String::as_str) == Some("relay") {
         if let Err(error) = relay(&words) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    // Nor does the layout model's process apart, which is no command for a person.
+    if words.first().map(String::as_str) == Some(wisp_net::doclayout::WORKER) {
+        if let Err(error) = layout_worker::run(&words[1..]) {
             eprintln!("{error}");
             std::process::exit(1);
         }

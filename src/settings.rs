@@ -2707,6 +2707,11 @@ impl Workspace {
                 };
                 reading.push(engine(t(reader.name).into(), Some(about.into()), mark(n, reader.key, lacks, in_use, picked, usable, Cmd::SetOcrEngine(reader.key.into()), self, cx), key));
             }
+            // What the system's engine reads a page by, where the system has one.
+            if ocr::system_reads() {
+                reading.push(self.layout_model_row(cx));
+                reading.extend(self.layout_runtime_row(cx));
+            }
         }
 
         // 语音输入.

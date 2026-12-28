@@ -225,6 +225,8 @@ pub enum Cmd {
     SetWebSearchEngine(String),
     /// 设置 › AI › 任务 › 文字识别: an engine's key, `ocr::AUTO` or `ocr::OFF`.
     SetOcrEngine(String),
+    /// The layout model under it (`layout_model.rs`).
+    LayoutModel(crate::layout_model::Do),
     /// 设置 › AI › 任务 › 语音输入: an engine's key, `asr::AUTO` or `asr::OFF`.
     SetAsrEngine(String),
     /// Start or stop recording speech for a chat input box, or cancel active recording.
@@ -1370,6 +1372,7 @@ impl Workspace {
                 self.save_settings(cx);
                 cx.notify();
             }
+            Cmd::LayoutModel(what) => self.run_layout_model(what, cx),
             Cmd::SetOcrEngine(engine) => {
                 self.settings.ocr.engine = engine;
                 self.save_settings(cx);

@@ -67,6 +67,8 @@ pub(crate) enum Pick {
     Frames,
     /// A map made in another program (XMind), read into a paper's mind map.
     MindMap,
+    /// A file of the layout model the person has (设置 › AI › 任务 › 文字识别).
+    LayoutModel,
 }
 
 impl Pick {
@@ -103,6 +105,7 @@ impl Pick {
             Pick::FigureReport => "figureReport",
             Pick::Frames => "frames",
             Pick::MindMap => "mindMap",
+            Pick::LayoutModel => "layoutModel",
         }
     }
 }
@@ -168,7 +171,7 @@ mod tests {
 
     #[test]
     fn every_pick_has_a_word_of_its_own() {
-        let all = [Pick::Zotero, Pick::References, Pick::Pdfs, Pick::PdfFolders, Pick::Attachment, Pick::LibraryFile, Pick::Export, Pick::Manuscript, Pick::Package, Pick::Picture, Pick::Figure, Pick::Note, Pick::Podcast, Pick::Translation, Pick::PdfPages, Pick::PdfPagesOut, Pick::Documents, Pick::DocumentsOut, Pick::AnnotatedPdf, Pick::Signature, Pick::Slides, Pick::ChatFile, Pick::CiteStyle, Pick::Skill, Pick::Share, Pick::DataFolder, Pick::FigureReport, Pick::Frames, Pick::MindMap];
+        let all = [Pick::Zotero, Pick::References, Pick::Pdfs, Pick::PdfFolders, Pick::Attachment, Pick::LibraryFile, Pick::Export, Pick::Manuscript, Pick::Package, Pick::Picture, Pick::Figure, Pick::Note, Pick::Podcast, Pick::Translation, Pick::PdfPages, Pick::PdfPagesOut, Pick::Documents, Pick::DocumentsOut, Pick::AnnotatedPdf, Pick::Signature, Pick::Slides, Pick::ChatFile, Pick::CiteStyle, Pick::Skill, Pick::Share, Pick::DataFolder, Pick::FigureReport, Pick::Frames, Pick::MindMap, Pick::LayoutModel];
         let mut keys: Vec<&str> = all.iter().map(|pick| pick.key()).collect();
         keys.sort_unstable();
         keys.dedup();

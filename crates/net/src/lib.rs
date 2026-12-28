@@ -5,6 +5,7 @@
 //! pages as pictures (`pages`) and the system's own reading of them (`sight`).
 
 pub mod inplace;
+pub mod doclayout;
 pub mod lan;
 pub mod mcp;
 pub mod mcp_serve;
@@ -742,7 +743,7 @@ pub fn read_file(asked: &str, name: &str, file: &[u8]) -> Result<ocr::Reading, S
 /// The pages of a file as an engine that takes the whole file reads them: the system's own on this machine, or a
 /// service the file is sent to.
 pub fn read_with(ready: &ocr::Ready, name: &str, file: &[u8]) -> Result<Vec<ocr::Page>, String> {
-    if ready.engine.key == ocr::SYSTEM { return sight::read(file) }
+    if ready.engine.key == ocr::SYSTEM { return sight::read(file, ready.layout.as_deref()) }
     send_file(&ocr::request(ready, name, file)?, ready.engine)
 }
 
@@ -939,7 +940,7 @@ data: [DONE]\n\n");
         let deepseek = ocr::engine("deepseek").unwrap();
         // Line breaks keep the connection while the pages are read; the answer follows them.
         let (base, server) = serve("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n\n\n{\"id\": \"ocr-1\", \"object\": \"ocr.result\", \"page_count\": 1, \"pages\": [{\"index\": 0, \"text\": \"<｜ref｜>Scanned<｜/ref｜><｜box｜>[[10, 10, 900, 60]]<｜/box｜>\", \"finish_reason\": \"stop\"}]}");
-        let ready = ocr::Ready { engine: deepseek, key: "k".into(), proxy: "direct".into(), base: format!("{base}/v1") };
+        let ready = ocr::Ready { engine: deepseek, key: "k".into(), proxy: "direct".into(), base: format!("{base}/v1"), layout: None };
         let upload = ocr::request(&ready, "scan.pdf", b"%PDF-1.4 pages").unwrap();
         let pages = send_file(&upload, deepseek).unwrap();
         assert_eq!((pages.len(), pages[0].text.as_str()), (1, "Scanned"));

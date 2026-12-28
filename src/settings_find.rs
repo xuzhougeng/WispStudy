@@ -128,6 +128,7 @@ const ROWS: &[Entry] = &[
     ai("提示词", AiTab::Tasks, "translation prompt instructions 翻译 要求 目标语言"),
     ai("网页搜索", AiTab::Tasks, "web search 搜索 Tavily Brave Exa Bing"),
     ai("文字识别", AiTab::Tasks, "OCR scan 扫描 识别"),
+    ai("版面模型", AiTab::Tasks, "layout model PP-DocLayoutV4 PaddleOCR MinerU 扫描 旋转 倾斜 阅读顺序 下载 本地模型 加快 加速 显卡 GPU ONNX Runtime"),
     ai("语音输入", AiTab::Tasks, "voice speech ASR microphone 麦克风 语音 听写"),
     ai("朗读的声音", AiTab::Tasks, "read aloud voice TTS 朗读 声音 播客"),
     ai("命令", AiTab::Commands, "slash command 斜杠 自定义命令 /search /cite"),
@@ -386,7 +387,7 @@ mod tests {
 
     /// The files the pages of 设置 are drawn by.
     /// And the manifest of the plugin the app brings: its row in 插件 is named by it.
-    const PAGES: [&str; 13] = [include_str!("tex_page.rs"), include_str!("../crates/core/plugins/execute_code/plugin.json"), include_str!("../plugins/browser/plugin.json"), include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("remote.rs"), include_str!("plugins.rs"), include_str!("plugin_runtime.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
+    const PAGES: [&str; 14] = [include_str!("layout_model.rs"), include_str!("tex_page.rs"), include_str!("../crates/core/plugins/execute_code/plugin.json"), include_str!("../plugins/browser/plugin.json"), include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("remote.rs"), include_str!("plugins.rs"), include_str!("plugin_runtime.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
 
     #[test]
     fn every_entry_names_a_row() {

@@ -106,6 +106,7 @@ pub mod contexts;
 pub mod csl;
 pub mod discuss;
 pub mod copied;
+pub mod doclayout;
 pub mod docx;
 pub mod elsewhere;
 pub mod endnote;
