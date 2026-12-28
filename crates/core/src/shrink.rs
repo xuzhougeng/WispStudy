@@ -1,5 +1,7 @@
-//! A stored PDF made smaller (#242): a paper of 30 pages can weigh 100 MB
-//! when its figures are kept as the camera or the scanner gave them.
+//! A document made smaller: a PDF here, a Word file, slides or a workbook in `office`, by one rule. `file` takes any of
+//! them (工具 › 压缩文档); a library's PDFs come through `shrink` (#242).
+//!
+//! A paper of 30 pages can weigh 100 MB when its figures are kept as the camera or the scanner gave them.
 //!
 //! What is written anew is the pictures, nothing else: an image larger
 //! than a page needs is scaled down to `LONGEST` pixels on its longer side
@@ -18,11 +20,14 @@
 //! what may be done with it, is not touched: its protection would not survive. The result is checked before it is given
 //! back: the same pages, and the same text on each of them.
 
+mod office;
+
 use anyhow::{Context as _, Result, anyhow, bail};
 use image::{DynamicImage, ExtendedColorType, ImageFormat, imageops::FilterType};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use std::collections::{HashSet, VecDeque};
 use std::io::Write as _;
+use std::path::Path;
 
 /// The longest side an image keeps, in pixels.
 pub const LONGEST: u32 = 2400;
@@ -41,6 +46,37 @@ pub struct Shrunk {
     pub before: usize,
     /// The images written anew.
     pub images: usize,
+    /// What video and sound in it weigh: they stay as they are, and may be why a file does not get smaller.
+    pub films: usize,
+}
+
+/// The kinds of file `file` makes smaller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind { Pdf, Word, Slides, Sheet }
+
+/// Their endings.
+pub const EXTENSIONS: [&str; 4] = ["pdf", "docx", "pptx", "xlsx"];
+
+impl Kind {
+    pub fn of(path: &Path) -> Option<Kind> {
+        Some(match path.extension()?.to_str()?.to_lowercase().as_str() {
+            "pdf" => Kind::Pdf,
+            "docx" => Kind::Word,
+            "pptx" => Kind::Slides,
+            "xlsx" => Kind::Sheet,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self { Kind::Pdf => "PDF", Kind::Word => "Word", Kind::Slides => "PowerPoint", Kind::Sheet => "Excel" }
+    }
+}
+
+/// A file of any of the kinds made smaller, checked to be what it was but for its pictures. An error is a sentence for
+/// the person, a file that breaks what reads it one of them.
+pub fn file(kind: Kind, data: &[u8]) -> Result<Shrunk> {
+    std::panic::catch_unwind(|| if kind == Kind::Pdf { shrink(data) } else { office::shrink(data) }).unwrap_or_else(|_| Err(anyhow!("压缩时出了错。")))
 }
 
 impl Shrunk {
@@ -58,10 +94,18 @@ pub fn shrink(data: &[u8]) -> Result<Shrunk> {
     if guarded(&doc) { bail!("这个 PDF 带有密码或权限保护，压缩会去掉它的保护，所以没有压缩。") }
     let pages = doc.get_pages().len();
     if pages == 0 { bail!("这个 PDF 里找不到页面。") }
-    let shrunk = shrink_read(&mut doc, data, pages)?;
-    let parsed = Document::load_mem(&shrunk.bytes).map_err(|_| anyhow!(BROKEN))?;
+    let images = shrink_images(&mut doc);
+    for id in unused(&doc) { doc.objects.remove(&id); }
+    doc.compress();
+    let mut bytes = vec![];
+    doc.save_to(&mut bytes).context("无法写出压缩后的 PDF")?;
+    let parsed = Document::load_mem(&bytes).map_err(|_| anyhow!(BROKEN))?;
     if parsed.get_pages().len() != pages { bail!(BROKEN) }
-    Ok(shrunk)
+    check(data, &bytes, pages)?;
+    // What draws the pages finds as many as it did.
+    let drawn = |data: &[u8]| std::panic::catch_unwind(|| hayro_interpret::hayro_syntax::Pdf::new(data.to_vec()).map_or(0, |pdf| pdf.pages().len())).unwrap_or(0);
+    if drawn(&bytes) < drawn(data) { bail!(BROKEN) }
+    Ok(Shrunk { bytes, before: data.len(), images, films: 0 })
 }
 
 /// Whether a file as lopdf read it has a password or restricts what may be done with it: written anew it would be
@@ -72,18 +116,6 @@ pub(crate) fn guarded(doc: &Document) -> bool {
 }
 
 const BROKEN: &str = "压缩后的文件和原文件读起来不一样，没有保存。";
-
-/// The same of a file read already, of `pages` pages: one `pdfpages` has just put together. Its objects are not read again.
-pub(crate) fn shrink_read(doc: &mut Document, data: &[u8], pages: usize) -> Result<Shrunk> {
-    let images = shrink_images(doc);
-    for id in unused(doc) { doc.objects.remove(&id); }
-    doc.compress();
-    let mut bytes = vec![];
-    doc.save_to(&mut bytes).context("无法写出压缩后的 PDF")?;
-    let shrunk = Shrunk { bytes, before: data.len(), images };
-    check(data, &shrunk.bytes, pages)?;
-    Ok(shrunk)
-}
 
 /// Whether the new file reads as the old one: the same number of pages, and the same text on each of them.
 fn check(before: &[u8], after: &[u8], pages: usize) -> Result<()> {

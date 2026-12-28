@@ -1,5 +1,5 @@
 //! 工具: what is done with files that need no library, behind one icon of the home page. A card for each: PDF 模式
-//! (`pdf_mode.rs`) and 翻译 (`file_translate.rs`). Each opens over this page, and its 返回 comes back here; gone to from
+//! (`pdf_mode.rs`), 翻译 (`file_translate.rs`) and 压缩 (`compress.rs`). Each opens over this page, and its 返回 comes back here; gone to from
 //! the palette, it comes back to the home page. A new tool is a card more, not an icon more on the home page.
 
 use crate::app::{Cmd, Workspace};
@@ -8,6 +8,7 @@ use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::path::PathBuf;
+use wisp_core::{inplace, shrink};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do { Open, Close }
@@ -16,25 +17,21 @@ pub enum Do { Open, Close }
 const CARD: f32 = 340.;
 const EDGE: f32 = 16.;
 
-fn is_pdf(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("pdf"))
-}
-
 impl Workspace {
     /// Whether 工具 or one of its tools is open over the home page, if under something gone to from it.
     pub(crate) fn tools_open(&self) -> bool {
-        self.toolbox || self.pdf_mode_open() || self.file_translate.open
+        self.toolbox || self.pdf_mode_open() || self.file_translate.open || self.compress.open
     }
 
     /// Whether the page with the cards is what the window shows.
     pub(crate) fn toolbox_shown(&self) -> bool {
-        self.toolbox && !self.pdf_mode_open() && !self.file_translate.open && self.lib.is_none() && self.settings_view.is_none() && self.tutorials.is_none() && !self.home.open
+        self.toolbox && !self.pdf_mode_open() && !self.file_translate.open && !self.compress.open && self.lib.is_none() && self.settings_view.is_none() && self.tutorials.is_none() && !self.home.open
     }
 
     /// Another page over the home page opens: one at a time.
     pub(crate) fn leave_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
-        (self.toolbox, self.file_translate.open) = (false, false);
+        (self.toolbox, self.file_translate.open, self.compress.open) = (false, false, false);
     }
 
     /// The home side with none of its other pages open, for one of 工具's to be opened: from 设置, the palette, a toast.
@@ -48,7 +45,7 @@ impl Workspace {
         (self.home.talks.every, self.notebooks) = (None, None);
         self.home.open = false;
         if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
-        self.file_translate.open = false;
+        (self.file_translate.open, self.compress.open) = (false, false);
     }
 
     pub(crate) fn toolbox_do(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
@@ -60,7 +57,12 @@ impl Workspace {
 
     /// Files dropped on the page beside the cards: to the tool that takes them, when only one does.
     pub(crate) fn toolbox_drop(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if paths.iter().any(|path| is_pdf(path)) { return self.say(t("PDF 两个工具都能处理：请拖到其中一张卡片上。"), cx) }
+        let (translated, compressed) = (paths.iter().all(|path| inplace::Kind::of(path).is_some()), paths.iter().all(|path| shrink::Kind::of(path).is_some()));
+        if translated && compressed { return self.say(t("这样的文件不止一个工具能处理：请拖到其中一张卡片上。"), cx) }
+        if compressed {
+            self.run(Cmd::Compress(crate::compress::Do::Open), window, cx);
+            return self.compress_add(paths, cx);
+        }
         self.run(Cmd::FileTranslate(crate::file_translate::Do::Open), window, cx);
         self.file_translate_add(paths, cx);
     }
@@ -94,7 +96,7 @@ impl Workspace {
             .flex_wrap()
             .gap(px(16.))
             .child(
-                card("tool-pdf", "files", "PDF", t("把几个 PDF 合成一个，拆开、删页、旋转、签名、压缩。"), t("PDF 文件"))
+                card("tool-pdf", "files", "PDF", t("把几个 PDF 合成一个，拆开、删页、旋转、签名。"), t("PDF 文件"))
                     .on_click(self.on(Cmd::PdfMode(crate::pdf_mode::Do::Open), cx))
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                         this.run(Cmd::PdfMode(crate::pdf_mode::Do::Open), window, cx);
@@ -107,6 +109,14 @@ impl Workspace {
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                         this.run(Cmd::FileTranslate(crate::file_translate::Do::Open), window, cx);
                         this.file_translate_add(paths.paths().to_vec(), cx);
+                    })),
+            )
+            .child(
+                card("tool-compress", "shrink", t("压缩文档"), t("把里面过大的图片缩小，方便发送和上传；文字和版面不变。"), t("PDF、Word、PowerPoint、Excel 文件"))
+                    .on_click(self.on(Cmd::Compress(crate::compress::Do::Open), cx))
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                        this.run(Cmd::Compress(crate::compress::Do::Open), window, cx);
+                        this.compress_add(paths.paths().to_vec(), cx);
                     })),
             );
         let head = ui::column_head().child(div().flex_1().min_w_0().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("工具")));

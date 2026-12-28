@@ -203,13 +203,17 @@ impl Workspace {
                     self.pdf_mode_step(arg, window, cx);
                     None
                 }
-                // 工具: `tools` opens it as its button on the home page does, `tools:close` leaves it, `tools:drop=<file>|<file>` drops files on the page. `filetranslate` is 翻译's page, its steps in `file_translate_step`.
+                // 工具: `tools` opens it as its button on the home page does, `tools:close` leaves it, `tools:drop=<file>|<file>` drops files on the page. `filetranslate` is 翻译's page, its steps in `file_translate_step`, `filecompress` 压缩文档's, in `compress_step`.
                 "tools" => {
                     self.toolbox_step(arg, window, cx);
                     None
                 }
                 "filetranslate" => {
                     self.file_translate_step(arg, window, cx);
+                    None
+                }
+                "filecompress" => {
+                    self.compress_step(arg, window, cx);
                     None
                 }
                 "starask" => {

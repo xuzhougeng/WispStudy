@@ -120,6 +120,22 @@ impl Zip {
         }
     }
 
+    /// How much an entry takes in the archive, as it is packed.
+    pub(crate) fn packed(&self, name: &str) -> usize {
+        self.entries.iter().find(|entry| entry.name == name).map_or(0, |entry| entry.data.len())
+    }
+
+    /// An entry under another name, in the place it had.
+    pub(crate) fn rename(&mut self, name: &str, to: &str) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.name == name) { entry.name = to.to_string() }
+    }
+
+    /// Pack the entries kept bare, of those `wanted`.
+    pub(crate) fn pack(&mut self, wanted: impl Fn(&str) -> bool) {
+        let bare: Vec<(String, Vec<u8>)> = self.entries.iter_mut().filter(|entry| entry.method == 0 && wanted(&entry.name)).map(|entry| (entry.name.clone(), std::mem::take(&mut entry.data))).collect();
+        for (name, data) in bare { self.set(&name, &data) }
+    }
+
     pub fn write(&self) -> Vec<u8> {
         let (mut out, mut central) = (Vec::new(), Vec::new());
         let u16le = |v: &mut Vec<u8>, n: u16| v.extend_from_slice(&n.to_le_bytes());
@@ -162,7 +178,7 @@ impl Zip {
 }
 
 /// The relationships of a part: (type, target).
-fn relationships(xml: &str) -> Vec<(String, String)> {
+pub(crate) fn relationships(xml: &str) -> Vec<(String, String)> {
     let (mut out, mut at) = (vec![], 0);
     while let Some(found) = xml[at..].find("<Relationship ") {
         let Some((Node::Open(_, tag) | Node::Empty(_, tag), end)) = node(xml, at + found) else { break };
@@ -173,7 +189,7 @@ fn relationships(xml: &str) -> Vec<(String, String)> {
 }
 
 /// What the relationship `id` of a part leads to; nothing for one that leads out of the file (a picture only linked).
-fn related(xml: &str, id: &str) -> Option<String> {
+pub(crate) fn related(xml: &str, id: &str) -> Option<String> {
     let mut at = 0;
     while let Some(found) = xml[at..].find("<Relationship ") {
         let Some((Node::Open(_, tag) | Node::Empty(_, tag), end)) = node(xml, at + found) else { break };

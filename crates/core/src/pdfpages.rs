@@ -664,33 +664,6 @@ impl Layers {
     }
 }
 
-/// What came of making a new file smaller (`shrink`).
-#[derive(Debug, PartialEq)]
-pub enum Packed {
-    /// The smaller one is what is kept.
-    Smaller,
-    /// Less than a tenth would have gone: the file as it was put together is kept.
-    Same,
-    /// It could not be done, for this reason: the same.
-    Failed(String),
-}
-
-/// A file put together, its large pictures made smaller where that pays (导出时压缩图片).
-pub fn packed(bytes: Vec<u8>) -> (Vec<u8>, Packed) {
-    let shrink = || -> Result<crate::shrink::Shrunk> {
-        let pdf = Pdf::new(bytes.clone()).map_err(|_| anyhow!("无法解析这个 PDF 的结构。"))?;
-        let small = crate::shrink::shrink_read(&mut objects(&pdf), &bytes, pdf.pages().len())?;
-        if Pdf::new(small.bytes.clone()).map_or(0, |small| small.pages().len()) != pdf.pages().len() { bail!("压缩后的文件和原文件读起来不一样，没有保存。") }
-        Ok(small)
-    };
-    match std::panic::catch_unwind(shrink) {
-        Ok(Ok(small)) if small.worth() => (small.bytes, Packed::Smaller),
-        Ok(Ok(_)) => (bytes, Packed::Same),
-        Ok(Err(err)) => (bytes, Packed::Failed(format!("{err:#}"))),
-        Err(_) => (bytes, Packed::Failed("压缩时出了错。".into())),
-    }
-}
-
 // ---- the sequence of pages the window shows
 
 /// The places (from 0) typed as 「3-5, 9」 among `count` pages; a range may be written backwards or left open
@@ -1036,16 +1009,6 @@ mod tests {
             let refused = look(&crate::shrink::tests::locked(&draft.bytes(), password)).unwrap_err().to_string();
             assert!(refused.contains("保护"), "{password:?}: {refused}");
         }
-    }
-
-    #[test]
-    fn a_heavy_picture_is_packed_and_a_light_file_is_kept() {
-        let heavy = Sources::read(vec![crate::shrink::tests::paper(4800, 3600, true, false)]).unwrap().assemble(&picks(&[(0, 0, 0)])).unwrap();
-        let before = heavy.len();
-        let (bytes, how) = packed(heavy);
-        assert!(how == Packed::Smaller && bytes.len() * 2 < before);
-        let light = made(&[&Draft::new(&["One"], 0)], &[(0, 0, 0)]);
-        assert_eq!(packed(light.clone()), (light, Packed::Same));
     }
 
     #[test]
