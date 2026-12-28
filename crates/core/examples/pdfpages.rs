@@ -1,27 +1,24 @@
 //! PDF 模式's engine on files of one's own, for a PDF that comes out wrong or is refused:
 //!
-//!     cargo run --release -p wisp_core --example pdfpages -- <folder to write in> a.pdf b.pdf … [--pack]
+//!     cargo run --release -p wisp_core --example pdfpages -- <folder to write in> a.pdf b.pdf …
 //!
 //! Of each file a copy without its second page and with its first turned a quarter (`a.pdf`), and the first two pages
-//! of all of them as one file (`joined.pdf`), each a new file. Says what each took and weighs, or why not. `--pack`
-//! makes the large pictures smaller, as 导出时压缩图片 does. The files named are only read. Open the results with
-//! another reader to see that they are whole.
+//! of all of them as one file (`joined.pdf`), each a new file. Says what each took and weighs, or why not. The files
+//! named are only read. Open the results with another reader to see that they are whole.
 
 use std::path::PathBuf;
 use std::time::Instant;
-use wisp_core::pdfpages::{Pick, Sources, packed, write_beside};
+use wisp_core::pdfpages::{Pick, Sources, write_beside};
 
 fn main() {
-    let (mut args, pack) = (std::env::args().skip(1).collect::<Vec<_>>(), std::env::args().any(|arg| arg == "--pack"));
-    args.retain(|arg| arg != "--pack");
-    let Some((folder, files)) = args.split_first().filter(|(_, files)| !files.is_empty()) else { return println!("usage: pdfpages <folder> <a.pdf>… [--pack]") };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((folder, files)) = args.split_first().filter(|(_, files)| !files.is_empty()) else { return println!("usage: pdfpages <folder> <a.pdf>…") };
     let folder = PathBuf::from(folder);
     std::fs::create_dir_all(&folder).expect("the folder to write in");
     let keep = |stem: &str, made: anyhow::Result<Vec<u8>>, before: usize, from: Instant| match made {
         Ok(bytes) => {
-            let (bytes, how) = if pack { packed(bytes) } else { (bytes, wisp_core::pdfpages::Packed::Same) };
             let path = write_beside(&folder, stem, &bytes).expect("written");
-            println!("{:>6.1}s {:>8.2} → {:>8.2} MB {how:?} {}", from.elapsed().as_secs_f32(), before as f64 / 1e6, bytes.len() as f64 / 1e6, path.display());
+            println!("{:>6.1}s {:>8.2} → {:>8.2} MB {}", from.elapsed().as_secs_f32(), before as f64 / 1e6, bytes.len() as f64 / 1e6, path.display());
         }
         Err(err) => println!("FAILED {stem}: {err:#}"),
     };
