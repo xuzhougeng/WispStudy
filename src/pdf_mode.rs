@@ -1,8 +1,8 @@
 //! PDF 模式 (#514): files put together, their pages one sequence in a grid, which is taken out of, turned, put in
 //! another order and saved as a new file; 工具 on the home page has a card that opens it (`toolbox.rs`). There is one surface and no list of
 //! functions: 合并 is several files put in, 删页 is taking pages out, 拆分 is saving the chosen ones or every few of them
-//! as a file, 压缩 is a tick at the export, 签名 puts the handwritten signature on the chosen pages. The files put in are only read; a result is always a new file
-//! (`wisp_core::pdfpages`, which writes them).
+//! as a file, 签名 puts the handwritten signature on the chosen pages. The files put in are only read; a result is always a new file
+//! (`wisp_core::pdfpages`, which writes them). Making a file smaller is 压缩文档's (`compress.rs`): a heavy result is offered to it.
 //!
 //! The sequence (`PdfMode::pages`) is the whole of what is on the page: a file is in it while a page of it is, so taking
 //! a file out, or back with ⌘Z, is one change of the sequence like any other. Nothing here is kept on disk; leaving the
@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 use wisp_core::annotpdf::Signature;
-use wisp_core::pdfpages::{self, Packed, Pick, Sign, Sources};
+use wisp_core::pdfpages::{self, Pick, Sign, Sources};
 
 /// A page's place in the grid: how wide it is, the room kept round the page in it, the line with its number, and the gap
 /// between two places.
@@ -71,8 +71,6 @@ pub enum Do {
     /// ⌘Z, and ⇧⌘Z.
     Undo,
     Redo,
-    /// 导出时压缩图片.
-    Pack,
     /// 每 N 页拆成一个文件…: the dialog with N.
     AskEvery,
     /// An export: the panel that says where to, then the files.
@@ -176,14 +174,13 @@ fn landing(x: f32, y: f32, columns: usize, row: f32, count: usize) -> (usize, bo
 }
 
 /// What a result is called when nobody says: the first file's name, and what was done.
-fn result_name(files: &[(usize, &str)], whole: bool, chosen: bool, signed: bool, pack: bool) -> String {
+fn result_name(files: &[(usize, &str)], whole: bool, chosen: bool, signed: bool) -> String {
     use crate::i18n::tc;
     let suffix = match files {
         _ if signed => tc("pdfmode.signed", "已签名"),
         _ if chosen => tc("pdfmode.pages", "选页"),
         [_, _, ..] => tc("pdfmode.merged", "合并"),
         _ if !whole => tc("pdfmode.edited", "整理"),
-        _ if pack => tc("pdfmode.compressed", "压缩"),
         _ => tc("pdfmode.copy", "副本"),
     };
     format!("{}_{suffix}", files.first().map_or(String::new(), |(_, name)| stem(name)))
@@ -233,12 +230,10 @@ enum Target {
     In(PathBuf, String),
 }
 
-/// What came of an export: the files, what they weighed before the pictures were made smaller and after, and why not.
+/// What came of an export: the files, and what they weigh.
 struct Written {
     paths: Vec<PathBuf>,
-    before: usize,
-    after: usize,
-    packed: Option<Packed>,
+    bytes: usize,
 }
 
 /// A file an export reads, as it was put in.
@@ -249,34 +244,29 @@ struct Reads {
 }
 
 /// Read the files, write the results. The sentence of what went wrong names what is already written.
-fn export(files: Vec<Reads>, jobs: Vec<(Target, Vec<Pick>)>, inks: &[Signature], pack: bool) -> Result<Written, String> {
+fn export(files: Vec<Reads>, jobs: Vec<(Target, Vec<Pick>)>, inks: &[Signature]) -> Result<Written, String> {
     let mut bytes = vec![];
     for file in &files { bytes.push(std::fs::read(&file.path).map_err(|err| tf!("读不到「{}」：{err}", "Cannot read “{}”: {err}", file.name))?) }
     let sources = Sources::read(bytes).map_err(|err| crate::i18n::phrase(&format!("{err:#}")))?;
     for (at, file) in files.iter().enumerate() {
         if sources.sizes(at) != file.sizes { return Err(tf!("「{}」在放进来之后变了，把它移出再添加一次。", "“{}” has changed since it was added. Take it out and add it again.", file.name)) }
     }
-    let mut written = Written { paths: vec![], before: 0, after: 0, packed: None };
+    let mut written = Written { paths: vec![], bytes: 0 };
     for (target, picks) in jobs {
-        let one = || -> anyhow::Result<(PathBuf, usize, usize, Option<Packed>)> {
+        let one = || -> anyhow::Result<(PathBuf, usize)> {
             let bytes = sources.signed(&picks, inks)?;
-            let before = bytes.len();
-            let (bytes, packed) = if pack { let (bytes, packed) = pdfpages::packed(bytes); (bytes, Some(packed)) } else { (bytes, None) };
             let path = match target {
                 Target::At(path) => { pdfpages::write(&path, &bytes)?; path }
                 Target::In(folder, stem) => pdfpages::write_beside(&folder, &stem, &bytes)?,
             };
-            Ok((path, before, bytes.len(), packed))
+            Ok((path, bytes.len()))
         };
-        let (path, before, after, packed) = one().map_err(|err| {
+        let (path, bytes) = one().map_err(|err| {
             let why = crate::i18n::phrase(&format!("{err:#}"));
             if written.paths.is_empty() { why } else { tf!("{why}前面 {} 个文件已经写好，后面的没有写。", "{why} {} files before it are written, those after it are not.", written.paths.len()) }
         })?;
         written.paths.push(path);
-        written.before += before;
-        written.after += after;
-        // One made smaller is worth saying; else why the last was not.
-        if written.packed != Some(Packed::Smaller) { written.packed = packed }
+        written.bytes += bytes;
     }
     Ok(written)
 }
@@ -552,10 +542,6 @@ impl Workspace {
                 let Some(view) = self.pdf_mode.as_mut() else { return };
                 if view.step(what == Do::Undo) { self.pdf_places_clear(cx) }
             }
-            Do::Pack => {
-                self.settings.pdf_pack = !self.settings.pdf_pack;
-                self.save_settings(cx);
-            }
             Do::AskEvery => {
                 if self.pdf_mode.as_ref().is_none_or(|view| view.pages.is_empty() || view.exporting) { return }
                 self.modal_subscriptions.clear();
@@ -826,7 +812,7 @@ impl Workspace {
             if !files.iter().any(|(file, _)| *file == pick.source) { files.push((pick.source, &view.files[pick.source].name)) }
         }
         let whole = files.first().is_some_and(|(file, _)| picks.iter().copied().eq((0..view.files[*file].sizes.len()).map(|page| Pick { source: *file, page, turn: 0, sign: None })));
-        result_name(&files, whole, chosen, picks.iter().any(|pick| pick.sign.is_some()), self.settings.pdf_pack)
+        result_name(&files, whole, chosen, picks.iter().any(|pick| pick.sign.is_some()))
     }
 
     /// Write what `way` says to `to`, a file's path or a folder, off the main thread; what came of it is said with the ways on from it.
@@ -853,10 +839,10 @@ impl Workspace {
         let place: HashMap<usize, usize> = used.iter().enumerate().map(|(at, file)| (*file, at)).collect();
         let files: Vec<Reads> = used.iter().map(|file| &view.files[*file]).map(|file| Reads { path: file.path.clone(), name: file.name.clone(), sizes: file.sizes.clone() }).collect();
         let jobs = jobs.into_iter().map(|(target, picks)| (target, picks.into_iter().map(|pick| Pick { source: place[&pick.source], ..pick }).collect())).collect();
-        let (pages, inks, pack) = (view.pages.clone(), view.inks.clone(), self.settings.pdf_pack);
+        let (pages, inks) = (view.pages.clone(), view.inks.clone());
         if let Some(view) = self.pdf_mode.as_mut() { view.exporting = true }
         cx.notify();
-        let work = cx.background_executor().spawn(async move { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| export(files, jobs, &inks, pack))).unwrap_or_else(|_| Err(t("导出时出了错，没有存下来。").into())) });
+        let work = cx.background_executor().spawn(async move { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| export(files, jobs, &inks))).unwrap_or_else(|_| Err(t("导出时出了错，没有存下来。").into())) });
         cx.spawn(async move |this, cx| {
             let done = work.await;
             this.update(cx, |this, cx| {
@@ -879,21 +865,17 @@ impl Workspace {
 
     fn pdf_mode_said(&mut self, written: Written, cx: &mut Context<Self>) {
         let Some(first) = written.paths.first().cloned() else { return };
-        let mb = |bytes: usize| wisp_core::model::file_size(bytes as u64);
-        let sizes = match &written.packed {
-            Some(Packed::Smaller) => tf!("：{} → {}", ": {} → {}", mb(written.before), mb(written.after)),
-            Some(Packed::Same) => t("。图片没有什么可压缩的，保持原样").into(),
-            Some(Packed::Failed(why)) => tf!("，但没有压缩：{}", ", but not compressed: {}", crate::i18n::phrase(why)),
-            None => String::new(),
-        };
+        let size = wisp_core::model::file_size(written.bytes as u64);
         let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().to_string();
         let reveal = (ui::reveal_label().into(), Cmd::RevealPath(first.clone()));
         if written.paths.len() == 1 {
-            let said = tf!("已存为「{}」{sizes}", "Saved as “{}”{sizes}", name(&first));
-            self.say_with_two(said, (t("打开阅读").into(), Cmd::PdfMode(Do::Read(first))), reveal, cx)
+            let said = tf!("已存为「{}」，{size}", "Saved as “{}”, {size}", name(&first));
+            // One too heavy to send is more likely to be made smaller next than read.
+            let next = if written.bytes as u64 >= wisp_core::shrink::HEAVY { (t("压缩").into(), Cmd::Compress(crate::compress::Do::Take(first))) } else { (t("打开阅读").into(), Cmd::PdfMode(Do::Read(first))) };
+            self.say_with_two(said, next, reveal, cx)
         } else {
             let folder = first.parent().map(name).unwrap_or_default();
-            let said = tf!("已在「{folder}」里存为 {} 个文件{sizes}", "Saved as {} files in “{folder}”{sizes}", written.paths.len());
+            let said = tf!("已在「{folder}」里存为 {} 个文件，共 {size}", "Saved as {} files in “{folder}”, {size} in all", written.paths.len());
             self.say_with(said, reveal.0, reveal.1, cx)
         }
     }
@@ -1106,7 +1088,7 @@ impl Workspace {
             .child(back.mt(px(Self::corner_top())))
             .child(head)
             .child(body)
-            .when(!empty, |d| d.child(self.pdf_mode_foot(cx)))
+            .when(!empty, |d| d.child(self.pdf_mode_foot()))
             .into_any_element()
     }
 
@@ -1143,8 +1125,7 @@ impl Workspace {
                     .child(entry("合并", "放进几个文件，排好顺序再导出。"))
                     .child(entry("拆分", "选中几页单独导出，或每几页一份。"))
                     .child(entry("删页、旋转", "选中页面移出或转正。"))
-                    .child(entry("签名", "把手写签名的图片放到页面上。"))
-                    .child(entry("压缩", "导出时把过大的图片缩小。")),
+                    .child(entry("签名", "把手写签名的图片放到页面上。")),
             )
             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("原文件不会被改动，结果总是另存为新文件。")))
             .into_any_element()
@@ -1288,8 +1269,8 @@ impl Workspace {
         rows
     }
 
-    /// The line at the page's foot: how much there is, or what is under way, and the tick that packs an export.
-    fn pdf_mode_foot(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The line at the page's foot: how much there is, or what is under way.
+    fn pdf_mode_foot(&self) -> AnyElement {
         let Some(view) = self.pdf_mode.as_ref() else { return div().into_any_element() };
         let under_way = if view.exporting { Some(t("正在导出…")) } else if view.taking > 0 { Some(t("正在读取文件…")) } else { None };
         let status = match under_way {
@@ -1300,7 +1281,6 @@ impl Workspace {
                 div().child(tn!("共 {n} 页 · 原文件 {}", "{n} · originals {}", view.pages.len(), "page", wisp_core::model::file_size(bytes)))
             }
         };
-        let pack = self.settings.pdf_pack;
         div()
             .flex()
             .flex_none()
@@ -1314,20 +1294,6 @@ impl Workspace {
             .text_size(text_px(12.))
             .text_color(Theme::text_tertiary())
             .child(status)
-            .child(
-                div()
-                    .id("pdf-mode-pack")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .text_color(Theme::text_secondary())
-                    .tooltip(ui::tip(t("长边超过 2400 像素的图片缩小，照片存为 JPEG，文字和版面不变。")))
-                    .on_click(self.on(Cmd::PdfMode(Do::Pack), cx))
-                    .child(crate::extract::tick_box(pack, true))
-                    .child(t("导出时压缩图片")),
-            )
             .into_any_element()
     }
 
@@ -1367,7 +1333,6 @@ impl Workspace {
             "ink" => self.take_ink(rest.into(), self.root.clone(), cx),
             "undo" => self.run(Cmd::PdfMode(Do::Undo), window, cx),
             "redo" => self.run(Cmd::PdfMode(Do::Redo), window, cx),
-            "pack" => self.run(Cmd::PdfMode(Do::Pack), window, cx),
             "ask-every" => self.run(Cmd::PdfMode(Do::AskEvery), window, cx),
             // Before the place (from 1) named, as a drag that ends there.
             "move" => {
@@ -1409,13 +1374,12 @@ mod tests {
     #[test]
     fn a_result_is_named_after_what_was_done() {
         let (one, two) = ([(0, "综述.pdf")], [(0, "综述.pdf"), (1, "附录.pdf")]);
-        assert_eq!(result_name(&two, false, false, false, true), "综述_合并");
-        assert_eq!(result_name(&two, false, true, false, false), "综述_选页");
-        assert_eq!(result_name(&one, false, false, false, true), "综述_整理");
-        assert_eq!(result_name(&one, true, false, false, true), "综述_压缩");
-        assert_eq!(result_name(&one, true, false, false, false), "综述_副本");
-        assert_eq!(result_name(&two, false, true, true, true), "综述_已签名");
-        assert!(result_name(&[(0, &format!("{}.pdf", "长".repeat(200)))], false, false, false, false).chars().count() < 70);
+        assert_eq!(result_name(&two, false, false, false), "综述_合并");
+        assert_eq!(result_name(&two, false, true, false), "综述_选页");
+        assert_eq!(result_name(&one, false, false, false), "综述_整理");
+        assert_eq!(result_name(&one, true, false, false), "综述_副本");
+        assert_eq!(result_name(&two, false, true, true), "综述_已签名");
+        assert!(result_name(&[(0, &format!("{}.pdf", "长".repeat(200)))], false, false, false).chars().count() < 70);
     }
 
     #[test]

@@ -32,7 +32,8 @@ lopdf = { version = "0.36", default-features = false }
 subsetter = { version = "0.2", default-features = false }
 ttf-parser = "0.25"
 # And the PNGs a Word file crops (`manuscript::read_word_pictures`).
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# TIFF and BMP are what a Word file or slides may hold (`shrink/office.rs`); the app has both already.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "bmp"] }
 # Word files are zip archives, packed with deflate (`docx.rs`); the PDF readers bring it along already.
 flate2 = "1"
 # Taking a letter apart for a text box exported into a PDF (`annotpdf.rs`), already in the tree through the PDF readers.

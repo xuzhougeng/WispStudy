@@ -164,9 +164,10 @@ pub enum Cmd {
     Written(crate::written::Do),
     /// PDF 模式 from the home page: files put together, their pages taken out of, turned, moved and saved (`pdf_mode.rs`).
     PdfMode(crate::pdf_mode::Do),
-    /// 工具 from the home page, and the files translated on the page of the second of them (`toolbox.rs`, `file_translate.rs`).
+    /// 工具 from the home page, and the files translated and those made smaller on the pages of two of them (`toolbox.rs`, `file_translate.rs`, `compress.rs`).
     Toolbox(crate::toolbox::Do),
     FileTranslate(crate::file_translate::Do),
+    Compress(crate::compress::Do),
     /// 默认 PDF 阅读器's button in 设置 › 通用 (`default_reader.rs`).
     BecomeDefaultReader,
     /// 所有对话: every conversation of the home side and of the libraries, on a page of its own (`talks.rs`).
@@ -1248,6 +1249,7 @@ impl Workspace {
             Cmd::PdfMode(what) => self.pdf_mode_do(what, window, cx),
             Cmd::Toolbox(what) => self.toolbox_do(what, window, cx),
             Cmd::FileTranslate(what) => self.file_translate_do(what, window, cx),
+            Cmd::Compress(what) => self.compress_do(what, window, cx),
             Cmd::BecomeDefaultReader => self.become_default_reader(cx),
             Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
@@ -3101,6 +3103,8 @@ impl Workspace {
             self.pdf_mode_up(window, cx);
         } else if self.file_translate_shown() {
             self.run(Cmd::FileTranslate(crate::file_translate::Do::Close), window, cx);
+        } else if self.compress_shown() {
+            self.run(Cmd::Compress(crate::compress::Do::Close), window, cx);
         } else if self.toolbox_shown() {
             self.run(Cmd::Toolbox(crate::toolbox::Do::Close), window, cx);
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Write && l.writing.seek.open) {

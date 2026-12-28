@@ -49,8 +49,11 @@ impl Render for Workspace {
         } else if self.file_translate.open {
             // 翻译 of 工具 (`file_translate.rs`), the same.
             self.render_file_translate(cx)
+        } else if self.compress.open {
+            // 压缩文档 of 工具 (`compress.rs`), the same.
+            self.render_compress(cx)
         } else if self.toolbox {
-            // 工具 (`toolbox.rs`): under both of its tools.
+            // 工具 (`toolbox.rs`): under each of its tools.
             self.render_toolbox(cx)
         } else {
             self.render_home(cx)
@@ -649,7 +652,7 @@ impl Workspace {
                                     // 写作 (`written.rs`): every manuscript, in a library or in none, and where a new one begins without a library. 
                                     .child(ui::ghost_button("home-written", Some("pen-line"), None).tooltip(ui::tip(t("写作"))).on_click(self.on(Cmd::Written(crate::written::Do::Open), cx)))
                                     // 工具 (`toolbox.rs`): what is done with files that need no library. The last of those that open something.
-                                    .child(ui::ghost_button("home-tools", Some("toolbox"), None).mr(px(8.)).tooltip(ui::tip(t("工具：PDF、翻译文档"))).on_click(self.on(Cmd::Toolbox(crate::toolbox::Do::Open), cx)))
+                                    .child(ui::ghost_button("home-tools", Some("toolbox"), None).mr(px(8.)).tooltip(ui::tip(t("工具：PDF、翻译文档、压缩文档"))).on_click(self.on(Cmd::Toolbox(crate::toolbox::Do::Open), cx)))
                                     // How the libraries are laid out, once there is one: the two ways side by side, the one in force lit.
                                     .when(!empty, |d| {
                                         let mut way = |id: &'static str, icon: &'static str, rows: bool, name: &'static str| div().id(id).flex().flex_none().items_center().justify_center().size(text_px(28.)).rounded(px(6.)).cursor_pointer().when(listed == rows, |d| d.bg(Theme::pressed())).hover(|s| s.bg(Theme::hover())).child(ui::icon(icon, 15., if listed == rows { Theme::text() } else { Theme::text_tertiary() })).tooltip(ui::tip(t(name))).on_click(self.on(Cmd::HomeList(rows), cx));
