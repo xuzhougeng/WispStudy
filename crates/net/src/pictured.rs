@@ -17,6 +17,8 @@ use wisp_core::figfind::{self, Sheet};
 use wisp_core::figref;
 use wisp_core::pdftext::{self, Ink};
 
+mod word;
+
 /// Pixels to a point a figure is cut at, and the longest a page is drawn.
 const SCALE: f32 = 2.5;
 const LONGEST: f32 = 4200.0;
@@ -39,6 +41,14 @@ pub fn is_picture(path: &Path) -> bool {
 
 pub fn is_pdf(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+pub fn is_docx(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx"))
+}
+
+pub fn is_paper(path: &Path) -> bool {
+    is_pdf(path) || is_docx(path)
 }
 
 /// A picture in the readings the engine wants.
@@ -88,7 +98,15 @@ pub fn find(files: &[(PathBuf, Source)], folder: &Path, tag: &str, said: &mut dy
         said(at, files.len(), &source.name);
         let mut source = Source { error: String::new(), ..source.clone() };
         let before = figures.len();
-        let read = if figures.len() >= MOST_FIGURES { Err(format!("图已经有 {MOST_FIGURES} 张，没有再读。")) } else if is_pdf(path) { pdf_figures(path, at, folder, tag, &mut source, &mut figures) } else { picture_figure(path, at, folder, tag, &mut figures) };
+        let read = if figures.len() >= MOST_FIGURES {
+            Err(format!("图已经有 {MOST_FIGURES} 张，没有再读。"))
+        } else if is_pdf(path) {
+            pdf_figures(path, at, folder, tag, &mut source, &mut figures)
+        } else if is_docx(path) {
+            word::figures(path, at, folder, tag, &mut source, &mut figures)
+        } else {
+            picture_figure(path, at, folder, tag, &mut figures)
+        };
         match read {
             Err(error) => source.error = error,
             Ok(()) if figures.len() == before => source.error = NO_FIGURE.into(),

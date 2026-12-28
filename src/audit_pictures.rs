@@ -1095,7 +1095,7 @@ impl Workspace {
             let source = Source { name: file_name(&path), from: path.display().to_string(), ..Default::default() };
             (path, source)
         }).collect();
-        let title = files.iter().find(|(path, _)| pictured::is_pdf(path)).or(files.first()).and_then(|(path, _)| path.file_stem()).map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
+        let title = files.iter().find(|(path, _)| pictured::is_paper(path)).or(files.first()).and_then(|(path, _)| path.file_stem()).map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
         let looking = lib.picturing.get_or_insert_with(|| Looking::new(Picturing::new(&title, vec![])));
         let first = looking.run.reading(files.iter().map(|(_, source)| source.clone()).collect());
         looking.drop_kept_choice();
@@ -1153,13 +1153,16 @@ impl Workspace {
         lk.list = ScrollHandle::new();
         let path = PathBuf::from(&lk.run.sources[at].from);
         if again { return cx.notify() }
-        if !pictured::is_pdf(&path) {
+        if !pictured::is_paper(&path) {
             let first = lk.run.figures.iter().find(|figure| figure.source == at).map(|figure| figure.id);
             if let Some(id) = first { lk.show(Row::Figure(id)) }
             return cx.notify();
         }
+        if pictured::is_docx(&path) && !lk.run.figures.iter().any(|figure| figure.source == at) { return cx.notify() }
         lk.file = Some(at);
         lk.stay();
+        // Word's page numbers locate pieces in the reader. Only PDFs have page images to take.
+        if pictured::is_docx(&path) { return cx.notify() }
         let (library, id, folder) = (lib.info.id.clone(), lk.run.id.clone(), lib.store.check_folder(&lk.run.id));
         let (said, heard) = async_channel::unbounded::<Leaf>();
         let work = cx.background_executor().spawn(async move {
@@ -1364,7 +1367,7 @@ impl Workspace {
             }
             Act::Frame(id) => return self.picture_want(Want::Panels(id), cx),
             Act::Whole(id) => {
-                let Some(figure) = lk.run.figure(id).filter(|figure| figure.page > 0 && !figure.whole) else { return };
+                let Some(figure) = lk.run.figure(id).filter(|figure| !figure.whole && can_take_page(&lk.run, figure)) else { return };
                 let want = Want::Page { source: figure.source, page: figure.page, instead: true };
                 return self.picture_want(want, cx);
             }
@@ -1872,7 +1875,10 @@ impl Workspace {
         let quiet = |words: &'static str| div().max_w(px(560.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(words).into_any_element();
         // Nothing went wrong: the person removed them all.
         let emptied = lk.run.sources.iter().all(|source| source.error.is_empty());
-        let line = if emptied { quiet(t("图都去掉了。撤销可以找回来；PDF 还可以点上面的文件，从它的页里重新勾。")) } else if none { quiet(t("没有自动找到图。点上面的文件看它的每一页，把有图的页勾上。")) } else { ui::error_line(&crate::i18n::reasons(&lk.run.error)).into_any_element() };
+        let line = if emptied { quiet(t("图都去掉了。撤销可以找回来；PDF 还可以点上面的文件，从它的页里重新勾。")) }
+            else if none && lk.run.sources.iter().any(has_pages) { quiet(t("没有自动找到图。点上面的文件看它的每一页，把有图的页勾上。")) }
+            else if none { quiet(t("没有找到嵌入的图片。可以添加图片文件，或添加数据表来对照正文。")) }
+            else { ui::error_line(&crate::i18n::reasons(&lk.run.error)).into_any_element() };
         let act = if lk.run.sources.iter().any(read_again) { ui::primary_button("picture-again", t("再读一次")).on_click(self.on(Cmd::Audit(Do::Picture(Act::Again)), cx)) } else if let Some(at) = lk.run.sources.iter().position(has_pages) { ui::primary_button("picture-pages", t("看每一页")).on_click(self.on(Cmd::Audit(Do::Picture(Act::File(at))), cx)) } else { ui::primary_button("picture-more", t("添加文件")).on_click(self.on(Cmd::Audit(Do::Files), cx)) };
         (page(line), Some(Foot::words(t("还没有可以比对的图").into(), act.into_any_element())))
     }
@@ -1959,7 +1965,7 @@ impl Workspace {
             .child(div().min_w_0().truncate().text_size(text_px(13.5)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ui::one_line(&figure_words(run, figure.id)))))
             .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(about))
             // The figure as it was cut is not what the page shows: the page in its place, or no figure at all.
-            .when(!lk.fixed() && figure.page > 0, |d| if figure.whole {
+            .when(!lk.fixed() && can_take_page(run, figure), |d| if figure.whole {
                 d.child(ui::ghost_button("picture-give-back", None, Some(t("不要这张图").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(tf!("从图里去掉（{}）；之后还能从这个文件的页里勾回来", "Takes it off the figures ({}); it can be ticked again among the file’s pages", remove_keys()))).on_click(self.on(Cmd::Audit(Do::Picture(Act::GiveBack(figure.id))), cx)))
             } else {
                 d.child(ui::ghost_button("picture-whole", None, Some(t("改用整页").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(t("图没有截全时：用这一页的全部内容代替在这一页上找到的图"))).on_click(self.on(Cmd::Audit(Do::Picture(Act::Whole(figure.id))), cx)))
@@ -2053,7 +2059,7 @@ impl Workspace {
                 }
             }
             if !lk.leaves_error.is_empty() { rows.push(ui::error_line(&crate::i18n::reasons(&lk.leaves_error)).into_any_element()) }
-            else if lk.leaves.len() < source.pages { rows.push(div().flex().flex_none().items_center().gap(px(6.)).px(px(6.)).text_size(text_px(11.5)).text_color(Theme::text_tertiary()).child(ui::spinner("picture-leaves", 11., Theme::accent())).child(tf!("画出各页 {} / {}", "Drawing the pages {} of {}", lk.leaves.len(), source.pages)).into_any_element()) }
+            else if lk.leaves.len() < source.pages && pictured::is_pdf(Path::new(&source.from)) { rows.push(div().flex().flex_none().items_center().gap(px(6.)).px(px(6.)).text_size(text_px(11.5)).text_color(Theme::text_tertiary()).child(ui::spinner("picture-leaves", 11., Theme::accent())).child(tf!("画出各页 {} / {}", "Drawing the pages {} of {}", lk.leaves.len(), source.pages)).into_any_element()) }
             return place(div().id("picture-figures").flex().track_scroll(&lk.list).p(px(8.)).gap(px(8.)).children(rows));
         }
         let (with, without) = lk.listed();
@@ -2368,6 +2374,10 @@ fn read_again(source: &Source) -> bool {
     !source.error.is_empty() && source.error != pictured::NO_FIGURE && Path::new(&source.from).is_file()
 }
 
+fn can_take_page(run: &Picturing, figure: &Figure) -> bool {
+    figure.page > 0 && run.sources.get(figure.source).is_some_and(|source| pictured::is_pdf(Path::new(&source.from)))
+}
+
 /// Whether a file nothing was found in has pages to look at and take from.
 fn has_pages(source: &Source) -> bool {
     (source.error.is_empty() || source.error == pictured::NO_FIGURE) && pictured::is_pdf(Path::new(&source.from)) && Path::new(&source.from).is_file()
@@ -2400,6 +2410,19 @@ mod tests {
         let figure = |page: usize| Figure { page, label: format!("Figure {page}"), ..Default::default() };
         run.found(vec![Source { name: "paper.pdf".into(), ..Default::default() }], vec![(figure(1), vec![]), (figure(2), vec![panel(true)]), (figure(3), vec![panel(false), panel(false)])]);
         Looking::new(run)
+    }
+
+    #[test]
+    fn a_word_figure_has_a_reader_page_but_no_pdf_page_to_take() {
+        let mut lk = looking();
+        lk.run.sources[0].from = "paper.DOCX".into();
+        let figure = &lk.run.figures[0];
+        assert!(!super::can_take_page(&lk.run, figure));
+        assert_eq!(super::figure_words(&lk.run, figure.id), "Figure 1");
+        lk.file = Some(0);
+        assert_eq!(lk.rows().len(), 3);
+        lk.run.sources[0].from = "paper.pdf".into();
+        assert!(super::can_take_page(&lk.run, figure));
     }
 
     #[test]

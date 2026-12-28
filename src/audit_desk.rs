@@ -17,7 +17,7 @@
 //! - the foot (`Foot`): the step's state at the left, its one button at the right.
 //!
 //! The files are the column's, not a module's (`Stuff`): they are dropped on it or picked in the system's panel
-//! (`audit_take`), and part themselves by kind. Tables are the tables', pictures the figures', and a PDF is both's:
+//! (`audit_take`), and part themselves by kind. Tables are the tables', pictures the figures', and a PDF or DOCX is both's:
 //! figures are looked for in it, and it is the paper the tables are held against. A file is added to those there, or
 //! taken away (its chip's ×), and only the module it concerns is at its choice again; what is there of the other files
 //! stays as the person left it. Where leads would go with that, the person is asked first.
@@ -217,8 +217,8 @@ fn why_words(why: &str) -> &'static str {
 /// The reasons `wisp_core::audit` gives for not ticking a table at first.
 pub(crate) const WHYS: [&str; 2] = ["没有成列的数字", "不到 3 行"];
 
-fn is_pdf(path: &Path) -> bool {
-    path.is_file() && pictured::is_pdf(path)
+fn is_paper(path: &Path) -> bool {
+    path.is_file() && pictured::is_paper(path)
 }
 
 pub(crate) fn file_name(path: &Path) -> String {
@@ -279,7 +279,7 @@ impl Workspace {
         let mut paper = |name: String, from: String| match stuff.iter_mut().find(|one| if from.is_empty() || one.from.is_empty() { one.name == name } else { one.from == from }) {
             Some(one) => {
                 one.paper = true;
-                // A PDF without a figure is the tables' paper all the same.
+                // A paper without a figure is the tables' paper all the same.
                 if one.error == pictured::NO_FIGURE { one.error.clear() }
             }
             None => stuff.push(Stuff { name, from, paper: true, ..Default::default() }),
@@ -306,18 +306,18 @@ impl Workspace {
         let (packed, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && wisp_core::archive::is_archive_name(path));
         for path in packed { self.audit_hand_in(path, window, cx) }
         if paths.is_empty() { return }
-        let (paths, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| crate::audit::is_table(path) || is_pdf(path) || path.is_file() && pictured::is_picture(path));
+        let (paths, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| crate::audit::is_table(path) || is_paper(path) || path.is_file() && pictured::is_picture(path));
         if !rest.is_empty() {
             let named = rest.iter().take(3).map(|path| file_name(path)).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
-            self.fail(tf!("没有收：{named}。这里收 PDF、图片（PNG、JPEG、TIFF）和数据表（Excel、CSV）。", "Not taken: {named}. PDFs, pictures (PNG, JPEG, TIFF) and tables (Excel, CSV) are taken here."), cx);
+            self.fail(tf!("没有收：{named}。这里支持论文（PDF、DOCX）、图片（PNG、JPEG、TIFF）和数据表（Excel、CSV）。", "Skipped {named}. Supported files include papers (PDF, DOCX), pictures (PNG, JPEG, TIFF) and tables (Excel, CSV)."), cx);
         }
         if paths.is_empty() { return }
         let (busy_pictures, busy_tables) = self.audit_busy();
         let tables = paths.iter().any(|path| crate::audit::is_table(path));
         let figures = paths.iter().any(|path| !crate::audit::is_table(path));
-        let paper = figures && paths.iter().any(|path| is_pdf(path)) && self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()).is_some_and(|ck| ck.run.pages == 0 && ck.run.pdf.is_empty());
+        let paper = figures && paths.iter().any(|path| is_paper(path)) && self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()).is_some_and(|ck| ck.run.pages == 0 && ck.run.pdf.is_empty());
         if figures && busy_pictures { return self.fail(t("图片这边还在做：等它做完，或者停下它，再添加文件。"), cx) }
-        if tables && busy_tables { return self.fail(t("数据这边还在做：等它做完，或者停下它，再添加文件。"), cx) }
+        if (tables || paper) && busy_tables { return self.fail(t("数据这边还在做：等它做完，或者停下它，再添加文件。"), cx) }
         let lost = self.audit_would_lose(figures, tables || paper);
         if lost > 0 {
             if let Some(lib) = self.lib.as_mut() { lib.audit_desk.held = paths }
@@ -340,8 +340,10 @@ impl Workspace {
         let mut again = vec![];
         for one in self.audit_stuff() {
             let Some(at) = paths.iter().position(|path| path.display().to_string() == one.from) else { continue };
-            // So is a picture whose figure was removed: handed in again, it is wanted again.
-            let empty = one.source.is_some_and(|at| !is_pdf(Path::new(&one.from)) && self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()).is_some_and(|lk| lk.run.figures.iter().all(|figure| figure.source != at)));
+            // A paper already used by the tables stays in place even if it has no readable pictures.
+            if one.paper { paths.remove(at); continue }
+            // A picture whose figure was removed is wanted again.
+            let empty = one.source.is_some_and(|at| !pictured::is_pdf(Path::new(&one.from)) && self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()).is_some_and(|lk| lk.run.figures.iter().all(|figure| figure.source != at)));
             if one.error.is_empty() && !empty { paths.remove(at); } else { again.push(one) }
         }
         for one in again.iter().rev() { self.audit_drop_now(one, cx) }
@@ -350,9 +352,9 @@ impl Workspace {
         let (tables, figures): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| crate::audit::is_table(path));
         let Some(lib) = self.lib.as_mut() else { return };
         let checked = lib.auditing.as_ref().map(|ck| ck.run.pages > 0 || !ck.run.pdf.is_empty());
-        // The paper the tables are held against: a PDF that came now, else one that was there for its figures.
-        let known = || lib.picturing.iter().flat_map(|lk| lk.run.sources.iter()).map(|source| PathBuf::from(&source.from)).find(|path| is_pdf(path));
-        let paper = figures.iter().find(|path| is_pdf(path)).cloned().or_else(known).filter(|_| checked != Some(true));
+        // Prefer a paper handed in now, then one already read for its figures.
+        let known = || lib.picturing.iter().flat_map(|lk| lk.run.sources.iter()).map(|source| PathBuf::from(&source.from)).find(|path| is_paper(path));
+        let paper = figures.iter().find(|path| is_paper(path)).cloned().or_else(known).filter(|_| checked != Some(true));
         lib.audit_desk.module = if figures.is_empty() { Module::Tables } else { Module::Pictures };
         lib.audit_desk.placed = true;
         if !figures.is_empty() { self.picture_add(figures, cx) }
@@ -363,7 +365,7 @@ impl Workspace {
     /// The conversation made for the check is called after the first file handed in: the paper's when there is one.
     fn audit_name(&mut self, paths: &[PathBuf], window: &mut Window) {
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.blank) else { return };
-        let Some(stem) = paths.iter().find(|path| is_pdf(path)).or(paths.first()).and_then(|path| path.file_stem()) else { return };
+        let Some(stem) = paths.iter().find(|path| is_paper(path)).or(paths.first()).and_then(|path| path.file_stem()) else { return };
         let name = libraries::draft_title(&stem.to_string_lossy());
         if !name.is_empty() { lib.info.name = name }
         lib.info.blank = false;
@@ -424,8 +426,8 @@ impl Workspace {
 
     /// The system's panel for files.
     fn audit_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let formats = wisp_core::table::FORMATS.iter().chain(pictured::PICTURES.iter()).map(|format| SharedString::from(*format)).chain(["pdf".into(), wisp_core::archive::EXTENSION.into()]).collect();
-        let picked = self.pick_paths(Pick::ChatFile, Choose::Files, t("选择论文的 PDF、图片和数据表，可以一起选"), Some(formats), cx);
+        let formats = wisp_core::table::FORMATS.iter().chain(pictured::PICTURES.iter()).map(|format| SharedString::from(*format)).chain(["pdf".into(), "docx".into(), wisp_core::archive::EXTENSION.into()]).collect();
+        let picked = self.pick_paths(Pick::ChatFile, Choose::Files, t("选择论文（PDF 或 DOCX）、图片和数据表，可以一起选"), Some(formats), cx);
         let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -710,7 +712,7 @@ impl Workspace {
         let chips: Vec<Stateful<Div>> = stuff.iter().enumerate().map(|(n, one)| {
             let busy = (one.source.is_some() && busy_pictures) || ((one.material.is_some() || one.paper || one.source.is_none()) && busy_tables);
             let bad = !one.error.is_empty();
-            let pages = one.source.is_some() && is_pdf(Path::new(&one.from));
+            let pages = one.source.is_some() && pictured::is_pdf(Path::new(&one.from)) && Path::new(&one.from).is_file();
             let says = [bad.then(|| crate::i18n::reasons(&one.error)), pages.then(|| t("点开只看这个文件：它的图，和没取的每一页").to_string())];
             let tip = std::iter::once(one.name.clone()).chain(says.into_iter().flatten()).collect::<Vec<_>>().join("\n");
             let on = one.source.is_some() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| lk.file() == one.source));
@@ -732,10 +734,10 @@ impl Workspace {
     fn audit_start_page(&self, module: Module, stuff: &[Stuff], width: f32, cx: &mut Context<Self>) -> Div {
         let read = (width - 40.).clamp(120., 860.);
         let (title, takes) = match (stuff.is_empty(), module) {
-            (true, _) => (t("把论文的 PDF、图片、数据表拖到这里"), t("PDF · PNG / JPEG / TIFF · Excel / CSV，可以一起给")),
-            (false, Module::Pictures) => (t("还没有图片：把论文的 PDF 或图片拖到这里"), "PDF · PNG / JPEG / TIFF"),
+            (true, _) => (t("把论文、图片和数据表拖到这里"), t("PDF / DOCX · PNG / JPEG / TIFF · Excel / CSV，可以一起给")),
+            (false, Module::Pictures) => (t("把 PDF、DOCX 或图片拖到这里"), "PDF / DOCX · PNG / JPEG / TIFF"),
             (false, Module::Tables) => (t("还没有数据表：把数据表拖到这里"), "Excel / CSV"),
-            (false, Module::Replot) => (t("把论文的 PDF 和它的原始数据表拖到这里"), "PDF · Excel / CSV"),
+            (false, Module::Replot) => (t("把论文（PDF 或 DOCX）和原始数据表拖到这里"), "PDF / DOCX · Excel / CSV"),
         };
         let says = |name: &'static str, says: &'static str| div().flex_1().min_w(px(240.)).flex().items_start().gap(px(10.)).text_size(text_px(12.5)).line_height(text_px(20.))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t(name)))
@@ -747,8 +749,8 @@ impl Workspace {
                     .child(div().text_center().text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(takes))
                     .child(div().pt(px(6.)).child(ui::secondary_button("audit-start-files", t("选择文件…")).on_click(self.on(Cmd::Audit(Do::Files), cx)))))
                 .child(div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(10.))
-                    .child(says("图片", "从 PDF 和图片里找出每张图和图里的照片，你确认哪些参与，再查重复使用和修改痕迹。"))
-                    .child(says("数据", "找出文件里的每张表，你勾选要查哪些，再按规则筛查数字。PDF 用来对照论文怎么交代数据。"))
+                    .child(says("图片", "从 PDF、DOCX 和图片中提取图和子图。你确认要查哪些，再检查重复使用和修改痕迹。"))
+                    .child(says("数据", "勾选 Excel 或 CSV 中要查的表，按规则筛查数字。可用 PDF 或 DOCX 对照论文中的数据说明。"))
                     .child(says("对图", "把每张图和它的原始数据配对，让模型用 Python 或 R 重算统计、重画图，再和图注、原图逐项对照。")))
                 .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t(wisp_core::audit::DISCLAIMER)))))
     }

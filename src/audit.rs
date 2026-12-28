@@ -378,8 +378,8 @@ impl Workspace {
         self.picture_like(cx);
     }
 
-    /// Table files handed to the column, and the paper's PDF when there is one the tables are not held against yet: a
-    /// check is made of them, or they are added to the one there. The PDF is taken in as the library's paper first,
+    /// Table files handed to the column, and a PDF or DOCX when the tables have no paper yet: a
+    /// check is made of them, or they are added to the one there. The document becomes a library paper first,
     /// unless the library holds it already (`audit_start` goes on once it is in).
     pub(crate) fn audit_tables_add(&mut self, tables: Vec<PathBuf>, pdf: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
@@ -395,17 +395,21 @@ impl Workspace {
         }
         let held = pdf.as_ref().is_none_or(|pdf| lib.store.paper_holding(pdf).ok().flatten().is_some());
         match pdf.filter(|_| !held) {
-            Some(pdf) => self.audit_take_pdf(library, pdf, cx),
+            Some(path) => self.audit_take_paper(library, path, cx),
             None => self.audit_start(cx),
         }
         cx.notify();
     }
 
-    /// The paper's PDF is read off the main thread and becomes the library's paper, as an import's does; what waits
+    /// The paper is read off the main thread and becomes the library's paper, as an import's does; what waits
     /// for it goes on then, whether or not its library is still on show.
-    fn audit_take_pdf(&mut self, library: String, path: PathBuf, cx: &mut Context<Self>) {
+    fn audit_take_paper(&mut self, library: String, path: PathBuf, cx: &mut Context<Self>) {
         let file = path.clone();
         let work = cx.background_executor().spawn(async move {
+            if wisp_net::pictured::is_docx(&file) {
+                let (record, pages) = wisp_core::flowing::taken(&file);
+                return (pages, record);
+            }
             let pages = wisp_core::fulltext::file_pages(&file);
             let front: Vec<String> = pages.iter().flatten().take(2).cloned().collect();
             // What a database has of the paper is worth a moment, not the whole of a slow network's: the tables wait for it.
@@ -428,7 +432,7 @@ impl Workspace {
     fn audit_start(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(Pending { plan, tables, pdf }) = lib.auditing.as_mut().and_then(|ck| ck.pending.take()) else { return };
-        // The paper is the one that holds the PDF handed in, whatever else the library holds.
+        // The paper is the one that holds the document handed in, whatever else the library holds.
         let paper = pdf.as_ref().and_then(|pdf| lib.store.paper_holding(pdf).ok().flatten()).and_then(|id| lib.papers.iter().find(|paper| paper.id == id)).map(|paper| (paper.id.clone(), paper.title.clone()));
         let script = paper.as_ref().and_then(|(id, title)| lib.store.paper_pages(id).ok().flatten().filter(|pages| pages.iter().map(|page| page.trim().len()).sum::<usize>() >= 400).map(|pages| Script::paged(title, &pages)));
         let (name, from) = pdf.as_ref().map_or_else(Default::default, |pdf| (file_name(pdf), pdf.display().to_string()));
@@ -897,7 +901,7 @@ impl Workspace {
         }
         match ck.showing() {
             Shown::Leads => {
-                if run.pages == 0 && !run.pdf.is_empty() { rows.push(quiet(t("这份 PDF 没有读出文字（多半是扫描件）：只核查了数据表，没有对照论文。").into()).into_any_element()) }
+                if run.pages == 0 && !run.pdf.is_empty() { rows.push(quiet(t("论文中可读取的文字不足，只核查了数据表。").into()).into_any_element()) }
                 // The model's part that did not come: what went wrong the same way several times is said once.
                 let mut failed: Vec<(Kind, &str, usize)> = vec![];
                 for step in run.steps.iter().filter(|step| matches!(step.kind, Kind::Read | Kind::Review) && step.state == State::Failed) {
@@ -930,7 +934,7 @@ impl Workspace {
 
     /// A page of the paper as a chip that opens the PDF at a sentence.
     fn audit_page_chip(&self, key: SharedString, page: usize, quote: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        div().id(key).flex().flex_none().items_center().h(text_px(20.)).px(px(6.)).rounded(px(5.)).border_1().border_color(Theme::line()).text_size(text_px(11.)).text_color(Theme::accent()).cursor_pointer().hover(|s| s.bg(Theme::hover())).tooltip(ui::tip(t("在 PDF 里打开这句话"))).child(tf!("第 {} 页", "Page {}", page)).on_click(self.on(Cmd::Audit(Do::Goto(page, quote)), cx))
+        div().id(key).flex().flex_none().items_center().h(text_px(20.)).px(px(6.)).rounded(px(5.)).border_1().border_color(Theme::line()).text_size(text_px(11.)).text_color(Theme::accent()).cursor_pointer().hover(|s| s.bg(Theme::hover())).tooltip(ui::tip(t("在论文中打开这句话"))).child(tf!("第 {} 页", "Page {}", page)).on_click(self.on(Cmd::Audit(Do::Goto(page, quote)), cx))
     }
 
     /// The files and the tables read of them, and what the rules say of what they looked at and did not do.

@@ -307,7 +307,7 @@ impl Workspace {
         *result = Figured { state: State::Working, folder: name, ..Default::default() };
         let (profile, runtime) = (self.settings.profile_for_or_default(Task::Chat), self.settings.plugin_runtime.clone());
         let (title, language) = (rp.run.title.clone(), rp.run.language.clone());
-        let missing = t("找不到这张图的图片：在「图片」里重新读入论文的 PDF。").to_string();
+        let missing = t("找不到这张图，请在「图片」里重新读入 PDF 或 DOCX。").to_string();
         rp.busy = true;
         rp.live.clear();
         let (id, halt) = (rp.run.id.clone(), rp.halt.clone());
@@ -393,7 +393,7 @@ impl Workspace {
         let read = (width - 40.).clamp(120., 860.);
         let (figures, tables) = (lib.picturing.as_ref().is_some_and(|lk| !lk.run.figures.is_empty()), lib.auditing.as_ref().is_some_and(|ck| !ck.run.materials.is_empty()));
         let wants = match (figures, tables) {
-            (false, _) => Some(t("先在「图片」里读入论文的 PDF：要对的是它的图。")),
+            (false, _) => Some(t("先在「图片」里读入论文的 PDF 或 DOCX。")),
             (true, false) => Some(t("先在「数据」里放进论文附带的原始数据表（source data）。")),
             _ if rp.run.pairs.is_empty() => Some(t("请为工作表选择对应的图。")),
             _ => None,
