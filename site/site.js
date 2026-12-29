@@ -1,5 +1,5 @@
 // Progressive enhancement for Wisp Study's project site (home, tutorial shelf,
-// and all 39 bilingual tutorials). Every page stays completely readable without
+// and all 41 bilingual tutorials). Every page stays completely readable without
 // this file; with it, readers gain full-site ⌘K search with verbatim arrival
 // highlights, a three-column tutorial shelf with ScrollSpy & figure index,
 // screenshot Lightbox, copyable code & section links, shelf/tool filtering,
@@ -47,7 +47,7 @@
     shelfOpen: 'All tutorials',
     shelfClose: 'Close tutorial list',
     // Search palette
-    searchPlaceholder: 'Search 39 tutorials, 328 sections, tools and FAQ…',
+    searchPlaceholder: 'Search 41 tutorials, 339 sections, tools and FAQ…',
     searchClear: 'Clear search',
     searchLoading: 'Loading index…',
     searchFailed: 'Search index is only available on the built site.',
@@ -66,7 +66,7 @@
     ],
     popular: ['Zotero', 'impact factor', 'Word track changes', 'MCP', 'mind map', 'citation check', 'no model', 'shortcuts'],
     // Three-column reading & TOC
-    allTutorials: 'ALL 39 TUTORIALS',
+    allTutorials: 'ALL 41 TUTORIALS',
     railFilter: 'Filter tutorials…',
     railEmpty: 'No matching tutorials',
     focusOn: 'Focus',
@@ -105,7 +105,7 @@
     shelfAll: 'All',
     shelfNoModel: 'No model needed',
     shelfShown: (n, total) => `Showing ${n} of ${total} tutorials`,
-    shelfFullSearch: 'Search inside all 328 sections',
+    shelfFullSearch: 'Search inside all 339 sections',
     shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 276 tutorial sections instead.`,
     shelfReset: 'Reset filter',
     // BYOK Web Assistant entry
@@ -119,8 +119,8 @@
       { num: 'I', name: 'Collect', range: [0, 6] },
       { num: 'II', name: 'Read', range: [6, 18] },
       { num: 'III', name: 'Organise', range: [18, 22] },
-      { num: 'IV', name: 'Write', range: [22, 30] },
-      { num: 'V', name: 'Follow', range: [30, 39] },
+      { num: 'IV', name: 'Write', range: [22, 32] },
+      { num: 'V', name: 'Follow', range: [32, 41] },
     ],
   } : {
     chip: label => '收录：' + label,
@@ -142,7 +142,7 @@
     toLight: '切换到浅色纸面',
     shelfOpen: '全部教程',
     shelfClose: '收起教程目录',
-    searchPlaceholder: '检索 39 篇教程、328 个小节、工具与问答…',
+    searchPlaceholder: '检索 41 篇教程、339 个小节、工具与问答…',
     searchClear: '清空搜索',
     searchLoading: '正在载入索引…',
     searchFailed: '检索索引需在构建后的站点中加载。',
@@ -160,7 +160,7 @@
       ['idea', '理念'],
     ],
     popular: ['Zotero', '影响因子', 'Word 修订', 'MCP', '思维导图', '引文核查', '不需要模型', '快捷键'],
-    allTutorials: '全部 39 篇教程',
+    allTutorials: '全部 41 篇教程',
     railFilter: '筛选教程…',
     railEmpty: '没有匹配的教程',
     focusOn: '专注阅读',
@@ -195,8 +195,8 @@
     shelfAll: '全部',
     shelfNoModel: '无需模型',
     shelfShown: (n, total) => `显示 ${n} / ${total} 篇教程`,
-    shelfFullSearch: '在 328 个小节正文里全文检索',
-    shelfEmptyText: q => `39 篇教程标题和简介里没有找到「${q}」，可以到全部 328 个小节正文里检索。`,
+    shelfFullSearch: '在 339 个小节正文里全文检索',
+    shelfEmptyText: q => `41 篇教程标题和简介里没有找到「${q}」，可以到全部 339 个小节正文里检索。`,
     shelfReset: '显示全部',
     askFab: '助手',
     askFabBusy: '回答中…',
@@ -207,8 +207,8 @@
       { num: '一', name: '收集', range: [0, 6] },
       { num: '二', name: '阅读', range: [6, 18] },
       { num: '三', name: '整理', range: [18, 22] },
-      { num: '四', name: '写作', range: [22, 30] },
-      { num: '五', name: '跟进', range: [30, 39] },
+      { num: '四', name: '写作', range: [22, 32] },
+      { num: '五', name: '跟进', range: [32, 41] },
     ],
   };
 
@@ -225,12 +225,14 @@
     ['ppt', 'pptx', '幻灯片', '组会', '汇报', 'slides', 'presentation'],
     ['听', '朗读', '语音', '播客', 'tts', 'listen', 'podcast', 'audio'],
     ['审稿', '审稿人', '挑刺', '投稿', 'referee', 'peer review'],
+    ['排名', '打分', '评分', '定级', '评委', 'ranking', 'score', 'reviewer'],
+    ['svg', 'png', '矢量图', '重画', '插图', 'vector', 'redraw', 'illustrator'],
     ['引文', '引用', '参考文献', '核查', '引文图', 'cited', 'citation', 'reference'],
     ['探索', '画布', '选题', 'explore', 'canvas'],
     ['归纳', '筛选', 'learn', 'screen', 'screening'],
     ['提取', '表格', '词条', 'extract', 'table', 'custom field'],
     ['综述', 'review', 'writing', '写作'],
-    ['ocr', '扫描', '识别', '压缩', '合并', '拆分', '删页', 'pdf', 'pages', 'compress'],
+    ['ocr', '扫描', '识别', '版面模型', '压缩', '转换', '转 word', '合并', '拆分', '删页', 'pdf', 'pages', 'compress'],
     ['翻译', '译文', '译成', '双语', '术语', 'word', 'ppt', 'docx', 'pptx', 'epub', 'translate', 'translation', 'bilingual', 'files'],
     ['mcp', 'cli', '命令行', 'claude', '终端', 'wisp', '自动更新', 'cron'],
     ['不需要模型', '无需模型', '离线', 'no model', 'offline'],
@@ -1486,7 +1488,7 @@
       if (box.top < 80 || box.bottom > innerHeight - 40) mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }));
 
-    // 4. Homepage 39 tutorials (.guides) — calm 5-phase tabbed showcase
+    // 4. Homepage 41 tutorials (.guides) — calm 5-phase tabbed showcase
     const guides = $('.guides');
     if (guides) {
       const guideLinks = $$('a', guides);

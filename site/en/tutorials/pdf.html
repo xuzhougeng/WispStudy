@@ -174,12 +174,34 @@
         <p>Choosing “植物单细胞转录组” says “Added to “植物单细胞转录组”.”; the tab stays and you read on, now in the library's paper. A tab you only glanced at and closed leaves nothing behind, as described below.</p>
         <aside class="note"><b>Tip</b>A PDF dropped on the home page still goes into reading mode in the main window (section 1). In v0.34.0 and earlier there is no reading window, and “Open With” too goes into reading mode in the main window.</aside>
 
+        <h3>Two papers side by side</h3>
+        <p>To hold two PDFs against each other you no longer need two windows, since v0.46.0. Drag a tab down onto the left or the right half of the page. That half lights up and says “Drop to split left” or “Drop to split right”:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/pdf-14-drag.jpg" width="1372" height="870" loading="lazy" alt="The reading window: protocol-comparison is being read, the tab nitrogen-atlas has been dragged onto the page, and the left half is covered in light blue with the words Drop to split left.">
+          <figcaption><b>Figure 11.</b> The tab goes to the half you drop it on.</figcaption>
+        </figure>
+
+        <p>Drop it, and each paper has one half:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/pdf-15-split.jpg" width="1372" height="870" loading="lazy" alt="The same reading window in two halves: nitrogen-atlas on the left with a blue line at its top, protocol-comparison on the right, each with its own scroll bar; Exit split view at the top right.">
+          <figcaption><b>Figure 12.</b> The blue line at the top marks the current side; page number, zoom and find follow it.</figcaption>
+        </figure>
+
+        <ul>
+          <li>Each side scrolls and zooms on its own. Click a side and the toolbar works on that one.</li>
+          <li>Instead of dragging, right-click a tab and choose “Split left” or “Split right”.</li>
+          <li>Another tab dragged onto a half replaces only that half. Drag a tab that is on show to the other side and the two change places.</li>
+          <li>“Exit split view” at the top right keeps the current paper; the other stays among the tabs.</li>
+        </ul>
+
         <h3>Several at once</h3>
         <p>Open several PDFs together and they go to the “PDF” page of “Tools”, with every page in the grid. To read one of them, click its name and choose “Read”:</p>
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-10-several.jpg" width="1372" height="870" loading="lazy" alt="The PDF page with three files: Wang 2026 maize ligule.pdf, 17 pages; Zha 2023 rice leaf sheath.pdf, 13 pages; Chau 2025 marker groups.pdf, 11 pages. The menu under the first name: Read, Show in Finder, Remove. Below, the grid of their pages; the foot says 41 pages · originals 27.3 MB.">
-          <figcaption><b>Figure 11.</b> Three PDFs opened together. Click a file's name and choose “Read” for reading mode, or merge and split them right here.</figcaption>
+          <figcaption><b>Figure 13.</b> Three PDFs opened together. Click a file's name and choose “Read” for reading mode, or merge and split them right here.</figcaption>
         </figure>
 
         <p>What else this page does is in <a href="pages.html">Put your PDFs in order</a>.</p>
@@ -211,7 +233,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-08-marks.jpg" width="1372" height="867" loading="lazy" alt="Page 1 of the maize ligular region paper in reading mode, Fit page · 69%: one sentence of the abstract highlighted in yellow, the next underlined in blue, a sticky-note icon in the margin by the top right of the abstract, and a yellow text box in the empty left column reading BR → adaxial cell elongation → larger leaf angle. On the right the open “Annotations (4)” list: Page 1 · Highlight, Page 1 · Underline, Page 1 · Text box, Page 1 · Note (Starting point: a single-nucleus atlas of the ligular region), each with Locate, Note or Text, and Delete on its right; at the bottom of the list a green “Export PDF with annotations…”.">
-          <figcaption><b>Figure 12.</b> The four marks and the “Annotations” list. The way to export is at the bottom of the list.</figcaption>
+          <figcaption><b>Figure 14.</b> The four marks and the “Annotations” list. The way to export is at the bottom of the list.</figcaption>
         </figure>
 
         <p>Click “Export PDF with annotations…” and choose where to save it. The message at the top reads “Exported the PDF with 4 marks to …”, followed by the file's path. According to the feature description, the same entry is in the “⋯” menu when the toolbar has no room for it, and in the right-click menu of the PDF file's row; the latter was seen in this run on a file row unfolded in the list. What is exported is the file on show: the main text, or one of the attachments.</p>
@@ -219,7 +241,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-09-exported.jpg" width="1372" height="1028" loading="lazy" alt="The top half of page 1 of the exported PDF, drawn by PyMuPDF: the title and authors, the same sentence of the abstract highlighted in yellow, the next underlined in blue, a yellow sticky-note icon in the margin, and in the left column a text box with yellow fill and border reading BR → adaxial cell elongation → larger leaf angle.">
-          <figcaption><b>Figure 13.</b> The exported file opened in another program: the highlight, underline, note and text box are all there, in the colours they have in Wisp Study.</figcaption>
+          <figcaption><b>Figure 15.</b> The exported file opened in another program: the highlight, underline, note and text box are all there, in the colours they have in Wisp Study.</figcaption>
         </figure>
 
         <p>Reading the file's annotations back with PyMuPDF: page 1 holds 4 standard PDF annotations, of the types Highlight, Underline, Text (the note) and FreeText (the text box). The note's content is the sentence written in it, and the text box's content is the words in the box. The exported file still has 17 pages and all 239 links of the original; the original in the library was not touched (in the Chinese run its checksum was the same before and after).</p>
@@ -230,7 +252,7 @@
         <h2>Recap</h2>
         <ul>
           <li>Drag a PDF onto the home page and you go straight into reading mode. A DOI on the first page is looked up in the background to complete the title and authors.</li>
-          <li>A PDF opened with “Open With › Wisp Study” is read in a reading window of its own, a tab each, and the main window stays as it was and does not come up with it; to ask about it, click “Main window”.</li>
+          <li>A PDF opened with “Open With › Wisp Study” is read in a reading window of its own, a tab each; drag a tab to the left or right half to see two side by side. The main window stays as it was and does not come up with it; to ask about it, click “Main window”.</li>
           <li>A PDF that is in no library sits in a conversation named after it. If you marked it or asked about it, you find it under “Recent conversations”; one you only looked at leaves nothing behind.</li>
           <li>Several opened at once go to the “PDF” page. To open PDFs with a double click, make Wisp Study the default PDF reader in “Settings › General”.</li>
           <li>When it is worth keeping, click the book with a plus at the top right and choose a library, or make a new one. The PDF, annotations, reading position and what you asked go along, and you read on. If the library already has the paper, “Append” adds to the record there.</li>
@@ -260,7 +282,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> Figures 1–8 and the steps of sections 1 to 4 come from a run on December 4, 2026 with v0.29.0, with the English interface and no model set up. Figures 12 and 13 come from a run on November 24, 2026 with v0.19.0, with the English interface, on a library of 40 papers, “Plant single-cell transcriptomics”; no model was used, and Figure 13 is page 1 of the exported file drawn by PyMuPDF. Figure 11 and the steps of section 5 from “Several at once” on come from a run on December 2, 2026 with v0.27.0; no model was used. Figures 9 and 10 and the reading window at the start of section 5 come from a run on December 11, 2026 with v0.35.0 and show the Chinese interface: “植物单细胞转录组” was 30 papers found in PubMed that day, the two PDFs are open-access papers, “Open With” was simulated in a development build, and no model was used. Adding to a library and closing a tab were tried; “Main window” and <kbd>Ctrl</kbd> + <kbd>Tab</kbd> follow the description of the feature. “Overwrite”, and that what you asked goes along, are told from the description of the feature and were not tried here; of “New library…” only the dialog was looked at. The text uses the labels of the English interface (Settings › General › Interface language).</p>
+      <p><b>About this tutorial.</b> Figures 1–8 and the steps of sections 1 to 4 come from a run on December 4, 2026 with v0.29.0, with the English interface and no model set up. Figures 14 and 15 come from a run on November 24, 2026 with v0.19.0, with the English interface, on a library of 40 papers, “Plant single-cell transcriptomics”; no model was used, and Figure 15 is page 1 of the exported file drawn by PyMuPDF. Figure 13 and the steps of section 5 from “Several at once” on come from a run on December 2, 2026 with v0.27.0; no model was used. Figures 9 and 10 and the reading window at the start of section 5 come from a run on December 11, 2026 with v0.35.0 and show the Chinese interface: “植物单细胞转录组” was 30 papers found in PubMed that day, the two PDFs are open-access papers, “Open With” was simulated in a development build, and no model was used. Adding to a library and closing a tab were tried; “Main window” and <kbd>Ctrl</kbd> + <kbd>Tab</kbd> follow the description of the feature. Figures 11 and 12 come from a run on December 29, 2026 with v0.46.0; the two PDFs are short papers written for the demo with invented data. Dragging a tab and zooming each side were tried; splitting by right-click, replacing a half, changing places and “Exit split view” follow the description of the feature. “Overwrite”, and that what you asked goes along, are told from the description of the feature and were not tried here; of “New library…” only the dialog was looked at. The text uses the labels of the English interface (Settings › General › Interface language).</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/svg.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/svg.html">
+<title>把旧图重画成矢量图 · Wisp Study 教程</title>
+<meta name="description" content="源文件找不到了，只剩一张 PNG：让模型照着重画成文字和线条都能改的 SVG，看每一轮的结果，什么时候停，画完怎样核对。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/svg.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>写作</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 32　·　写作</p>
+    <h1>把旧图重画成能改的矢量图：图片转 SVG</h1>
+    <p class="lead">审稿人要求换一个标注，可是这张图的源文件找不到了，只剩一张 PNG。「图片转 SVG」让模型照着它重画一张矢量图：文字还是文字，柱子、线条和点各是各的图形，可以在 Illustrator、Inkscape 或 PowerPoint 里接着改。这一篇重画一张统计图和一张流程图，看模型一轮一轮怎么改、什么时候停，再说画完要核对什么。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>一张双面板统计图、一张实验流程图，都只剩 PNG，投稿前要改标注。</dd></div>
+      <div><dt>需要</dt><dd>v0.46.0 或以后的版本；一个能看图的模型。</dd></div>
+      <div><dt>用时</dt><dd>约 5 分钟，取决于模型：本例快的不到一分钟，慢的一分钟左右一轮。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">放进图片，点「开始」</a></li>
+        <li><a href="#s2">看它一轮一轮地改</a></li>
+        <li><a href="#s3">在对话里用 /svg，随时停</a></li>
+        <li><a href="#s4">画完核对什么</a></li>
+        <li><a href="#s5">选模型，和费用</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>放进图片，点「开始」</h2>
+        <p>首页右上角铅笔旁边的工具箱是「工具」，点开「图片转 SVG」。把图片拖进来，或者点「添加图片」；从别处复制的图，在这一页按 <kbd>⌘</kbd> + <kbd>V</kbd>（Windows 上是 <kbd>Ctrl</kbd> + <kbd>V</kbd>）。选好模型和最多几轮，点「开始」，图片这时才发给模型。</p>
+        <p>本例是一张根毛长度的双面板图，用的是 Claude Sonnet 5.6。不到一分钟就画好了：</p>
+
+        <figure class="shot">
+          <img src="../img/t/svg-01-done.jpg" width="1372" height="870" loading="lazy" alt="「图片转 SVG」页：模型 claude/claude-sonnet-5-6，最多 6 轮；Fig2_root-hair 一行写着打勾的 Fig2_root-hair.svg，4 KB；下面两张小图，左边「原图」，右边蓝框「第 1 轮 · 96% 已保存这一版」。">
+          <figcaption><b>图 1</b>　第一轮就有 96% 的相似度，模型看不出差别，没有再画下去。</figcaption>
+        </figure>
+        <p>结果 <code>Fig2_root-hair.svg</code> 存在原图旁边，原图不动；粘贴进来的图存在「文档」文件夹。上面是原图，下面是重画的：</p>
+
+        <figure class="shot">
+          <img src="../img/t/svg-02-compare.jpg" width="1000" height="934" loading="lazy" alt="上下两张几乎一样的双面板图。a 是四根柱子的根毛长度，带误差线和 P = 0.0013；b 是低磷和对照两条折线。上面是原来的 PNG，下面是重画的 SVG。">
+          <figcaption><b>图 2</b>　上：原来的 PNG。下：重画的 SVG，在浏览器里打开。</figcaption>
+        </figure>
+        <p>用文本编辑器打开这个 SVG，里面的「OE-7」「P = 0.0013」都是可以直接改的文字，四根柱子是四个矩形。</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>看它一轮一轮地改</h2>
+        <p>图复杂一些，一轮就不够了。模型每画完一版，程序把它渲染出来，和原图比，再把差得最多的地方放大给模型看，让它只改那几处。换一张单细胞核的流程图，还是 Sonnet，画了五轮：</p>
+
+        <figure class="shot">
+          <img src="../img/t/svg-03-rounds.jpg" width="1372" height="870" loading="lazy" alt="workflow 这张图的六张小图：原图，第 1 轮 91%，第 2 轮 94%，第 3 轮 94%，第 4 轮 95%，第 5 轮 95%，最后一张是蓝框，写着「已保存这一版」。">
+          <figcaption><b>图 3</b>　从 91% 到 95%。每一轮都留着，点开看大图。</figcaption>
+        </figure>
+        <p>百分比是和原图的相似度。比上一轮差的会退回，保存的总是最像的那一版。几张图可以一起放进来，依次画；离开这一页，它也接着画。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>在对话里用 /svg，随时停</h2>
+        <p>正在和助手说话时，不用换页：粘贴一张图片，输入 <code>/svg</code>，后面可以写要求。本例写的是：</p>
+        <blockquote><cite>提问</cite><p>/svg 字体用 Arial</p></blockquote>
+        <p>同一张流程图，这次用 DeepSeek 的 deepseek-flash。每一轮的图就显示在这一步下面：</p>
+
+        <figure class="shot">
+          <img src="../img/t/svg-04-stop.jpg" width="1372" height="870" loading="lazy" alt="对话里：上面是带图的提问「/svg 字体用 Arial」；下面「图片转 SVG：附图 1 · 字体用 Arial」旁边是按钮「停止，用最像的一版」，写着「正在画第 5 轮…」；四张小图：第 1 轮 59%，第 2 轮 61%，第 3 轮 59% 变差了，已退回，第 4 轮 61%。">
+          <figcaption><b>图 4</b>　四轮之后还在 61% 上下。第 3 轮变差了，已经退回。</figcaption>
+        </figure>
+        <p>连着两三轮都不见长进，再等也没有意思，点「停止，用最像的一版」。停下的只是画图：文件照样写好，助手接着告诉你存在哪里、哪几处要核对。</p>
+        <p>也可以不粘贴，在 <code>/svg</code> 后面写本机图片的路径，或者图片库里那张图的标题。</p>
+        <aside class="note"><b>提示</b>要停的是画图，就点这个按钮；输入框里的停止按钮停掉的是整个回答。两种停法，已经画出来的那一版都会保存。</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>画完核对什么</h2>
+        <p>相似度告诉你像不像，不告诉你对不对。把流程图的原图和两个结果排在一起看：</p>
+
+        <figure class="shot">
+          <img src="../img/t/svg-05-three.jpg" width="1200" height="1280" loading="lazy" alt="三张单细胞核流程图：最上面是原图，根尖、细胞核、液滴、测序、细胞类型五步；中间是 Sonnet 重画的，几乎一样；最下面是 deepseek-flash 重画的，测序那一步的读段只有 5 条，长短也不同，液滴和细胞核的大小有出入，「Cell types」紧挨着 UMAP 1。">
+          <figcaption><b>图 5</b>　从上到下：原图，Sonnet 5.6（95%），deepseek-flash（61%）。</figcaption>
+        </figure>
+        <p>最下面那张乍看也像，文字也一个没错，可是「测序」那一步原图有六条读段，它画了五条，紫色的条形码也长短不一。示意图里这无伤大雅，换成统计图，就是少了一个数据点。所以：</p>
+        <ol>
+          <li><b>数一数</b>：柱子、点、线、分组，各有几个，和原图是不是一样多。</li>
+          <li><b>对数值</b>：本例第一张图，四根柱子按纵轴的刻度读，是 212、64、131 和 356 µm，和原图差不到一个像素。</li>
+          <li><b>读文字</b>：基因名、单位、P 值、上下标，一个一个看。</li>
+        </ol>
+        <aside class="note warn"><b>注意</b>重画出来的是图，不是数据。手里还有原始数据的，从数据重新作图更可靠。显微照片、凝胶这类照片画不成，也不该这样重画。</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>选模型，和费用</h2>
+        <p>像不像，主要看模型。同一张流程图，Sonnet 画五轮不到七十秒，95%；deepseek-flash 画四轮将近三分钟，61%。每一轮都是一次带图的请求，按你自己那家服务的价格计费，轮数越多越贵。</p>
+        <ul>
+          <li>先用手头能看图的模型里最强的那个，最多 6 轮；几轮不见长进，换个模型试试。</li>
+          <li>图太满时，先裁成几张，分开画。</li>
+        </ul>
+        <p>命令行里是同一件事：</p>
+        <figure class="code">
+          <figcaption>命令行</figcaption>
+<pre><code><span class="p">$</span> wisp picture_to_svg --image fig2.png --output fig2.svg --rounds 6</code></pre>
+        </figure>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>首页「工具 › 图片转 SVG」：拖进、选择或粘贴图片，点「开始」。对话里粘贴图片，输入 <code>/svg</code>，后面写要求。</li>
+          <li>每一轮的图和相似度都看得到，变差的自动退回，保存的是最像的一版。</li>
+          <li>不见长进就点「停止，用最像的一版」，已经画出来的不会丢。</li>
+          <li>核对三样：数目、数值、文字。文字全对，图形也可能少一个。</li>
+          <li>写论文时怎样给图配说明、放进稿件，见<a href="write.html">写论文</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="panel.html"><small>上一篇 · 31</small><strong>给几篇稿件排个先后</strong></a>
+    <a class="next" href="follow.html"><small>下一篇 · 33</small><strong>跟进新文献</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#图片转-svg">功能详解：图片转 SVG</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 29 日在 macOS 上用 v0.46.0 的一次实际操作，由脚本完成，模型经由本机的一个模型网关调用。两张图是为这篇教程做的，图里的数据是虚构的。相似度是程序算的，每个模型、每张图只跑了一次，再跑一次会有出入。图 2 和图 5 是把 SVG 在 Chrome 里打开后截的；没有在 Illustrator、Inkscape 或 PowerPoint 里打开过。放图片时没有经过系统的选文件窗口，也没有真的按粘贴键；在 <code>/svg</code> 后面写路径或标题、裁开分画、命令行照的是功能说明，本例没有试。</p>
+      <p><b>重画的图也要核对</b>　投稿前对照原图，把数目、数值和文字看一遍。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>
