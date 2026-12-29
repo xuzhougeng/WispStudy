@@ -6,7 +6,8 @@
 //!
 //! Nothing is stored for it but which of the three ways was last chosen (`Settings::reading_nav`): it follows from
 //! `Library::reading`, the PDF tab and no papers kept beside (`Workspace::immersed`). 提问 and 信息 in reading mode and
-//! papers side by side keep their header and bars, and so does the PDF where 版面 has them stay (`Library::bars`). The headings are `wisp_core::pdfnav`.
+//! papers side by side keep their header and bars, and so does the PDF where 版面 has them stay (`Library::bars`). The headings are `wisp_core::pdfnav`,
+//! their rows the viewer's (`pdf/contents.rs`).
 
 use crate::app::{Cmd, Library, Tab, Talk, Workspace};
 use crate::i18n::t;
@@ -101,9 +102,6 @@ pub struct Immersed {
     talked: bool,
     /// The headings of the files read so, none while a file is being read for them.
     headings: HashMap<String, Option<Arc<Vec<Heading>>>>,
-    /// The heading last gone to, and the place that was: it is the one read, also where a page of two columns has others above it.
-    went: Option<(usize, (usize, f32))>,
-    nav_scroll: UniformListScrollHandle,
 }
 
 impl Immersed {
@@ -366,10 +364,7 @@ impl Workspace {
                 self.immersed_nav_shown(cx);
             }
             Do::Heading(n) => {
-                let Some((pdf, heading)) = self.lib.as_ref().and_then(|lib| Some((lib.pdf.clone()?, self.headings_shown(cx)?.get(n)?.clone()))) else { return };
-                pdf.update(cx, |pdf, cx| pdf.go_to_place(heading.page, heading.top, cx));
-                let place = pdf.read(cx).place();
-                if let Some(lib) = self.lib.as_mut() { lib.immersed.went = Some((n, place)) }
+                if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.go_to_heading(n, cx)) }
             }
         }
         cx.notify();
@@ -386,12 +381,16 @@ impl Workspace {
         if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { self.headings_of(&pdf, cx); }
     }
 
-    /// The headings of the file a viewer shows; none while they are being read, which the first asking begins. What waits
+    /// The headings of the file a viewer shows, which has them from here on too (`PdfView::set_headings`); none while they are being read, which the first asking begins. What waits
     /// for them (`viewers::MapWait`) goes on when they are there.
     pub(crate) fn headings_of(&mut self, view: &Entity<PdfView>, cx: &mut Context<Self>) -> Option<Arc<Vec<Heading>>> {
         let lib = self.lib.as_mut()?;
         let (file, path) = { let pdf = view.read(cx); (pdf.resource_id().to_string(), pdf.path().to_path_buf()) };
-        if let Some(known) = lib.immersed.headings.get(&file) { return known.clone() }
+        if let Some(known) = lib.immersed.headings.get(&file) {
+            let known = known.clone();
+            if let Some(headings) = &known { view.update(cx, |pdf, cx| pdf.set_headings(headings.clone(), cx)) }
+            return known;
+        }
         lib.immersed.headings.insert(file.clone(), None);
         let library = lib.info.id.clone();
         let read = cx.background_executor().spawn(async move { std::fs::read(path).map(|data| pdfnav::of_file(data, HEADING_PAGES)).unwrap_or_default() });
@@ -401,7 +400,9 @@ impl Workspace {
                 // A library kept off screen for the reading window has its headings too.
                 this.in_library(&library, cx, |this, cx| {
                     let Some(lib) = this.lib.as_mut() else { return };
-                    lib.immersed.headings.insert(file.clone(), Some(Arc::new(headings)));
+                    let headings = Arc::new(headings);
+                    lib.immersed.headings.insert(file.clone(), Some(headings.clone()));
+                    for view in lib.views_of(&file, cx) { view.update(cx, |pdf, cx| pdf.set_headings(headings.clone(), cx)) }
                     this.immersed_nav_shown(cx);
                     this.map_waiting(&file, cx);
                     cx.notify();
@@ -419,14 +420,6 @@ impl Workspace {
         }
     }
 
-    /// The heading read under: the one gone to while the page is still there, else the one over the upper part of the view.
-    fn heading_read(&self, headings: &[Heading], cx: &App) -> Option<usize> {
-        let lib = self.lib.as_ref()?;
-        let place = lib.pdf.as_ref()?.read(cx).place();
-        if let Some((n, at)) = lib.immersed.went && at == place && n < headings.len() { return Some(n) }
-        pdfnav::at(headings, place.0 + 1, place.1 + 90.)
-    }
-
     /// The way through the paper comes: at where the paper is read.
     fn immersed_nav_shown(&mut self, cx: &mut Context<Self>) {
         let way = self.nav_way(cx);
@@ -434,9 +427,7 @@ impl Workspace {
         match way {
             Way::Pages => if let Some(pdf) = lib.pdf.clone() { pdf.update(cx, |pdf, _| pdf.show_page_column()) },
             Way::Figures => if let Some(pdf) = lib.pdf.clone() { pdf.update(cx, |pdf, _| pdf.show_figure_column()) },
-            Way::Headings => if let Some(headings) = self.headings_shown(cx) && let Some(n) = self.heading_read(&headings, cx) {
-                lib.immersed.nav_scroll.scroll_to_item(n, ScrollStrategy::Center);
-            },
+            Way::Headings => if let Some(pdf) = lib.pdf.clone() { pdf.update(cx, |pdf, _| pdf.show_heading_column()) },
         }
     }
 
@@ -504,36 +495,13 @@ impl Workspace {
         let choice = crate::settings::segmented("immersed-nav", ways.into_iter().map(|(label, way)| (label, Cmd::Immersed(Do::Way(way)))).collect(), chosen, self, cx).into_any_element();
         let head = div().flex().flex_none().items_center().justify_between().h(text_px(crate::detail::BAR_H)).px(px(12.)).border_b_1().border_color(Theme::line()).text_size(text_px(12.)).child(choice)
             .when(count > 0, |d| d.child(div().text_color(Theme::text_tertiary()).child(format!("{page} / {count}"))));
-        let list = match headings.filter(|_| way == Way::Headings) {
-            Some(headings) => {
-                let here = self.heading_read(&headings, cx);
-                let scroll = self.lib.as_ref().map(|lib| lib.immersed.nav_scroll.clone()).unwrap_or_default();
-                let rows = uniform_list("immersed-headings", headings.len(), cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                    range.map(|n| {
-                        let heading = &headings[n];
-                        let here = here == Some(n);
-                        let inset = 12. + 14. * (heading.level.clamp(1, 4) - 1) as f32;
-                        let title = ui::one_line(&heading.title);
-                        let room = width - inset - 8. - 12. - 30.;
-                        let cut = ui::text_width(&title, text_px(13.), window) > room;
-                        div().id(("immersed-heading", n)).w_full().h(text_px(30.)).flex().items_center().gap(px(8.)).pl(px(inset)).pr(px(12.)).cursor_pointer().text_size(text_px(13.))
-                            .text_color(if here { Theme::accent() } else if heading.level <= 1 { Theme::text() } else { Theme::text_secondary() })
-                            .when(heading.level <= 1 || here, |d| d.font_weight(FontWeight::MEDIUM))
-                            .hover(|s| s.bg(Theme::hover()))
-                            .when(cut, |d| d.tooltip(ui::tip(title.clone())))
-                            .on_click(this.on(Cmd::Immersed(Do::Heading(n)), cx))
-                            .child(div().flex_1().min_w_0().truncate().child(title))
-                            .child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(heading.page.to_string()))
-                            .into_any_element()
-                    }).collect::<Vec<_>>()
-                })).track_scroll(scroll.clone()).size_full().py(px(6.));
-                div().size_full().relative().child(rows).child(crate::scrollbar::scrollbar("immersed-headings-bar", scroll)).into_any_element()
-            }
-            None => match self.lib.as_ref().and_then(|lib| lib.pdf.clone()) {
-                Some(pdf) if way == Way::Figures => pdf.update(cx, |pdf, cx| pdf.figure_column(width, cx)),
-                Some(pdf) => pdf.update(cx, |pdf, cx| pdf.page_column(cx)),
-                None => div().into_any_element(),
-            },
+        let list = match self.lib.as_ref().and_then(|lib| lib.pdf.clone()) {
+            Some(pdf) => pdf.update(cx, |pdf, cx| match way {
+                Way::Headings => pdf.heading_column(width, cx),
+                Way::Pages => pdf.page_column(cx),
+                Way::Figures => pdf.figure_column(width, cx),
+            }),
+            None => div().into_any_element(),
         };
         let panel = Self::side_panel(strip, width).left_0().border_r_1().child(head).child(div().flex_1().min_h_0().child(list));
         ui::fade_in("immersed-nav-in", panel).into_any_element()

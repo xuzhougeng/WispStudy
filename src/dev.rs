@@ -2499,6 +2499,12 @@ impl Workspace {
                     if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.open_finder(Some(arg.to_string()), false, window, cx)) }
                     None
                 }
+                // `pdfcontents`: 目录 of the PDF on show, on or off; `pdfcontents:<n>` goes to the n-th heading (from 0).
+                "pdfcontents" if arg.is_empty() => Some(Cmd::PdfContents),
+                "pdfcontents" => {
+                    if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.go_to_heading(arg.parse().unwrap_or(0), cx)) }
+                    None
+                }
                 // `pdfoverview`: 页面总览 of the PDF on show, on or off.
                 "pdfoverview" => Some(Cmd::PdfOverview),
                 // `pdfturn`: the page read in the PDF on show a quarter turn clockwise, as the bar's button turns it.

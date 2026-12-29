@@ -495,6 +495,8 @@ pub enum Cmd {
     PdfTrim,
     /// 页面颜色 of every PDF: a key of `page_color::CHOICES`.
     PdfColor(String),
+    /// 目录 of the PDF on show, on or off: its headings at the left of the pages, to go to one.
+    PdfContents,
     /// 页面总览 of the PDF on show, on or off: all its pages small, to go to one.
     PdfOverview,
     /// The find bar of the PDF on show: opened with the keyboard in it, or put away.
@@ -2166,6 +2168,9 @@ impl Workspace {
             Cmd::PdfTurn => {
                 if let Some(pdf) = self.lib.as_ref().filter(|lib| lib.tab == Tab::Pdf || lib.split).and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.turn_page(None, cx)) }
             }
+            Cmd::PdfContents => {
+                if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.toggle_contents(cx)) }
+            }
             Cmd::PdfOverview => {
                 if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.toggle_overview(cx)) }
             }
@@ -3087,6 +3092,9 @@ impl Workspace {
         } else if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()).filter(|pdf| pdf.read(cx).overview_open()) {
             // 页面总览 was opened from the bar, so the viewer need not have the keyboard: it is put away before the paper is.
             pdf.update(cx, |pdf, cx| pdf.toggle_overview(cx));
+        } else if let Some(pdf) = self.lib.as_ref().filter(|lib| lib.pdf_on_show()).and_then(|lib| lib.pdf.clone()).filter(|pdf| pdf.read(cx).contents_over()) {
+            // 目录 over the pages of a narrow pane likewise; beside them it hides nothing and stays.
+            pdf.update(cx, |pdf, cx| pdf.toggle_contents(cx));
         } else if self.home.open && self.home.pastes.iter().any(|p| p.preview_open) {
             for paste in &mut self.home.pastes { paste.preview_open = false }
         } else if (self.lib.is_none() && self.home.open || self.in_draft() && self.home.listing) && self.talks_searching(cx) {

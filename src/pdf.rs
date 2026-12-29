@@ -24,6 +24,7 @@ use wisp_core::trim::{self, Ink};
 
 mod cites;
 mod color;
+mod contents;
 mod gallery;
 mod links;
 mod theirs;
@@ -49,6 +50,8 @@ pub enum PdfEvent {
     MapGone,
     /// A passage selected on a 1-based page (where it begins) is to be a node of the paper's mind map.
     MapPassage { page: usize, text: String, spot: (f32, f32) },
+    /// 目录 was opened and the file's headings are not known here yet: the owner reads them and hands them over (`set_headings`).
+    Contents,
     /// The pointer went down or turned the wheel in the viewer: beside a viewer of another file of the paper, this is the one worked in from now on.
     Worked,
     /// The pointer went down in the viewer: among the panes of several papers, this paper is the one worked in from now on.
@@ -1916,6 +1919,10 @@ pub struct PdfView {
     figures_settled: bool,
     /// 图片: the file's figures as a column of the reader (`gallery.rs`).
     gallery: gallery::Gallery,
+    /// 目录, the file's headings at the left of the pages (`contents.rs`).
+    contents: contents::Contents,
+    /// How wide the viewer is with 目录 beside its pages; `width` is what that leaves the pages.
+    outer: f32,
     /// Where the file's text speaks of figures, each mention with its paragraph: read with `figure_places`.
     figure_spoken: Vec<figref::Spoken>,
     /// Where each page's text speaks of a figure, with one box per line of the words: kept as `marks` is.
@@ -2131,6 +2138,8 @@ impl PdfView {
             figures_asked: false,
             figures_settled: false,
             gallery: gallery::Gallery::new(),
+            contents: Default::default(),
+            outer: 0.,
             figure_spoken: vec![],
             mentions: HashMap::new(),
             pressed_figure: None,
@@ -5217,9 +5226,9 @@ impl PdfView {
         self.annotations_open
     }
 
-    /// The viewer's width, as `set_width` was last told.
-    pub fn width(&self) -> f32 {
-        self.width
+    /// The viewer's whole width, as `set_width` was last told: 目录 beside the pages is in it.
+    pub fn full_width(&self) -> f32 {
+        self.outer
     }
 
     /// The viewer's height, as it was last laid out.
@@ -6054,8 +6063,10 @@ impl PdfView {
             .into_any_element()
     }
 
-    /// The viewer, `width` logical pixels wide.
-    pub fn set_width(&mut self, width: f32) {
+    /// The viewer, `outer` logical pixels wide with 目录 where that stands beside the pages.
+    pub fn set_width(&mut self, outer: f32) {
+        self.outer = outer;
+        let width = outer - self.contents_take(outer);
         if (self.width - width).abs() > 0.5 { self.resize((0., 0.), |this| this.width = width) }
     }
 
@@ -6233,7 +6244,7 @@ impl Render for PdfView {
         // The find bar, once open, is what is said about it.
         let notice = notice.filter(|_| self.finder.is_none());
         let finder = self.finder_bar(window, cx);
-        div()
+        let viewer = div()
             .id("pdf-viewer")
             .key_context("PdfView")
             .track_focus(&self.focus)
@@ -6271,6 +6282,8 @@ impl Render for PdfView {
                     this.choose_figures_only(false, cx);
                 } else if this.overview {
                     this.overview = false;
+                } else if this.contents_over() {
+                    this.toggle_contents(cx);
                 } else if this.text_edit.is_some() {
                     this.finish_text(true, cx);
                 } else if this.figure_card.take().is_some() || this.link_card.take().is_some() || this.cite_card.take().is_some() || this.view_menu.take().is_some() || this.mark_menu.take().is_some() || this.text_palette.take().is_some() || this.chosen.take().is_some() {
@@ -6354,7 +6367,8 @@ impl Render for PdfView {
             // Over all of it: the pages are not read while one of them is looked for.
             .children(self.overview_layer(cx))
             .children(self.gallery_layer(cx))
-            .into_any_element()
+            .into_any_element();
+        self.with_contents(viewer, cx)
     }
 }
 
