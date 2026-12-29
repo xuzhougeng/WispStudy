@@ -40,12 +40,11 @@ pub fn draw(svg: &str, width: u32, height: u32) -> Result<image::RgbImage, Strin
     image::RgbImage::from_raw(width, height, bytes).ok_or_else(|| "图太大了。".into())
 }
 
-/// An SVG file as a PNG on white, to be shown where only pixels can be.
-pub fn shown(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let svg = std::fs::read_to_string(path).map_err(|why| why.to_string())?;
-    let size = tree(&svg)?.size();
+/// An SVG as a PNG on white, to be shown where only pixels can be.
+pub fn shown(svg: &str) -> Result<Vec<u8>, String> {
+    let size = tree(svg)?.size();
     let scale = SHOWN_EDGE / size.width().max(size.height());
-    let drawn = draw(&svg, ((size.width() * scale) as u32).max(1), ((size.height() * scale) as u32).max(1))?;
+    let drawn = draw(svg, ((size.width() * scale) as u32).max(1), ((size.height() * scale) as u32).max(1))?;
     let mut bytes = std::io::Cursor::new(vec![]);
     drawn.write_to(&mut bytes, image::ImageFormat::Png).map_err(|why| why.to_string())?;
     Ok(bytes.into_inner())
@@ -83,7 +82,7 @@ fn answer(request: ai::HttpRequest, protocol: ai::Protocol, stop: &dyn Fn() -> b
     std::thread::spawn(move || crate::stream_chat(request, protocol, sender));
     let mut text = String::new();
     loop {
-        if stop() { return Err("已经停止。".into()) }
+        if stop() { return Err("用户按了停止，还没有画出 SVG。".into()) }
         match events.try_recv() {
             Ok(ChatEvent::Text(more)) => text.push_str(&more),
             Ok(ChatEvent::Retrying(..) | ChatEvent::Used(_)) => {}
@@ -142,15 +141,14 @@ mod tests {
         let mut rounds = vec![];
         let traced = trace_with(&profile, &Job { picture: &picture(), rounds: 6, wish: "字体用 Arial" }, &|| false, &mut |round| rounds.push(round.clone())).unwrap();
         assert_eq!((traced.ended, traced.model.as_str(), rounds.len()), (vectorize::Ended::Done, "painter", 2));
+        // Each round is heard with what it drew, and the file is the second.
+        assert!(traced.saved == 2 && rounds[0].svg.contains("width=\"20\"") && rounds[1].svg.contains("width=\"50\""));
         assert!(traced.likeness > 99.9 && traced.svg.contains("width=\"50\""), "{}", traced.likeness);
         let asked = served.join().unwrap();
         assert!(asked[0].contains("字体用 Arial") && asked[0].contains("data:image/png;base64,") && asked[0].contains("0 0 80 40"));
         // The file as the window shows it.
-        let path = std::env::temp_dir().join(format!("wisp-svg-{}.svg", wisp_core::model::new_id("T")));
-        std::fs::write(&path, &traced.svg).unwrap();
-        let png = image::load_from_memory(&shown(&path).unwrap()).unwrap();
+        let png = image::load_from_memory(&shown(&traced.svg).unwrap()).unwrap();
         assert_eq!((png.width(), png.height()), (1600, 800));
-        std::fs::remove_file(path).ok();
     }
 
     #[test]

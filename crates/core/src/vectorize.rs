@@ -12,7 +12,7 @@
 use crate::ai::{self, ImageData, Protocol};
 use anyhow::{Context, Result, anyhow, bail};
 use image::{Rgb, RgbImage, imageops};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// How many rounds a picture is given when the call does not say, and the most it may ask for.
 pub const ROUNDS: usize = 6;
@@ -51,13 +51,46 @@ pub type Ask<'a> = dyn FnMut(&[Value]) -> Result<String, String> + 'a;
 pub type Draw<'a> = dyn FnMut(&str, u32, u32) -> Result<RgbImage, String> + 'a;
 
 /// What came of one round.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Round {
     pub number: usize,
     /// How alike what it drew is, of 100; none when nothing could be drawn.
     pub likeness: Option<f32>,
     /// Whether the drawing goes on from it.
     pub kept: bool,
+    /// What it drew, for the person to look at while the next round is on its way; empty when nothing could be drawn.
+    pub svg: String,
+}
+
+/// What is said of the rounds of a run, as JSON: in the tool's result, and while it runs. `saved` is the number of the one
+/// whose drawing the file is, once there is one.
+pub fn rounds_said(rounds: &[Round], saved: Option<usize>) -> Value {
+    rounds.iter().map(|round| {
+        let mut said = json!({"round": round.number, "likeness": round.likeness.map(|likeness| (likeness as f64 * 10.).round() / 10.), "kept": round.kept});
+        if saved == Some(round.number) { said["saved"] = json!(true) }
+        said
+    }).collect()
+}
+
+/// The rounds of a run still going, as its call's output for the time being: what `rounds_shown` reads.
+pub fn so_far(rounds: &[Round]) -> String {
+    json!({"rounds": rounds_said(rounds, None)}).to_string()
+}
+
+/// A round there is a picture of, read back from what was said of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    pub number: usize,
+    pub likeness: f64,
+    pub kept: bool,
+    pub saved: bool,
+}
+
+/// The rounds that drew something, in their order, from a call's output as it was kept (`rounds_said`): what the
+/// pictures under the call are, one each. Empty for any other output.
+pub fn rounds_shown(output: &str) -> Vec<Shown> {
+    let Ok(value) = serde_json::from_str::<Value>(output) else { return vec![] };
+    value["rounds"].as_array().into_iter().flatten().filter_map(|round| Some(Shown { number: round["round"].as_u64()? as usize, likeness: round["likeness"].as_f64()?, kept: round["kept"] == true, saved: round["saved"] == true })).collect()
 }
 
 /// Why the rounds ended.
@@ -95,6 +128,8 @@ pub struct Traced {
     pub height: u32,
     pub likeness: f32,
     pub rounds: Vec<Round>,
+    /// The number of the round whose drawing `svg` is.
+    pub saved: usize,
     pub ended: Ended,
     /// The model that drew it.
     pub model: String,
@@ -465,6 +500,7 @@ fn on_white(picture: &image::DynamicImage) -> (RgbImage, bool) {
 
 /// The drawing as it stands.
 struct Standing {
+    number: usize,
     svg: String,
     drawn: RgbImage,
     compared: Compared,
@@ -493,7 +529,7 @@ pub fn run(job: &Job, protocol: Protocol, ask: &mut Ask, draw: &mut Draw, stop: 
     let limit = job.rounds.clamp(1, MOST_ROUNDS);
     let (mut rounds, mut standing, mut best, mut still) = (Vec::<Round>::new(), None::<Standing>, 0f32, 0);
     // The drawing `best` is the likeness of.
-    let mut top = String::new();
+    let mut top = (String::new(), 0);
     // What the last answer came to when it was not used, for the next question.
     let mut note = String::new();
     // An answer before there is any drawing that could not be used.
@@ -522,7 +558,7 @@ pub fn run(job: &Job, protocol: Protocol, ask: &mut Ask, draw: &mut Draw, stop: 
             Ok(said) => { failed = false; said }
             Err(_) if standing.is_some() && !failed && number < limit && !stop() => {
                 failed = true;
-                let round = Round { number, likeness: None, kept: false };
+                let round = Round { number, ..Default::default() };
                 heard(&round);
                 rounds.push(round);
                 continue;
@@ -547,19 +583,19 @@ pub fn run(job: &Job, protocol: Protocol, ask: &mut Ask, draw: &mut Draw, stop: 
         let drawn = svg.and_then(|svg| {
             let drawn = draw(&svg, shown_w, shown_h).map_err(anyhow::Error::msg).context("SVG 画不出来")?;
             let compared = compare(&shown, &drawn);
-            Ok(Standing { svg, drawn, compared })
+            Ok(Standing { number, svg, drawn, compared })
         });
         let round = match drawn {
             Ok(new) => {
-                let likeness = new.compared.likeness;
+                let (likeness, svg) = (new.compared.likeness, new.svg.clone());
                 let kept = standing.is_none() || likeness >= best - GIVE;
                 still = if standing.is_none() || likeness >= best + GAIN { 0 } else { still + 1 };
                 note = if kept { String::new() } else { format!("你上一轮的改动让相似度从 {best:.1} 降到了 {likeness:.1}，已经退回到改动之前的样子（就是上面这一版）。换一个改法。") };
                 if kept {
-                    if top.is_empty() || likeness > best { (top, best) = (new.svg.clone(), likeness) }
+                    if top.0.is_empty() || likeness > best { (top, best) = ((new.svg.clone(), number), likeness) }
                     standing = Some(new);
                 }
-                Round { number, likeness: Some(likeness), kept }
+                Round { number, likeness: Some(likeness), kept, svg }
             }
             Err(why) => {
                 still += 1;
@@ -568,7 +604,7 @@ pub fn run(job: &Job, protocol: Protocol, ask: &mut Ask, draw: &mut Draw, stop: 
                     None => format!("{why:#}"),
                 };
                 if standing.is_none() { refused = if said.trim().is_empty() { "（空）".into() } else { said } }
-                Round { number, likeness: None, kept: false }
+                Round { number, ..Default::default() }
             }
         };
         heard(&round);
@@ -578,11 +614,11 @@ pub fn run(job: &Job, protocol: Protocol, ask: &mut Ask, draw: &mut Draw, stop: 
             break;
         }
     }
-    let Some(now) = standing else { return Err(if ended == Ended::Stopped { "已经停止，还没有画出 SVG。".into() } else { format!("模型 {} 轮都没有写出能用的 SVG：{note}", rounds.len()) }) };
+    let Some(now) = standing else { return Err(if ended == Ended::Stopped { "用户按了停止，还没有画出 SVG。".into() } else { format!("模型 {} 轮都没有写出能用的 SVG：{note}", rounds.len()) }) };
     // The one the model said is done, a point less alike or not; where it said no such thing, the most alike.
-    let (svg, likeness) = if ended == Ended::Done { (now.svg, now.compared.likeness) } else { (top, best) };
+    let ((svg, saved), likeness) = if ended == Ended::Done { ((now.svg, now.number), now.compared.likeness) } else { (top, best) };
     let svg = if (shown_w, shown_h) == (width, height) { svg } else { sized(&svg, width, height) };
-    Ok(Traced { svg, width, height, likeness, rounds, ended, model: String::new() })
+    Ok(Traced { svg, width, height, likeness, rounds, saved, ended, model: String::new() })
 }
 
 /// The question of a later round: what the SVG looks like, and the places where it is furthest from the picture.

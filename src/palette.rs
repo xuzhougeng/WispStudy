@@ -290,6 +290,7 @@ impl Workspace {
             fixed.push(("languages", "翻译文档：PDF、Word、PPT、EPUB、Markdown", "", Cmd::FileTranslate(crate::file_translate::Do::Open)));
             fixed.push(("shrink", "压缩文档：PDF、Word、PPT、Excel", "", Cmd::Compress(crate::compress::Do::Open)));
             fixed.push(("arrow-left-right", "转换文档：PDF 与 Word、PPT 互转", "", Cmd::Convert(crate::convert::Do::Open)));
+            fixed.push(("image", "图片转 SVG：把 PNG、JPEG 重画成矢量图", "", Cmd::ToSvg(crate::to_svg::Do::Open)));
             fixed.push(("message-square", "助手：所有对话", "", Cmd::Talks(crate::talks::Do::Open)));
             fixed.push(("pen-line", "写一篇稿件", "", Cmd::Draft(crate::draft::Do::Write)));
         }

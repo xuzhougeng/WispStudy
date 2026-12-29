@@ -938,10 +938,10 @@ pub fn catalog() -> Vec<ToolDef> {
             "图片转 SVG",
             "把一张位图（PNG、JPEG、WebP）照原样重画成可以编辑的矢量图，写成一个新的 .svg 文件：文字还是文字，线条、柱子和点是各自的图形，放大不糊，可以在 Illustrator、Inkscape 或 PowerPoint 里改。由会看图的模型来画：画一版、渲染出来和原图对比、再改，反复几轮，直到看不出差别；要几分钟，每一轮都是一次带图的模型请求。适合示意图、流程图、统计图和图标；照片（显微照片、凝胶）画不成，会直接说明。结果的 likeness 是和原图的相似度（满分 100），rounds 是每一轮的情况。图是照着重画的，不是原始数据：把结果告诉用户时，提醒对照原图核对文字、数字和数据点的位置。原图不改，输出路径上已有文件时不覆盖。",
             json!({
-                "image": {"type": "string", "description": "要转的图：图片库里一张图的 ID（见 list_figures），或本机 PNG、JPEG、WebP 文件的路径。"},
+                "image": {"type": "string", "description": "要转的图：图片库里一张图的 ID（见 list_figures），本机 PNG、JPEG、WebP 文件的路径，或「附图 1」「附图 2」：用户在对话里附带（粘贴）的图，按附带的顺序。"},
                 "rounds": {"type": "integer", "minimum": 1, "maximum": crate::vectorize::MOST_ROUNDS, "description": "最多画几轮，默认 6；图很复杂时可以多给几轮。模型提前认为没有差别就停。"},
                 "wish": {"type": "string", "description": "用户对这张图的特别要求，例如「字体用 Arial」「只要左边的 a 图」；没有就省略。"},
-                "output": {"type": "string", "description": "新文件的路径（.svg）；已有文件不会覆盖。省略时写在原图旁边，图片库的图写在用户的「文档」文件夹。"}
+                "output": {"type": "string", "description": "新文件的路径（.svg）；已有文件不会覆盖。省略时写在原图旁边，图片库的图和附图写在用户的「文档」文件夹。"}
             }),
             &["image"],
         ),
@@ -1358,12 +1358,11 @@ pub struct Group {
     pub tools: &'static [&'static str],
 }
 
-pub const GROUPS: [Group; 12] = [
+pub const GROUPS: [Group; 11] = [
     Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
     Group { key: "citecheck", title: "核查引用", about: "逐条核查一篇文献或写作页的一份稿件里的引用是否合理：取出每一处引用和被引文献里最贴近的原文，把还不在文献库的被引文献收进来", tools: &["read_citations", "read_manuscript_citations", "record_citation_checks", "check_published_abstract", "inspect_citation_page", "import_cited_works"] },
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片：PowerPoint 文件（.pptx），或在浏览器里放、点要点和图就翻到 PDF 原文的网页幻灯片（HTML）；读用户给的参考 PowerPoint", tools: &["make_slides", "make_web_slides", "read_slides"] },
-    Group { key: "vector", title: "矢量图", about: "把一张位图（PNG、JPEG）重画成可以编辑的 SVG 矢量图", tools: &["picture_to_svg"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word、LaTeX 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "检索授权的 Obsidian 笔记，把文献笔记和问答保存到 Obsidian、Notion 或本地", tools: &["search_obsidian", "list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save"] },
     Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
@@ -1375,6 +1374,11 @@ pub const GROUPS: [Group; 12] = [
     // The shelf from inside a library (`tools/shelf.rs`). A conversation of the home page reads it with `library` (`ACROSS`) and has neither.
     Group { key: "shelf", title: "别的文献库", about: "用户书架上别的文献库：在其中按词找文献，找到的可以照常读全文和引用，把其中的文献复制到这个文献库。用户问到别的文献库、所有文献库里有没有什么，或要从别处拿文献过来时取用", tools: &["search_shelf", "copy_papers"] },
 ];
+
+/// The tools a conversation of the window is not told of at all, not even by `more_tools`: each comes in when the
+/// conversation names it, which a slash command's template does (`/svg`). For what few ask for, takes minutes and
+/// is asked for in so many words, so that no other conversation reads a line about it.
+pub const BY_NAME: [&str; 1] = ["picture_to_svg"];
 
 /// The two tools of the group `shelf` (`tools/shelf.rs`), which the window runs with the conversation's labels: what
 /// `search_shelf` finds gets one, and a copy names its papers by them (`ai::resolve_copied`).
@@ -1447,7 +1451,7 @@ pub fn bring(catalog: &[ToolDef], args: &Value) -> Result<Value, String> {
     Ok(json!({"group": group.key, "tools": tools, "note": "这些工具已经加入，现在可以直接调用。"}))
 }
 
-/// The table a conversation of the window is given: the tools of `catalog` that are in no group, those of the groups
+/// The table a conversation of the window is given: the tools of `catalog` that are in no group (but for `BY_NAME`), those of the groups
 /// `open` (what the conversation is for: the one that writes a manuscript has `writing`), those that `said` names
 /// as a word (the conversation as it is on the wire: a question, a slash command's template, a call, a result,
 /// `more_tools`'s answer), and `more_tools` after the first of them. A tool the conversation named stays named, so
@@ -1459,6 +1463,7 @@ pub fn table(catalog: &[ToolDef], open: &[&str], said: &str) -> Vec<ToolDef> {
     for tool in catalog {
         let copy = tool.clone();
         match group_of(tool.name) {
+            None if BY_NAME.contains(&tool.name) => if named.contains(tool.name) { brought.push(copy) },
             None => base.push(copy),
             Some(group) if open.contains(&group.key) => base.push(copy),
             Some(_) if named.contains(tool.name) => brought.push(copy),
@@ -1780,6 +1785,15 @@ pub struct Reach<'a> {
     pub draw: Option<Draw<'a>>,
     /// Drawing a picture anew as an SVG with the model for questions (`vectorize`), for `picture_to_svg`.
     pub trace: Option<crate::vectorize::Trace<'a>>,
+    /// The pictures the person gave with a question, in their order: what 「附图 1」 names (`attached`).
+    pub given: &'a [Vec<u8>],
+}
+
+/// Which of the pictures given with a question an `image` names, from 0: 「附图」, 「附图 2」.
+pub fn attached(image: &str) -> Option<usize> {
+    let rest = image.trim().strip_prefix("附图")?.trim();
+    if rest.is_empty() { return Some(0) }
+    rest.parse::<usize>().ok()?.checked_sub(1)
 }
 
 /// The pages of a PDF (counted from 0) drawn as JPEG pictures, in the order asked, and how many pages the file has
@@ -1880,7 +1894,7 @@ pub fn call_in_with(store: &mut Store, info: &LibraryInfo, name: &str, args: &Va
     if name == "web_search" { return web_search(args, reach) }
     if name == "ocr_pdf" { return ocr_pdf(store, args, reach).map_err(|e| format!("{e:#}")) }
     if matches!(name, "view_page" | "inspect_citation_page") { return look::view_page(store, info, args, reach.draw).map_err(|e| format!("{e:#}")) }
-    if name == "picture_to_svg" { return picture::to_svg(store, args, reach.trace).map_err(|e| format!("{e:#}")) }
+    if name == "picture_to_svg" { return picture::to_svg(store, args, reach.trace, reach.given).map_err(|e| format!("{e:#}")) }
     dispatch(store, info, name, args, fetch, download).map_err(|e| format!("{e:#}"))
 }
 
@@ -5828,8 +5842,11 @@ pub(crate) mod tests {
         let names = |table: &[ToolDef]| table.iter().map(|tool| tool.name).collect::<Vec<_>>();
         // Nothing named: the tools of no group, in the catalog's order, then `more_tools`.
         let bare = table(&library, &[], "");
-        assert!(bare.iter().all(|tool| tool.name == MORE || group_of(tool.name).is_none()) && bare.last().map(|tool| tool.name) == Some(MORE));
-        assert_eq!(names(&bare[..bare.len() - 1]), names(&library).into_iter().filter(|name| group_of(name).is_none()).collect::<Vec<_>>());
+        assert!(bare.iter().all(|tool| tool.name == MORE || (group_of(tool.name).is_none() && !BY_NAME.contains(&tool.name))) && bare.last().map(|tool| tool.name) == Some(MORE));
+        assert_eq!(names(&bare[..bare.len() - 1]), names(&library).into_iter().filter(|name| group_of(name).is_none() && !BY_NAME.contains(name)).collect::<Vec<_>>());
+        // One told of nowhere comes in by its name alone, which its slash command says.
+        assert!(BY_NAME.iter().all(|name| all.iter().any(|tool| tool.name == *name) && group_of(name).is_none() && !more_tools(&library).description.contains(name)));
+        assert_eq!(names(&table(&library, &[], &crate::ai::expand_slash("/svg")))[bare.len()..], ["list_figures", "picture_to_svg"]);
         assert!(compact_tokens(&bare) * 2 < compact_tokens(&library), "{} of {}", compact_tokens(&bare), compact_tokens(&library));
         // A slash command's template names its tools; a word that only begins like one is not it.
         let slides = table(&library, &[], &json!([{"role": "user", "content": "调用 make_slides，paperId 填这篇文献（read_slides 读参考）。find_pdfs"}]).to_string());

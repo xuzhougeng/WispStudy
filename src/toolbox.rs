@@ -1,5 +1,5 @@
 //! 工具: what is done with files that need no library, behind one icon of the home page. A card for each: PDF 模式
-//! (`pdf_mode.rs`), 转换 (`convert.rs`), 翻译 (`file_translate.rs`) and 压缩 (`compress.rs`). Each opens over this page, and its 返回 comes back here; gone to from
+//! (`pdf_mode.rs`), 转换 (`convert.rs`), 翻译 (`file_translate.rs`), 压缩 (`compress.rs`) and 图片转 SVG (`to_svg.rs`). Each opens over this page, and its 返回 comes back here; gone to from
 //! the palette, it comes back to the home page. A new tool is a card more, not an icon more on the home page.
 
 use crate::app::{Cmd, Workspace};
@@ -20,19 +20,19 @@ const EDGE: f32 = 16.;
 impl Workspace {
     /// Whether 工具 or one of its tools is open over the home page, if under something gone to from it.
     pub(crate) fn tools_open(&self) -> bool {
-        self.toolbox || self.pdf_mode_open() || self.file_translate.open || self.compress.open || self.convert.open
+        self.toolbox || self.pdf_mode_open() || self.file_translate.open || self.compress.open || self.convert.open || self.to_svg.open
     }
 
     /// Whether the page with the cards is what the window shows.
     pub(crate) fn toolbox_shown(&self) -> bool {
-        self.toolbox && !self.pdf_mode_open() && !self.file_translate.open && !self.compress.open && !self.convert.open && self.lib.is_none() && self.settings_view.is_none() && self.tutorials.is_none() && !self.home.open
+        self.toolbox && !self.pdf_mode_open() && !self.file_translate.open && !self.compress.open && !self.convert.open && !self.to_svg.open && self.lib.is_none() && self.settings_view.is_none() && self.tutorials.is_none() && !self.home.open
     }
 
     /// Another page over the home page opens: one at a time.
     pub(crate) fn leave_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
         (self.toolbox, self.file_translate.open, self.compress.open, self.press.shelf) = (false, false, false, None);
-        self.convert.open = false;
+        (self.convert.open, self.to_svg.open) = (false, false);
     }
 
     /// The home side with none of its other pages open, for one of 工具's to be opened: from 设置, the palette, a toast.
@@ -47,7 +47,7 @@ impl Workspace {
         self.home.open = false;
         if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
         (self.file_translate.open, self.compress.open) = (false, false);
-        self.convert.open = false;
+        (self.convert.open, self.to_svg.open) = (false, false);
     }
 
     pub(crate) fn toolbox_do(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
@@ -59,6 +59,10 @@ impl Workspace {
 
     /// Files dropped on the page beside the cards: to the tool that takes them, when only one does.
     pub(crate) fn toolbox_drop(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if paths.iter().all(|path| crate::picture::is_picture(path)) {
+            self.run(Cmd::ToSvg(crate::to_svg::Do::Open), window, cx);
+            return self.svg_add(paths, cx);
+        }
         let (translated, compressed) = (paths.iter().all(|path| inplace::Kind::of(path).is_some()), paths.iter().all(|path| shrink::Kind::of(path).is_some()));
         let converted = paths.iter().all(|path| convert::Kind::of(path).is_some());
         if [translated, compressed, converted].into_iter().filter(|yes| *yes).count() > 1 { return self.say(t("这样的文件不止一个工具能处理：请拖到其中一张卡片上。"), cx) }
@@ -132,6 +136,14 @@ impl Workspace {
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                         this.run(Cmd::Compress(crate::compress::Do::Open), window, cx);
                         this.compress_add(paths.paths().to_vec(), cx);
+                    })),
+            )
+            .child(
+                card("tool-svg", "image", t("图片转 SVG"), t("让模型照着图片重画成可以编辑的矢量图，一轮一轮改到像为止。"), t("PNG、JPEG、WebP 图片，也可以直接粘贴"))
+                    .on_click(self.on(Cmd::ToSvg(crate::to_svg::Do::Open), cx))
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                        this.run(Cmd::ToSvg(crate::to_svg::Do::Open), window, cx);
+                        this.svg_add(paths.paths().to_vec(), cx);
                     })),
             );
         let head = ui::column_head().child(div().flex_1().min_w_0().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("工具")));

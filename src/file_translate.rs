@@ -690,7 +690,7 @@ impl Workspace {
 }
 
 /// An option that is chosen from a menu: what it is, and what it is now.
-fn option(id: &'static str, label: &'static str, value: &str, open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Div {
+pub(crate) fn option(id: &'static str, label: &'static str, value: &str, open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Div {
     let short: String = if value.chars().count() > 36 { value.chars().take(35).chain(['…']).collect() } else { value.into() };
     let button = ui::secondary_button(id, short)
         .h(text_px(28.))

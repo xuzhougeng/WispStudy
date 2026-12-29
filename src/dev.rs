@@ -216,6 +216,10 @@ impl Workspace {
                     self.compress_step(arg, window, cx);
                     None
                 }
+                "filesvg" => {
+                    self.svg_step(arg, window, cx);
+                    None
+                }
                 "fileconvert" => {
                     use crate::convert::Do;
                     if let Some(paths) = arg.strip_prefix("add=") {
@@ -2958,6 +2962,11 @@ impl Workspace {
                 "command" => Some(Cmd::SelectCommand(arg.parse().unwrap_or(0))),
                 // `consent` / `consent:always` / `consent:deny` answers the card that asks about the assistant's tools.
                 // It is the conversation that waits for a yes which is answered: the one that writes a manuscript before a paper's and the library's.
+                // 停止，用最像的一版 under the call that draws a picture anew.
+                "enough" => {
+                    let lib = self.lib.as_ref();
+                    lib.and_then(|lib| [Talk::Write, Talk::Paper, Talk::Library].into_iter().find(|talk| !lib.chat(*talk).drawing.is_empty()).map(Cmd::EnoughRounds))
+                }
                 "consent" => {
                     self.lib.as_ref().and_then(|lib| [Talk::Write, Talk::Paper, Talk::Library].into_iter().find_map(|talk| {
                         let chat = lib.chat(talk);
