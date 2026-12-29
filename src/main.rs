@@ -75,6 +75,7 @@ mod pdf_mode;
 mod toolbox;
 mod file_translate;
 mod compress;
+mod convert;
 mod layouts;
 mod leafing;
 mod loaded;

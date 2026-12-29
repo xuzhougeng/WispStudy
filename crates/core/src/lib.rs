@@ -85,6 +85,7 @@ pub mod bridge;
 pub mod browser;
 pub mod bulletin;
 pub mod changes;
+pub mod convert;
 pub mod cite;
 pub mod citefields;
 pub mod citecheck;

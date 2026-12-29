@@ -264,7 +264,11 @@ fn stream(doc: &Document, decode: Decode, bytes: Vec<u8>, resources: Dictionary,
             b"Tr" => state.render = num(0) as i64,
             b"Tf" => {
                 state.font = name(0).and_then(|name| entry(doc, &resources, b"Font", name));
-                state.face = state.font.as_ref().and_then(|font| direct(doc, font)).and_then(|font| font.get(b"BaseFont").and_then(Object::as_name).map(|name| String::from_utf8_lossy(name).to_string()).ok()).unwrap_or_default();
+                // Chromium's Type 3 subsets have no BaseFont. Their descriptor still names the family and weight.
+                state.face = state.font.as_ref().and_then(|font| direct(doc, font)).and_then(|font| {
+                    let name = |dict: &Dictionary, key: &[u8]| dict.get(key).and_then(Object::as_name).ok().map(|name| String::from_utf8_lossy(name).into_owned());
+                    name(&font, b"BaseFont").or_else(|| name(&direct(doc, font.get(b"FontDescriptor").ok()?)?, b"FontName"))
+                }).unwrap_or_default();
                 state.size = num(1);
             }
             b"gs" => {

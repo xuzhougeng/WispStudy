@@ -201,6 +201,8 @@ struct Words {
 /// A slide of the file, everything in its place.
 #[derive(Default)]
 struct Page<'a> {
+    /// A PDF page keeps its own layout. Its artwork is the picture, its text goes over it.
+    pdf: Option<&'a crate::convert::Page>,
     kind: Kind,
     /// Which of the deck's slides it shows (from 0); none for the first slide, the deck's title.
     slide: Option<usize>,
@@ -635,6 +637,11 @@ fn line(align: &str, runs: &str) -> String {
 /// reference (`on`) the title and the points fill their placeholders and say their sizes only.
 fn slide_xml(page: &Page, on: Option<&Stage>, lang: &str, number: Option<usize>) -> String {
     let mut shapes = Shapes { xml: String::new(), last: 1 };
+    if let (Some(pdf), Some((frame, _))) = (page.pdf, page.picture) {
+        shapes.picture(frame, "rId2", "");
+        pdf_text(&mut shapes, pdf, frame);
+        return format!("{HEAD}<p:sld {SPACES}><p:cSld><p:spTree>{GROUP}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>", shapes.xml);
+    }
     let place = on.map(|stage| match page.kind {
         Kind::Cover => &stage.cover,
         Kind::Opening => &stage.opening,
@@ -881,6 +888,45 @@ fn written(bytes: Vec<u8>, pages: &[Page]) -> Written {
 /// The deck as a .pptx file, in its own design.
 pub fn write(deck: &Deck) -> Written {
     let pages = lay(deck, None);
+    package(deck, pages, WIDE, HIGH)
+}
+
+/// PowerPoint has one slide size per deck. Fit other page sizes inside the first without stretching them.
+pub(crate) fn from_pdf(source: &[crate::convert::Page], pictures: &[Picture]) -> Vec<u8> {
+    let (w, h) = source[0].size;
+    let factor = (4032. / w.max(h)).min((72. / w.min(h)).max(1.));
+    let (wide, high) = ((w * factor).max(72.), (h * factor).max(72.));
+    let pages = source.iter().zip(pictures).map(|(pdf, picture)| {
+        let (w, h) = pdf.size;
+        let scale = (wide / w).min(high / h);
+        let frame = Frame { x: (wide - w * scale) / 2., y: (high - h * scale) / 2., w: w * scale, h: h * scale };
+        Page { pdf: Some(pdf), picture: Some((frame, picture)), ..Default::default() }
+    }).collect();
+    package(&Deck::default(), pages, wide, high).bytes
+}
+
+/// One unwrapped, editable text box for each piece of a baseline, including individual table cells.
+fn pdf_text(shapes: &mut Shapes, pdf: &crate::convert::Page, frame: Frame) {
+    use std::fmt::Write as _;
+    let scale = frame.w / pdf.size.0;
+    for row in &pdf.rows {
+        for cell in &row.cells {
+            let id = shapes.id();
+            let width = cell.last().unwrap().end - cell[0].x;
+            let rect = Frame { x: frame.x + cell[0].x * scale, y: frame.y + (cell[0].y - row.size * 1.08) * scale, w: width.max(1.) * scale, h: row.size * 1.4 * scale };
+            let mut text = String::new();
+            for g in cell {
+                let font = g.font();
+                let size = (g.size * scale * 100.).round().clamp(100., 400000.) as i32;
+                let (b, i) = (u8::from(g.bold), u8::from(g.italic));
+                write!(text, r#"<a:r><a:rPr lang="zh-CN" sz="{size}" b="{b}" i="{i}"><a:solidFill><a:srgbClr val="{}"/></a:solidFill><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{}</a:t></a:r>"#, g.colour(), escape(&g.text)).unwrap();
+            }
+            write!(shapes.xml, r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Text {id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" {NO_MARGIN} anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>{}</p:txBody></p:sp>"#, place(rect), line("l", &text)).unwrap();
+        }
+    }
+}
+
+fn package(deck: &Deck, pages: Vec<Page>, wide: f32, high: f32) -> Written {
     let lang = if chinese(deck) { "zh-CN" } else { "en-US" };
     let noted = pages.iter().any(|page| !page.notes.is_empty());
     let one = |id: &str, kind: &'static str, target: String| (id.to_string(), kind, target);
@@ -900,8 +946,8 @@ pub fn write(deck: &Deck) -> Written {
         format!(
             "{HEAD}<p:presentation {SPACES}><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst>{}<p:sldIdLst>{slide_ids}</p:sldIdLst><p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>",
             if noted { "<p:notesMasterIdLst><p:notesMasterId r:id=\"rId3\"/></p:notesMasterIdLst>" } else { "" },
-            emu(WIDE),
-            emu(HIGH)
+            emu(wide),
+            emu(high)
         ),
     );
     add("ppt/_rels/presentation.xml.rels".into(), relations(&listed));

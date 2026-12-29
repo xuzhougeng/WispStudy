@@ -19,6 +19,7 @@ mod fonts;
 mod md;
 mod office;
 mod pdf;
+pub(crate) use pdf::layers;
 mod tags;
 
 use crate::structure::{self, is_cjk};
