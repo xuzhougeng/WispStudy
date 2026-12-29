@@ -9042,7 +9042,7 @@ dependencies = [
 
 [[package]]
 name = "wisp_cli"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "ort",
  "serde_json",
@@ -9052,7 +9052,7 @@ dependencies = [
 
 [[package]]
 name = "wisp_core"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -9089,7 +9089,7 @@ dependencies = [
 
 [[package]]
 name = "wisp_net"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -9116,7 +9116,7 @@ dependencies = [
 
 [[package]]
 name = "wisp_study"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
