@@ -35,8 +35,10 @@ name: Release
 # workflow or to a script it does not name builds all three; a change to that
 # rule alone starts no rehearsal (CI runs its tests). A rehearsal writes no
 # cache: the repository has 10 GB of them, and main's CI needs its own. A
-# tag or a manual run always builds all three. A manual run builds an existing tag again, signed; it publishes
-# only when asked to, so it can be used to look at the signatures first.
+# tag always builds all three. A manual run builds an existing tag again, signed, all of its packages or the one it is
+# asked for; it publishes only when asked to, so it can be used to look at the signatures first. It packages macOS with
+# the script of the branch it is started from, so a package that failed over the script can still be brought to its
+# release without moving the tag.
 on:
   push:
     tags: ["v*"]
@@ -53,6 +55,11 @@ on:
         type: boolean
         required: true
         default: false
+      only:
+        description: The package to build (one that a release still lacks, say)
+        type: choice
+        options: [all, macos-arm64, macos-x64, windows-x64, linux-x64]
+        default: all
 
 permissions:
   contents: write
@@ -79,6 +86,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       sign: ${{ steps.version.outputs.sign }}
       macos: ${{ steps.parts.outputs.macos }}
+      macos_arch: ${{ steps.parts.outputs.macos_arch }}
       windows: ${{ steps.parts.outputs.windows }}
       linux: ${{ steps.parts.outputs.linux }}
     steps:
@@ -106,12 +114,19 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.only || 'all' }}
         run: |
           set -euo pipefail
-          # A tag or a manual run builds every package, and does not ask the rule: a
-          # manual run may build a tag older than .github/ci/.
+          case "$ONLY" in
+            macos-*) echo "macos_arch=[\"${ONLY#macos-}\"]" ;;
+            *) echo 'macos_arch=["arm64","x64"]' ;;
+          esac | tee -a "$GITHUB_OUTPUT"
+          # A tag builds every package and a manual run what it names; neither asks the
+          # rule: a manual run may build a tag older than .github/ci/.
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf '%s=true\n' macos windows linux | tee -a "$GITHUB_OUTPUT"
+            for part in macos windows linux; do
+              case "$ONLY" in all | "$part"-*) echo "$part=true" ;; *) echo "$part=false" ;; esac
+            done | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           python3 .github/ci/parts_test.py
@@ -155,16 +170,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: arm64
-            target: aarch64-apple-darwin
-            lipo: arm64
-            other: x86_64
-          - arch: x64
-            target: x86_64-apple-darwin
-            lipo: x86_64
-            other: arm64
+        arch: ${{ fromJSON(needs.check.outputs.macos_arch) }}
     env:
+      TARGET: ${{ matrix.arch == 'arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
       VERSION: ${{ needs.check.outputs.version }}
       ARCH: ${{ matrix.arch }}
     steps:
@@ -173,7 +181,7 @@ jobs:
           ref: ${{ env.BUILD_REF }}
       # rust-toolchain.toml names the toolchain; rustup installs it on first use.
       - run: rustup show
-      - run: rustup target add ${{ matrix.target }}
+      - run: rustup target add "$TARGET"
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-${{ matrix.arch }}
@@ -233,14 +241,23 @@ jobs:
       # Apple's tickets. A signature or
       # notarization that fails fails the script, so a signed run cannot end
       # with an unsigned DMG.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts
+          path: .packaging
+      - name: The packaging script of the branch this run was started from
+        if: github.event_name == 'workflow_dispatch'
+        run: cp .packaging/scripts/package-macos.sh scripts/package-macos.sh
       - name: Build and package
         run: scripts/package-macos.sh --arch "${ARCH}"
 
       - name: Check the package
         env:
           SIGNED: ${{ needs.check.outputs.sign }}
-          LIPO_ARCH: ${{ matrix.lipo }}
-          OTHER_ARCH: ${{ matrix.other }}
+          LIPO_ARCH: ${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}
+          OTHER_ARCH: ${{ matrix.arch == 'arm64' && 'x86_64' || 'arm64' }}
         run: |
           set -euo pipefail
           dmg="dist/WispStudy-v${VERSION}-macos-${ARCH}.dmg"
