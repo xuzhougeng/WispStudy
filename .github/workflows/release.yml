@@ -1,7 +1,12 @@
 name: Release
 
 # Pushing a tag like v0.2.0 builds the packages, signs them and publishes a
-# release with them. The signing follows BiblioCell's release workflow:
+# release with them. Each platform puts its own packages there as soon as they
+# are built and checked, and waits for no other: the first makes the release,
+# and until the last has come its notes begin with a line on what is missing
+# (.github/ci/publish.py). A job that failed, or was cancelled because no
+# hosted Mac was to be had, holds nothing back: "Re-run failed jobs" on the run
+# brings its package. The signing follows BiblioCell's release workflow:
 #
 # - macOS: scripts/package-macos.sh builds two DMGs, one for Apple silicon
 #   (arm64) and one for Intel (x64). Each signs
@@ -62,6 +67,8 @@ env:
   BUILD_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
   # The tag being released; empty in a rehearsal.
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
+  # Whether what is built goes on the release: a tag, or a manual run that was asked to.
+  PUBLISH: ${{ (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
   NOTARY_PROFILE: wispstudy-notary
 
 jobs:
@@ -108,6 +115,7 @@ jobs:
             exit 0
           fi
           python3 .github/ci/parts_test.py
+          python3 .github/ci/publish_test.py
           changed="$RUNNER_TEMP/changed"
           git diff --name-only "$BASE...$HEAD" > "$changed"
           sed 's/^/  /' "$changed"
@@ -284,6 +292,22 @@ jobs:
           path: dist/*.dmg
           if-no-files-found: error
 
+      # Not waiting for the other platforms (.github/ci/publish.py).
+      - uses: actions/checkout@v4
+        if: env.PUBLISH == 'true'
+        with:
+          # The workflow's own, also where the tag being built is older than the script.
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/ci
+          path: .publish
+      - name: Put it on the release
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .publish/.github/ci/publish.py "$RELEASE_TAG" dist/*.dmg
+
       - name: Remove the keychain
         if: always()
         run: |
@@ -409,6 +433,22 @@ jobs:
             dist/*-setup.exe
           if-no-files-found: error
 
+      # Not waiting for the other platforms (.github/ci/publish.py).
+      - uses: actions/checkout@v4
+        if: env.PUBLISH == 'true'
+        with:
+          # The workflow's own, also where the tag being built is older than the script.
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/ci
+          path: .publish
+      - name: Put it on the release
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python .publish/.github/ci/publish.py "$RELEASE_TAG" dist/*.zip dist/*-setup.exe
+
   linux:
     name: Linux x64
     needs: check
@@ -440,42 +480,18 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  publish:
-    name: Publish the release
-    needs: [macos, windows, linux]
-    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish)
-    runs-on: ubuntu-latest
-    steps:
+      # Not waiting for the other platforms (.github/ci/publish.py).
       - uses: actions/checkout@v4
+        if: env.PUBLISH == 'true'
         with:
-          ref: ${{ env.BUILD_REF }}
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Create or update the release
+          # The workflow's own, also where the tag being built is older than the script.
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/ci
+          path: .publish
+      - name: Put it on the release
+        if: env.PUBLISH == 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          cd dist
-          ls -la
-          count() { find . -maxdepth 1 -type f -name "$1" | wc -l; }
-          if (( $(count '*-macos-arm64.dmg') != 1 || $(count '*-macos-x64.dmg') != 1 || $(count '*.dmg') != 2 || $(count '*.zip') != 1 || $(count '*-windows-x64-setup.exe') != 1 || $(count '*.exe') != 1 || $(count '*.tar.gz') != 1 )); then
-            echo "::error::Expected two DMGs (arm64, x64), one zip, one setup and one tar.gz" >&2
-            exit 1
-          fi
-          sha256sum *.dmg *.zip *.exe *.tar.gz > SHA256SUMS
-          cat SHA256SUMS
-          cd ..
-
-          assets=(dist/*.dmg dist/*.zip dist/*.exe dist/*.tar.gz dist/SHA256SUMS)
-          notes=".github/release-notes/${RELEASE_TAG}.md"
-          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_TAG}" "${assets[@]}" --clobber
-          elif [[ -f "${notes}" ]]; then
-            gh release create "${RELEASE_TAG}" "${assets[@]}" --verify-tag --title "Wisp Study ${RELEASE_TAG}" --notes-file "${notes}"
-          else
-            gh release create "${RELEASE_TAG}" "${assets[@]}" --verify-tag --title "Wisp Study ${RELEASE_TAG}" --generate-notes
-          fi
+        run: python3 .publish/.github/ci/publish.py "$RELEASE_TAG" dist/*.tar.gz

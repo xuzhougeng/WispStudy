@@ -29,8 +29,9 @@ concurrency:
 jobs:
   deploy:
     name: Build and deploy
-    # After a Release run: only one that published (a pull request's is a rehearsal).
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+    # After a Release run, not a pull request's, which is a rehearsal. One that failed has published the platforms that
+    # came through (release.yml), so it counts too.
+    if: github.event_name != 'workflow_run' || (contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.event != 'pull_request')
     runs-on: ubuntu-latest
     environment:
       name: github-pages

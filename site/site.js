@@ -33,6 +33,7 @@
     day: date => date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
     latest: (tag, day) => `Latest version ${tag}${day ? ', released ' + day : ''}. `,
     notes: 'What changed in this version',
+    awaited: (tag, label) => `${label ? label + ': the' : 'The'} ${tag} package is not up yet; the release page has it as soon as it is.`,
     downloads: n => `${n.toLocaleString('en-US')} downloads`,
     stars: n => `★ ${n.toLocaleString('en-US')} on GitHub`,
     stop: '.',
@@ -129,6 +130,7 @@
     day: date => date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }),
     latest: (tag, day) => `最新版本 ${tag}${day ? '，' + day + '发布' : ''}。`,
     notes: '这一版改了什么',
+    awaited: (tag, label) => `${label ? label + '：' : ''}${tag} 的包还没有传好，好了就在发布页。`,
     downloads: n => `累计下载 ${n.toLocaleString('en-US')} 次`,
     stars: n => `GitHub ★ ${n.toLocaleString('en-US')}`,
     stop: '。',
@@ -1684,6 +1686,11 @@
         for (const [key, patterns] of Object.entries(WANTED)) {
           const asset = patterns.map(pattern => release.assets.find(a => pattern.test(a.name))).find(Boolean);
           if (!asset) {
+            // Each platform's package is put on the release when it is built (release.yml): this one is still to come,
+            // and its button stays on the release page. The setup comes with the zip, and old releases have none.
+            const line = key === 'win-setup' ? null : $(`[data-file="${key}"]`);
+            const awaited = $(`[data-asset="${key}"]`);
+            if (line) line.textContent = SAY.awaited(release.tag, (awaited && awaited.dataset.label) || '');
             if (key === 'win-setup') $$(`[data-asset="${key}"], [data-file="${key}"], [data-with="${key}"]`).forEach(el => el.remove());
             continue;
           }

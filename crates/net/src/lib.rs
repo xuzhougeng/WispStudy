@@ -337,6 +337,17 @@ pub fn bridge_receiver(base: &str) -> Receiver {
     }
 }
 
+/// Whether a release has the file `name` yet (`base`: `update::files_url`). Each platform's package is put there when it
+/// is built, so a new release may be without this computer's for a while, or have no `SHA256SUMS` in its first minute.
+pub fn package_there(base: &str, name: &str) -> Result<bool, String> {
+    let mut response = agent(Some(Duration::from_secs(20)), "")?.get(format!("{}/SHA256SUMS", base.trim_end_matches('/'))).call().map_err(network_error)?;
+    match response.status().as_u16() {
+        200..300 => Ok(update::checksum(&response.body_mut().read_to_string().map_err(|e| format!("没有读完校验文件：{e}"))?, name).is_some()),
+        404 => Ok(false),
+        status => Err(format!("更新服务器返回 HTTP {status}")),
+    }
+}
+
 /// The most a release's package may be; they are some tens of megabytes.
 const MAX_PACKAGE: u64 = 512 << 20;
 
@@ -1473,6 +1484,22 @@ data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\",\"index\":0}]
         for err in [Error::Timeout(Timeout::Connect), Error::Timeout(Timeout::RecvResponse), Error::HostNotFound, Error::Io(std::io::ErrorKind::ConnectionRefused.into()), Error::Io(std::io::ErrorKind::ConnectionReset.into())] { assert!(sources::not_now(&network_error(err))) }
         // 连接测试 says "no answer within a minute" only of a service it reached.
         assert!(unreached(&Error::Timeout(Timeout::Connect)) && !unreached(&Error::Timeout(Timeout::Global)) && !unreached(&Error::HostNotFound));
+    }
+
+    #[test]
+    fn a_release_without_this_computers_package_yet() {
+        let line = "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  WispStudy-v9.8.7-linux-x64.tar.gz\n";
+        for (response, name, there) in [
+            (line, "WispStudy-v9.8.7-linux-x64.tar.gz", Ok(true)),
+            (line, "WispStudy-v9.8.7-macos-arm64.dmg", Ok(false)),
+            // The release's first minute: no package, and no list of them.
+            ("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", "WispStudy-v9.8.7-linux-x64.tar.gz", Ok(false)),
+            ("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", "WispStudy-v9.8.7-linux-x64.tar.gz", Err("更新服务器返回 HTTP 503".to_string())),
+        ] {
+            let (base, server) = serve(response);
+            assert_eq!(package_there(&format!("{base}/"), name), there);
+            assert!(server.join().unwrap().starts_with("GET /SHA256SUMS "));
+        }
     }
 
     #[test]

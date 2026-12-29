@@ -65,7 +65,7 @@ CI = {
     # Read by people only, or by nothing CI runs: no job. The tutorials are
     # under site/ too, and also in their own table above; deploy/ is the relay's
     # Docker files, which no job builds; the release notes are read by the
-    # release's publish job only. A Markdown file a build reads (a plugin's
+    # release's publisher (publish.py) only. A Markdown file a build reads (a plugin's
     # README in crates/) is also in that build's table, so it still runs it.
     "docs": [
         "docs/*", "site/*", "*.md", "LICENSE", ".gitignore", ".gitattributes",
