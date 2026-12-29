@@ -23,6 +23,8 @@ hayro = "0.9"
 tempfile = "3"
 url = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
+# An SVG a model drew as pixels, held against the picture it draws (`vectorize`): the version the window draws its diagrams with.
+resvg = "0.45"
 
 # The layout model (`doclayout`) run on the processor: an ONNX runtime in Rust, no library of its own to ship. MIT OR
 # Apache-2.0. The model itself is no part of the app.

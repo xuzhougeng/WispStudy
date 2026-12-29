@@ -142,7 +142,10 @@ fn run(root: &Path, words: &[String]) -> Result<String, String> {
             let Some(tool) = catalog.iter().find(|t| t.name == name) else { return Err(format!("没有这个命令：{command}。运行 wisp help 查看可用的命令。")) };
             if words[1..].iter().any(|w| w == "--help" || w == "-h") { return Ok(tools::usage(tool)) }
             let args = tools::cli_args(&tool.input_schema, &words[1..])?;
-            tools::call_with(root, tool.name, &args, &wisp_net::get_text, &wisp_net::download, wisp_net::reach()).map(|value| pretty(&value))
+            // A picture drawn anew takes minutes: each round is said where it does not stand in the JSON.
+            let trace = |job: &wisp_core::vectorize::Job| wisp_net::vectorize::trace_heard(job, &mut |round| eprintln!("第 {} 轮：{}", round.number, round.likeness.map_or("没有画成".into(), |likeness| format!("相似度 {likeness:.1}"))));
+            let reach = tools::Reach { trace: Some(&trace), ..wisp_net::reach() };
+            tools::call_with(root, tool.name, &args, &wisp_net::get_text, &wisp_net::download, reach).map(|value| pretty(&value))
         }
     }
 }

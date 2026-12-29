@@ -210,10 +210,11 @@ const RESUME_NOTE: &str = "（上一个回答在中途断了：程序被关闭�
 /// How often an answer being streamed is drawn, at most: thirty times a second reads as streaming.
 const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
-/// The tools that write a new file outside the library, a Word file cited anew and slides (those shown in a browser are a folder): where the file goes is asked in a save dialog (`place_outputs`).
-pub(crate) const PLACED: [&str; 3] = ["restyle_docx", SLIDES, WEB_SLIDES];
+/// The tools that write a new file outside the library, a Word file cited anew, slides (those shown in a browser are a folder) and a picture as an SVG: where the file goes is asked in a save dialog (`place_outputs`).
+pub(crate) const PLACED: [&str; 4] = ["restyle_docx", SLIDES, WEB_SLIDES, TO_SVG];
 const SLIDES: &str = "make_slides";
 const WEB_SLIDES: &str = "make_web_slides";
+const TO_SVG: &str = "picture_to_svg";
 /// What a call hears of a tool the conversation was given that is no longer there to call (`ai::Table`).
 const GONE: &str = "这个工具现在用不了：它所在的连接器已经关闭或断开，或者技能都已关闭。请照实告诉用户，这次对话里不要再调用它。";
 /// What the conversation that writes a manuscript is told when a call of its reaches another library.
@@ -1868,7 +1869,7 @@ impl Workspace {
             // that file. The card names it where it really is, and that is the file read.
             let reads = args.as_ref().ok().and_then(|args| tools::beyond(&folder, &call.name, args, &within, &given));
             let (args, details) = match &reads {
-                Some(file) => (args.map(|mut args| { args["path"] = Value::String(file.display().to_string()); args }), vec![file.display().to_string()]),
+                Some(file) => (args.map(|mut args| { args[tools::file_key(&call.name)] = Value::String(file.display().to_string()); args }), vec![file.display().to_string()]),
                 None => (args, details),
             };
             let mut call = PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm: confirm || reads.is_some(), line, details, outside: None, reads };
@@ -1926,7 +1927,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Before a call that writes a new file runs (`PLACED`: a Word file cited anew, slides), the person says where the
+    /// Before a call that writes a new file runs (`PLACED`: a Word file cited anew, slides, a picture as an SVG), the person says where the
     /// file goes: the save dialog 导出 uses, opened beside the file given, or in the person's documents for slides, which
     /// are named by their title. Closing it is a no to that call. The file given is never the one written, and a file
     /// already there is not written over: the new one gets a free name beside it. Then the calls run (`execute_tools`).
@@ -1946,6 +1947,18 @@ impl Workspace {
             // A scripted run writes nothing into the person's documents.
             let directory = if scripted { self.root.clone() } else { dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone()) };
             if web { (stem, directory, "") } else { (format!("{stem}.pptx"), directory, "pptx") }
+        } else if calls[at].name == TO_SVG {
+            // Beside the picture, by its name; a figure of the library, whose folder is the app's own, goes to the person's documents by its number.
+            let image = args["image"].as_str().map(str::trim).unwrap_or("");
+            let documents = || if scripted { self.root.clone() } else { dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone()) };
+            match lib.store.get_figure(image).ok() {
+                Some(figure) => (format!("{}.svg", wisp_core::archive::file_stem(figure.headline(), "figure").chars().take(80).collect::<String>()), documents(), "svg"),
+                None => {
+                    let source = PathBuf::from(image);
+                    let name = source.file_stem().map_or_else(|| "picture".into(), |stem| stem.to_string_lossy().to_string());
+                    (format!("{name}.svg"), source.parent().filter(|folder| folder.is_dir()).map(std::path::Path::to_path_buf).unwrap_or_else(documents), "svg")
+                }
+            }
         } else {
             let source = PathBuf::from(args["path"].as_str().unwrap_or(""));
             // `draft-nature.docx`: the file's name and the style's.
@@ -2000,8 +2013,7 @@ impl Workspace {
         let chat = lib.chat_mut(talk);
         let Some(protocol) = chat.protocol else { return };
         // What the tools write is the assistant's at the person's asking, under its model's name (`changes`).
-        let profile = self.chat_profile(crate::mention::Place::Chat(talk));
-        let agent = Arc::new(profile.model.trim().to_string());
+        let profile = Arc::new(self.chat_profile(crate::mention::Place::Chat(talk)));
         // Hidden libraries are not there for what it runs (`hidden.rs`).
         let hidden = Arc::new(self.out_of_sight(&info.id));
         let Some(lib) = self.lib.as_mut() else { return };
@@ -2037,15 +2049,16 @@ impl Workspace {
         let (live, heard) = async_channel::unbounded::<(String, String)>();
         let places: HashMap<String, usize> = calls.iter().enumerate().map(|(n, call)| (call.id.clone(), first + n)).collect();
         let executor = cx.background_executor().clone();
+        let model = profile.clone();
         let tasks: Vec<gpui::Task<Vec<Ran>>> = if in_order(&calls, allowed) {
             let live = live.clone();
-            vec![executor.spawn(async move { libraries::without(&hidden, || one_by_one(calls, &runs, |call| run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live, &runs))) })]
+            vec![executor.spawn(async move { libraries::without(&hidden, || one_by_one(calls, &runs, |call| run_tool(&root, &info, &sources, &model, &asking, call, allowed, &live, &runs))) })]
         } else {
             calls
                 .into_iter()
                 .map(|call| {
-                    let (root, info, sources, agent, asking, hidden, live, runs) = (root.clone(), info.clone(), sources.clone(), agent.clone(), asking.clone(), hidden.clone(), live.clone(), runs.clone());
-                    executor.spawn(async move { libraries::without(&hidden, || one_by_one(vec![call], &runs, |call| run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live, &runs))) })
+                    let (root, info, sources, model, asking, hidden, live, runs) = (root.clone(), info.clone(), sources.clone(), model.clone(), asking.clone(), hidden.clone(), live.clone(), runs.clone());
+                    executor.spawn(async move { libraries::without(&hidden, || one_by_one(vec![call], &runs, |call| run_tool(&root, &info, &sources, &model, &asking, call, allowed, &live, &runs))) })
                 })
                 .collect()
         };
@@ -2176,7 +2189,7 @@ impl Workspace {
         let library = info.id.clone();
         let (live, heard) = async_channel::unbounded::<(String, String)>();
         // The person called it: nothing is asked first. The channel closes with the call.
-        let work = cx.background_executor().spawn(async move { run_tool(&root, &info, &sources, "", &asking, call, true, &live, &Runs::default()) });
+        let work = cx.background_executor().spawn(async move { run_tool(&root, &info, &sources, &ai::Profile::default(), &asking, call, true, &live, &Runs::default()) });
         self.show_progress(talk, library.clone(), (generation, key), HashMap::from([(id, at)]), heard, cx);
         cx.spawn(async move |this, cx| {
             let ran = work.await;
@@ -2639,7 +2652,7 @@ pub(crate) struct Ran {
     pub failed: bool,
     /// The line for the window.
     pub shown: String,
-    /// The pictures shown under the call: what a plugin's run drew.
+    /// The pictures shown under the call: what a plugin's run drew, or the SVG a picture became.
     pub pictures: Vec<ChatImage>,
     /// Evidence pages travel as image input for one turn only, never as base64 tool text.
     page: Option<(String, ai::ImageData)>,
@@ -2705,7 +2718,7 @@ pub(crate) fn fill_conversation(lib: &mut Library, talk: Talk, conversation: Con
     chat.go_to_end();
 }
 
-fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>, runs: &Runs) -> Ran {
+fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, profile: &ai::Profile, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>, runs: &Runs) -> Ran {
     let ran = |id: String, output: String, failed: bool, shown: String| Ran { id, output, failed, shown, pictures: vec![], page: None, figure: None };
     if call.confirm && !allowed {
         return ran(call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
@@ -2779,9 +2792,22 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         let shared = sources;
         let sources = shared.lock().map(|sources| sources.clone()).unwrap_or_default();
         let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+        let agent = profile.model.trim();
         store.set_agent(if agent.is_empty() { "assistant" } else { agent }).map_err(|e| format!("{e:#}"))?;
+        // A picture is drawn anew by the model the conversation is held with; how far it has come stands under the call, and stopping
+        // the answer stops it, with what it has drawn by then kept.
+        let trace = |job: &wisp_core::vectorize::Job| {
+            let (mut said, id) = (vec![], call.id.clone());
+            let _ = live.try_send((id.clone(), t("正在画第 1 轮…").to_string()));
+            wisp_net::vectorize::trace_with(profile, job, &|| runs.stopped(), &mut |round| {
+                let n = round.number;
+                said.push(round.likeness.map_or_else(|| tf!("第 {n} 轮没有画成", "Round {n}: no usable drawing"), |likeness| tf!("第 {n} 轮：和原图的相似度 {likeness:.0}%", "Round {n}: {likeness:.0}% like the original")));
+                let _ = live.try_send((id.clone(), said.join("\n")));
+            })
+        };
+        let reach = tools::Reach { trace: Some(&trace), ..wisp_net::reach() };
         // As the tool table has it; what is written into a manuscript cites as the conversation does (`compose::call`).
-        let mut value = wisp_core::compose::call_with(&mut store, info, &call.name, &args, &sources, &wisp_net::get_text, &wisp_net::download, wisp_net::reach())?;
+        let mut value = wisp_core::compose::call_with(&mut store, info, &call.name, &args, &sources, &wisp_net::get_text, &wisp_net::download, reach)?;
         // Papers copied from another library are this library's now: each gets a label of its own here, which the result carries.
         if call.name == tools::COPY && let Ok(mut shared) = shared.lock() {
             let copied: Vec<Paper> = ai::ids_in(&value).into_iter().filter_map(|id| store.get_paper(&id).ok()).collect();
@@ -2825,8 +2851,13 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         };
     }
     let shown = tools::describe_result(&result);
+    // What a picture became is shown under the call: the SVG as the window can draw it.
+    let drawn = result.as_ref().ok().filter(|_| call.name == TO_SVG).and_then(|value| value["path"].as_str()).and_then(|path| {
+        let image = wisp_net::vectorize::shown(std::path::Path::new(path)).and_then(crate::picture::prepare).ok()?;
+        Some(ChatImage { id: wisp_core::model::new_id("I"), image: Arc::new(image) })
+    });
     match result {
-        Ok(value) => ran(call.id, tools::output_text(&value), false, shown),
+        Ok(value) => Ran { pictures: drawn.into_iter().collect(), ..ran(call.id, tools::output_text(&value), false, shown) },
         Err(err) => ran(call.id, err, true, shown),
     }
 }
