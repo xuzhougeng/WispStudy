@@ -78,6 +78,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("新收进 {n} 篇，{n} 篇有全文", "Added {0} {0|paper|papers}, {1} with full text"),
     ("读了「{}」的 {n} 问，共 {n} 问", "Read {1} of the {2} questions of “{0}”"),
     ("读了「{}」，共 {n} 问", "Read “{0}”: {1} {1|question|questions}"),
+    ("画了 {n} 轮，和原图的相似度 {n}%", "{0} {0|round|rounds}, {1}% like the original"),
+    ("最多 {n} 轮", "{0} {0|round|rounds} at most"),
     ("{}：{n} 个网页", "{0}: {1} {1|web page|web pages}"),
     ("改了 {n} 篇，{n} 篇不用改", "Changed {0}, {1} already as asked"),
     ("改了 {n} 篇", "Changed {0} {0|paper|papers}"),
@@ -501,6 +503,8 @@ mod tests {
         assert_eq!((english_of("找到 8 处，显示了 5 处").as_deref(), english_of("找到 1 处").as_deref(), english_of("没有找到匹配的行").as_deref()), (Some("Found 8 matches, showed 5"), Some("Found 1 match"), Some("No matching lines found")));
         assert_eq!(english_call(&describe_call("search_fulltext", &json!({"query": "10x  Genomics", "limit": 5}))), "Search full text: 10x Genomics · limit 5");
         assert_eq!(english_call(&describe_call("library_status", &json!({}))), "Library overview");
+        assert_eq!(english_call(&describe_call("picture_to_svg", &json!({"image": "/a/fig1.png", "rounds": 3}))), "Turn a picture into an SVG: fig1.png · 3 rounds at most");
+        assert_eq!(english_of(&describe_result(&Ok(json!({"likeness": 91.2, "rounds": [{}, {}]})))).as_deref(), Some("2 rounds, 91% like the original"));
         assert_eq!(english_call(&describe_call("read_citations", &json!({"paperId": "P-1", "from": 11}))), "Read a paper’s citations: P-1 · from citation 11");
         assert_eq!(english_call(&describe_call("import_cited_works", &json!({"paperId": "P-1", "numbers": [2, 3]}))), "Add cited works: P-1 · [2, 3]");
         assert_eq!(english_call(&describe_call("write_section", &json!({"section": "Methods", "text": "Roots adapt to soil."}))), "Write manuscript: Methods · 4 words in all");

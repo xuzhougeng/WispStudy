@@ -11,6 +11,7 @@ mod facing;
 mod local;
 mod look;
 mod outside;
+mod picture;
 mod shelf;
 mod short;
 
@@ -55,7 +56,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 46] = ["record_citation_checks", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides", "add_paper", "add_files"];
+const WRITING: [&str; 47] = ["picture_to_svg", "record_citation_checks", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -65,7 +66,7 @@ const WRITING: [&str; 46] = ["record_citation_checks", "import_cited_works", "co
 /// lose most of its words is asked about (`compose::Replacing::drops`). So are the two that write a version of a
 /// manuscript (`facing::WRITES`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 35] = ["import_cited_works", "copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides"];
+const CONFIRMING: [&str; 36] = ["picture_to_svg", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -932,6 +933,18 @@ pub fn catalog() -> Vec<ToolDef> {
             }),
             &["path"],
         ),
+        scoped(
+            "picture_to_svg",
+            "图片转 SVG",
+            "把一张位图（PNG、JPEG、WebP）照原样重画成可以编辑的矢量图，写成一个新的 .svg 文件：文字还是文字，线条、柱子和点是各自的图形，放大不糊，可以在 Illustrator、Inkscape 或 PowerPoint 里改。由会看图的模型来画：画一版、渲染出来和原图对比、再改，反复几轮，直到看不出差别；要几分钟，每一轮都是一次带图的模型请求。适合示意图、流程图、统计图和图标；照片（显微照片、凝胶）画不成，会直接说明。结果的 likeness 是和原图的相似度（满分 100），rounds 是每一轮的情况。图是照着重画的，不是原始数据：把结果告诉用户时，提醒对照原图核对文字、数字和数据点的位置。原图不改，输出路径上已有文件时不覆盖。",
+            json!({
+                "image": {"type": "string", "description": "要转的图：图片库里一张图的 ID（见 list_figures），或本机 PNG、JPEG、WebP 文件的路径。"},
+                "rounds": {"type": "integer", "minimum": 1, "maximum": crate::vectorize::MOST_ROUNDS, "description": "最多画几轮，默认 6；图很复杂时可以多给几轮。模型提前认为没有差别就停。"},
+                "wish": {"type": "string", "description": "用户对这张图的特别要求，例如「字体用 Arial」「只要左边的 a 图」；没有就省略。"},
+                "output": {"type": "string", "description": "新文件的路径（.svg）；已有文件不会覆盖。省略时写在原图旁边，图片库的图写在用户的「文档」文件夹。"}
+            }),
+            &["image"],
+        ),
         scoped("list_manuscripts", "稿件列表", "列出用户在写作页的稿件：题目、语言、各节的名称、属于论文的哪一部分和长度。每节的 words 是这一节有多长，数法和写作页的大纲一样：中文一字算一个，英文等用空格分词的语言一词算一个，一处引用 [@Key] 算一个；稿件的 words 是全稿的。characters 是字符数，不是字数。只读。", json!({}), &[]),
         scoped(
             "share_folder",
@@ -1345,11 +1358,12 @@ pub struct Group {
     pub tools: &'static [&'static str],
 }
 
-pub const GROUPS: [Group; 11] = [
+pub const GROUPS: [Group; 12] = [
     Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
     Group { key: "citecheck", title: "核查引用", about: "逐条核查一篇文献或写作页的一份稿件里的引用是否合理：取出每一处引用和被引文献里最贴近的原文，把还不在文献库的被引文献收进来", tools: &["read_citations", "read_manuscript_citations", "record_citation_checks", "check_published_abstract", "inspect_citation_page", "import_cited_works"] },
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片：PowerPoint 文件（.pptx），或在浏览器里放、点要点和图就翻到 PDF 原文的网页幻灯片（HTML）；读用户给的参考 PowerPoint", tools: &["make_slides", "make_web_slides", "read_slides"] },
+    Group { key: "vector", title: "矢量图", about: "把一张位图（PNG、JPEG）重画成可以编辑的 SVG 矢量图", tools: &["picture_to_svg"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word、LaTeX 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "检索授权的 Obsidian 笔记，把文献笔记和问答保存到 Obsidian、Notion 或本地", tools: &["search_obsidian", "list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save"] },
     Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
@@ -1471,17 +1485,24 @@ pub fn across(root: &Path, own: &LibraryInfo, name: &str, args: &Value) -> Resul
 /// The tools that read a file of this computer by its `path`, whatever it is about, and are not asked about as tools.
 const BY_PATH: [&str; 3] = ["read_text_file", "search_text_file", "read_table"];
 
+/// The argument of a call that names a file of this computer the person may have to say yes to (`beyond`): `path`, or the
+/// picture `picture_to_svg` sends to a model.
+pub fn file_key(name: &str) -> &'static str {
+    if name == "picture_to_svg" { "image" } else { "path" }
+}
+
 /// The file of this computer a call would read that is the person's to say yes to: one that stands neither in a folder of
 /// `within` (the libraries the conversation may read; `own`, its own, first of all) nor among those `given` to the
 /// conversation with a question. Links and `..` are followed first, and the path is the file's own. None for any other
 /// call, and for one that fails by itself: arguments that do not fit, no such file, a file of the app's own settings.
 pub fn beyond(own: &Path, name: &str, args: &Value, within: &[PathBuf], given: &[String]) -> Option<PathBuf> {
-    if !BY_PATH.contains(&name) { return None }
+    if !BY_PATH.contains(&name) && name != "picture_to_svg" { return None }
     let args = fitted(name, args).ok()?;
-    let named = args["path"].as_str().map(str::trim).filter(|path| !path.is_empty())?;
+    let named = args[file_key(name)].as_str().map(str::trim).filter(|path| !path.is_empty())?;
     // As each of them finds its file (`local::input_path`, `pasted::resolve`).
-    let file = if name == "read_table" { Path::new(named).canonicalize() } else { crate::pasted::resolve(own, named).canonicalize() }.ok()?;
-    if crate::settings::own_file(&crate::settings::settings_file(), &file) { return None }
+    let file = if !matches!(name, "read_text_file" | "search_text_file") { Path::new(named).canonicalize() } else { crate::pasted::resolve(own, named).canonicalize() }.ok()?;
+    // The tools that read text refuse a file of the app's own by themselves; a picture that stands among them is asked about like any other.
+    if name != "picture_to_svg" && crate::settings::own_file(&crate::settings::settings_file(), &file) { return None }
     let inside = std::iter::once(own).chain(within.iter().map(PathBuf::as_path)).filter_map(|folder| folder.canonicalize().ok()).any(|folder| file.starts_with(folder));
     let handed = || given.iter().filter_map(|entry| crate::pasted::resolve(own, entry).canonicalize().ok()).any(|entry| entry == file);
     (!inside && !handed()).then_some(file)
@@ -1606,7 +1627,10 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             ("section", Value::String(part)) if name == "read_fulltext_section" && one_of(&crate::structure::READ, part.trim()) => words.push((key, label(&crate::structure::READ, part.trim()).to_string())),
             ("rows", Value::Number(n)) if name == "read_table" => numbers.push((key, format!("最多 {n} 行"))),
             ("lines", Value::Number(n)) if name == "read_text_file" => numbers.push((key, format!("最多 {n} 行"))),
-            ("path", Value::String(text)) if matches!(name, "read_text_file" | "search_text_file") && !text.trim().is_empty() => {
+            // Where a new SVG goes is said by its result; the picture is named by its file, not by where that is.
+            ("output", Value::String(_)) if name == "picture_to_svg" => {}
+            ("rounds", Value::Number(n)) if name == "picture_to_svg" => numbers.push((key, format!("最多 {n} 轮"))),
+            ("path" | "image", Value::String(text)) if matches!(name, "read_text_file" | "search_text_file" | "picture_to_svg") && !text.trim().is_empty() => {
                 let short = Path::new(text.trim()).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| text.trim().to_string());
                 words.push((key, short));
             }
@@ -1657,6 +1681,8 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
                 format!("新收进 {added} 篇，{texts} 篇有全文")
             } else if let Some(total) = value["matched"].as_u64().or(value["total"].as_u64()) {
                 format!("{total} 条结果")
+            } else if let (Some(likeness), Some(rounds)) = (value["likeness"].as_f64(), value["rounds"].as_array()) {
+                format!("画了 {} 轮，和原图的相似度 {likeness:.0}%", rounds.len())
             } else if let (Some(engine), Some(results)) = (value["engine"].as_str(), value["results"].as_array()) {
                 format!("{engine}：{} 个网页", results.len())
             } else if let (Some(copied), Some(joined), Some(from)) = (value["copied"].as_u64(), value["joined"].as_u64(), value["from"].as_str()) {
@@ -1752,6 +1778,8 @@ pub struct Reach<'a> {
     pub read: Option<crate::ocr::Read<'a>>,
     /// Drawing pages of a PDF as pictures, for `view_page`.
     pub draw: Option<Draw<'a>>,
+    /// Drawing a picture anew as an SVG with the model for questions (`vectorize`), for `picture_to_svg`.
+    pub trace: Option<crate::vectorize::Trace<'a>>,
 }
 
 /// The pages of a PDF (counted from 0) drawn as JPEG pictures, in the order asked, and how many pages the file has
@@ -1852,6 +1880,7 @@ pub fn call_in_with(store: &mut Store, info: &LibraryInfo, name: &str, args: &Va
     if name == "web_search" { return web_search(args, reach) }
     if name == "ocr_pdf" { return ocr_pdf(store, args, reach).map_err(|e| format!("{e:#}")) }
     if matches!(name, "view_page" | "inspect_citation_page") { return look::view_page(store, info, args, reach.draw).map_err(|e| format!("{e:#}")) }
+    if name == "picture_to_svg" { return picture::to_svg(store, args, reach.trace).map_err(|e| format!("{e:#}")) }
     dispatch(store, info, name, args, fetch, download).map_err(|e| format!("{e:#}"))
 }
 
@@ -5983,7 +6012,7 @@ pub(crate) mod tests {
             assert!(tool.writes || !tool.confirm, "{}", tool.name);
         }
         let confirming = library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>();
-        assert_eq!(confirming.len(), 29);
+        assert_eq!(confirming.len(), 30);
         assert!(confirming.contains(&"save_note_to_obsidian") && !confirming.contains(&"search_obsidian"));
         // The tools that write a manuscript, or a version of one, are asked about outside the conversation that writes it.
         assert!(MANUSCRIPT.iter().chain(&crate::facing::WRITES).all(|name| catalog().iter().any(|tool| tool.name == *name && tool.writes && tool.confirm)));

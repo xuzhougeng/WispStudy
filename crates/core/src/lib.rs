@@ -31,6 +31,7 @@
 //! - `structure` that text sorted into the parts of a paper and cut into sentences, for 写作
 //! - `cite`     citations in a manuscript: keys, finding them, the reference list and BibTeX
 //! - `headings` headings guessed by their look in a Word file without heading styles, for the person to confirm
+//! - `vectorize` 转成 SVG: a picture drawn anew as an SVG by a model that sees, looks at what it drew and corrects it, round after round
 //! - `pptx`     slides written as a PowerPoint file: what is on a slide is said, where it stands is decided here
 //! - `docx`     Word files for 写作: read into paragraphs and comments, written again with the text as it stands and its comments
 //! - `bilingual` 译文对照: a manuscript's blocks set beside their translation, citations kept out of what is sent
@@ -240,6 +241,7 @@ pub mod tour;
 pub mod tutorial;
 pub mod translation;
 pub mod update;
+pub mod vectorize;
 pub mod versions;
 pub mod usage;
 pub mod webpage;

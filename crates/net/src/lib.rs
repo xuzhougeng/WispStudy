@@ -22,6 +22,7 @@ pub mod serve;
 pub mod sight;
 pub mod socket;
 pub mod tex;
+pub mod vectorize;
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
@@ -731,9 +732,9 @@ fn post_retrying(request: &HttpRequest, answer: Duration) -> Result<ureq::http::
     Ok(response)
 }
 
-/// What the tools are lent here beyond plain requests: Notion through its connector, web search, the reading of pages that give no text, and pages drawn.
+/// What the tools are lent here beyond plain requests: Notion through its connector, web search, the reading of pages that give no text, pages drawn, and a picture drawn anew as an SVG.
 pub fn reach() -> wisp_core::tools::Reach<'static> {
-    wisp_core::tools::Reach { publish: Some(&notes::publish), search: Some(&web_search), read: Some(&read_file), draw: Some(&pages::jpegs_at) }
+    wisp_core::tools::Reach { publish: Some(&notes::publish), search: Some(&web_search), read: Some(&read_file), draw: Some(&pages::jpegs_at), trace: Some(&vectorize::trace) }
 }
 
 /// Have the engine `asked` (empty: as settings say) read the pages of the file `name` holds. Settings are read anew
