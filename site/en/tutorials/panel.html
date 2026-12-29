@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/panel.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/panel.html">
+<title>Put several manuscripts in order · Wisp Study tutorials</title>
+<meta name="description" content="Ask three different models to score several manuscripts: each alone first, then a discussion of where they differ, then a second score. How to read the ranking, and where the overall score is not enough.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/panel.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Write</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 31 · Write</p>
+    <h1>Put several manuscripts in order: paper ranking</h1>
+    <p class="lead">You have several manuscripts and need an order: which to read first, which to recommend, which still needs a lot of work. A score from one model is only that model's taste. “Paper ranking” asks at least three different models to score by the same criteria, each alone, then again after reading each other's reasons, and puts the papers in order. This tutorial ranks three manuscripts, then looks at what in the result should not be taken as it stands.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>Three manuscripts in the group, and only one can be recommended first. One of them claims a great deal on a design with plain holes: do the reviewers find them?</dd></div>
+      <div><dt>Needs</dt><dd>v0.46.0 or later; at least three different chat models; two or more PDF or Word (.docx) files.</dd></div>
+      <div><dt>Time</dt><dd>About 10 minutes, of which the scoring takes less than two.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Choose the models, add the manuscripts</a></li>
+        <li><a href="#s2">Read the ranking</a></li>
+        <li><a href="#s3">First scores before the overall score</a></li>
+        <li><a href="#s4">Click a score for the reasons</a></li>
+        <li><a href="#s5">Keep the record, ask on</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Choose the models, add the manuscripts</h2>
+        <p>On the home page, click the assistant button at the bottom right, then “Roundtable” under the box, and turn the switch in the box from “Round table” to “Paper ranking”. Below it are the models set up in “Settings › AI”, one of each kind ticked; click a name to untick it or choose another. Add the manuscripts with the plus on the left or by dropping them in. PDF and Word files can be mixed:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/panel-01-setup.jpg" width="1372" height="870" loading="lazy" alt="The assistant's box on the home page (the Chinese interface): the switch is on “Paper ranking”; below, a line says that 3 models are chosen, at least 3 are needed, and the text goes to all of them; three ticked models, claude/claude-sonnet-5-6, deepseek/deepseek-flash and kimi/kimi-for-coding-highspeed; then the three files nitrogen-atlas.docx, drought-regulator.docx and protocol-comparison.pdf.">
+          <figcaption><b>Figure 1.</b> Three models, three manuscripts. The box itself can stay empty.</figcaption>
+        </figure>
+        <ul>
+          <li>The three models have to be different ones. The same model through two providers counts as one vote.</li>
+          <li>In the box you can say what to weigh most, for example “Does the design with its controls support a causal claim?” It is left empty here.</li>
+        </ul>
+        <aside class="note warn"><b>Note</b>The text of the manuscripts goes to every model you choose. For an unpublished manuscript you are refereeing, first make sure that the journal and the authors allow it.</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Read the ranking</h2>
+        <p>Press Enter to begin. Each model gets three requests: a first score on its own, a discussion of the differences, and a second score. Here it took less than a minute and a half, and the ranking appeared on the right:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/panel-02-ranking.jpg" width="1372" height="870" loading="lazy" alt="The ranking: first, grade S, nitrogen-atlas.docx, overall 91.00, R1 84→91, R2 92→91, R3 94→91, spread 0; second, grade A+, protocol-comparison.pdf, 80.33, R1 76→81, R2 79→79, R3 83→81, spread 2; third, grade C-, drought-regulator.docx, 18.67, R1 18→20, R2 19→19, R3 38→17, spread 3. Each paper has the means of originality, methods, evidence and significance.">
+          <figcaption><b>Figure 2.</b> For each paper its place, the four means and the overall score. The coloured chips are each reviewer's first and second score.</figcaption>
+        </figure>
+        <p>The overall score is the mean of the reviewers' second totals. Each total is the sum of four parts: originality 25, methods 30, evidence 30, significance 15. The app does the adding, not the model.</p>
+        <p>The four parts tell you more than the place. The second paper, <code>protocol-comparison.pdf</code>, has 28 for methods and 27 for evidence, as high as the first. What it lacks is originality: 14.33 against 22. It compares five ways of preparing cells and says itself that it reports no new mechanism. If you are looking for sound methods, it is as good as the first.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>First scores before the overall score</h2>
+        <p>Look again at the row of first and second scores. The first paper was given 84, 92 and 94, and after the discussion all three said 91, a spread of 0. That does not mean that three reviewers arrived at the same number on their own: they had read each other's reasons, and scores then move together. To see how far apart they were when judging alone, read the numbers to the left of the arrows.</p>
+        <p>The widest gap here is over <code>drought-regulator.docx</code>: R1 and R2 first gave it 18 and 19, R3 gave it 38. Click “Transcript”, then “R3”, to read only what that reviewer said:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/panel-03-first.jpg" width="1372" height="870" loading="lazy" alt="The transcript, R3 only, round 1: M1 S 94/100; M2 C- 38/100, originality 12/25, methods 9/30, evidence 11/30, significance 6/15, because there is one rice plant each, no biological replicate, a Wilcoxon test over cells and no correction for multiple testing; M3 A+ 83/100.">
+          <figcaption><b>Figure 3.</b> R3's first score. It names the same holes and takes off fewer points for them.</figcaption>
+        </figure>
+        <p>R3 saw the same holes as the others and was only more lenient. In the discussion both R1 and R2 told it that its score for evidence was too high, and its second score came down to 17. That is a difference in scale, not in fact, and nothing to worry about. When reviewers differ on a fact (one says there is a control, another says there is none), open the manuscript yourself.</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Click a score for the reasons</h2>
+        <p>In the ranking, click any reviewer's score to go to what it said with the second one:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/panel-04-speech.jpg" width="1372" height="870" loading="lazy" alt="R1's second round, marked as having changed its view: M1 S 91/100, accepting R3's argument; M2 C- 20/100, one plant and one library a group, cells taken as replicates without correction, 6 of 8 against 3 of 8 not significant, the overexpression plants small to begin with; M3 A+ 81/100. Below are three replies to other reviewers.">
+          <figcaption><b>Figure 4.</b> R1's second round: the score of each paper, the reasons, and whom it answers.</figcaption>
+        </figure>
+        <p>This manuscript was written for the tutorial and its holes were put there on purpose, so the reviewers can be checked. All three pointed out that:</p>
+        <ul>
+          <li>there is one treated and one control plant, and cells are taken as replicates;</li>
+          <li>there is a single overexpression line and no loss-of-function mutant;</li>
+          <li>the overexpression plants were smaller to begin with, which may explain the difference in survival.</li>
+        </ul>
+        <p>Some things nobody mentioned. The leaves were digested for three hours, which itself causes a stress response and matters a great deal in a paper about drought. And nobody questioned the sentence in the introduction that no one had applied single-cell methods to drought in crops. The reviewers read the manuscript and look nothing up, so a claim like that is yours to check.</p>
+        <aside class="note"><b>Tip</b>For comments point by point, with the references checked, use <a href="referee.html">Referee a manuscript</a>. A ranking answers which paper to look at first; a review answers what has to change in one.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Keep the record, ask on</h2>
+        <p>The ranking is kept in this conversation and is there when you open it again from the recent conversations. The icons at the top right: the quotation mark hands the record to the assistant on the left, so you can go on and ask “What would the second paper need to overtake the first?”; the other two copy it and export it, as a web page or as Markdown. What is copied or exported has the file names, the scores and the discussion, not the text of the manuscripts.</p>
+        <ul>
+          <li>When a reviewer leaves a paper out or gives a score outside the range, the ranking stops. “Try again” has the same model make it good; no other model stands in for it.</li>
+          <li>When a manuscript is longer than the smallest of the models can take in, all reviewers read the same excerpt, and the page says so.</li>
+          <li>The models read the extracted text and do not see the figures. A manuscript that rests on its figures is at a disadvantage.</li>
+        </ul>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>Turn “Roundtable” to “Paper ranking”, add two or more PDF or Word files, choose at least three different models.</li>
+          <li>Read the four means as well as the place: a lower paper may fall short only in originality.</li>
+          <li>A discussion brings scores together, so a spread of 0 is not three independent judgements. Look at the first scores.</li>
+          <li>Click a score for its reasons and check one or two against the manuscript. Claims in the introduction and results in figures are beyond the reviewers.</li>
+          <li>Scores put papers in order and do not replace a review: for comments see <a href="referee.html">Referee a manuscript</a>, to argue a question see <a href="roundtable.html">Hold a round table</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="referee.html"><small>Previous · 30</small><strong>Referee a manuscript</strong></a>
+    <a class="next" href="svg.html"><small>Next · 32</small><strong>Redraw an old figure as vectors</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#文献排名">Features: Paper ranking (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots and numbers come from one real ranking on December 29, 2026 on macOS with v0.46.0, in the Chinese interface, so the reviewers' words in the pictures are Chinese. The models were claude/claude-sonnet-5-6, deepseek/deepseek-flash and kimi/kimi-for-coding-highspeed through a model gateway on this machine, 9 requests in all. The three manuscripts are short English papers written for this tutorial; the studies and data are invented, and the holes in <code>drought-regulator.docx</code> were put there on purpose. Figures 2 to 4 were taken after opening the record of that run again. Saying what to weigh most, handing the record to the assistant, copying, exporting, a score made good and excerpts are described from the feature notes and were not tried here. With other models, or on a second run, the scores will differ.</p>
+      <p><b>Scores are only a guide.</b> Do not decide about a manuscript or a person by them; for a judgement that matters, read the paper.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>

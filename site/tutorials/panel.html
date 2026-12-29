@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/panel.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/panel.html">
+<title>给几篇稿件排个先后 · Wisp Study 教程</title>
+<meta name="description" content="请三个不同的模型给几篇稿件打分：各自初评，讨论分歧，复评定级；怎样读这份排名，哪些地方不能只看综合分。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/panel.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>写作</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 31　·　写作</p>
+    <h1>给几篇稿件排个先后：文献排名</h1>
+    <p class="lead">手上有几篇稿件要分个先后：先读哪一篇、推荐哪一篇、哪一篇还得大改。请一个模型打分，得到的只是它的口味。「文献排名」请至少三个不同的模型用同一份标准各自打分，看过彼此的理由再打一次，最后给出名次。这一篇给三份稿件排名，再看看这份名次有哪些地方不能照单全收。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>组里有三份稿件，只能先推荐一份。其中一份的结论说得很满，设计却有明显的漏洞，看几位评委能不能挑出来。</dd></div>
+      <div><dt>需要</dt><dd>v0.46.0 或以后的版本；至少三个不同的对话模型；两篇以上的 PDF 或 Word（.docx）。</dd></div>
+      <div><dt>用时</dt><dd>约 10 分钟，其中打分不到两分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">选模型，放稿件</a></li>
+        <li><a href="#s2">看名次</a></li>
+        <li><a href="#s3">先看初评，再看综合分</a></li>
+        <li><a href="#s4">点开一个分数，看理由</a></li>
+        <li><a href="#s5">留下记录，接着问</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>选模型，放稿件</h2>
+        <p>在首页点右下角的助手按钮，输入框下面点「开圆桌」，框里的开关从「圆桌讨论」切到「文献排名」。下面列出「设置 › AI」里配置的模型，每种默认选一个，点名字可以取消或改选。用左边的加号选稿件，或者拖进来，PDF 和 Word 可以混着放：</p>
+
+        <figure class="shot">
+          <img src="../img/t/panel-01-setup.jpg" width="1372" height="870" loading="lazy" alt="首页助手的输入框：开关停在「文献排名」；下面写着「已选 3 个模型 · 至少 3 个 · 稿件文字将发送给所有选中模型」，三个打了勾的模型：claude/claude-sonnet-5-6、deepseek/deepseek-flash、kimi/kimi-for-coding-highspeed；再下面是三份稿件 nitrogen-atlas.docx、drought-regulator.docx、protocol-comparison.pdf。">
+          <figcaption><b>图 1</b>　三个模型，三份稿件。输入框可以留空。</figcaption>
+        </figure>
+        <ul>
+          <li>模型要三个不同的。同一个模型从两家服务接进来，只算一票。</li>
+          <li>输入框可以写希望重点比较的内容，例如「重点看对照设计能否支持因果结论」。本例留空。</li>
+        </ul>
+        <aside class="note warn"><b>注意</b>稿件的文字会发给选中的每一个模型。替别人审的、还没发表的稿件，先确认期刊和作者允许这样做。</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>看名次</h2>
+        <p>按回车就开始。三个模型各收到三次请求：独立初评、讨论分歧、复评定级。本例不到一分半钟，右边出来了名次：</p>
+
+        <figure class="shot">
+          <img src="../img/t/panel-02-ranking.jpg" width="1372" height="870" loading="lazy" alt="「文献排名」页：第 1 名 S 档 nitrogen-atlas.docx，综合分 91.00，R1 84→91，R2 92→91，R3 94→91，分差 0；第 2 名 A+ 档 protocol-comparison.pdf，80.33，R1 76→81，R2 79→79，R3 83→81，分差 2；第 3 名 C- 档 drought-regulator.docx，18.67，R1 18→20，R2 19→19，R3 38→17，分差 3。每篇有创新性、方法严谨性、证据支持、研究价值四项均分。">
+          <figcaption><b>图 2</b>　每篇一行名次、四项均分、综合分。彩色的小块是每位评委的「初评 → 复评」。</figcaption>
+        </figure>
+        <p>综合分是几位评委复评总分的平均。每位的总分是四项相加：创新性 25 分、方法严谨性 30 分、证据支持 30 分、研究价值 15 分，由程序来加，不由模型报。</p>
+        <p>四项分开看，比名次更有用。第二名 <code>protocol-comparison.pdf</code> 的方法和证据是 28 和 27 分，与第一名一样高，差在创新性：14.33 对 22 分。它比较的是五种制备方法，自己也写明没有报告新的机制。要找一份方法可靠的，它不输第一名。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>先看初评，再看综合分</h2>
+        <p>名次下面那排「初评 → 复评」值得多看一眼。第一名的初评是 84、92、94，讨论之后三位都成了 91，「分差 0」。这不等于三位各自得出了同一个分数：他们看过彼此的理由，分数自然会靠拢。想知道独立判断时差多少，看箭头左边的数。</p>
+        <p>本例分歧最大的是 <code>drought-regulator.docx</code>：R1 和 R2 初评给了 18 和 19 分，R3 给了 38 分。点「实录」，再点「R3」，只看这一位说过的话：</p>
+
+        <figure class="shot">
+          <img src="../img/t/panel-03-first.jpg" width="1372" height="870" loading="lazy" alt="「实录」页，筛选为 R3，第 1 轮独立初评：M1 S 94/100，M2 C- 38/100，创新性 12/25、方法严谨性 9/30、证据支持 11/30、研究价值 6/15，理由是仅各 1 株水稻、无生物学重复，细胞水平 Wilcoxon 检验存在假重复且未校正多重检验；M3 A+ 83/100。">
+          <figcaption><b>图 3</b>　R3 的初评。它指出了同样的漏洞，只是扣分扣得轻。</figcaption>
+        </figure>
+        <p>R3 看到的漏洞和另外两位一样，只是给的分宽一些。到了讨论，R1 和 R2 都点名说它的证据分给高了，R3 复评降到 17 分。这样的分歧是尺度不同，不是事实不同，可以放心。如果分歧在事实上（一位说有对照，另一位说没有），就要自己翻开稿件看。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>点开一个分数，看理由</h2>
+        <p>在「文献排名」里点任何一位评委的分数，跳到他复评时的原话：</p>
+
+        <figure class="shot">
+          <img src="../img/t/panel-04-speech.jpg" width="1372" height="870" loading="lazy" alt="R1 复评的发言，标着「调整了看法」：M1 S 91/100，接受 R3 的论点；M2 C- 20/100，每组 1 株 1 库、细胞当重复且未校正多重检验，6/8 对 3/8 不显著，过表达株本就矮小构成混杂；M3 A+ 81/100。下面是三条「回应」。">
+          <figcaption><b>图 4</b>　R1 的复评：给每一篇的分、理由，以及回应的是谁。</figcaption>
+        </figure>
+        <p>这份稿件是为本篇写的，漏洞是有意埋下的，正好拿来核对。三位评委都指出：</p>
+        <ul>
+          <li>处理和对照各只有一株水稻，把细胞当成了重复；</li>
+          <li>只有一个过表达株系，没有功能缺失的突变体；</li>
+          <li>过表达的植株本来就矮小，存活率的差别可能来自这一点。</li>
+        </ul>
+        <p>也有没人提到的：叶片酶解了三小时，这一步本身就会引起胁迫反应，对一篇讲干旱的稿件很要紧；引言里「此前没有人把单细胞方法用于作物干旱」这句话，也没有人质疑。评委只读稿件，不去查文献，这类说法要自己查。</p>
+        <aside class="note"><b>提示</b>要逐条的审稿意见，并核对参考文献，用<a href="referee.html">审一份稿件</a>。排名回答的是「先看哪一篇」，审稿回答的是「这一篇哪里要改」。</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>留下记录，接着问</h2>
+        <p>这一场存在这次对话里，以后从「最近对话」点开还在。右上角的几个图标：引号把记录交给左边的助手，可以接着问「第二名要补什么才能超过第一名」；另外两个是复制和导出，可以存成网页或 Markdown。复制和导出的记录里有文件名、分数和讨论，不带稿件全文。</p>
+        <ul>
+          <li>哪位评委漏评了一篇，或者给的分超出范围，这一场会停下来，点「再试一次」由它补上，不会拿别的模型顶替。</li>
+          <li>稿件太长，超过几个模型里最小的上下文时，所有评委读同一份节选，页面上标着「节选」。</li>
+          <li>模型只读提取出来的文字，看不到图。靠图说话的稿件，会吃亏。</li>
+        </ul>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>「开圆桌」切到「文献排名」，放两篇以上的 PDF 或 Word，选至少三个不同的模型。</li>
+          <li>名次之外看四项均分：排在后面的，可能只差在创新性。</li>
+          <li>讨论会让分数靠拢，「分差 0」不等于独立得出同样的结论；看箭头左边的初评。</li>
+          <li>点一个分数看理由，拿一两条回原文核对；引言里的说法、图里的结果，评委核不了。</li>
+          <li>分数用来排先后，不能代替审稿：要写意见，见<a href="referee.html">审一份稿件</a>；要辩一个问题，见<a href="roundtable.html">开一场圆桌</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="referee.html"><small>上一篇 · 30</small><strong>审一份稿件</strong></a>
+    <a class="next" href="svg.html"><small>下一篇 · 32</small><strong>把旧图重画成矢量图</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#文献排名">功能详解：文献排名</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 29 日在 macOS 上用 v0.46.0 做的一次实际排名，模型是 claude/claude-sonnet-5-6、deepseek/deepseek-flash 和 kimi/kimi-for-coding-highspeed，经由本机的一个模型网关，共 9 次请求。三份稿件是为这篇教程写的英文短稿，研究和数据都是虚构的，<code>drought-regulator.docx</code> 里有意埋了漏洞。图 2 到图 4 是把这一次的记录重新打开后截的。写重点比较的内容、把记录交给助手、复制、导出、补评和节选照的是功能说明，本例没有试。换了模型，或者再跑一次，分数会有出入。</p>
+      <p><b>分数只供参考</b>　别拿它决定一份稿件或一个人的去留；重要的判断请自己读原文。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>
