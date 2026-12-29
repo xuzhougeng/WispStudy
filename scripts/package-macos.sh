@@ -221,7 +221,15 @@ mkdir -p "${stage}"
 cp -R "${app}" "${stage}/"
 ln -s /Applications "${stage}/Applications"
 rm -f "${dmg}"
-hdiutil create -volname "Wisp Study" -srcfolder "${stage}" -ov -format UDZO "${dmg}" >/dev/null
+# The image's size is said here, not left to hdiutil's guess: on GitHub's arm64 Macs v0.46.0 ended twice in "create
+# failed - No space left on device", which hdiutil says of an image too small as well as of a full disk. The room to
+# spare is empty and compresses to nothing; what the disk has left is printed, to tell the two apart.
+stage_mb="$(du -sm "${stage}" | cut -f1)"
+echo "making the DMG of ${stage_mb} MB; free on the disk: $(df -h "${dist}" | awk 'NR == 2 {print $4}')"
+if ! hdiutil create -volname "Wisp Study" -srcfolder "${stage}" -size "$((stage_mb + stage_mb / 4 + 64))m" -ov -format UDZO "${dmg}" >/dev/null; then
+  echo "hdiutil made no DMG" >&2
+  exit 1
+fi
 if [[ -n "${identity}" ]]; then
   dmg_sign=(codesign --force --timestamp --sign "${identity}")
   if [[ -n "${CODESIGN_KEYCHAIN:-}" ]]; then dmg_sign+=(--keychain "${CODESIGN_KEYCHAIN}"); fi
