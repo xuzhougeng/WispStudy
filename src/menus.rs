@@ -68,6 +68,8 @@ pub enum MenuKind {
     /// 工具 › 翻译: the language the files are translated into, and the model (`file_translate.rs`).
     FileLanguage,
     FileModel,
+    /// The model pictures are drawn anew with, on 工具 › 图片转 SVG.
+    SvgModel,
     /// PDF 模式: what 导出… saves, a file put in, the pages chosen (`pdf_mode.rs`).
     PdfExport,
     PdfFile(usize),
@@ -714,6 +716,10 @@ impl Workspace {
             MenuKind::FileModel => {
                 let own = self.file_translate_profile().id;
                 self.model_items(|m| Task::Translate.takes(m), &own, |id| Cmd::FileTranslate(crate::file_translate::Do::Model(id)), &mut items, &mut breaks);
+            }
+            MenuKind::SvgModel => {
+                let own = self.svg_profile().id;
+                self.model_items(|m| Task::Chat.takes(m), &own, |id| Cmd::ToSvg(crate::to_svg::Do::Model(id)), &mut items, &mut breaks);
             }
             MenuKind::TranslateRedo => {
                 let own = self.settings.profile_for_or_default(Task::Translate).id;

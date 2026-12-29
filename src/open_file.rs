@@ -90,6 +90,7 @@ impl Workspace {
         if self.file_translate_shown() && self.modal.is_none() { return self.file_translate_add(paths, cx) }
         if self.compress_shown() && self.modal.is_none() { return self.compress_add(paths, cx) }
         if self.convert_shown() && self.modal.is_none() { return self.convert_add(paths, cx) }
+        if self.svg_shown() && self.modal.is_none() { return self.svg_add(paths, cx) }
         if self.toolbox_shown() && self.modal.is_none() { return self.toolbox_drop(paths, window, cx) }
         let home = self.lib.is_none() && !self.home.open && self.settings_view.is_none();
         if home && let [one] = paths.as_slice() && is_pdf(one) { return self.read_pdf(one.clone(), false, window, cx) }

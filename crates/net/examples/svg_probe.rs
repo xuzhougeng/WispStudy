@@ -53,7 +53,7 @@ fn main() {
                     Ok(made) => {
                         let file = out.join(format!("{}.svg", model.replace('/', "-")));
                         println!("=== {model} · {:.1} · {} rounds · ended {:?} · {} bytes · {} <text> · {:.0} s", made.likeness, made.rounds.len(), made.ended, made.svg.len(), made.svg.matches("<text").count(), started.elapsed().as_secs_f32());
-                        let written = std::fs::write(&file, &made.svg).map_err(|error| error.to_string()).and_then(|()| vectorize::shown(&file)).and_then(|png| std::fs::write(file.with_extension("png"), png).map_err(|error| error.to_string()));
+                        let written = std::fs::write(&file, &made.svg).map_err(|error| error.to_string()).and_then(|()| vectorize::shown(&made.svg)).and_then(|png| std::fs::write(file.with_extension("png"), png).map_err(|error| error.to_string()));
                         if let Err(error) = written { println!("!!! {model}: {error}") }
                     }
                     Err(error) => println!("!!! {model}: {error} · {:.0} s", started.elapsed().as_secs_f32()),

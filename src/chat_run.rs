@@ -6,7 +6,7 @@
 pub(crate) mod citation;
 
 use crate::app::{Cmd, Library, Pick, ScopeDo, Talk, Workspace};
-use crate::chat_state::{Chat, ChatImage, ChatItem, Consent, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Runs, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
+use crate::chat_state::{Chat, ChatImage, ChatItem, Consent, Live, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Runs, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
 use crate::i18n::t;
 use crate::input::InputEvent;
 use crate::ui;
@@ -1779,7 +1779,7 @@ impl Workspace {
             if let Some((mut outside, confirm, line, details)) = outside.pop().flatten() {
                 if let crate::custom::Outside::Connector(_, _, attach) = &mut outside { attach.images = images.clone() }
                 chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![], input: kept_args(&call.args), output: String::new() });
-                let mut call = PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside), reads: None };
+                let mut call = PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside), reads: None, given: vec![] };
                 // A later refusal on a mixed card applies to the calls still asking on it.
                 if call.is_plugin() { call.confirm = chat.permissions.asks(&call) }
                 prepared.push(call);
@@ -1791,7 +1791,7 @@ impl Workspace {
                 let line = format!("取用工具：{}", tools::GROUPS.iter().find(|known| known.key == group).map_or(group.as_str(), |known| known.title));
                 let said = call.args.as_ref().map_err(Clone::clone).and_then(|args| tools::bring(&kind, args)).map(|value| tools::output_text(&value));
                 chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![], input: kept_args(&call.args), output: String::new() });
-                prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)), reads: None });
+                prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)), reads: None, given: vec![] });
                 continue;
             }
             // Show the same batch size and recovery policy that the built-in tool receives.
@@ -1872,9 +1872,13 @@ impl Workspace {
                 Some(file) => (args.map(|mut args| { args[tools::file_key(&call.name)] = Value::String(file.display().to_string()); args }), vec![file.display().to_string()]),
                 None => (args, details),
             };
-            let mut call = PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm: confirm || reads.is_some(), line, details, outside: None, reads };
+            let mut call = PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm: confirm || reads.is_some(), line, details, outside: None, reads, given: vec![] };
             // A file allowed earlier is not refused with another that stands on the card beside it.
             if call.reads.is_some() { call.confirm = chat.permissions.asks(&call) }
+            // One of the pictures given with a question: those of the last question that had any.
+            if call.name == TO_SVG && call.args.as_ref().is_ok_and(|args| args["image"].as_str().and_then(tools::attached).is_some()) {
+                call.given = chat.messages.iter().rev().find_map(|item| match item { ChatItem::User { images, .. } if !images.is_empty() => Some(images.iter().map(|picture| picture.image.clone()).collect()), _ => None }).unwrap_or_default();
+            }
             prepared.push(call);
         }
         chat.follow();
@@ -2030,6 +2034,9 @@ impl Workspace {
         // A turn of its own: what stopping the last one left behind does not hold these back.
         chat.runs = Runs::default();
         let runs = chat.runs.clone();
+        // A picture drawn anew: its place and its line, to say what came of it when the whole answer was stopped meanwhile.
+        let traced: Vec<(usize, String)> = calls.iter().enumerate().filter(|(_, call)| call.name == TO_SVG && call.outside.is_none() && call.args.is_ok() && (allowed || !call.confirm)).map(|(n, call)| (n, call.line.clone())).collect();
+        chat.drawing = traced.iter().map(|(n, _)| first + n).collect();
         // The citation ledger does not change the manuscript or the library list.
         let wrote = calls.iter().any(|call| call.writes && call.name != citation::SAVE && (allowed || !call.confirm));
         let checks: Vec<_> = calls.iter().filter(|call| call.outside.is_none() && (citation::reading(&call.name) || call.name == citation::SAVE))
@@ -2046,7 +2053,7 @@ impl Workspace {
         let library = info.id.clone();
         // What a connector's tool says of how far it has come while it runs, by the call: shown under its line.
         // The channel closes once every task is done and its sender with it.
-        let (live, heard) = async_channel::unbounded::<(String, String)>();
+        let (live, heard) = async_channel::unbounded::<(String, Live)>();
         let places: HashMap<String, usize> = calls.iter().enumerate().map(|(n, call)| (call.id.clone(), first + n)).collect();
         let executor = cx.background_executor().clone();
         let model = profile.clone();
@@ -2089,6 +2096,20 @@ impl Workspace {
                     // Papers brought in by a tool are citable from the next step on, under labels that follow the ones in use.
                     if wrote && let Some(ctx) = chat_of!(lib, talk).ctx.as_mut() { ctx.add_sources(&lib.papers) }
                     let chat = lib.chat_mut(talk);
+                    // Stopped with the whole answer, a picture was still written, as its likest round: the line says so.
+                    if chat.generation != generation {
+                        for (n, line) in &traced {
+                            let Some(ran) = done.get_mut(*n).filter(|ran| !ran.failed) else { continue };
+                            if let Some(ChatItem::Tool { call, result, images, output, .. }) = chat.messages.get_mut(first + n) && call == line {
+                                *result = Some((ran.shown.clone(), false));
+                                *output = tools::kept_output(&ran.output);
+                                *images = std::mem::take(&mut ran.pictures);
+                                if !chat.busy { this.save_chat(talk, cx) }
+                                return this.say(t("已停止。最像的一版已经保存。"), cx);
+                            }
+                        }
+                        return;
+                    }
                     if chat.generation == generation {
                         for (n, ran) in done.iter_mut().enumerate() {
                             if let Some(ChatItem::Tool { result, images, output, .. }) = chat.messages.get_mut(first + n) {
@@ -2138,6 +2159,7 @@ impl Workspace {
                         }
                         chat.running.clear();
                         chat.live.clear();
+                        chat.drawing.clear();
                         if !this.next_step(talk, cx) { this.save_chat(talk, cx) }
                         this.phone_follow(talk, false, cx);
                     }
@@ -2168,7 +2190,7 @@ impl Workspace {
         let attach = crate::custom::Attach { pictures: tool.pictures.clone(), images: if tool.pictures.is_some() { wire_images(&images) } else { vec![] } };
         let id = format!("direct-{}", chat.messages.len());
         let args_kept = args.clone();
-        let call = PreparedCall { id: id.clone(), name: tool.name.clone(), args: Ok(args), writes: false, confirm: false, line: line.clone(), details: vec![], outside: Some(crate::custom::Outside::Connector(connector, tool.tool.clone(), attach)), reads: None };
+        let call = PreparedCall { id: id.clone(), name: tool.name.clone(), args: Ok(args), writes: false, confirm: false, line: line.clone(), details: vec![], outside: Some(crate::custom::Outside::Connector(connector, tool.tool.clone(), attach)), reads: None, given: vec![] };
         chat.error.clear();
         chat.note.clear();
         chat.history = None;
@@ -2187,7 +2209,7 @@ impl Workspace {
         let (generation, key) = (chat.generation, chat.key);
         let (sources, asking) = (std::sync::Mutex::new(chat.sources().to_vec()), chat.id.clone());
         let library = info.id.clone();
-        let (live, heard) = async_channel::unbounded::<(String, String)>();
+        let (live, heard) = async_channel::unbounded::<(String, Live)>();
         // The person called it: nothing is asked first. The channel closes with the call.
         let work = cx.background_executor().spawn(async move { run_tool(&root, &info, &sources, &ai::Profile::default(), &asking, call, true, &live, &Runs::default()) });
         self.show_progress(talk, library.clone(), (generation, key), HashMap::from([(id, at)]), heard, cx);
@@ -2224,7 +2246,7 @@ impl Workspace {
 
     /// Show what the running tools say of how far they have come, under their lines (`Chat::live`): the latest of
     /// each call, drawn at most once a `STREAM_FRAME`, until the tools are done.
-    fn show_progress(&mut self, talk: Talk, library: String, (generation, key): (u64, u64), places: HashMap<String, usize>, heard: async_channel::Receiver<(String, String)>, cx: &mut Context<Self>) {
+    fn show_progress(&mut self, talk: Talk, library: String, (generation, key): (u64, u64), places: HashMap<String, usize>, heard: async_channel::Receiver<(String, Live)>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut drawn = Instant::now() - STREAM_FRAME;
             while let Ok(first) = heard.recv().await {
@@ -2232,8 +2254,13 @@ impl Workspace {
                 if !wait.is_zero() { cx.background_executor().timer(wait).await }
                 // What came meanwhile: each call's latest says all of it so far.
                 let mut latest: HashMap<usize, String> = HashMap::new();
-                for (call, said) in std::iter::once(first).chain(std::iter::from_fn(|| heard.try_recv().ok())) {
-                    if let Some(&at) = places.get(&call) { latest.insert(at, said); }
+                let mut drew = vec![];
+                for (call, live) in std::iter::once(first).chain(std::iter::from_fn(|| heard.try_recv().ok())) {
+                    let Some(&at) = places.get(&call) else { continue };
+                    match live {
+                        Live::Said(said) => { latest.insert(at, said); }
+                        Live::Drew(picture, said) => drew.push((at, picture, said)),
+                    }
                 }
                 drawn = Instant::now();
                 let shown: Vec<(usize, String)> = latest.into_iter().map(|(at, said)| (at, crate::chat_state::live_tail(&said))).collect();
@@ -2245,6 +2272,13 @@ impl Workspace {
                     for (at, said) in shown {
                         if matches!(chat.messages.get(at), Some(ChatItem::Tool { result: None, .. })) { chat.live.insert(at, said); }
                     }
+                    for (at, picture, said) in drew {
+                        if let Some(ChatItem::Tool { result: None, images, output, .. }) = chat.messages.get_mut(at) {
+                            images.push(picture);
+                            *output = said;
+                        }
+                    }
+                    chat.follow();
                     cx.notify();
                     true
                 })));
@@ -2718,7 +2752,14 @@ pub(crate) fn fill_conversation(lib: &mut Library, talk: Talk, conversation: Con
     chat.go_to_end();
 }
 
-fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, profile: &ai::Profile, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>, runs: &Runs) -> Ran {
+/// A round of a picture drawn anew as the window shows it: the SVG as the window can draw it.
+pub(crate) fn round_picture(svg: &str) -> Option<ChatImage> {
+    if svg.is_empty() { return None }
+    let image = wisp_net::vectorize::shown(svg).and_then(crate::picture::prepare).ok()?;
+    Some(ChatImage { id: new_id("I"), image: Arc::new(image) })
+}
+
+fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, profile: &ai::Profile, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, Live)>, runs: &Runs) -> Ran {
     let ran = |id: String, output: String, failed: bool, shown: String| Ran { id, output, failed, shown, pictures: vec![], page: None, figure: None };
     if call.confirm && !allowed {
         return ran(call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
@@ -2731,7 +2772,7 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
             crate::custom::Outside::Said(said) => said,
             crate::custom::Outside::Connector(connector, tool, attach) => {
                 let id = call.id.clone();
-                call.args.and_then(|args| wisp_net::mcp::call_with_progress(&connector, &tool, &attach.apply(args), &mut |said| { let _ = live.try_send((id.clone(), said.to_string())); }))
+                call.args.and_then(|args| wisp_net::mcp::call_with_progress(&connector, &tool, &attach.apply(args), &mut |said| { let _ = live.try_send((id.clone(), Live::Said(said.to_string()))); }))
             }
             crate::custom::Outside::Plugin(run) => call.args.and_then(|args| {
                 // What the program may read the library with: the `wisp` beside this one, and the library the conversation is in.
@@ -2753,6 +2794,7 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         };
         return Ran { id: call.id, output, failed, shown, pictures, page: None, figure: None };
     }
+    let drawn = std::cell::RefCell::new(vec![]);
     let result = call.args.and_then(|args| {
         // A conversation of the home page lists the shelf, and reads a library on it (`tools::ACROSS`): nothing there is changed.
         if info.draft && call.name == "list_libraries" { return tools::call(root, &call.name, &args, &wisp_net::get_text, &wisp_net::download) }
@@ -2795,17 +2837,24 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         let agent = profile.model.trim();
         store.set_agent(if agent.is_empty() { "assistant" } else { agent }).map_err(|e| format!("{e:#}"))?;
         // A picture is drawn anew by the model the conversation is held with; how far it has come stands under the call, and stopping
-        // the answer stops it, with what it has drawn by then kept.
+        // the answer or this call alone stops it, with what it has drawn by then kept. Every round's drawing is shown as it comes.
         let trace = |job: &wisp_core::vectorize::Job| {
-            let (mut said, id) = (vec![], call.id.clone());
-            let _ = live.try_send((id.clone(), t("正在画第 1 轮…").to_string()));
-            wisp_net::vectorize::trace_with(profile, job, &|| runs.stopped(), &mut |round| {
-                let n = round.number;
-                said.push(round.likeness.map_or_else(|| tf!("第 {n} 轮没有画成", "Round {n}: no usable drawing"), |likeness| tf!("第 {n} 轮：和原图的相似度 {likeness:.0}%", "Round {n}: {likeness:.0}% like the original")));
-                let _ = live.try_send((id.clone(), said.join("\n")));
+            let id = call.id.clone();
+            let say = |said: String| { let _ = live.try_send((id.clone(), Live::Said(said))); };
+            let mut rounds = vec![];
+            say(tf!("正在画第 {} 轮…", "Drawing round {}…", 1));
+            wisp_net::vectorize::trace_with(profile, job, &|| runs.has_enough(&id), &mut |round| {
+                rounds.push(round.clone());
+                if let Some(picture) = round_picture(&round.svg) {
+                    drawn.borrow_mut().push(picture.clone());
+                    let _ = live.try_send((id.clone(), Live::Drew(picture, wisp_core::vectorize::so_far(&rounds))));
+                }
+                let next = tf!("正在画第 {} 轮…", "Drawing round {}…", round.number + 1);
+                say(if round.likeness.is_none() { format!("{}\n{next}", tf!("第 {} 轮没有画成", "Round {}: no usable drawing", round.number)) } else { next });
             })
         };
-        let reach = tools::Reach { trace: Some(&trace), ..wisp_net::reach() };
+        let given: Vec<Vec<u8>> = call.given.iter().map(|picture| picture.bytes.clone()).collect();
+        let reach = tools::Reach { trace: Some(&trace), given: &given, ..wisp_net::reach() };
         // As the tool table has it; what is written into a manuscript cites as the conversation does (`compose::call`).
         let mut value = wisp_core::compose::call_with(&mut store, info, &call.name, &args, &sources, &wisp_net::get_text, &wisp_net::download, reach)?;
         // Papers copied from another library are this library's now: each gets a label of its own here, which the result carries.
@@ -2851,13 +2900,9 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         };
     }
     let shown = tools::describe_result(&result);
-    // What a picture became is shown under the call: the SVG as the window can draw it.
-    let drawn = result.as_ref().ok().filter(|_| call.name == TO_SVG).and_then(|value| value["path"].as_str()).and_then(|path| {
-        let image = wisp_net::vectorize::shown(std::path::Path::new(path)).and_then(crate::picture::prepare).ok()?;
-        Some(ChatImage { id: wisp_core::model::new_id("I"), image: Arc::new(image) })
-    });
     match result {
-        Ok(value) => Ran { pictures: drawn.into_iter().collect(), ..ran(call.id, tools::output_text(&value), false, shown) },
+        // What a picture became, round by round, stays under the call.
+        Ok(value) => Ran { pictures: drawn.into_inner(), ..ran(call.id, tools::output_text(&value), false, shown) },
         Err(err) => ran(call.id, err, true, shown),
     }
 }
@@ -2905,7 +2950,7 @@ mod tests {
     }
 
     fn call(writes: bool, confirm: bool, outside: Option<Outside>) -> PreparedCall {
-        PreparedCall { id: String::new(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside, reads: None }
+        PreparedCall { id: String::new(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside, reads: None, given: vec![] }
     }
 
     // As `outside_call` makes them: a connector's tool that is not read-only is asked about, a read-only one and a skill are not.

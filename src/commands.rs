@@ -169,6 +169,8 @@ pub enum Cmd {
     FileTranslate(crate::file_translate::Do),
     Compress(crate::compress::Do),
     Convert(crate::convert::Do),
+    /// 工具 › 图片转 SVG (`to_svg.rs`).
+    ToSvg(crate::to_svg::Do),
     /// 默认 PDF 阅读器's button in 设置 › 通用 (`default_reader.rs`).
     BecomeDefaultReader,
     /// 所有对话: every conversation of the home side and of the libraries, on a page of its own (`talks.rs`).
@@ -691,6 +693,8 @@ pub enum Cmd {
     ToggleTools(Talk, usize),
     /// A call of a run opened to what it was given and what it said, or closed.
     ToggleCall(Talk, usize),
+    /// A picture being drawn anew round after round is good enough: the call ends with its likest round, and the answer goes on (`Runs::enough`).
+    EnoughRounds(Talk),
     /// Show or put away the summary a compacted conversation goes on from.
     ToggleCompacted(Talk),
     CopyText(String),
@@ -1254,6 +1258,7 @@ impl Workspace {
             Cmd::FileTranslate(what) => self.file_translate_do(what, window, cx),
             Cmd::Compress(what) => self.compress_do(what, window, cx),
             Cmd::Convert(what) => self.convert_do(what, window, cx),
+            Cmd::ToSvg(what) => self.svg_do(what, window, cx),
             Cmd::BecomeDefaultReader => self.become_default_reader(cx),
             Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
@@ -2548,6 +2553,9 @@ impl Workspace {
                     if !chat.tools_open.remove(&at) { chat.tools_open.insert(at); }
                 }
             }
+            Cmd::EnoughRounds(talk) => {
+                if let Some(lib) = self.lib.as_ref() { lib.chat(talk).runs.enough() }
+            }
             Cmd::ToggleCall(talk, at) => {
                 if let Some(lib) = self.lib.as_mut() {
                     let chat = lib.chat_mut(talk);
@@ -3112,6 +3120,8 @@ impl Workspace {
             self.run(Cmd::Compress(crate::compress::Do::Close), window, cx);
         } else if self.convert_shown() {
             self.run(Cmd::Convert(crate::convert::Do::Close), window, cx);
+        } else if self.svg_shown() {
+            self.run(Cmd::ToSvg(crate::to_svg::Do::Close), window, cx);
         } else if self.toolbox_shown() {
             self.run(Cmd::Toolbox(crate::toolbox::Do::Close), window, cx);
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Write && l.writing.seek.open) {
@@ -3239,6 +3249,8 @@ impl Workspace {
             }
             // ⌘V / Ctrl+V with a picture on the clipboard attaches it to whichever assistant box is on show, even when the box itself does not hold focus.
             "paste" if !in_settings && self.tutorials.is_none() && self.paste_chat_image(window, cx) => return,
+            // On 工具 and on its page for them, a picture on the clipboard is one to be drawn anew.
+            "paste" if (self.svg_shown() || self.toolbox_shown()) && self.modal.is_none() => return self.svg_paste(window, cx),
             // The rest act on the open library, when it is the one in view.
             _ if in_settings || self.lib.is_none() => return,
             // The conversation on show, where an answer broke off with an error.

@@ -80,6 +80,11 @@ const PHRASES: &[(&str, &str)] = &[
     ("读了「{}」，共 {n} 问", "Read “{0}”: {1} {1|question|questions}"),
     ("画了 {n} 轮，和原图的相似度 {n}%", "{0} {0|round|rounds}, {1}% like the original"),
     ("最多 {n} 轮", "{0} {0|round|rounds} at most"),
+    // Why a picture was not drawn anew (`vectorize::run`), as 工具 › 图片转 SVG says it.
+    ("「{}」不能看图，画不了。请在「设置 › AI」里把助手的模型换成能看图的，越强的模型画得越像。", "“{0}” cannot look at pictures. In Settings › AI, choose a model for the assistant that can; the stronger it is, the closer the drawing."),
+    ("模型认为这张图不适合转成 SVG：{}", "The model finds this picture unsuited to an SVG: {0}"),
+    ("模型 {n} 轮都没有写出能用的 SVG：{}", "No usable SVG in {0} {0|round|rounds}: {1}"),
+    ("这张图片只有 {n} × {n} 像素，太小了。", "This picture is only {0} × {1} pixels, which is too small."),
     ("{}：{n} 个网页", "{0}: {1} {1|web page|web pages}"),
     ("改了 {n} 篇，{n} 篇不用改", "Changed {0}, {1} already as asked"),
     ("改了 {n} 篇", "Changed {0} {0|paper|papers}"),
@@ -505,6 +510,8 @@ mod tests {
         assert_eq!(english_call(&describe_call("library_status", &json!({}))), "Library overview");
         assert_eq!(english_call(&describe_call("picture_to_svg", &json!({"image": "/a/fig1.png", "rounds": 3}))), "Turn a picture into an SVG: fig1.png · 3 rounds at most");
         assert_eq!(english_of(&describe_result(&Ok(json!({"likeness": 91.2, "rounds": [{}, {}]})))).as_deref(), Some("2 rounds, 91% like the original"));
+        assert_eq!(english_of("模型认为这张图不适合转成 SVG：a photograph").as_deref(), Some("The model finds this picture unsuited to an SVG: a photograph"));
+        assert_eq!(english_of("这张图片只有 4 × 6 像素，太小了。").as_deref(), Some("This picture is only 4 × 6 pixels, which is too small."));
         assert_eq!(english_call(&describe_call("read_citations", &json!({"paperId": "P-1", "from": 11}))), "Read a paper’s citations: P-1 · from citation 11");
         assert_eq!(english_call(&describe_call("import_cited_works", &json!({"paperId": "P-1", "numbers": [2, 3]}))), "Add cited works: P-1 · [2, 3]");
         assert_eq!(english_call(&describe_call("write_section", &json!({"section": "Methods", "text": "Roots adapt to soil."}))), "Write manuscript: Methods · 4 words in all");

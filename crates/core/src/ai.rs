@@ -1849,7 +1849,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 15] = [
+pub const SLASH: [Slash; 16] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1898,6 +1898,13 @@ pub const SLASH: [Slash; 15] = [
         hint: "文献标签或题目，如 P3，可以加上模板：默认、课堂、深色、期刊",
         template: "把这篇文献做成一份在浏览器里放映的网页幻灯片（HTML），点要点和图能翻到 PDF 原文：{}\n\n做法：\n1. 用 get_paper 读它的记录，再用 read_fulltext_section 依次读它的导言、方法、结果、讨论和图注（legends）；认不出分节时用 read_fulltext 按页读。没有保存全文、只有摘要可依据时，先告诉用户，再只按摘要做，不写依据。\n2. 用 list_figures（paper 填这篇文献）看图片库里收藏了它的哪些图。\n3. 按「背景与问题 → 方法 → 主要结果 → 结论与局限」排 8 到 12 页，每一部分前面放一页只有 title 的分节页；一个结果一页，有对应的图就用 figure 放上；每页 3 到 5 条要点，每条一句话，数字和结论以原文为准，不补原文没有的内容；notes 写讲这一页时要说的话；more 写放映时不显示、课后自己读才展开的拓展内容（这一页用到的背景知识、方法细节、值得接着想的问题），每一部分至少有一页写上，不是出自这篇文献的话要说明是补充。\n4. 每条要点的末尾写依据：[p.页码 \"逐字的一句原文\"]，原句从读到的那一页照抄，不翻译、不改写、不拼接；页码是 PDF 的第几页。找不到依据的话不要写成要点。\n5. 调用 make_web_slides，paperId 填这篇文献；用户说了模板就填 template（默认 default、课堂 lecture、深色 dark、期刊 journal）。\n\n完成后告诉用户网页在哪里、共几页、放了几张图，几条要点能点到原文，哪几句没有在 PDF 里逐字找到；说明分享时要把整个文件夹发出去。图片库里没有这篇文献的图时，说明幻灯片里没有图：在 PDF 页上框选收藏图片后再做一次就有了。",
         alone: "这次对话正在读的这篇文献（对话不是针对某一篇文献时，先问用户要讲哪一篇）",
+    },
+    Slash {
+        name: "svg",
+        about: "把一张图片重画成可以编辑的 SVG",
+        hint: "先粘贴一张图片，或写图片文件的路径、图片库里图的标题；后面可以写要求",
+        template: "把一张图片重画成可以编辑的 SVG：{}\n\n做法：\n1. 认定是哪张图。用户这次提问附带（粘贴、拖入）的图片，image 写「附图 1」，有几张时按附带的顺序写「附图 2」……；写了本机文件的路径时，image 就写这个路径；说的是图片库里的图时，先用 list_figures 找到它的 ID。认不出是哪一张就先问用户，不要猜。\n2. 调用 picture_to_svg。用户说了要求（字体、只要哪一部分、画几轮）时写进 wish 和 rounds。有几张图时一张一张来。\n3. 告诉用户文件在哪里、画了几轮、和原图的相似度，提醒对照原图核对文字、数字和数据点的位置。不要自己在回答里写 SVG 代码。",
+        alone: "用户这次提问附带的图片（没有附带图片时，问用户要转哪一张）",
     },
     Slash {
         name: "verify",
@@ -3966,8 +3973,8 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear", "style-check", "润色", "empty"]);
-        assert_eq!(names("/s"), ["search", "slides", "style-check"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "svg", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear", "style-check", "润色", "empty"]);
+        assert_eq!(names("/s"), ["search", "slides", "svg", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
         let offers = slash_matches("/", &own, &[], &[]);
@@ -4038,7 +4045,7 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "svg", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[], &[]).is_err());

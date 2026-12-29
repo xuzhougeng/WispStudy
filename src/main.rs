@@ -76,6 +76,7 @@ mod toolbox;
 mod file_translate;
 mod compress;
 mod convert;
+mod to_svg;
 mod layouts;
 mod leafing;
 mod loaded;

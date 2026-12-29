@@ -305,8 +305,33 @@ fn thumbnail(id: SharedString, picture: &ChatImage, size: f32, this: &Workspace,
         .child(img(crate::loaded::encoded(&picture.image)).size_full().object_fit(ObjectFit::Cover))
 }
 
+/// A round of a picture drawn anew (`picture_to_svg`): what it drew, smaller than a figure since there are several, with
+/// which it is and how alike under it. The one the file was written from stands out.
+pub(crate) fn round(id: SharedString, picture: &ChatImage, shown: wisp_core::vectorize::Shown, this: &Workspace, cx: &mut Context<Workspace>) -> Div {
+    let n = shown.number;
+    let said = tf!("第 {n} 轮 · {:.0}%", "Round {n} · {:.0}%", shown.likeness);
+    let color = if shown.saved { Theme::accent() } else { Theme::text_tertiary() };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(figure(id, picture, this, cx).w(px(232.)).h(px(156.)).when(shown.saved, |d| d.border_color(Theme::accent())))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(2.))
+                .text_size(text_px(12.))
+                .text_color(color)
+                .child(said)
+                .when(shown.saved, |d| d.child(t("已保存这一版")))
+                .when(!shown.saved && !shown.kept, |d| d.child(t("变差了，已退回"))),
+        )
+}
+
 /// A picture a tool's run drew, shown whole in a box of its own under the call, and clickable to view full size.
-fn figure(id: SharedString, picture: &ChatImage, this: &Workspace, cx: &mut Context<Workspace>) -> Stateful<Div> {
+pub(crate) fn figure(id: SharedString, picture: &ChatImage, this: &Workspace, cx: &mut Context<Workspace>) -> Stateful<Div> {
     div()
         .id(id)
         .w(px(360.))
@@ -1989,13 +2014,21 @@ impl Workspace {
                 ChatItem::Tool { .. } => {
                     let first = i;
                     let mut run: Vec<Call> = vec![];
-                    let mut drawn: Vec<&ChatImage> = vec![];
+                    let mut drawn: Vec<(&ChatImage, Option<wisp_core::vectorize::Shown>)> = vec![];
                     while let Some(ChatItem::Tool { call, result, images, input, output }) = chat.messages.get(i) {
                         run.push(Call { call, result, input, output });
-                        drawn.extend(images);
+                        // The rounds of a picture drawn anew say which they are; any other picture stands by itself.
+                        let rounds = if images.is_empty() { vec![] } else { wisp_core::vectorize::rounds_shown(output) };
+                        drawn.extend(images.iter().enumerate().map(|(n, picture)| (picture, rounds.get(n).copied().filter(|_| rounds.len() == images.len()))));
                         i += 1;
                     }
-                    let figures = (!drawn.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(drawn.iter().enumerate().map(|(n, picture)| figure(SharedString::from(format!("drawn-{side}-{first}-{n}")), picture, self, cx))));
+                    let figures = (!drawn.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(drawn.iter().enumerate().map(|(n, (picture, shown))| {
+                        let id = SharedString::from(format!("drawn-{side}-{first}-{n}"));
+                        match shown {
+                            Some(shown) => round(id, picture, *shown, self, cx).into_any_element(),
+                            None => figure(id, picture, self, cx).into_any_element(),
+                        }
+                    })));
                     if let Some(figures) = figures {
                         items.push(kept(div().flex().flex_col().gap(px(8.)).child(self.render_tools(talk, chat, first, &run, cx)).child(figures).into_any_element()));
                         continue;
@@ -2623,6 +2656,7 @@ impl Workspace {
             // and no face: the conversation has one, on its box (`face_on_box`), which also says for how long.
             // Under one, the end of what it says of how far it has come (`Chat::live`), in its own words.
             .children(run.iter().enumerate().filter(|(_, call)| call.result.is_none() && !waiting).map(|(n, call)| {
+                let drew = matches!(chat.messages.get(first + n), Some(ChatItem::Tool { images, .. }) if !images.is_empty());
                 let line = div()
                     .flex()
                     .items_center()
@@ -2631,7 +2665,13 @@ impl Workspace {
                     .text_color(Theme::text_secondary())
                     .child(ui::spinner(SharedString::from(format!("tool-{side}-{}", first + n)), 13., Theme::accent()))
                     .child(div().min_w_0().truncate().child(crate::i18n::tool_call(call.call)))
-                    .when(!theme::work_animation(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(elapsed(chat))));
+                    .when(!theme::work_animation(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(elapsed(chat))))
+                    // A picture drawn anew takes minutes: it can be ended with what it has, without stopping the answer.
+                    .when(chat.drawing.contains(&(first + n)), |d| {
+                        if chat.runs.ending() { return d.child(div().flex_none().text_color(Theme::text_tertiary()).child(t("正在停止…"))) }
+                        let words = if drew { t("停止，用最像的一版") } else { t("停止") };
+                        d.child(ui::secondary_button(SharedString::from(format!("enough-{side}-{}", first + n)), words).h(text_px(22.)).px(px(8.)).text_size(text_px(12.)).on_click(self.on(Cmd::EnoughRounds(talk), cx)))
+                    });
                 let Some(said) = chat.live.get(&(first + n)).filter(|said| !said.is_empty()) else { return line.into_any_element() };
                 div().flex().flex_col().child(line).child(div().pl(px(21.)).text_size(text_px(11.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(said.clone())).into_any_element()
             }))

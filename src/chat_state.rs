@@ -90,6 +90,16 @@ pub struct PreparedCall {
     pub outside: Option<crate::custom::Outside>,
     /// The file it reads that is neither in a library nor given with a question (`tools::beyond`): what the person is asked about.
     pub(crate) reads: Option<PathBuf>,
+    /// The pictures given with the person's question, for a call that names one of them (`tools::attached`).
+    pub(crate) given: Vec<Arc<Image>>,
+}
+
+/// What a tool says while it runs, by the call (`Workspace::show_progress`).
+pub(crate) enum Live {
+    /// How far it has come: all of it so far.
+    Said(String),
+    /// A picture it has made on the way, and what is said of all of them by now (`vectorize::so_far`).
+    Drew(ChatImage, String),
 }
 
 impl PreparedCall {
@@ -159,6 +169,8 @@ pub(crate) struct Runs(Arc<Mutex<Begun>>);
 struct Begun {
     calls: HashSet<String>,
     stopped: bool,
+    /// The calls told that what they have by now is enough (`Runs::enough`).
+    enough: HashSet<String>,
 }
 
 impl Runs {
@@ -180,6 +192,24 @@ impl Runs {
 
     pub(crate) fn stopped(&self) -> bool {
         self.lock().stopped
+    }
+
+    /// The calls under way are to end with what they have, and the answer goes on from it: a picture drawn anew round
+    /// after round, whose likest round is then the result. Those still waiting their turn are not meant.
+    pub(crate) fn enough(&self) {
+        let mut begun = self.lock();
+        begun.enough = begun.calls.clone();
+    }
+
+    /// Whether this call is to end with what it has: told so, or the person stopped the whole answer.
+    pub(crate) fn has_enough(&self, call: &str) -> bool {
+        let begun = self.lock();
+        begun.stopped || begun.enough.contains(call)
+    }
+
+    /// Whether any call was told so in this turn.
+    pub(crate) fn ending(&self) -> bool {
+        !self.lock().enough.is_empty()
     }
 
     /// What stopping says to the calls that were running or waited their turn behind one that was: one that had not
@@ -428,6 +458,8 @@ pub struct Chat {
     /// What the tools still running said last of how far they have come (`live_tail`), by their place among
     /// `messages`: shown under their lines, never kept.
     pub live: HashMap<usize, String>,
+    /// The calls running (by their place) that draw a picture anew, round after round: each has a button that ends it with the likest round.
+    pub(crate) drawing: HashSet<usize>,
     /// The groups of tool lines (by the place of their first) that are unfolded.
     pub tools_open: HashSet<usize>,
     /// The calls (by their place) opened to show what they were given and what they said.
@@ -644,6 +676,7 @@ impl Chat {
             running: vec![],
             runs: Runs::default(),
             live: HashMap::new(),
+            drawing: HashSet::new(),
             tools_open: Default::default(),
             calls_open: Default::default(),
             rows: Default::default(),
@@ -791,6 +824,7 @@ impl Chat {
         self.pending = None;
         self.running.clear();
         self.live.clear();
+        self.drawing.clear();
         // The figures looked at go as words: the next question does not send them again.
         crate::chat_run::release_figures(&mut self.wire, false);
         // After the step that only offers a card (`Chat::quiet`) the answer before it is the last word.
@@ -862,6 +896,7 @@ impl Chat {
         self.running.clear();
         self.runs.stop();
         self.live.clear();
+        self.drawing.clear();
         self.tools_open.clear();
         self.calls_open.clear();
         self.review = None;
@@ -902,7 +937,7 @@ mod tests {
     use wisp_core::connector::Connector;
 
     fn call(id: &str, writes: bool, confirm: bool, outside: Option<Outside>) -> PreparedCall {
-        PreparedCall { id: id.into(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside, reads: None }
+        PreparedCall { id: id.into(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside, reads: None, given: vec![] }
     }
 
     #[test]
@@ -1071,6 +1106,13 @@ mod tests {
         assert!(!runs.clone().begin("b") && runs.stopped());
         // The first may have taken effect; the second is said not to have run, though it would have changed something.
         assert_eq!(runs.settled(vec![("a".into(), Unanswered::Changing), ("b".into(), Unanswered::Changing)]), vec![("a".into(), Unanswered::Changing), ("b".into(), Unanswered::NotRun)]);
+        // Told that it is enough, a call under way ends with what it has; the turn goes on, and so do the calls after it.
+        let runs = Runs::default();
+        assert!(runs.begin("a") && !runs.has_enough("a") && !runs.ending());
+        runs.enough();
+        assert!(runs.has_enough("a") && runs.ending() && !runs.stopped() && runs.begin("b") && !runs.has_enough("b"));
+        runs.stop();
+        assert!(runs.has_enough("b"));
         // The next turn has runs of its own.
         assert!(Runs::default().begin("b"));
     }
