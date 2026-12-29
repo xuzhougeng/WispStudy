@@ -208,13 +208,22 @@ pub(super) fn read(data: Vec<u8>) -> Result<File> {
 
 /// A file with its pages read, its paragraphs not looked for yet.
 fn opened(data: Vec<u8>) -> Result<(Document, Vec<Page>)> {
-    const LOCKED: &str = "这个 PDF 带有密码或权限保护，译文另存一份会去掉它的保护。";
+    let (doc, pages) = parsed(data, true)?;
+    let (told, untold) = pages.iter().flat_map(|page| &page.glyphs).fold((0, 0), |(told, untold), glyph| if glyph.text.is_some() { (told + 1, untold) } else { (told, untold + 1) });
+    if told + untold == 0 { bail!("这个 PDF 里没有文字，像是扫描件。先对它做「文字识别」，识别出的文字可以在论文的「对照译文」里翻译。") }
+    if untold > told { bail!(crate::fulltext::NO_ENCODING) }
+    Ok((doc, pages))
+}
+
+/// Conversion shares the glyph/operator match. It also takes scans and does not need paragraph detection.
+fn parsed(data: Vec<u8>, translating: bool) -> Result<(Document, Vec<Page>)> {
+    let locked = if translating { "这个 PDF 带有密码或权限保护，译文另存一份会去掉它的保护。" } else { "这个 PDF 带有密码或权限保护，另存一份会去掉它的保护。" };
     let pdf = std::panic::catch_unwind(|| Pdf::new(data.clone())).unwrap_or(Err(LoadPdfError::Invalid)).map_err(|err| match err {
-        LoadPdfError::Decryption(_) => anyhow::anyhow!(LOCKED),
+        LoadPdfError::Decryption(_) => anyhow::anyhow!(locked),
         LoadPdfError::Invalid => anyhow::anyhow!("无法解析这个 PDF 的结构。"),
     })?;
     let doc = Document::load_mem(&data).context("无法解析这个 PDF 的结构")?;
-    if crate::shrink::guarded(&doc) { bail!(LOCKED) }
+    if crate::shrink::guarded(&doc) { bail!(locked) }
     let ids: Vec<ObjectId> = doc.page_iter().collect();
     let places = annotpdf::places(&pdf);
     if ids.len() != places.len() || ids.is_empty() { bail!("这个 PDF 的页面结构不完整，两种读法得到的页数不一样（{} 和 {}）。", ids.len(), places.len()) }
@@ -222,7 +231,7 @@ fn opened(data: Vec<u8>) -> Result<(Document, Vec<Page>)> {
     let decode = |id: ObjectId| pdf.xref().get::<HayroStream<'_>>(ObjectIdentifier::new(id.0, id.1.into()))?.decoded_data().ok().map(|data| data.into_owned());
     let pages: Vec<Page> = pdf.pages().iter().zip(ids).zip(places).map(|((page, id), place)| {
         let read = glyphs(page, &cache);
-        let (marks, drawings) = pdftext::page_drawn(page, &cache);
+        let (marks, drawings) = if translating { pdftext::page_drawn(page, &cache) } else { Default::default() };
         let bytes = page.page_stream().unwrap_or_default().to_vec();
         let resources = inherited(&doc, id, b"Resources").and_then(|own| content::direct(&doc, &own)).unwrap_or_default();
         let content = content::read(&doc, &decode, bytes.clone(), resources).and_then(|mut content| content.matched(&drawn(&read.all), &read.runs).then_some(content));
@@ -238,10 +247,46 @@ fn opened(data: Vec<u8>) -> Result<(Document, Vec<Page>)> {
         }
         Page { id, size: page.render_dimensions(), to_pdf: place.to_pdf, glyphs, content, bytes, drawings, marks }
     }).collect();
-    let (told, untold) = pages.iter().flat_map(|page| &page.glyphs).fold((0, 0), |(told, untold), glyph| if glyph.text.is_some() { (told + 1, untold) } else { (told, untold + 1) });
-    if told + untold == 0 { bail!("这个 PDF 里没有文字，像是扫描件。先对它做「文字识别」，识别出的文字可以在论文的「对照译文」里翻译。") }
-    if untold > told { bail!(crate::fulltext::NO_ENCODING) }
     Ok((doc, pages))
+}
+
+/// Take out only the letters that will actually be typeset again. If the proof read fails, keep that whole
+/// page as a picture. In particular no duplicate or invisible text is laid over a scan.
+pub(crate) fn layers(data: Vec<u8>) -> Result<(Vec<u8>, Vec<crate::convert::Page>)> {
+    use crate::convert::{Letter, Page as Layer};
+    let (mut doc, pages) = parsed(data, false)?;
+    let mut layers = vec![];
+    let mut gone = vec![];
+    let mut bare = vec![];
+    for page in &pages {
+        let mut letters = vec![];
+        if page.content.is_some() {
+            for (index, g) in page.glyphs.iter().enumerate() {
+                let Some(text) = g.text.as_deref() else { continue };
+                let [a, b, _, d, ..] = g.place.as_coeffs();
+                if g.hidden || !g.upright || b.abs() > a.abs() * 0.02 || d >= 0. || g.size < 5.5
+                    || g.x0 < -0.5 || g.x1 > page.size.0 + 0.5 || !(0. ..page.size.1).contains(&g.y)
+                    || text.is_empty() || text.contains(['\u{fffd}', '\u{ffff}', '\u{fffe}']) || text.chars().any(char::is_control) { continue }
+                letters.push(Letter { index, text: text.into(), x: g.x0.max(0.), end: g.x1, y: g.y, size: g.size, bold: g.look & BOLD != 0, italic: g.look & ITALIC != 0, serif: g.serif, ink: g.ink });
+            }
+        }
+        let (layer, remove) = Layer::read(page.size, letters);
+        let stripped = page.content.as_ref().filter(|_| !remove.is_empty()).and_then(|c| c.without(&mut doc, &drawn(&page.glyphs), &|i| remove.contains(&i)));
+        layers.push(layer);
+        gone.push(remove);
+        bare.push(stripped);
+    }
+    File::held(&pages, &doc, &mut bare, &gone)?;
+    for ((page, layer), stripped) in pages.iter().zip(&mut layers).zip(bare) {
+        let Some((bytes, resources)) = stripped else { layer.rows.clear(); continue };
+        let content = doc.add_object(Stream::new(Dictionary::new(), bytes));
+        let dict = doc.get_dictionary_mut(page.id)?;
+        dict.set("Contents", content);
+        dict.set("Resources", resources);
+    }
+    let mut background = vec![];
+    doc.save_to(&mut background)?;
+    Ok((background, layers))
 }
 
 fn drawn(glyphs: &[Glyph]) -> Vec<Drawn> { glyphs.iter().map(|glyph| Drawn { code: glyph.code, width: glyph.width }).collect() }
@@ -747,7 +792,7 @@ impl File {
             if gone.is_empty() { return None }
             page.content.as_ref()?.without(&mut doc, &drawn(&page.glyphs), &|glyph| gone.contains(&glyph))
         }).collect();
-        self.held(&doc, &mut bare, &gone)?;
+        Self::held(&self.pages, &doc, &mut bare, &gone)?;
 
         // Every passage at the size it fits its box, then those of one size of the original brought near each other.
         let columns: Vec<Vec<[f32; 4]>> = (0..self.pages.len()).map(|page| self.passages.iter().flat_map(|passage| &passage.parts).filter(|part| part.page == page && part.lines >= 3).map(|part| part.rect).collect()).collect();
@@ -804,10 +849,10 @@ impl File {
 
     /// Read the file again without its words: a page that lost another glyph than was meant, or shows one elsewhere,
     /// is not used.
-    fn held(&self, doc: &Document, bare: &mut [Option<(Vec<u8>, Dictionary)>], gone: &[HashSet<usize>]) -> Result<()> {
+    fn held(pages: &[Page], doc: &Document, bare: &mut [Option<(Vec<u8>, Dictionary)>], gone: &[HashSet<usize>]) -> Result<()> {
         if bare.iter().all(Option::is_none) { return Ok(()) }
         let mut trial = doc.clone();
-        for (page, bare) in self.pages.iter().zip(&*bare) {
+        for (page, bare) in pages.iter().zip(&*bare) {
             let Some((bytes, resources)) = bare else { continue };
             let content = trial.add_object(Stream::new(Dictionary::new(), bytes.clone()));
             let dict = trial.get_dictionary_mut(page.id)?;
@@ -821,7 +866,7 @@ impl File {
         for (at, page) in pdf.pages().iter().enumerate().take(bare.len()) {
             if bare[at].is_none() { continue }
             let now = glyphs(page, &cache).all;
-            let kept: Vec<&Glyph> = self.pages[at].glyphs.iter().enumerate().filter(|(glyph, _)| !gone[at].contains(glyph)).map(|(_, glyph)| glyph).collect();
+            let kept: Vec<&Glyph> = pages[at].glyphs.iter().enumerate().filter(|(glyph, _)| !gone[at].contains(glyph)).map(|(_, glyph)| glyph).collect();
             let same = now.len() == kept.len() && now.iter().zip(kept).all(|(now, kept)| now.code == kept.code && (now.x0 - kept.x0).abs() < 0.4 && (now.y - kept.y).abs() < 0.4);
             if !same { bare[at] = None }
         }

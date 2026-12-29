@@ -1,5 +1,5 @@
 //! 工具: what is done with files that need no library, behind one icon of the home page. A card for each: PDF 模式
-//! (`pdf_mode.rs`), 翻译 (`file_translate.rs`) and 压缩 (`compress.rs`). Each opens over this page, and its 返回 comes back here; gone to from
+//! (`pdf_mode.rs`), 转换 (`convert.rs`), 翻译 (`file_translate.rs`) and 压缩 (`compress.rs`). Each opens over this page, and its 返回 comes back here; gone to from
 //! the palette, it comes back to the home page. A new tool is a card more, not an icon more on the home page.
 
 use crate::app::{Cmd, Workspace};
@@ -8,7 +8,7 @@ use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::path::PathBuf;
-use wisp_core::{inplace, shrink};
+use wisp_core::{convert, inplace, shrink};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do { Open, Close }
@@ -20,18 +20,19 @@ const EDGE: f32 = 16.;
 impl Workspace {
     /// Whether 工具 or one of its tools is open over the home page, if under something gone to from it.
     pub(crate) fn tools_open(&self) -> bool {
-        self.toolbox || self.pdf_mode_open() || self.file_translate.open || self.compress.open
+        self.toolbox || self.pdf_mode_open() || self.file_translate.open || self.compress.open || self.convert.open
     }
 
     /// Whether the page with the cards is what the window shows.
     pub(crate) fn toolbox_shown(&self) -> bool {
-        self.toolbox && !self.pdf_mode_open() && !self.file_translate.open && !self.compress.open && self.lib.is_none() && self.settings_view.is_none() && self.tutorials.is_none() && !self.home.open
+        self.toolbox && !self.pdf_mode_open() && !self.file_translate.open && !self.compress.open && !self.convert.open && self.lib.is_none() && self.settings_view.is_none() && self.tutorials.is_none() && !self.home.open
     }
 
     /// Another page over the home page opens: one at a time.
     pub(crate) fn leave_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
         (self.toolbox, self.file_translate.open, self.compress.open, self.press.shelf) = (false, false, false, None);
+        self.convert.open = false;
     }
 
     /// The home side with none of its other pages open, for one of 工具's to be opened: from 设置, the palette, a toast.
@@ -46,6 +47,7 @@ impl Workspace {
         self.home.open = false;
         if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
         (self.file_translate.open, self.compress.open) = (false, false);
+        self.convert.open = false;
     }
 
     pub(crate) fn toolbox_do(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
@@ -58,7 +60,12 @@ impl Workspace {
     /// Files dropped on the page beside the cards: to the tool that takes them, when only one does.
     pub(crate) fn toolbox_drop(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let (translated, compressed) = (paths.iter().all(|path| inplace::Kind::of(path).is_some()), paths.iter().all(|path| shrink::Kind::of(path).is_some()));
-        if translated && compressed { return self.say(t("这样的文件不止一个工具能处理：请拖到其中一张卡片上。"), cx) }
+        let converted = paths.iter().all(|path| convert::Kind::of(path).is_some());
+        if [translated, compressed, converted].into_iter().filter(|yes| *yes).count() > 1 { return self.say(t("这样的文件不止一个工具能处理：请拖到其中一张卡片上。"), cx) }
+        if converted {
+            self.run(Cmd::Convert(crate::convert::Do::Open), window, cx);
+            return self.convert_add(paths, cx);
+        }
         if compressed {
             self.run(Cmd::Compress(crate::compress::Do::Open), window, cx);
             return self.compress_add(paths, cx);
@@ -101,6 +108,14 @@ impl Workspace {
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                         this.run(Cmd::PdfMode(crate::pdf_mode::Do::Open), window, cx);
                         this.pdf_mode_add(paths.paths().to_vec(), cx);
+                    })),
+            )
+            .child(
+                card("tool-convert", "arrow-left-right", t("转换文档"), t("PDF 转 Word 或 PowerPoint，也可以把 Word 和 PowerPoint 导出为 PDF。"), t("PDF、Word、PowerPoint 文件"))
+                    .on_click(self.on(Cmd::Convert(crate::convert::Do::Open), cx))
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                        this.run(Cmd::Convert(crate::convert::Do::Open), window, cx);
+                        this.convert_add(paths.paths().to_vec(), cx);
                     })),
             )
             .child(

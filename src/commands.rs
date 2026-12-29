@@ -168,6 +168,7 @@ pub enum Cmd {
     Toolbox(crate::toolbox::Do),
     FileTranslate(crate::file_translate::Do),
     Compress(crate::compress::Do),
+    Convert(crate::convert::Do),
     /// 默认 PDF 阅读器's button in 设置 › 通用 (`default_reader.rs`).
     BecomeDefaultReader,
     /// 所有对话: every conversation of the home side and of the libraries, on a page of its own (`talks.rs`).
@@ -1252,6 +1253,7 @@ impl Workspace {
             Cmd::Toolbox(what) => self.toolbox_do(what, window, cx),
             Cmd::FileTranslate(what) => self.file_translate_do(what, window, cx),
             Cmd::Compress(what) => self.compress_do(what, window, cx),
+            Cmd::Convert(what) => self.convert_do(what, window, cx),
             Cmd::BecomeDefaultReader => self.become_default_reader(cx),
             Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
@@ -3108,6 +3110,8 @@ impl Workspace {
             self.run(Cmd::FileTranslate(crate::file_translate::Do::Close), window, cx);
         } else if self.compress_shown() {
             self.run(Cmd::Compress(crate::compress::Do::Close), window, cx);
+        } else if self.convert_shown() {
+            self.run(Cmd::Convert(crate::convert::Do::Close), window, cx);
         } else if self.toolbox_shown() {
             self.run(Cmd::Toolbox(crate::toolbox::Do::Close), window, cx);
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Write && l.writing.seek.open) {

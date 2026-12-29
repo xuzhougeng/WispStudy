@@ -216,6 +216,21 @@ impl Workspace {
                     self.compress_step(arg, window, cx);
                     None
                 }
+                "fileconvert" => {
+                    use crate::convert::Do;
+                    if let Some(paths) = arg.strip_prefix("add=") {
+                        self.convert_add(paths.split('|').map(std::path::PathBuf::from).collect(), cx);
+                    } else {
+                        let what = match arg {
+                            "" => Do::Open, "close" => Do::Close, "start" => Do::Start,
+                            "word" | "slides" => Do::Slides(arg == "slides"),
+                            "image" | "editable" => Do::Image(arg == "image"),
+                            _ => return,
+                        };
+                        self.run(Cmd::Convert(what), window, cx);
+                    }
+                    None
+                }
                 "starask" => {
                     self.star_ask = true;
                     cx.notify();
