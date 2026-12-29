@@ -439,6 +439,11 @@ fn name_problem(name: &str, index: usize, commands: &[ai::Command]) -> Option<St
     ai::command_name_problem(name, commands.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, command)| command.name.as_str()))
 }
 
+/// The folder a release's packages and their `SHA256SUMS` come from; `WISP_STUDY_UPDATE_FILES` names another (testing).
+fn update_files(release: &Release) -> String {
+    wisp_core::settings::env("UPDATE_FILES").filter(|u| !u.trim().is_empty()).unwrap_or_else(|| update::files_url(release))
+}
+
 /// Where the check for a newer release stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UpdateState {
@@ -447,6 +452,8 @@ pub enum UpdateState {
     Current,
     /// A newer release, and what it would replace (`updater::target`): `None` when this app cannot replace itself where it is.
     Available(Release, Option<PathBuf>),
+    /// A newer release that is without this computer's package so far: each platform's is put there when it is built.
+    Awaited(Release),
     Downloading(Release),
     /// Fetched, checked and unpacked beside the app: the release, the new app, what it replaces.
     Ready(Release, PathBuf, PathBuf),
@@ -936,12 +943,13 @@ impl Workspace {
             cx.background_executor().timer(Duration::from_secs(10)).await;
             // By now the app an update replaced has quit, and what it left can go.
             cx.background_executor().spawn(async { crate::updater::tidy() }).await;
-            loop {
+            for hour in 0u64.. {
                 let alive = this.update(cx, |this, cx| {
-                    if this.settings.auto_update { this.check_update(false, cx) }
+                    // Twice a day, and every hour while a new version's package for this computer is on its way.
+                    if this.settings.auto_update && (hour % 12 == 0 || matches!(this.update, UpdateState::Awaited(_))) { this.check_update(false, cx) }
                 });
                 if alive.is_err() { break }
-                cx.background_executor().timer(Duration::from_secs(12 * 3600)).await;
+                cx.background_executor().timer(Duration::from_secs(3600)).await;
             }
         })
         .detach();
@@ -959,11 +967,21 @@ impl Workspace {
         // WISP_STUDY_UPDATE_URL points the check elsewhere (testing).
         let url = wisp_core::settings::env("UPDATE_URL").filter(|u| !u.trim().is_empty()).unwrap_or_else(update::latest_url);
         cx.spawn(async move |this, cx| {
-            let found = cx.background_executor().spawn(async move { wisp_net::latest_release(&url) }).await;
+            let found = cx.background_executor().spawn(async move {
+                let found = wisp_net::latest_release(&url);
+                // Where that cannot be told, the release is offered as it is: the download then says what is wrong.
+                let there = match &found {
+                    Ok(Some(release)) if update::newer(&release.version, env!("CARGO_PKG_VERSION")) => crate::updater::asset(&release.version).is_none_or(|name| wisp_net::package_there(&update_files(release), &name).unwrap_or(true)),
+                    _ => true,
+                };
+                (found, there)
+            }).await;
             this.update(cx, |this, cx| {
-                match found {
+                match found.0 {
                     // The version already downloaded waits for its answer.
                     Ok(Some(release)) if matches!(&this.update, UpdateState::Ready(ready, ..) if ready.version == release.version) => {}
+                    // Nothing to do about it yet, so nothing is said unasked; a version already downloaded stays on offer.
+                    Ok(Some(release)) if !found.1 => if !matches!(this.update, UpdateState::Ready(..)) { this.update = UpdateState::Awaited(release) },
                     Ok(Some(release)) if update::newer(&release.version, env!("CARGO_PKG_VERSION")) => {
                         let target = crate::updater::target().filter(|_| crate::updater::asset(&release.version).is_some());
                         if this.settings.auto_download && let Some(target) = target {
@@ -991,8 +1009,7 @@ impl Workspace {
     /// (`updater::stage`); then ask whether to restart into it. Nothing of the running app changes before that answer.
     pub fn download_update(&mut self, release: Release, target: PathBuf, manual: bool, cx: &mut Context<Self>) {
         let Some(name) = crate::updater::asset(&release.version) else { return };
-        // WISP_STUDY_UPDATE_FILES: the folder the package and its SHA256SUMS come from, elsewhere (testing).
-        let base = wisp_core::settings::env("UPDATE_FILES").filter(|u| !u.trim().is_empty()).unwrap_or_else(|| update::files_url(&release));
+        let base = update_files(&release);
         self.update = UpdateState::Downloading(release.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1052,6 +1069,7 @@ impl Workspace {
             UpdateState::Current => (t("已是最新版本").into(), Some(current), check(self, cx)),
             UpdateState::Available(release, None) => (tf!("新版本 {} 可用", "Version {} available", release.version), Some(tf!("{current}。在发布页下载新版本后覆盖安装，文献库和设置不受影响。", "{current}. Download and install the new version from the releases page. Libraries and settings are kept.")), Some(button("update-open", t("前往下载")).on_click(self.on(Cmd::OpenUrl(release.url.clone()), cx)))),
             UpdateState::Available(release, Some(_)) => (tf!("新版本 {} 可用", "Version {} available", release.version), Some(tf!("{current}。下载好后重启即可更新，文献库和设置不受影响。", "{current}. Once downloaded, a restart updates the app. Libraries and settings are kept.")), Some(button("update-download", t("下载更新")).on_click(self.on(Cmd::DownloadUpdate, cx)))),
+            UpdateState::Awaited(release) => (tf!("新版本 {} 正在发布", "Version {} is being released", release.version), Some(tf!("{current}。这台电脑用的安装包还没有传好，过一会儿再检查。", "{current}. The package for this computer is not up yet. Check again in a while.")), check(self, cx)),
             UpdateState::Downloading(release) => (tf!("正在下载新版本 {}…", "Downloading version {}…", release.version), Some(current), None),
             UpdateState::Ready(release, ..) => (tf!("新版本 {} 已下载好", "Version {} is ready", release.version), Some(tf!("{current}。重启后换成新版本，文献库和设置不受影响。", "{current}. A restart switches to the new version. Libraries and settings are kept.")), Some(button("update-install", t("重启并更新")).on_click(self.on(Cmd::InstallUpdate, cx)))),
             UpdateState::Failed(err) => (t("检查更新失败").into(), Some(err.clone()), check(self, cx)),

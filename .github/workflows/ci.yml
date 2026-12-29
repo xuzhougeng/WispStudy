@@ -137,6 +137,8 @@ jobs:
           fetch-depth: 0
       - name: The rule's tests
         run: python3 .github/ci/parts_test.py
+      - name: The release publisher's tests
+        run: python3 .github/ci/publish_test.py
       # A push to main that brought only what passed CI in a pull request: its
       # number, else nothing. Whatever cannot be read here (the API, a head no
       # longer fetched) leaves it empty, and the push is tested as any other.
