@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/pages.html">
 <link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/pages.html">
 <title>整理手头的 PDF · Wisp Study 教程</title>
-<meta name="description" content="把几个 PDF 拖到首页的「PDF」页，删页、转正、换顺序，合并成一个或拆成几个；太大的 PDF、Word、PPT 和 Excel 用「压缩文档」变小；原文件不动，不用先放进文献库，也不用模型。">
+<meta name="description" content="把几个 PDF 拖到首页的「PDF」页，删页、转正、换顺序，合并成一个或拆成几个；太大的 PDF、Word、PPT 和 Excel 用「压缩文档」变小；要改字的 PDF 用「转换文档」转成 Word 或 PowerPoint；原文件不动，不用先放进文献库，也不用模型。">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -39,7 +39,7 @@
 
   <header class="doc-head">
     <p class="kicker">教程 08　·　阅读</p>
-    <h1>整理手头的 PDF：合并、拆分、删页、压缩</h1>
+    <h1>整理手头的 PDF：合并、拆分、删页、压缩、转成 Word</h1>
     <p class="lead">要发给大家的几篇文章想拼成一份，后面几页参考文献不用带，有一份扫描件是横着的，合起来又太大，发不出去。首页「工具」里的「PDF」页把这几件事放在一起做：把文件拖进去，所有页面排成一张网格，删页、转正、换顺序，再导出成新文件。不用先放进文献库，也不用另外的软件；全在本机完成，原文件不动。</p>
     <dl class="facts">
       <div><dt>场景</dt><dd>下周组会前，把三篇论文和一份扫描件做成一份阅读材料发到群里。</dd></div>
@@ -59,6 +59,7 @@
         <li><a href="#s5">导出成一个，太大就压缩</a></li>
         <li><a href="#s6">反过来：拆开，或只要几页</a></li>
         <li><a href="#s7">几个文件都太大：压缩文档</a></li>
+        <li><a href="#s8">要改里面的字：转成 Word 或 PowerPoint</a></li>
         <li class="plain"><a href="#recap">回顾</a></li>
       </ol>
     </nav>
@@ -69,8 +70,8 @@
         <p>首页右上角有一排图标，铅笔右边的工具箱是「工具」（鼠标停上去会写出名字）。点它，再点「PDF」那张卡片。v0.41.0 及更早的版本没有「工具」，那个位置是叠着的两张纸，点它直接就是「PDF」。</p>
 
         <figure class="shot">
-          <img src="../img/t/pages-10-tools.jpg" width="1372" height="870" loading="lazy" alt="「工具」页的三张卡片：「PDF」「翻译文档」「压缩文档」，每张下面一行说明它做什么。">
-          <figcaption><b>图 1</b>　「工具」里的三张卡片。前六节用「PDF」，第 7 节用「压缩文档」。</figcaption>
+          <img src="../img/t/pages-13-tools.jpg" width="1372" height="870" loading="lazy" alt="「工具」页的五张卡片：「PDF」「转换文档」「翻译文档」「压缩文档」「图片转 SVG」，每张下面一行说明它做什么。">
+          <figcaption><b>图 1</b>　「工具」里的五张卡片。前六节用「PDF」，第 7 节用「压缩文档」，第 8 节用「转换文档」。</figcaption>
         </figure>
 
         <p>打开的是一张空白页，写着「把 PDF 拖到这里」。把要用的文件一起拖进去，或者点「添加文件」来选；拖一个文件夹，放进来的是里面的 PDF。本例放了四个：两篇 Nature Communications 和一篇 Frontiers 的论文，加上一份三页的扫描件。</p>
@@ -174,6 +175,24 @@
         <aside class="note"><b>提示</b>已经在文献库里的 PDF，不用拿到这里来压缩：在文献库里直接压缩它，条目、标注都还在，见<a href="migrate.html#s7">把已有的文献搬进来</a>的第 7 节。</aside>
       </section>
 
+      <section id="s8">
+        <h2><i>8</i>要改里面的字：转成 Word 或 PowerPoint</h2>
+        <p>别人只给了 PDF，你却要接着改里面的字，或者把几页搬进自己的幻灯片。v0.46.0 起，「工具」里有「转换文档」：把 PDF 拖进去，选转成 Word 还是 PowerPoint，点「开始转换」。本例是一份两页的组会讲义，里面有一张 7 行 5 列的表，几秒钟就好：</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-14-convert.jpg" width="1372" height="870" loading="lazy" alt="「转换文档」页：「PDF 转为」选了 PowerPoint，旁边选了「可编辑文字」；组会讲义.pdf 一行写着 PDF → PowerPoint，2 页 · 174 KB，下面打勾的是新文件 组会讲义.pptx 和文件夹图标。">
+          <figcaption><b>图 10</b>　转好的文件存在原文件旁边，原文件不动。</figcaption>
+        </figure>
+
+        <ul>
+          <li><strong>可编辑文字</strong>：字还是字，可以改。本例转成 Word，那张表是一张真的表格，35 个单元格一个不少；转成 PowerPoint，一页一张幻灯片，每一行字是一个文本框。</li>
+          <li><strong>整页图片</strong>：每页放成一张图，样子和原来一样，里面的字改不了。只想把几页原样放进幻灯片时选它。</li>
+        </ul>
+        <p>转换看的是每个字在页面上的位置，不是把文章重新排一遍，所以适合小改：改几个字、改一个数。电脑上没有原来的字体时会换成别的，字宽跟着变；整段重写，后面的内容也不会自动往下让。转完先翻一遍，重点看表格和换行。</p>
+        <p>反过来也行：把 Word 或 PowerPoint 文件放进来，得到的是 PDF。这一步借用电脑上装的排版软件，Windows 上是 Word、PowerPoint 或 LibreOffice，macOS 上要先装 LibreOffice。</p>
+        <aside class="note warn"><b>注意</b>扫描件在这里不做文字识别，转出来仍是图片。要扫描件里的字，放进文献库用文字识别，见<a href="migrate.html#s8">把已有的文献搬进来</a>的第 8 节。</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>回顾</h2>
         <ul>
@@ -181,6 +200,7 @@
           <li>点选、<kbd>Shift</kbd> 选一段，或者在「选页」里写页号；选中的页可以旋转、移出、拖到别处，每一步都能撤销。</li>
           <li>「导出…」可以存成一个，每 N 页拆一个，或者每份来源各存一份；只要几页，用「只导出这几页…」。</li>
           <li>导出的 PDF 有 10 MB 以上时，提示里有「压缩」；别的 PDF 和 Word、PPT、Excel 文件，拖进「工具 › 压缩文档」。只有图片变小，文字和版面不变。</li>
+          <li>要改 PDF 里的字，用「工具 › 转换文档」转成 Word 或 PowerPoint，转完核对表格和换行；只要样子不变，选「整页图片」。</li>
           <li>结果总是新文件，原文件不动；移出的页真的不在新文件里。书签带不过来。</li>
           <li>下一步：把这些文件译成中文或英文，见<a href="files.html">把文件译成另一种语言</a>；只想读其中一篇，见<a href="pdf.html">只想读一个 PDF</a>；在文献库里读，见<a href="read.html">精读一篇文献</a>。</li>
         </ul>
@@ -202,12 +222,13 @@
         <li><a href="index.html">全部教程</a></li>
         <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#pdf合并拆分删页">功能详解：PDF 的合并、拆分和删页</a></li>
         <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#压缩文档pdfwordpptexcel">功能详解：压缩文档</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#转换文档">功能详解：转换文档</a></li>
         <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
         <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
       </ol>
     </div>
     <div class="colophon">
-      <p><b>关于这篇教程</b>　图 2 到图 6、图 8 和第 1 到第 6 节的数字来自 2026 年 12 月 2 日在 macOS 上用 v0.27.0 的一次实际操作，没有用到模型；那时 PDF 页的右下角还有一个「导出时压缩图片」的勾，v0.45.0 起去掉了，压缩改在「压缩文档」里做。图 1、图 7、图 9 和第 7 节是 2026 年 12 月 28 日在 v0.45.0 上的操作，用的四个文件是为演示做的，图片由程序生成。压缩后的 Word 和 PPT 用程序核对过文字和图片的数目，没有在 Word、PowerPoint 里打开看。三篇论文是真实的开放获取文章；扫描件是为演示做的，把另一篇论文的前三页画成图片，再放倒。两次操作都由脚本完成，把文件放进来和选保存位置时，没有经过系统的选文件窗口。</p>
+      <p><b>关于这篇教程</b>　图 2 到图 6、图 8 和第 1 到第 6 节的数字来自 2026 年 12 月 2 日在 macOS 上用 v0.27.0 的一次实际操作，没有用到模型；那时 PDF 页的右下角还有一个「导出时压缩图片」的勾，v0.45.0 起去掉了，压缩改在「压缩文档」里做。图 7、图 9 和第 7 节是 2026 年 12 月 28 日在 v0.45.0 上的操作，用的四个文件是为演示做的，图片由程序生成。压缩后的 Word 和 PPT 用程序核对过文字和图片的数目，没有在 Word、PowerPoint 里打开看。三篇论文是真实的开放获取文章；扫描件是为演示做的，把另一篇论文的前三页画成图片，再放倒。图 1、图 10 和第 8 节是 2026 年 12 月 29 日在 v0.46.0 上的操作，讲义是为演示做的，数据是虚构的；转出来的 Word 和 PowerPoint 文件用程序核对过文字和表格，在 macOS 的快速查看里看过，那里的字体和换行与原页有出入，没有在 Word、PowerPoint 里打开；「整页图片」和转成 PDF 照的是功能说明，本例没有试。几次操作都由脚本完成，把文件放进来和选保存位置时，没有经过系统的选文件窗口。</p>
       <p><b>核对一眼再发</b>　导出的文件发出去之前，打开看一遍页数和顺序。</p>
     </div>
   </div>

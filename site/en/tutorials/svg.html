@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://citebox.app/tutorials/svg.html">
+<link rel="alternate" hreflang="en" href="https://citebox.app/en/tutorials/svg.html">
+<title>Redraw an old figure as vectors · Wisp Study tutorials</title>
+<meta name="description" content="The source file is gone and only a PNG is left: have a model redraw it as an SVG whose text and lines can be edited, watch each round, decide when to stop, and check the result.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/svg.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Write</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 32 · Write</p>
+    <h1>Redraw an old figure as vectors you can edit: picture to SVG</h1>
+    <p class="lead">A referee wants one label changed, but the source file of the figure is gone and only a PNG is left. “Turn a picture into an SVG” has a model redraw it as vectors: text stays text, and bars, lines and points are shapes of their own, to be edited in Illustrator, Inkscape or PowerPoint. This tutorial redraws a chart and a workflow diagram, watches the model correct itself round after round, stops it, and says what to check afterwards.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>A chart with two panels and a diagram of an experiment. Only the PNGs are left, and labels have to change before submission.</dd></div>
+      <div><dt>Needs</dt><dd>v0.46.0 or later; a model that can see pictures.</dd></div>
+      <div><dt>Time</dt><dd>About 5 minutes, depending on the model: here the fast one took less than a minute, the slow one about a minute a round.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Add the picture, click “Start”</a></li>
+        <li><a href="#s2">Watch it correct itself</a></li>
+        <li><a href="#s3">/svg in a conversation, and stopping</a></li>
+        <li><a href="#s4">What to check</a></li>
+        <li><a href="#s5">Which model, and the cost</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Add the picture, click “Start”</h2>
+        <p>The toolbox beside the pencil at the top right of the home page is “Tools”. Open “Turn a picture into an SVG”. Drop the picture in or click “Add images”; a picture copied elsewhere goes in with <kbd>⌘</kbd> + <kbd>V</kbd> on this page (<kbd>Ctrl</kbd> + <kbd>V</kbd> on Windows). Choose the model and “Rounds at most”, then click “Start”. Only then does the picture go to the model.</p>
+        <p>The example is a two-panel figure on root hair length, with Claude Sonnet 5.6. It was done in less than a minute:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/svg-01-done.jpg" width="1372" height="870" loading="lazy" alt="The page of the tool (the Chinese interface): model claude/claude-sonnet-5-6, 6 rounds at most; the row Fig2_root-hair with a tick and Fig2_root-hair.svg, 4 KB; two small pictures, the original on the left and round 1 at 96% in a blue frame, marked as saved.">
+          <figcaption><b>Figure 1.</b> 96% alike in the first round. The model saw no difference left and stopped there.</figcaption>
+        </figure>
+        <p>The result, <code>Fig2_root-hair.svg</code>, is beside the original, which is not changed. For a pasted picture it goes to your Documents folder. The original is above, the redrawn figure below:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/svg-02-compare.jpg" width="1000" height="934" loading="lazy" alt="Two nearly identical two-panel figures, one above the other. Panel a has four bars of root hair length with error bars and P = 0.0013; panel b has two lines, low phosphate and control. Above is the PNG, below the redrawn SVG.">
+          <figcaption><b>Figure 2.</b> Above: the PNG. Below: the redrawn SVG, opened in a browser.</figcaption>
+        </figure>
+        <p>Open the SVG in a text editor and “OE-7” and “P = 0.0013” are text you can change, and the four bars are four rectangles.</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Watch it correct itself</h2>
+        <p>One round is not enough for a busier picture. After each version the app renders it, compares it with the original, and shows the model the places that differ most, enlarged, so that it changes only those. Another picture, a diagram of a single-nucleus workflow, again with Sonnet, took five rounds:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/svg-03-rounds.jpg" width="1372" height="870" loading="lazy" alt="Six small pictures of the workflow: the original, round 1 at 91%, round 2 at 94%, round 3 at 94%, round 4 at 95%, and round 5 at 95% in a blue frame, marked as saved.">
+          <figcaption><b>Figure 3.</b> From 91% to 95%. Every round is kept; click one to see it large.</figcaption>
+        </figure>
+        <p>The percentage is the likeness to the original. A round worse than the one before is taken back, and what is saved is always the closest version. Several pictures can go in together and are drawn one after another, also after you leave the page.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>/svg in a conversation, and stopping</h2>
+        <p>In the middle of a conversation there is no need to change pages. Paste a picture, type <code>/svg</code>, and add what you want. Here it was “set the text in Arial”:</p>
+        <blockquote><cite>Question</cite><p lang="zh-CN">/svg 字体用 Arial</p></blockquote>
+        <p>The same workflow, this time with DeepSeek's deepseek-flash. The picture of each round appears under the step:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/svg-04-stop.jpg" width="1372" height="870" loading="lazy" alt="In a conversation: the question with its picture; below it the step with the button “Stop and use the closest” and a line saying that round 5 is being drawn; four small pictures: round 1 at 59%, round 2 at 61%, round 3 at 59%, worse and taken back, round 4 at 61%.">
+          <figcaption><b>Figure 4.</b> Still around 61% after four rounds. Round 3 was worse and has been taken back.</figcaption>
+        </figure>
+        <p>When two or three rounds bring nothing, there is no point in waiting. Click “Stop and use the closest”. That stops only the drawing: the file is written, and the assistant goes on to say where it is and what to check.</p>
+        <p>Instead of pasting, you can write the path of a picture on this computer after <code>/svg</code>, or the title of one in the figure library.</p>
+        <aside class="note"><b>Tip</b>This button stops the drawing. The stop button in the box stops the whole answer. Either way, the closest version drawn so far is saved.</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>What to check</h2>
+        <p>The percentage says how alike the pictures are, not whether the new one is right. Here is the original workflow with both results:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/svg-05-three.jpg" width="1200" height="1280" loading="lazy" alt="Three workflow diagrams. At the top the original: root tip, nuclei, droplets, sequencing, cell types. In the middle Sonnet's, nearly the same. At the bottom deepseek-flash's: only 5 reads under sequencing, of uneven lengths, droplets and nuclei of other sizes, and “Cell types” close under UMAP 1.">
+          <figcaption><b>Figure 5.</b> From the top: the original, Sonnet 5.6 (95%), deepseek-flash (61%).</figcaption>
+        </figure>
+        <p>The one at the bottom looks right at first, and every word in it is correct. But the original has six reads under “Sequencing” and this one has five, with purple barcodes of uneven length. In a diagram that does little harm. In a chart it would be a missing data point. So:</p>
+        <ol>
+          <li><b>Count</b> the bars, points, lines and groups, and compare with the original.</li>
+          <li><b>Check values</b>: in the first figure, the four bars read against the axis are 212, 64, 131 and 356 µm, less than a pixel from the original.</li>
+          <li><b>Read the text</b>: gene names, units, P values, superscripts, one by one.</li>
+        </ol>
+        <aside class="note warn"><b>Note</b>What you get is a drawing, not data. If you still have the data, plotting it again is more reliable. Photographs such as micrographs and gels cannot be redrawn this way, and should not be.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Which model, and the cost</h2>
+        <p>The likeness depends mostly on the model. For the same workflow Sonnet took five rounds in less than 70 seconds and reached 95%; deepseek-flash took four rounds in nearly three minutes and reached 61%. Every round is a request with pictures, billed by your own provider, so more rounds cost more.</p>
+        <ul>
+          <li>Begin with the strongest model you have that can see pictures, and 6 rounds at most. When rounds stop helping, try another model.</li>
+          <li>Cut a crowded figure into several pictures and redraw them one by one.</li>
+        </ul>
+        <p>The same from the command line:</p>
+        <figure class="code">
+          <figcaption>Command line</figcaption>
+<pre><code><span class="p">$</span> wisp picture_to_svg --image fig2.png --output fig2.svg --rounds 6</code></pre>
+        </figure>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>“Tools › Turn a picture into an SVG” on the home page: drop, choose or paste a picture and click “Start”. In a conversation, paste a picture and type <code>/svg</code> with what you want.</li>
+          <li>You see the picture and the likeness of every round. A worse one is taken back, and the closest is saved.</li>
+          <li>When it stops getting better, click “Stop and use the closest”. Nothing drawn so far is lost.</li>
+          <li>Check three things: how many, how much, and the words. All the words can be right while a shape is missing.</li>
+          <li>For captions and figures in a manuscript, see <a href="write.html">Write a paper</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="panel.html"><small>Previous · 31</small><strong>Put several manuscripts in order</strong></a>
+    <a class="next" href="follow.html"><small>Next · 33</small><strong>Keep up with new papers</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#图片转-svg">Features: Turn a picture into an SVG (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots and numbers come from a real run on December 29, 2026 on macOS with v0.46.0, done by a script, in the Chinese interface, with the models called through a model gateway on this machine. Both pictures were made for this tutorial and the data in them are invented. The app works out the likeness; each model drew each picture once, and another run will differ. Figures 2 and 5 show the SVG files as Chrome opens them; they were not opened in Illustrator, Inkscape or PowerPoint. The pictures were not chosen in the system's file dialog, and the paste key was not really pressed; a path or a title after <code>/svg</code>, cutting a figure up and the command line are described from the feature notes and were not tried here.</p>
+      <p><b>A redrawn figure has to be checked too.</b> Before you submit it, go through the numbers, the values and the words against the original.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>
