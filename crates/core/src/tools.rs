@@ -1026,7 +1026,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "edit_section",
             "改稿件",
-            "逐处修改写作页稿件的一节。只在用户要求你动笔（改、补、删稿件里的文字）时使用。edits 的每项：old 是从这一节现在的文字里逐字摘出的原文（先用 read_manuscript 读），new 是改成的文字；old 留空表示加在这一节末尾，new 留空表示删去。edits 没有提到的文字一字不动。要写出空的一节，或用户明确要整节重写，用 write_section。正文是 Markdown，用稿件的语言写，节的名称不要写进正文。引用写作 [@Key]（Key 见 read_manuscript 里已有的引用），不知道 Key 时写 [@文献ID]，写入时会换成这篇文献的引用键；不要引用文献库里没有的文献。改动前这一节的文字会留作一个历史版本，用户可以随时换回去。返回改了几处；missed 是没有在这一节里找到原文、因而没有改的地方。",
+            "逐处修改写作页稿件的一节。只在用户要求你动笔（改、补、删稿件里的文字）时使用。edits 的每项：old 是从这一节现在的文字里逐字摘出的原文（先用 read_manuscript 读），new 是改成的文字；old 留空表示加在这一节末尾，new 留空表示删去。edits 没有提到的文字一字不动。要写出空的一节，或用户明确要整节重写，用 write_section。正文是 Markdown，用稿件的语言写，节的名称不要写进正文。引用写作 [@Key]（Key 见 read_manuscript 里已有的引用），不知道 Key 时写 [@文献ID]，写入时会换成这篇文献的引用键；不要引用文献库里没有的文献。改动前这一节的文字会留作一个历史版本，用户可以随时换回去。返回改了几处；length 是这一节改前和改后的长度；dropped 是这次改动之后不在了的原有数字和引用；missed 是没有在这一节里找到原文、因而没有改的地方。",
             json!({
                 "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
                 "section": {"type": "string", "description": "要改的一节：节的 ID 或名称。"},
@@ -1715,10 +1715,20 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
                 let copied = value["copied"].as_array().map_or(0, Vec::len);
                 // A section written anew over one that had words (`compose::write`): what became of its length is said.
                 let replaced = value["replaced"]["before"].as_u64().zip(value["replaced"]["after"].as_u64());
+                let length = value["length"]["before"].as_u64().zip(value["length"]["after"].as_u64());
+                let gone = value["dropped"]["numbers"].as_array().map_or(0, Vec::len) + value["dropped"]["citations"].as_array().map_or(0, Vec::len);
                 match (edited, missed, replaced) {
                     (0, 0, _) => format!("「{name}」不用改"),
                     _ if copied > 0 => format!("已写入「{name}」，{copied} 句和所引文献的原文大段相同"),
                     (_, 0, Some((before, after))) => format!("已把「{name}」整节换成新写的：{before} {unit} → {after} {unit}", unit = value["replaced"]["unit"].as_str().unwrap_or("字")),
+                    // Changes to what stood in a section (`compose::edit`): what they did to its length is said, so that a section growing change by change shows.
+                    (_, 0, None) if length.is_some_and(|(before, after)| before != after) || gone > 0 => {
+                        let (before, after) = length.unwrap_or_default();
+                        let said = if before != after { format!("：{before} {unit} → {after} {unit}", unit = value["length"]["unit"].as_str().unwrap_or("字")) } else { String::new() };
+                        // Numbers and citations the section had and has no more (`compose::dropped`): for the person to see at once.
+                        let lost = if gone > 0 { format!("，原有的数字和引用少了 {gone} 处") } else { String::new() };
+                        format!("已写入「{name}」{said}{lost}")
+                    }
                     (_, 0, None) => format!("已写入「{name}」"),
                     (0, _, _) => format!("「{name}」的 {missed} 处没有对上原文，没有改"),
                     _ => format!("已写入「{name}」，另有 {missed} 处没有对上原文"),

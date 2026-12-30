@@ -1849,7 +1849,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 16] = [
+pub const SLASH: [Slash; 17] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1927,6 +1927,13 @@ pub const SLASH: [Slash; 16] = [
         template: "把这份稿件里手打的引用换成文献库的引用：{}\n\n稿件里的引用有两种。[@Key] 是文献库的引用：导出时按用户选的引用格式重新编号、排出参考文献表。手打的引用只是文字：[1]、[2, 4–6]、^61–63^ 这样的上标编号、(Zhang et al., 2024)、张三等（2020），导出时原样不动。这次只做一件事：把后一种换成前一种，别的文字一字不改。\n\n1. 调用 link_citations（manuscript 填这份稿件），不必先读全稿。它按稿件所出自的 Word 文件的参考文献表，把所引的每一条都确定是文献库里某篇文献的引用一次换完，结果里说留下了什么、为什么。\n2. 结果的 notInLibrary 有条目时：用 import_docx_references（path 填结果里的 file）把参考文献表收进文献库，它的 unresolved 里你读得懂的条目用 entries 补上；然后再调用一次 link_citations。\n3. 结果的 left 里还有引用时：只有从上下文和参考文献表能确定指的是哪一篇，才用 read_manuscript 读那一节、用 edit_section 把它改成 [@文献ID]（上标连同 ^ 整个换掉，紧贴前面的词时前面加一个空格；范围展开成每一篇）；拿不准的不要猜，保持原样。\n4. link_citations 说这份稿件不是从 Word 文件导入的时：用 read_manuscript 读全稿，按稿件里的参考文献表逐条用 list_papers 找到文献，库里没有的列给用户；再用 edit_section 逐节改，规则同上。\n\n完成后用几句话告诉用户：换了多少处、涉及多少篇文献、其中新收进文献库多少篇；参考文献表共几条，正文引用的条目有几条已经换成了文献库的引用；还没有换的引用和条目，用条目号和原因说清楚；只按文字读出、没有联网核对过的条目请他核对。不要列逐条的对应表，不要在回答里写工具名和字段名。最后提醒：每节改动前的文字留作了版本，可以恢复；手打的参考文献表那一节还在稿件里，导出时文末会另有一份按引用格式排出的参考文献表，确认无误后可以在大纲里删掉那一节。",
         alone: "写作页上正在写的这份稿件",
     },
+    Slash {
+        name: TIGHTEN,
+        about: "定稿前压紧一节：只删不加",
+        hint: "哪一节、压掉多少，如：讨论 20%；不写就是正显示的这一节",
+        template: "把稿件的这一部分压紧，只删不加：{}\n\n这是定稿前的一遍纯删减：稿件改过几轮以后，回应意见时接上去的限定语、重复的说明会越积越多，这一遍把它们删掉，不加任何东西。\n\n1. 用 read_manuscript 读这一节现在的文字；说的是全稿时一节一节来，每节各做一遍。\n2. 只删：重复说过的话（同一个前提、局限或数字，在它该在的那一节说过了，别处不再说），空泛的修饰和套话，句尾堆叠的限定语和括号里的解释，一句能说完却说了两三句的地方。为了让删减处前后接得上，可以改动紧挨着的几个字；除此之外不改写句子，不换作者的用词，不加新的内容、新的限定、新的引用。\n3. 删的是话，不是内容：每一个论断、数字、引用和专有名词都留着。拿不准是不是废话的，留着。\n4. 用 edit_section 逐处改：old 是要删减的那几句，new 是删减后的文字，整句删去时 new 留空。不用 write_section 整节重写。\n5. 没有说压多少时，目标是压掉一到两成；本来就紧凑的一节可以少压，没有可删的就说没有，不要硬删。\n6. 看 edit_section 的结果：length 是改前和改后的长度；有 dropped 时，是这次改动删掉了原有的数字或引用，用 edit_section 补回去。\n7. 最后用两三句话告诉用户：从多少压到多少，删的主要是哪几类话，哪几处你犹豫而留下了。",
+        alone: "写作页上正显示的这一节",
+    },
     Slash { name: ROUNDTABLE, about: "开一场圆桌：几位嘉宾各持一种观点讨论你的问题，最后写成报告", hint: "", template: "", alone: "" },
     Slash { name: PERMISSION, about: "这次对话里，助手的操作要不要先问你", hint: "full 不再询问；ask 恢复询问", template: "", alone: "" },
     Slash { name: COMPACT, about: "把较早的对话压缩成摘要，腾出模型的上下文", hint: "", template: "", alone: "" },
@@ -1937,6 +1944,10 @@ pub const SLASH: [Slash; 16] = [
 /// The command that makes a manuscript's typed citations the library's (`manuscript::TypedCites`): what the
 /// window asks with after an import that found some.
 pub const LINK_CITES: &str = "linkcites";
+
+/// The command that has a section of the manuscript made shorter by taking words out and putting none in: the last
+/// pass over a text that was revised round after round, each round's answers added to it.
+pub const TIGHTEN: &str = "tighten";
 
 /// The command that compacts the conversation (`compact`); like `/new`, the window carries it out.
 pub const COMPACT: &str = "compact";
@@ -3973,7 +3984,7 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "svg", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear", "style-check", "润色", "empty"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "svg", "verify", "citecheck", "linkcites", "tighten", "roundtable", "permission", "compact", "new", "clear", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "svg", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
@@ -4045,7 +4056,7 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "svg", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "clear"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "webslides", "svg", "verify", "citecheck", "linkcites", "tighten", "roundtable", "permission", "compact", "new", "clear"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[], &[]).is_err());

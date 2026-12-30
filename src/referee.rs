@@ -11,7 +11,7 @@
 //! the person does is `Cmd::Referee(Do)`: strike a comment out, go to the sentence it is about in the PDF, hand a
 //! comment or the whole record to the conversation, ask for a referee of their own.
 
-use crate::app::{Cmd, Library, Talk, Workspace};
+use crate::app::{Choose, Cmd, Library, Pick, Talk, Workspace};
 use crate::explore::Held;
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
@@ -79,6 +79,8 @@ pub enum Do {
     Copy,
     /// The column beside the conversation, or closed so the conversation has the page.
     Beside(bool),
+    /// 审修改稿: choose the manuscript revised, and have it reviewed after this review (`Refereeing::again`).
+    Again,
 }
 
 /// A library's review as the window holds it.
@@ -86,6 +88,8 @@ pub(crate) struct Reviewing {
     pub run: Refereeing,
     /// The plan of a review whose file is still being taken in: `run` is made once it is.
     pub pending: Option<Plan>,
+    /// The review before it, when that file is the manuscript revised: `run` is made after it (`Refereeing::again`).
+    earlier: Option<Refereeing>,
     /// The manuscript's text, read from the library when a step first needs it.
     script: Option<Arc<Script>>,
     /// Steps handed out and not yet back.
@@ -126,7 +130,7 @@ impl Reviewing {
         });
         // Read back with steps waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = pending.is_none() && !run.queue().is_empty();
-        Reviewing { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), looking: HashMap::new(), held: Held::default(), shown: None, at: None, reach: false, open: HashSet::new(), away: false, own, adding: false, ran: false, scroll: ScrollHandle::new(), _heard: heard }
+        Reviewing { run, pending, earlier: None, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), looking: HashMap::new(), held: Held::default(), shown: None, at: None, reach: false, open: HashSet::new(), away: false, own, adding: false, ran: false, scroll: ScrollHandle::new(), _heard: heard }
     }
 
     /// Whether it is at work: its file being taken in, steps under way, the next about to be handed out, or steps
@@ -247,11 +251,33 @@ impl Workspace {
     /// From the home page's box: a conversation is made for the manuscript and the file taken into it; the review
     /// starts once it is in (`referee_start`).
     pub(crate) fn referee_begin(&mut self, file: PathBuf, setup: Setup, journal: String, note: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.referee_begin_after(file, setup, journal, note, None, window, cx)
+    }
+
+    /// 审修改稿, from the end of a review's record: the file to choose is the manuscript revised, and its review is
+    /// told what this one said. It gets a conversation of its own as any review does, so this one stays as it is.
+    fn referee_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(earlier) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()).map(|rv| rv.run.clone()) else { return };
+        let picked = self.pick_paths(Pick::Manuscript, Choose::Files, t("审修改稿"), Some(vec!["pdf".into(), "docx".into(), "md".into(), "markdown".into(), "tex".into(), "txt".into()]), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(file) = paths.into_iter().next() else { return };
+            this.update_in(cx, |this, window, cx| {
+                let plan = earlier.plan.clone();
+                this.referee_begin_after(file, Setup { angle: plan.angle, mode: plan.mode }, plan.journal, plan.note, Some(earlier), window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn referee_begin_after(&mut self, file: PathBuf, setup: Setup, journal: String, note: String, earlier: Option<Refereeing>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("审稿需要一个模型服务（{}）。在设置 › AI 里配置后再开始。", "Refereeing needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
         }
         let stem = file.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
-        let info = match wisp_core::libraries::create_draft(&self.root, &tf!("审稿：{}", "Review: {}", stem)) {
+        let name = if earlier.is_some() { tf!("复审：{}", "Second review: {}", stem) } else { tf!("审稿：{}", "Review: {}", stem) };
+        let info = match wisp_core::libraries::create_draft(&self.root, &name) {
             Ok(info) => info,
             Err(err) => return self.fail(format!("{err:#}"), cx),
         };
@@ -259,7 +285,8 @@ impl Workspace {
         self.open_library(&info.id, window, cx);
         let language = if crate::i18n::is_english() { "en" } else { "zh" };
         let plan = Plan { angle: setup.angle, mode: setup.mode, language: language.into(), note: ui::one_line(&note), journal: ui::one_line(&journal), ..Default::default() };
-        let reviewing = Reviewing::new(Refereeing::default(), Some(plan), window, cx);
+        let mut reviewing = Reviewing::new(Refereeing::default(), Some(plan), window, cx);
+        reviewing.earlier = earlier;
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == info.id) else { return };
         lib.refereeing = Some(reviewing);
         // The file is taken in as any first question's is; its end comes to `draft_file_done`, which starts the review.
@@ -272,7 +299,7 @@ impl Workspace {
     /// the first step handed out. Whether this conversation was waiting to be reviewed.
     pub(crate) fn referee_start(&mut self, library: &str, cx: &mut Context<Self>) -> bool {
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == library) else { return false };
-        let Some(plan) = lib.refereeing.as_mut().and_then(|rv| rv.pending.take()) else { return false };
+        let Some((plan, earlier)) = lib.refereeing.as_mut().and_then(|rv| rv.pending.take().map(|plan| (plan, rv.earlier.take()))) else { return false };
         // What was taken in: the conversation's manuscript when the file was a Word file or LaTeX, else its paper.
         let manuscript = lib.writing.current().filter(|m| m.sections.iter().any(|section| !section.body.trim().is_empty())).map(|m| (m.id.clone(), m.title.clone()));
         let paper = lib.papers.iter().max_by(|a, b| a.added_at.cmp(&b.added_at)).map(|paper| (paper.id.clone(), paper.title.clone()));
@@ -287,7 +314,11 @@ impl Workspace {
             }
         }
         let made = script_of(lib, &run).map(|script| {
-            let mut made = Refereeing::new(&script, plan);
+            // The manuscript revised is reviewed after the review it was revised by, which it is told of.
+            let mut made = match &earlier {
+                Some(earlier) => earlier.again(&script, plan),
+                None => Refereeing::new(&script, plan),
+            };
             (made.paper, made.manuscript) = (run.paper.clone(), run.manuscript.clone());
             (made, Arc::new(script))
         });
@@ -508,6 +539,7 @@ impl Workspace {
                 rv.away = !show;
                 return cx.notify();
             }
+            Do::Again => return self.referee_again(window, cx),
         }
         self.referee_keep(cx);
     }
@@ -686,6 +718,8 @@ impl Workspace {
             }
             return rows;
         };
+        // A review after another says so: why it has fewer comments than a first one, and none that are minor.
+        if run.second() && rv.showing() == Shown::Brief { rows.push(quiet(tf!("这是修改稿的复审：审稿人知道上一轮的 {} 条意见，只提还没解决的和新的重大问题。", "A second review of the revised manuscript: the referees know the {} comments of the round before, and raise only what is still open and what is newly serious.", run.before.len())).pb(px(8.)).into_any_element()) }
         match rv.showing() {
             Shown::Brief => {
                 let unit = |n: usize| if run.sections { tf!("第 {} 部分", "part {}", n) } else { tf!("第 {} 页", "page {}", n) };
@@ -713,6 +747,8 @@ impl Workspace {
             let words = if run.plan.angle == Angle::Author { t("让助手排修改计划") } else { t("让助手起草审稿报告") };
             rows.push(div().flex().items_center().gap(px(10.)).pt(px(18.)).pb(px(24.))
                 .child(ui::secondary_button("referee-digest", words).on_click(self.on(Cmd::Referee(Do::Digest), cx)))
+                // The manuscript revised goes on from here, so its review knows what this one said and asks what is still open.
+                .child(ui::ghost_button("referee-again", None, Some(t("审修改稿…").into())).tooltip(ui::tip(t("选修改后的稿件再审一轮：审稿人会被告知这一轮的意见，只提还没解决的和新的重大问题"))).on_click(self.on(Cmd::Referee(Do::Again), cx)))
                 .child(div().flex_1().min_w_0().text_size(text_px(11.5)).text_color(Theme::text_tertiary()).child(t("划掉的意见不会交过去。审稿人是模型扮的：每条意见请对照原文再用。")))
                 .into_any_element());
         }

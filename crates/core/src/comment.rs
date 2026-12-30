@@ -117,9 +117,25 @@ pub struct Comment {
     /// The blocks of theirs it brings, by their words: `[[words, block id], …]` as JSON, so taken they keep the
     /// ids they have in the other's copy.
     pub blocks: String,
+    /// How much a remark of the assistant's weighs: `OPTIONAL` for one it called better changed and not wrong
+    /// unchanged (`Remark::optional`), else empty.
+    pub weight: String,
 }
 
+/// A comment's `weight` for a remark the text may stay as it is of.
+pub const OPTIONAL: &str = "optional";
+
 impl Comment {
+    /// The assistant itself said the text may stay as it is: a change for the person to take one by one, never with the rest.
+    pub fn optional(&self) -> bool {
+        self.weight == OPTIONAL
+    }
+
+    /// A proposal that waits and is no matter of taste: what taking every change at once takes.
+    pub fn must(&self) -> bool {
+        self.proposes() && !self.optional()
+    }
+
     /// A proposal waits for the person: there are words to put in place of the quote.
     pub fn proposes(&self) -> bool {
         self.state == OPEN && !self.suggestion.is_empty()
@@ -389,16 +405,16 @@ fn remarks_among(list: &[Value], text: &str, mut taken: Vec<Range<usize>>) -> (V
     (remarks, lost)
 }
 
-const COLUMNS: &str = "id, manuscript_id, section_id, quote, body, author, origin, suggestion, replaced, state, created_at, member, proposal, blocks";
+const COLUMNS: &str = "id, manuscript_id, section_id, quote, body, author, origin, suggestion, replaced, state, created_at, member, proposal, blocks, weight";
 
 fn read_comment(r: &rusqlite::Row) -> rusqlite::Result<Comment> {
-    Ok(Comment { id: r.get(0)?, manuscript_id: r.get(1)?, section_id: r.get(2)?, quote: r.get(3)?, body: r.get(4)?, author: r.get(5)?, origin: r.get(6)?, suggestion: r.get(7)?, replaced: r.get(8)?, state: r.get(9)?, created_at: r.get(10)?, member: r.get(11)?, proposal: r.get(12)?, blocks: r.get(13)? })
+    Ok(Comment { id: r.get(0)?, manuscript_id: r.get(1)?, section_id: r.get(2)?, quote: r.get(3)?, body: r.get(4)?, author: r.get(5)?, origin: r.get(6)?, suggestion: r.get(7)?, replaced: r.get(8)?, state: r.get(9)?, created_at: r.get(10)?, member: r.get(11)?, proposal: r.get(12)?, blocks: r.get(13)?, weight: r.get(14)? })
 }
 
 pub(crate) fn insert_comment(db: &rusqlite::Connection, comment: &Comment) -> rusqlite::Result<()> {
     db.execute(
-        &format!("INSERT INTO manuscript_comments({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
-        params![comment.id, comment.manuscript_id, comment.section_id, comment.quote, comment.body, comment.author, comment.origin, comment.suggestion, comment.replaced, comment.state, comment.created_at, comment.member, comment.proposal, comment.blocks],
+        &format!("INSERT INTO manuscript_comments({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"),
+        params![comment.id, comment.manuscript_id, comment.section_id, comment.quote, comment.body, comment.author, comment.origin, comment.suggestion, comment.replaced, comment.state, comment.created_at, comment.member, comment.proposal, comment.blocks, comment.weight],
     )?;
     Ok(())
 }
@@ -421,7 +437,7 @@ impl Store {
     /// The remarks of one review of the assistant's, kept together or not at all.
     pub fn add_remarks(&mut self, manuscript_id: &str, section_id: &str, remarks: &[Remark]) -> Result<Vec<Comment>> {
         let now = now_iso();
-        let made: Vec<Comment> = remarks.iter().map(|remark| Comment { id: new_id("C"), manuscript_id: manuscript_id.into(), section_id: section_id.into(), quote: remark.quote.clone(), body: remark.body.clone(), author: ASSISTANT_NAME.into(), origin: ASSISTANT.into(), suggestion: remark.suggestion.clone(), state: OPEN.into(), created_at: now.clone(), ..Default::default() }).collect();
+        let made: Vec<Comment> = remarks.iter().map(|remark| Comment { id: new_id("C"), manuscript_id: manuscript_id.into(), section_id: section_id.into(), quote: remark.quote.clone(), body: remark.body.clone(), author: ASSISTANT_NAME.into(), origin: ASSISTANT.into(), suggestion: remark.suggestion.clone(), state: OPEN.into(), created_at: now.clone(), weight: if remark.optional { OPTIONAL.into() } else { String::new() }, ..Default::default() }).collect();
         let tx = self.db.transaction()?;
         for comment in &made { insert_comment(&tx, comment)? }
         tx.commit()?;
@@ -551,6 +567,19 @@ mod tests {
         assert_eq!(parse_review(reply, text, &earlier, true).unwrap().remarks.len(), 2);
         let read = parse_review("{\"verdict\": \"ready\", \"remarks\": [{\"quote\": \"Root hairs\", \"comment\": \"可以换个词\", \"replacement\": \"Hairs\", \"weight\": \"optional\"}]}", text, &earlier, false).unwrap();
         assert_eq!((read.remarks.len(), read.held, read.ready), (0, 1, true));
+    }
+
+    #[test]
+    fn a_remark_keeps_its_weight_and_a_matter_of_taste_is_not_taken_with_the_rest() {
+        let mut store = Store::in_memory(Path::new("/tmp/wisp-comment-test")).unwrap();
+        let manuscript = store.create_manuscript("Draft", "en").unwrap();
+        let section = manuscript.sections[1].id.clone();
+        let made = store.add_remarks(&manuscript.id, &section, &[Remark { quote: "Roots".into(), body: "主语不清".into(), suggestion: "Primary roots".into(), ..Default::default() }, Remark { quote: "soil".into(), body: "可以更简洁".into(), suggestion: "ground".into(), optional: true }]).unwrap();
+        assert_eq!(made.iter().map(|comment| (comment.must(), comment.optional())).collect::<Vec<_>>(), [(true, false), (false, true)]);
+        // Kept with the comment, and through a proposal taken and taken back.
+        let kept = store.comments(&manuscript.id).unwrap();
+        assert_eq!(kept.iter().map(|comment| comment.weight.as_str()).collect::<Vec<_>>(), ["", OPTIONAL]);
+        assert!(kept[1].taken().optional() && kept[1].taken().taken_back().optional() && !kept[1].taken().must());
     }
 
     #[test]

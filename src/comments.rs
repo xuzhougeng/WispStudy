@@ -394,9 +394,16 @@ impl Workspace {
                 self.comment_take(&id, cx);
             }
             Do::TakeAll => {
-                let waiting: Vec<String> = self.lib.as_ref().map(|lib| lib.writing.comments.list.iter().filter(|comment| comment.section_id == lib.writing.section_id && comment.proposes()).map(|comment| comment.id.clone()).collect()).unwrap_or_default();
+                // What must be changed, at once; what the assistant itself called a matter of taste stays for the person
+                // to take one by one, so that a press does not put its wording in place of theirs.
+                let here = |lib: &crate::app::Library, wanted: fn(&Comment) -> bool| lib.writing.comments.list.iter().filter(|comment| comment.section_id == lib.writing.section_id && wanted(comment)).map(|comment| comment.id.clone()).collect::<Vec<String>>();
+                let (waiting, left) = self.lib.as_ref().map(|lib| (here(lib, Comment::must), here(lib, |comment| comment.proposes() && comment.optional()).len())).unwrap_or_default();
                 let taken = waiting.iter().filter(|id| self.comment_take(id, cx)).count();
-                if taken > 0 { self.say(tn!("已采纳 {n} 处修改；每一处都可以在批注上撤回。", "Applied {n}; each can be undone from its comment.", taken, "change"), cx) }
+                if taken > 0 && left > 0 {
+                    self.say(tf!("已采纳 {taken} 处修改，每一处都可以在批注上撤回；另有 {left} 处可改可不改，留给你逐条决定。", "Applied {taken}; each can be undone from its comment. {left} more may stay as written: those are yours to take one by one."), cx)
+                } else if taken > 0 {
+                    self.say(tn!("已采纳 {n} 处修改；每一处都可以在批注上撤回。", "Applied {n}; each can be undone from its comment.", taken, "change"), cx)
+                }
             }
             Do::Back(id) => self.comment_back(&id, cx),
             Do::Drop(id) => {
@@ -927,7 +934,9 @@ impl Workspace {
         let configured = self.settings.profile_for_or_default(Task::Chat).missing().is_none();
         let shown = self.comments_in_order(&text);
         let done = shown.iter().filter(|(_, comment)| comment.state == comment::DONE).count();
-        let proposals = shown.iter().filter(|(_, comment)| comment.proposes()).count();
+        // What 采纳全部 takes: the proposals that are no matter of taste (`Comment::must`).
+        let proposals = shown.iter().filter(|(_, comment)| comment.must()).count();
+        let optional = shown.iter().filter(|(_, comment)| comment.proposes() && comment.optional()).count();
         let elsewhere = comments.list.iter().filter(|comment| comment.section_id != writing.section_id && comment.state != comment::DONE).count();
         let cards: Vec<AnyElement> = shown.iter().filter(|(_, comment)| comments.show_done || comment.state != comment::DONE).map(|(at, comment)| self.render_comment(comment, at.is_some(), width, cx)).collect();
         // The icon is added after the label: the row is turned round so that it leads.
@@ -964,7 +973,7 @@ impl Workspace {
                     .when(comments.busy && !comments.model.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).truncate().child(comments.model.clone())))
                     .when(!comments.note.is_empty(), |d| d.child(div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_secondary()).child(comments.note.clone())))
                     .when(!comments.error.is_empty(), |d| d.child(ui::error_line(t(&comments.error))))
-                    .when(proposals > 1, |d| d.child(div().flex().child(ui::ghost_button("comment-take-all", Some("check"), Some(tf!("采纳全部 {proposals} 处修改", "Apply all {proposals} changes").into())).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::Comment(Do::TakeAll), cx))))),
+                    .when(proposals > 1, |d| d.child(div().flex().child(ui::ghost_button("comment-take-all", Some("check"), Some(if optional > 0 { tf!("采纳 {proposals} 处必须改的", "Apply the {proposals} that must change") } else { tf!("采纳全部 {proposals} 处修改", "Apply all {proposals} changes") }.into())).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::Comment(Do::TakeAll), cx))))),
             )
             .children(comments.drafting.as_ref().map(|quote| {
                 div()
@@ -1085,6 +1094,8 @@ impl Workspace {
         if comment.origin == comment::FILE { about.push(t("来自 Word 文件").to_string()) }
         // What kind of change of theirs it is says what it is: their own words are in the proposal.
         let said = if comment.origin == comment::MEMBER { crate::roundtrip::proposal_said(&comment.proposal, &comment.body) } else { comment.body.clone() };
+        // A remark the assistant itself called a matter of taste says so: it is not taken with the rest.
+        if comment.optional() && comment.state == comment::OPEN { about.push(t("可改可不改").to_string()) }
         if !when.is_empty() { about.push(when) }
         // Citations as the manuscript reads them, not as keys (read before the frame, `cite::Read::beside`).
         let read = |text: &str| -> String { self.lib.as_ref().and_then(|lib| lib.citing.read.beside.get(text).cloned()).unwrap_or_else(|| text.to_string()) };

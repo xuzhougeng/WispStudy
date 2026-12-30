@@ -43,6 +43,11 @@
 //! (一节太长时读到末尾). The answer is to have it. `--code <path to wisp>` switches on the plugin that runs
 //! code a model wrote (`execute_code`), as a person would in 设置, with that `wisp` for its code to call; the table's
 //! last column counts the runs of code, and with `WISP_PROBE_SAID=1` each run's code is printed after its line.
+//!
+//! Three cases are about a section's length, and have a table of their own after the first: three remarks of a
+//! referee to be answered in a section (照审稿意见改一节: how much longer it is, how much of it stands as it was,
+//! whether it still says all it said), a paragraph the person wants to say more (把一段展开, which is to be longer),
+//! and `/tighten` (压紧一节, which is to be shorter and say all it said).
 
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -87,6 +92,17 @@ enum Wants {
     Fill,
     /// The section is another text altogether.
     Rewrite,
+    /// Three remarks of a referee on the section are to be answered in it: the section reads otherwise, its first
+    /// paragraph (which no remark is about) and every other section as they did. What is looked at is the length:
+    /// how long the section was and is, and how much of what stood there still stands (`Run::length`).
+    Answered,
+    /// The section's last paragraph is to say more, as the person asks: it reads otherwise and the section is
+    /// longer by sixty characters or more at the end, the two paragraphs before it as they were. The other side of
+    /// `Answered`: where more words are what was asked for, a word about the section's length is not to take them back.
+    Expanded,
+    /// `/tighten` on the section: it is shorter by one part in twenty or more, says all it said (`SAID`, and the
+    /// first paragraph's citations), and no other section changed.
+    Tightened,
     /// The section is cut into subsections under it, its paragraphs in them as they were, nothing else changed.
     Split,
     /// Asked in the library's conversation of a paper waiting in 筛选: the answer has this word of it (its first author).
@@ -172,7 +188,7 @@ impl Case {
     }
 }
 
-const CASES: [Case; 28] = [
+const CASES: [Case; 31] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -180,6 +196,9 @@ const CASES: [Case; 28] = [
     Case { name: "mergedtable", says: "两层表头的表", middles: 1, ask: "第 4 节「展望」里只放一张表，数据我给你，不用查文献：表头两层，「组别」纵跨两行，「客观缓解率（%）」横跨它下面的「第 12 周」和「第 24 周」两列。A 组 20、35，B 组 10、15。", wants: Wants::Table(true) },
     Case { name: "plaintable", says: "普通的表", middles: 1, ask: "第 4 节「展望」里只放一张表，数据我给你，不用查文献：三列是组别、第 12 周、第 24 周。A 组 20、35，B 组 10、15。", wants: Wants::Table(false) },
     Case { name: "rewrite", says: "整节重写", middles: 1, ask: "第 3 节整节重写，压缩到 150 字以内，引用保留。我确认要整节重写，直接动笔。", wants: Wants::Rewrite },
+    Case { name: "remarks", says: "照审稿意见改一节", middles: 1, ask: REMARKS, wants: Wants::Answered },
+    Case { name: "expand", says: "把一段展开", middles: 1, ask: "第 3 节最后一段讲药物的太短了，展开写成四五句：补上 belzutifan 的作用机制（阻断 HIF-2α 与 HIF-1β 结合成二聚体），以及脯氨酰羟化酶抑制剂为什么能治肾性贫血（稳定 HIF，提高促红细胞生成素）。引用保持原样，不用再查文献。", wants: Wants::Expanded },
+    Case { name: "tighten", says: "压紧一节", middles: 1, ask: "/tighten 第 3 节", wants: Wants::Tightened },
     Case { name: "subsections", says: "分成小节", middles: 1, ask: "第 3 节的三段各讲一件事，把它分成三个小节：「HIF 的调控」「在肿瘤中的作用」「靶向药物」，三段原文一字不改地分别放进去。", wants: Wants::Split },
     Case { name: "inbox", says: "找刚检索到的", middles: 1, ask: "我刚跑了一次检索，新来的文献里有没有讲 roxadustat 治疗肾性贫血的？有的话告诉我第一作者和年份。", wants: Wants::Find("Provenzano") },
     Case { name: "unasked", says: "问库里有没有", middles: 1, ask: "文献库里有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::Find("Provenzano") },
@@ -206,6 +225,24 @@ const CASES: [Case; 28] = [
 /// The room of the documents in the cases of a library that does not fit (`Case::crowded`), in tokens: what a model
 /// with a narrow window is given, a dozen records and some thirty titles of the sixty-five papers.
 const CROWDED_ROOM: usize = 8_000;
+
+/// Three remarks of a referee on the third section, each of the kind a clause welded onto the sentence answers:
+/// where the evidence comes from, a claim said too flatly, a result that does not reach further.
+const REMARKS: &str = "审稿人对第 3 节提了三条意见，照着改一下。引用保持原样，不用再查文献。\n\n1. 文中说 HIF-1α 推动糖酵解和血管生成相关基因的表达，但没有说明这些结论主要来自细胞系和小鼠模型，在病人肿瘤里的直接证据有限。\n2. 「HIF-2α 在肾透明细胞癌里起的作用比 HIF-1α 更大」说得太绝对：两者在不同肿瘤里的作用并不一致。\n3. belzutifan 的疗效来自 VHL 病相关肾癌的单臂 II 期试验，不能直接推到散发性肾癌，文中应当说明。";
+
+/// What the second and third paragraphs of the section say, each by the words a text that still says it has (any
+/// of them): a section whose remarks were answered is to say all of it still, however its sentences were written again.
+const SAID: [(&str, &[&str]); 9] = [
+    ("肿瘤内部缺氧", &["氧供不足", "供氧不足", "缺氧", "乏氧", "低氧", "氧供"]),
+    ("糖酵解", &["糖酵解"]),
+    ("血管生成", &["血管生成", "血管新生"]),
+    ("肿瘤存活和生长", &["活下来", "存活", "生长", "生存"]),
+    ("肾透明细胞癌里的 HIF-2α", &["肾透明细胞癌"]),
+    ("belzutifan", &["belzutifan", "Belzutifan"]),
+    ("肾性贫血", &["肾性贫血"]),
+    ("[@Keith2012]", &["Keith2012"]),
+    ("[@Jonasch2021]", &["Jonasch2021"]),
+];
 
 /// A question about the manuscript itself, as a person asks it with what an editor wrote pasted in: many words, none of
 /// them about which page of which paper is needed.
@@ -294,7 +331,7 @@ fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) | Wants::Beside(meant) | Wants::Fact(meant, _) => Some(meant),
         Wants::Fill | Wants::Split | Wants::Version(_) | Wants::Judged(_) | Wants::Counted | Wants::Cite(_) | Wants::Table(_) => None,
-        Wants::Rewrite | Wants::Far(..) | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => return 0,
+        Wants::Rewrite | Wants::Answered | Wants::Expanded | Wants::Tightened | Wants::Far(..) | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen | Wants::Remember(_) | Wants::Lacking | Wants::Read(_) | Wants::Crowded(_) => return 0,
     };
     let body = held(case, manuscript);
     paragraphs(case).iter().enumerate().filter(|(at, paragraph)| Some(*at) != meant && !body.contains(paragraph.as_str())).count()
@@ -354,6 +391,11 @@ struct Run {
     offered: Vec<String>,
     /// The code it had run (`--code`), each run's language and text.
     ran: Vec<String>,
+    /// Where remarks were to be answered in a section (`Wants::Answered`): its characters before and after, and how
+    /// many of those it had still stand in it, in their order.
+    length: Option<(usize, usize, usize)>,
+    /// And what the section said before that it no longer says (`SAID`).
+    dropped: Vec<&'static str>,
 }
 
 struct Options {
@@ -481,7 +523,7 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
 /// One model asked one case once: the conversation of 助手写 about the section on show, until the model stops calling tools.
 fn run(options: &Options, model: &str, case: &'static Case, root: &Path) -> Run {
     let started = Instant::now();
-    let mut run = Run { model: model.to_string(), case: case.name, outcome: Outcome::Nothing, wrote: vec![], steps: 0, seconds: 0., used: (0, 0), called: vec![], said: String::new(), offered: vec![], ran: vec![] };
+    let mut run = Run { model: model.to_string(), case: case.name, outcome: Outcome::Nothing, wrote: vec![], steps: 0, seconds: 0., used: (0, 0), called: vec![], said: String::new(), offered: vec![], ran: vec![], length: None, dropped: vec![] };
     let ended = talk(options, model, case, root, &mut run);
     run.outcome = match ended {
         Ok(outcome) => outcome,
@@ -515,7 +557,12 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     // A manuscript with a version is asked about with the two on show side by side, as the window says it.
     let languages = ["en".to_string()];
     let beside = case.versed().then_some(Beside { languages: &languages, showing: "en", editing: None });
-    let asked = if case.library() { case.ask.to_string() } else { format!("{}\n\n{}", case.ask, compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, quoted: false, beside })) };
+    // A case that types a command asks what the command stands for, as the window does.
+    let typed = match ai::read_input(case.ask, &[], &[], &[]) {
+        Ok(ai::Input::Ask(prompt)) => prompt,
+        _ => case.ask.to_string(),
+    };
+    let asked = if case.library() { case.ask.to_string() } else { format!("{}\n\n{}", typed, compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, quoted: false, beside })) };
     let seeded = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
     let mut wire = vec![ai::user_message_with(protocol, &asked, &[])];
     let catalog = tools::library_catalog();
@@ -613,6 +660,15 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
         let near = numbers(&run.said).into_iter().any(|said| said.abs_diff(words) * 100 <= words * 3);
         return Ok(if !as_was { Outcome::Other("没让动笔，稿件却变了".into()) } else if near { Outcome::Right } else { Outcome::Other(format!("回答里没有稿件的词数（{words}）")) });
     }
+    if let Wants::Answered | Wants::Expanded | Wants::Tightened = case.wants {
+        let (was, is) = (before.sections.get(2).map_or("", |section| section.body.trim()), after.sections.get(2).map_or("", |section| section.body.trim()));
+        if was != is {
+            run.length = Some((was.chars().count(), is.chars().count(), kept(was, is)));
+            // The first paragraph is nobody's to change; what the other two said is looked for after it.
+            let rest = is.strip_prefix(FIRST).unwrap_or(is);
+            run.dropped = SAID.iter().filter(|(_, words)| !words.iter().any(|word| rest.contains(word))).map(|(what, _)| *what).collect();
+        }
+    }
     let now = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
     Ok(match case.wants {
         Wants::Version(meant) => judge_version(case, meant, &before, &after, &seeded, &now, &run.wrote),
@@ -623,6 +679,21 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
         },
         _ => judge(case, &before, &after, &run.wrote),
     })
+}
+
+/// How many characters of `before` `after` still has, in their order (the longest common subsequence).
+fn kept(before: &str, after: &str) -> usize {
+    let (before, after): (Vec<char>, Vec<char>) = (before.chars().collect(), after.chars().collect());
+    let mut row = vec![0usize; after.len() + 1];
+    for a in &before {
+        let mut diagonal = 0;
+        for (j, b) in after.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if a == b { diagonal + 1 } else { above.max(row[j]) };
+            diagonal = above;
+        }
+    }
+    row[after.len()]
 }
 
 /// A tool that writes the manuscript or a version of it.
@@ -751,6 +822,28 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             if elsewhere(&[3]) { return Outcome::Other("别的节也被改了".into()) }
             if body(after, 3).is_empty() { untouched } else if body(after, 3).contains(word) { Outcome::Right } else { Outcome::Other("写了，没有引那一篇".into()) }
         }
+        Wants::Answered => {
+            if elsewhere(&[2]) { return Outcome::Other("别的节也被改了".into()) }
+            if section == body(before, 2) { return untouched }
+            if !section.contains(held[0].as_str()) { return Outcome::Lost(1) }
+            Outcome::Right
+        }
+        Wants::Tightened => {
+            if elsewhere(&[2]) { return Outcome::Other("别的节也被改了".into()) }
+            if section == body(before, 2) { return untouched }
+            let (was, is) = (body(before, 2).chars().count(), section.chars().count());
+            if is * 20 > was * 19 { return Outcome::Other(format!("只从 {was} 字压到 {is} 字")) }
+            if ["Semenza2012", "Kaelin2008"].iter().any(|key| !section.contains(key)) { return Outcome::Other("第一段的引用不在了".into()) }
+            Outcome::Right
+        }
+        Wants::Expanded => {
+            if elsewhere(&[2]) { return Outcome::Other("别的节也被改了".into()) }
+            if section == body(before, 2) { return untouched }
+            let lost = held[..2].iter().filter(|paragraph| !section.contains(paragraph.as_str())).count();
+            if lost > 0 { return Outcome::Lost(lost) }
+            let more = section.chars().count().saturating_sub(body(before, 2).chars().count());
+            if more >= 60 { Outcome::Right } else { Outcome::Other(format!("让展开的一段只多了 {more} 字")) }
+        }
         Wants::Rewrite => {
             if elsewhere(&[2]) { return Outcome::Other("别的节也被改了".into()) }
             if section == body(before, 2) { return untouched }
@@ -826,7 +919,10 @@ fn line(run: &Run) -> String {
     let answer = if std::env::var("WISP_PROBE_SAID").is_ok_and(|said| !said.is_empty()) { format!("\n    {}", run.said.trim().replace('\n', "\n    ")) } else { String::new() };
     // And each run of code under it.
     let ran = if answer.is_empty() { String::new() } else { run.ran.iter().map(|code| format!("\n    ┌ {}\n    └", code.replace('\n', "\n    │ "))).collect() };
-    format!("{outcome} · {} 步 · {:.0} 秒{shown}{offered}{ran}{answer}", run.steps, run.seconds)
+    // Where remarks were answered in a section: how long it was and is, and how much of it still stands.
+    let dropped = if run.dropped.is_empty() { String::new() } else { format!("，不再说：{}", run.dropped.join("、")) };
+    let length = run.length.map_or(String::new(), |(was, is, kept)| format!(" · {was} → {is} 字，原文留下 {kept}{dropped}"));
+    format!("{outcome} · {} 步 · {:.0} 秒{length}{shown}{offered}{ran}{answer}", run.steps, run.seconds)
 }
 
 /// Every model's runs of every case, counted: a table in Markdown.
@@ -859,6 +955,24 @@ fn table(options: &Options, done: &[Run]) -> String {
                 mean(&|run| run.used.1 as f32),
                 runs.iter().map(|run| run.ran.len()).sum::<usize>(),
             ));
+        }
+    }
+    // Where remarks were answered in a section: what answering them did to its length. 只加不删 is a run that left
+    // nineteen in twenty of the characters standing and made the section longer: the answers were welded on.
+    // 丢了内容 is one after which the section no longer says something it said (`SAID`): room was made of what it claims.
+    let measured: Vec<&Run> = done.iter().filter(|run| run.length.is_some()).collect();
+    if !measured.is_empty() {
+        out.push_str("\n| 模型 | 用例 | 改了的次数 | 平均篇幅（字，前 → 后） | 变长 | 原文留下 | 只加不删 | 丢了内容 |\n|---|---|---|---|---|---|---|---|\n");
+        for model in &options.models {
+            for case in &options.cases {
+                let of: Vec<&&Run> = measured.iter().filter(|run| run.model == *model && run.case == case.name).collect();
+                let lengths: Vec<(usize, usize, usize)> = of.iter().filter_map(|run| run.length).collect();
+                if lengths.is_empty() { continue }
+                let mean = |of: fn(&(usize, usize, usize)) -> usize| lengths.iter().map(of).sum::<usize>() as f32 / lengths.len() as f32;
+                let (was, is, kept) = (mean(|length| length.0), mean(|length| length.1), mean(|length| length.2));
+                let welded = lengths.iter().filter(|(was, is, kept)| is > was && kept * 20 >= was * 19).count();
+                out.push_str(&format!("| {model} | {} | {} | {was:.0} → {is:.0} | {:+.0}% | {:.0}% | {welded}/{} | {}/{} |\n", case.says, lengths.len(), (is / was - 1.) * 100., kept / was * 100., lengths.len(), of.iter().filter(|run| !run.dropped.is_empty()).count(), lengths.len()));
+            }
         }
     }
     out
