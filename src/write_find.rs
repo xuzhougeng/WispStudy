@@ -148,8 +148,8 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move { wisp_net::complete(request, protocol) });
         cx.spawn(async move |this, cx| {
             let reply = work.await;
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return };
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut() else { return };
                 // Words in another script than the sentences' would find nothing (a model may slip into the person's language).
                 let usable = |mut groups: Vec<Group>| {
                     if language == "英文" { groups.retain(|group| plain_latin(&group.words)) }
@@ -167,7 +167,7 @@ impl Workspace {
                         this.write_rank(round, vec![], cx)
                     }
                 }
-            })
+            }))
             .ok();
         })
         .detach();

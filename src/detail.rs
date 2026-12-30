@@ -478,9 +478,6 @@ impl Workspace {
             .enumerate()
             .map(|(i, file)| {
                 let reading = lib.extracting.contains(&file.id);
-                let shrinking = lib.shrinking.contains(&file.id);
-                // A heavy PDF is offered to be made smaller, until it has been or turned out not to get smaller.
-                let heavy = file.format == "pdf" && file.size_bytes >= wisp_core::shrink::HEAVY && !lib.shrunk.contains(&file.id) && !lib.no_smaller.contains(&file.id);
                 // By a model's eyes, when the file gave no text of its own.
                 let by_eye = lib.writing.sorting.reading && lib.writing.sorting.working.contains(&file.id);
                 let text = lib.store.fulltext_pages(&file.id).ok().flatten();
@@ -489,7 +486,6 @@ impl Workspace {
                     _ => None,
                 };
                 let note = match &text {
-                    _ if shrinking => t("正在压缩…").to_string(),
                     _ if reading => t("正在提取文字…").to_string(),
                     _ if by_eye => t("正在识别页面文字…").to_string(),
                     Some(Ok(pages)) => {
@@ -526,7 +522,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(if reading || by_eye || shrinking { ui::spinner(SharedString::from(format!("file-busy-{}", file.id)), 16., Theme::accent()).into_any_element() } else { ui::icon("file-text", 18., Theme::accent()).into_any_element() })
+                            .child(if reading || by_eye { ui::spinner(SharedString::from(format!("file-busy-{}", file.id)), 16., Theme::accent()).into_any_element() } else { ui::icon("file-text", 18., Theme::accent()).into_any_element() })
                             .child(
                                 div()
                                     .flex()
@@ -539,7 +535,6 @@ impl Workspace {
                                     .when(!file.note.is_empty(), |d| d.child(div().id(("file-note", i)).mt(px(2.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).cursor_pointer().hover(|s| s.text_color(Theme::text())).child(file.note.clone()).tooltip(ui::tip(t("编辑备注"))).on_click(self.on(Cmd::EditFileNote(file.id.clone()), cx)))),
                             )
                             // A PDF is read in the viewer here, an attachment as well as the main text.
-                            .when(heavy && !shrinking, |d| d.child(small(("file-compress", i), t("压缩")).tooltip(ui::tip(t("把过大的图片缩小，文字、页面和标注不变。原文件移到 removed 文件夹。"))).on_click(self.on(Cmd::CompressFile(file.id.clone()), cx))))
                             .when(crate::book::opens(&file.format), |d| d.child(small(("file-read", i), crate::i18n::tc("阅读·打开文件", "阅读")).on_click(self.on(Cmd::ReadFile(file.id.clone()), cx))))
                             .when(crate::media::plays(&file.format), |d| d.child(small(("file-play", i), t("播放")).on_click(self.on(Cmd::PlayMedia(file.id.clone()), cx))))
                             .child(ui::ghost_button(("file-open", i), Some("link"), None).tooltip(ui::tip(t("用系统应用打开"))).on_click(self.on(Cmd::OpenFile(file.id.clone()), cx)))

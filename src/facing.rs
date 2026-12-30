@@ -197,9 +197,9 @@ impl Workspace {
         self.sync_facing(cx);
         cx.spawn(async move |this, cx| {
             let passages = cx.background_executor().spawn(async move { std::fs::read(&path).ok().and_then(wisp_core::pdftext::file_marks).map(|pages| wisp_core::translation::passages(&pages)) }).await;
-            this.update(cx, |this, cx| {
-                // Another file, another library, or the switch turned off since.
-                let Some(facing) = this.lib.as_mut().filter(|lib| lib.info.id == library).and_then(|lib| lib.facing_text.as_mut()).filter(|facing| facing.file == id) else { return };
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                // Another file, or the switch turned off since.
+                let Some(facing) = this.lib.as_mut().and_then(|lib| lib.facing_text.as_mut()).filter(|facing| facing.file == id) else { return };
                 facing.passages = passages.unwrap_or_default();
                 facing.standing = if facing.passages.is_empty() { Standing::Failed } else { Standing::Ready };
                 let failed = facing.standing == Standing::Failed;
@@ -208,7 +208,7 @@ impl Workspace {
                 if failed { this.fail(t("没有从这个 PDF 里读出成段的文字，无法对照翻译。扫描件要先有文字层。"), cx) } else if start { this.run_facing(cx) }
                 this.sync_facing(cx);
                 cx.notify();
-            }).ok();
+            })).ok();
         }).detach();
     }
 
@@ -232,15 +232,15 @@ impl Workspace {
             let library = lib.info.id.clone();
             cx.spawn(async move |this, cx| {
                 let passages = cx.background_executor().spawn(async move { std::fs::read(&path).ok().and_then(wisp_core::pdftext::file_marks).map(|pages| wisp_core::translation::passages(&pages)) }).await;
-                this.update(cx, |this, cx| {
-                    // Another library, the pane closed, or the switch turned off since.
-                    let Some(facing) = this.lib.as_mut().filter(|lib| lib.info.id == library).and_then(|lib| lib.pins.iter_mut().filter_map(|pin| pin.facing.as_mut()).find(|facing| facing.file == id && facing.standing == Standing::Reading)) else { return };
+                this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                    // The pane closed, or the switch turned off since.
+                    let Some(facing) = this.lib.as_mut().and_then(|lib| lib.pins.iter_mut().filter_map(|pin| pin.facing.as_mut()).find(|facing| facing.file == id && facing.standing == Standing::Reading)) else { return };
                     facing.passages = passages.unwrap_or_default();
                     facing.standing = if facing.passages.is_empty() { Standing::Failed } else { Standing::Ready };
                     this.rekey_facing();
                     this.sync_facing(cx);
                     cx.notify();
-                }).ok();
+                })).ok();
             }).detach();
         }
     }

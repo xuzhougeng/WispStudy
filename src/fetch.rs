@@ -139,7 +139,7 @@ impl Workspace {
         let Some(paper_id) = run.todo.pop() else { return };
         run.working.push(paper_id.clone());
         let title = lib.paper(&paper_id).map(|paper| paper.title.clone()).unwrap_or_default();
-        self.library_tool_on("find_pdf", serde_json::json!({"paperId": paper_id}), true, cx, move |this, result, cx| {
+        self.library_tool("find_pdf", serde_json::json!({"paperId": paper_id}), cx, move |this, result, cx| {
             let Some(lib) = this.lib.as_mut() else { return };
             let Some(run) = lib.fetching.as_mut().filter(|run| run.run == id) else { return };
             run.working.retain(|working| *working != paper_id);

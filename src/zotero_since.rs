@@ -154,8 +154,8 @@ impl Workspace {
         let (library, root) = (lib.info.id.clone(), lib.store.root().to_path_buf());
         cx.spawn(async move |this, cx| {
             let looked = cx.background_executor().spawn(async move { Store::open(&root).and_then(|mut store| since::look(&mut store, asked)) }).await;
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut() else { return };
                 lib.zotero_since.looking = false;
                 // An import begun meanwhile makes what was found old: it looks again when it is over.
                 if lib.zotero.as_ref().is_some_and(|run| run.running) { return }
@@ -164,14 +164,15 @@ impl Workspace {
                         let (nothing, gone) = (found.is_empty(), found.gone.len());
                         let unread = found.unread.first().cloned();
                         // The list being read is not changed under the person's hand.
-                        if asked || !matches!(this.modal, Some(Modal::ZoteroSince)) { lib.zotero_since.set(found) }
-                        if asked { this.say_zotero(nothing, gone, unread, cx) }
+                        if asked || this.away || !matches!(this.modal, Some(Modal::ZoteroSince)) { lib.zotero_since.set(found) }
+                        // Off screen it is the sidebar's line that says it, once the library is back: a list opened now would be over another one.
+                        if asked && !this.away { this.say_zotero(nothing, gone, unread, cx) }
                     }
                     Err(err) if asked => this.fail(format!("{err:#}"), cx),
                     Err(_) => {}
                 }
                 cx.notify();
-            }).ok();
+            })).ok();
         }).detach();
     }
 

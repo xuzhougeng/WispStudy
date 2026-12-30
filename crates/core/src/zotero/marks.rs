@@ -509,9 +509,8 @@ mod tests {
         let copy = std::fs::read(store.file_path(&file)).unwrap();
         assert!(annotin::lifted(&copy).is_none() && copy != original && file.size_bytes == copy.len() as u64);
         assert_eq!(std::fs::read(fixture.root.join(PDF)).unwrap(), original);
-        // It is known as the file it came from, and was not made smaller.
+        // It is known as the file it came from.
         assert_eq!(store.file_of(&atlas(&store), &fixture.root.join(PDF)).unwrap().unwrap().id, file.id);
-        assert!(!store.shrunk_files().unwrap().contains(&file.id));
         assert!(look(&mut store, true).unwrap().is_empty());
         let again = import(&mut store, &fixture).1;
         assert_eq!((again[0].files_added, again[0].files_existing, again[0].marks_added, marks(&store).len()), (0, 1, 0, 1));

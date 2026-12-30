@@ -833,7 +833,7 @@ impl Workspace {
             let drafted: Result<wisp_core::mindmap::MindMap, String> = work.await;
             this.update(cx, |this, cx| {
                 // The library was closed since, or the viewer with its map.
-                if this.lib.as_ref().is_none_or(|lib| lib.info.id != library) { return }
+                if this.library_at(&library).is_none() { return }
                 let Some(map) = map.upgrade() else { return };
                 map.update(cx, |map, cx| match drafted {
                     Ok(drafted) => map.take_draft(drafted, cx),

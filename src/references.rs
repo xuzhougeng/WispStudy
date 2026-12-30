@@ -114,7 +114,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let came = work.await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library && lib.references.of == paper) else { return };
+                let Some(lib) = this.library_at(&library).filter(|lib| lib.references.of == paper) else { return };
                 let references = &mut lib.references;
                 references.working = false;
                 match came {

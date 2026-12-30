@@ -367,8 +367,8 @@ CREATE TABLE IF NOT EXISTS file_origins (
     fetched_at TEXT NOT NULL
 );
 
--- The bytes a file held before it was made smaller (`Store::replace_file`), or that it was taken in from without the
--- annotations in them (`Store::import_file_as`; `size_bytes` is 0): the original still knows it.
+-- The bytes a file was taken in from without the annotations in them (`Store::import_file_as`; `size_bytes` is 0), or
+-- that it held before an earlier build made it smaller where it stood: the original still knows it.
 CREATE TABLE IF NOT EXISTS former_files (
     resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
     sha256 TEXT NOT NULL,
@@ -818,6 +818,18 @@ const COUNTED_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_sentences_counted ON
 /// (`Paper::taken_as_it_came`).
 fn own(paper: &mut Paper) {
     if paper.screening.is_empty() { paper.screening = "included".into() }
+}
+
+/// Move a file of the library in `root` into its `removed/`, under a name nothing there has yet; where it went. Earlier
+/// builds made a PDF smaller where it stood (压缩) and left the original there under the very name the smaller one has
+/// when it is taken off in its turn: neither takes the other's place.
+pub(crate) fn move_aside(root: &Path, path: &Path) -> Result<PathBuf> {
+    let dir = root.join("removed");
+    std::fs::create_dir_all(&dir)?;
+    let (stem, extension) = (path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
+    let target = (0..).map(|n| dir.join(if n == 0 { format!("{stem}{extension}") } else { format!("{stem}-{n}{extension}") })).find(|p| !p.exists()).unwrap_or_default();
+    std::fs::rename(path, &target).with_context(|| format!("无法把原文件移到 {}", dir.display()))?;
+    Ok(target)
 }
 
 impl Store {
@@ -1421,7 +1433,7 @@ impl Store {
             let _ = std::fs::remove_file(&target);
             return Err(err.into());
         }
-        // No size with it: the file was not made smaller (`shrunk_files`).
+        // No size with it: the file was not made smaller, as earlier builds could.
         if let Some(former) = former { self.db.execute("INSERT INTO former_files(resource_id, sha256, size_bytes, replaced_at) VALUES (?1, ?2, 0, ?3) ON CONFLICT DO NOTHING", params![file.id, former, file.added_at])?; }
         self.let_in(paper_id)?;
         Ok(file)
@@ -1582,54 +1594,6 @@ impl Store {
         self.root.join(file.local_path.replace('/', std::path::MAIN_SEPARATOR_STR))
     }
 
-    /// Put `bytes` in place of a stored file's own: the same document made
-    /// smaller (`shrink`). The file keeps its id, so its text, marks and the
-    /// place it was read at stay with it; the bytes it held move to
-    /// `removed/`, and their fingerprint still knows the file, so taking in
-    /// the original again finds this paper. Gives the file as it is now and
-    /// where the original went.
-    pub fn replace_file(&mut self, id: &str, bytes: &[u8]) -> Result<(PaperFile, PathBuf)> {
-        let file = self.read_files("WHERE id = ?1", [id])?.pop().ok_or_else(|| anyhow!("附件不存在：{id}"))?;
-        let former: String = self.db.query_row("SELECT sha256 FROM resources WHERE id = ?1", [id], |r| r.get(0))?;
-        let path = self.file_path(&file);
-        let former = if former.is_empty() { file_hash(&path).with_context(|| format!("无法读取文件 {}", path.display()))? } else { former };
-        let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
-        // Written beside it first, so that a full disk leaves the file as it was.
-        let fresh = path.with_extension("smaller");
-        std::fs::write(&fresh, bytes).with_context(|| format!("无法写入 {}", fresh.display()))?;
-        let aside = match self.put_aside(&path) {
-            Ok(aside) => aside,
-            Err(err) => { let _ = std::fs::remove_file(&fresh); return Err(err) }
-        };
-        if let Err(err) = std::fs::rename(&fresh, &path) {
-            let _ = std::fs::rename(&aside, &path);
-            let _ = std::fs::remove_file(&fresh);
-            return Err(anyhow!(err).context(format!("无法写入 {}", path.display())));
-        }
-        let tx = self.db.transaction()?;
-        tx.execute("INSERT INTO former_files(resource_id, sha256, size_bytes, replaced_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING", params![id, former, file.size_bytes as i64, now_iso()])?;
-        tx.execute("UPDATE resources SET size_bytes = ?2, sha256 = ?3 WHERE id = ?1", params![id, bytes.len() as i64, sha])?;
-        tx.commit()?;
-        Ok((PaperFile { size_bytes: bytes.len() as u64, ..file }, aside))
-    }
-
-    /// The files made smaller before (`replace_file`).
-    pub fn shrunk_files(&self) -> Result<std::collections::HashSet<String>> {
-        let mut stmt = self.db.prepare("SELECT DISTINCT resource_id FROM former_files WHERE size_bytes > 0")?;
-        let ids = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        Ok(ids)
-    }
-
-    /// Move a stored file into `removed/` under a name no earlier one there has; where it went.
-    fn put_aside(&self, path: &Path) -> Result<PathBuf> {
-        let dir = self.root.join("removed");
-        std::fs::create_dir_all(&dir)?;
-        let (stem, extension) = (path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
-        let target = (0..).map(|n| dir.join(if n == 0 { format!("{stem}{extension}") } else { format!("{stem}-{n}{extension}") })).find(|p| !p.exists()).unwrap_or_default();
-        std::fs::rename(path, &target).with_context(|| format!("无法把原文件移到 {}", dir.display()))?;
-        Ok(target)
-    }
-
     /// Detach a file. It moves to `removed/` inside the library folder.
     pub fn remove_file(&mut self, id: &str) -> Result<()> {
         let path: Option<String> = self.db.query_row("SELECT local_path FROM resources WHERE id = ?1", [id], |r| r.get(0)).optional()?;
@@ -1679,13 +1643,9 @@ impl Store {
         Ok(())
     }
 
+    /// A file named in the database, moved to `removed/` (`move_aside`); one that is gone already is no matter.
     pub(crate) fn set_aside(&self, relative: &str) {
-        let from = self.root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
-        let Some(name) = from.file_name() else { return };
-        let dir = self.root.join("removed");
-        if std::fs::create_dir_all(&dir).is_ok() {
-            let _ = std::fs::rename(&from, dir.join(name));
-        }
+        let _ = move_aside(&self.root, &self.root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR)));
     }
 
     // ---- saved searches and import batches
@@ -2725,7 +2685,7 @@ pub(crate) enum Copied {
 /// else a copy as before. Each library has the file in its own folder under its own name either way, so removing
 /// one library, or a paper from its trash, takes that library's name away and the other keeps the file; a folder
 /// copied elsewhere takes the whole file along. A name of the same file is safe because a stored file is never
-/// written where it stands (`replace_file` and `reframe_figure` write another and move the old one aside);
+/// written where it stands (`reframe_figure` writes another and moves the old one aside);
 /// only a program outside that saves into it would change it in both libraries, which is why a clone is tried
 /// first. `target` is a name nothing has yet.
 pub(crate) fn copy_shared(source: &Path, target: &Path) -> std::io::Result<Copied> {
@@ -3849,34 +3809,60 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    impl Store {
+        /// A file as earlier builds left it when they made it smaller where it stood (压缩): the same record and the same
+        /// name in `papers/`, the original in `removed/` under that name, its fingerprint kept.
+        pub(crate) fn smaller_as_before(&mut self, id: &str, bytes: &[u8]) {
+            let file = self.read_files("WHERE id = ?1", [id]).unwrap().pop().unwrap();
+            let (path, original) = (self.file_path(&file), file_hash(&self.file_path(&file)).unwrap());
+            move_aside(&self.root, &path).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+            self.db.execute("INSERT INTO former_files(resource_id, sha256, size_bytes, replaced_at) VALUES (?1, ?2, ?3, ?4)", params![id, original, file.size_bytes as i64, now_iso()]).unwrap();
+            self.db.execute("UPDATE resources SET size_bytes = ?2, sha256 = ?3 WHERE id = ?1", params![id, bytes.len() as i64, file_hash(&path).unwrap()]).unwrap();
+        }
+    }
+
     #[test]
-    fn a_file_made_smaller_keeps_its_id_and_its_original_is_known() {
-        let dir = temp_dir("replace-file");
+    fn a_file_an_earlier_build_made_smaller_is_known_by_its_original() {
+        let dir = temp_dir("smaller-before");
         let mut store = Store::open(&dir).unwrap();
         let p = store.add_paper(paper("Heavy figures", "")).unwrap();
         let source = dir.join("heavy.pdf");
         std::fs::write(&source, b"%PDF-1.4 heavy heavy heavy").unwrap();
         let file = store.import_file(&p.id, &source, "fulltext").unwrap();
-        store.save_fulltext_pages(&file.id, &Ok(vec!["page one".into()])).unwrap();
-        let (smaller, aside) = store.replace_file(&file.id, b"%PDF-1.4 light").unwrap();
-        assert_eq!((smaller.id.as_str(), smaller.size_bytes), (file.id.as_str(), 14));
-        assert_eq!(std::fs::read(store.file_path(&smaller)).unwrap(), b"%PDF-1.4 light");
-        assert_eq!(store.paper_files(&p.id).unwrap()[0].size_bytes, 14);
-        // The original is in `removed/`, and its text stays with the file.
-        assert_eq!(std::fs::read(&aside).unwrap(), b"%PDF-1.4 heavy heavy heavy");
-        assert!(aside.starts_with(dir.join("removed")));
-        assert_eq!(store.fulltext_pages(&file.id).unwrap().unwrap().unwrap().len(), 1);
+        store.smaller_as_before(&file.id, b"%PDF-1.4 light");
         // Both the original and the smaller file are this paper's.
         assert_eq!(store.paper_holding(&source).unwrap().as_deref(), Some(p.id.as_str()));
         assert_eq!(store.paper_holding_bytes(b"%PDF-1.4 light").unwrap().as_deref(), Some(p.id.as_str()));
         assert_eq!(store.import_file(&p.id, &source, "fulltext").unwrap().id, file.id);
         assert_eq!(store.paper_files(&p.id).unwrap().len(), 1);
-        assert!(store.shrunk_files().unwrap().contains(&file.id));
-        // Made smaller again, the first original is not overwritten.
-        let (_, again) = store.replace_file(&file.id, b"%PDF-1.4 l").unwrap();
-        assert_ne!(again, aside);
-        assert!(aside.exists() && again.exists());
-        assert_eq!(store.paper_holding(&source).unwrap().as_deref(), Some(p.id.as_str()));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_file_made_smaller_before_and_taken_off_now_leaves_its_original() {
+        let dir = temp_dir("smaller-off");
+        let mut store = Store::open(&dir).unwrap();
+        let p = store.add_paper(paper("Heavy figures", "")).unwrap();
+        let (source, other) = (dir.join("heavy.pdf"), dir.join("other.pdf"));
+        std::fs::write(&source, b"%PDF-1.4 heavy heavy heavy").unwrap();
+        std::fs::write(&other, b"%PDF-1.4 another").unwrap();
+        let aside = |dir: &Path| -> Vec<Vec<u8>> {
+            let mut all: Vec<Vec<u8>> = dir.join("removed").read_dir().unwrap().map(|entry| std::fs::read(entry.unwrap().path()).unwrap()).collect();
+            all.sort();
+            all
+        };
+        // Taken off: the original and the smaller file have the same name, and both are there.
+        let file = store.import_file(&p.id, &source, "fulltext").unwrap();
+        store.smaller_as_before(&file.id, b"%PDF-1.4 light");
+        store.remove_file(&file.id).unwrap();
+        assert_eq!(aside(&dir), [b"%PDF-1.4 heavy heavy heavy".to_vec(), b"%PDF-1.4 light".to_vec()]);
+        // So they are when another file takes its place.
+        std::fs::remove_dir_all(dir.join("removed")).unwrap();
+        let file = store.import_file(&p.id, &source, "fulltext").unwrap();
+        store.smaller_as_before(&file.id, b"%PDF-1.4 light");
+        store.swap_file(&file.id, &other).unwrap();
+        assert_eq!(aside(&dir), [b"%PDF-1.4 heavy heavy heavy".to_vec(), b"%PDF-1.4 light".to_vec()]);
         std::fs::remove_dir_all(dir).ok();
     }
 

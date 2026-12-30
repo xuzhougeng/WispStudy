@@ -209,7 +209,7 @@ const PHRASES: &[(&str, &str)] = &[
     ("{}（HTTP {n}）：{}", "{0:t} (HTTP {1}): {2}"),
     ("{}（HTTP {n}）", "{0:t} (HTTP {1})"),
     ("{} 需要 API Key：在「设置 › AI › 模型」的 DeepSeek 服务里填写，或设置环境变量 {}（在 {} 申请）。", "{0:t} needs an API key: enter it for the DeepSeek service under Settings › AI › Models, or set the environment variable {1} (get one at {2})."),
-    ("{} 最多接受 {n} MB 的文件，这个文件有 {n} MB：先用「压缩 PDF」把它变小。", "{0:t} takes files of up to {1} MB and this one has {2} MB: make it smaller with “Compress PDF” first."),
+    ("{} 最多接受 {n} MB 的文件，这个文件有 {n} MB：先用首页「工具」里的「压缩文档」把它变小，再用「换成另一个文件…」换上（原来那份上的标注不会跟过来）。", "{0:t} takes files of up to {1} MB and this one has {2} MB: make it smaller with “Compress files” under “Tools” on the home page, then put it in place with “Replace with another file…” (the marks on the present one do not come along)."),
     ("{} 返回的不是 JSON。", "What {0:t} returned is not JSON."),
     ("{} 的返回内容无法识别。", "What {0:t} returned could not be made sense of."),
     // What a record found by title or number has in common with the paper (`complete`).

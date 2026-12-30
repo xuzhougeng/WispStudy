@@ -174,7 +174,7 @@ fn deepseek_endpoint(base: &str) -> String {
 pub fn request(ready: &Ready, name: &str, file: &[u8]) -> Result<Upload, String> {
     let engine = ready.engine;
     if engine.bytes > 0 && file.len() > engine.bytes {
-        return Err(format!("{} 最多接受 {} MB 的文件，这个文件有 {} MB：先用「压缩 PDF」把它变小。", engine.name, engine.bytes >> 20, file.len().div_ceil(1 << 20)));
+        return Err(format!("{} 最多接受 {} MB 的文件，这个文件有 {} MB：先用首页「工具」里的「压缩文档」把它变小，再用「换成另一个文件…」换上（原来那份上的标注不会跟过来）。", engine.name, engine.bytes >> 20, file.len().div_ceil(1 << 20)));
     }
     match engine.key {
         "deepseek" => {
@@ -741,7 +741,7 @@ mod tests {
         // What the service would refuse is said before the file is sent.
         let large = vec![0u8; (100 << 20) + 1];
         let refused = request(&deepseek, "big.pdf", &large).unwrap_err();
-        assert!(refused.contains("100 MB") && refused.contains("101 MB") && refused.contains("压缩 PDF"), "{refused}");
+        assert!(refused.contains("100 MB") && refused.contains("101 MB") && refused.contains("压缩文档"), "{refused}");
         let model = Ready { engine: engine(MODEL).unwrap(), key: String::new(), proxy: String::new(), base: String::new(), layout: None };
         assert!(request(&model, "a.pdf", b"x").unwrap_err().contains("图片"));
     }

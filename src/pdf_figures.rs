@@ -52,30 +52,32 @@ impl Workspace {
             let drawn = drawing.await;
             let _ = this.update(cx, |this, cx| {
                 let done = |cx: &mut Context<Self>| { let _ = view.update(cx, |view, cx| view.gallery_kept(cx)); };
-                // Left meanwhile: nothing is kept in another library.
-                if this.lib.as_ref().is_none_or(|lib| lib.info.id != library) { return done(cx) }
-                let (mut kept, mut held, failed) = (0, 0, drawn.iter().filter(|(_, png)| png.is_none()).count());
-                let pictures: Vec<(Keep, Arc<Vec<u8>>)> = drawn.into_iter().filter_map(|(keep, png)| Some((keep, Arc::new(png?)))).collect();
-                let ok = this.change(cx, |lib| {
-                    let mut figures = lib.store.list_figures()?;
-                    for (keep, png) in &pictures {
-                        // Kept meanwhile, by hand or from another view of the file: not twice.
-                        if figure::holding(&figures, &resource_id, keep.page, keep.bbox).is_some() {
-                            held += 1;
-                            continue;
+                // Closed meanwhile: nothing is kept in another library.
+                if this.library_at(&library).is_none() { return done(cx) }
+                this.in_library(&library, cx, |this, cx| {
+                    let (mut kept, mut held, failed) = (0, 0, drawn.iter().filter(|(_, png)| png.is_none()).count());
+                    let pictures: Vec<(Keep, Arc<Vec<u8>>)> = drawn.into_iter().filter_map(|(keep, png)| Some((keep, Arc::new(png?)))).collect();
+                    let ok = this.change(cx, |lib| {
+                        let mut figures = lib.store.list_figures()?;
+                        for (keep, png) in &pictures {
+                            // Kept meanwhile, by hand or from another view of the file: not twice.
+                            if figure::holding(&figures, &resource_id, keep.page, keep.bbox).is_some() {
+                                held += 1;
+                                continue;
+                            }
+                            let mut figure = Figure { paper_id: paper_id.clone(), resource_id: resource_id.clone(), page: keep.page, bbox: Some(keep.bbox), label: keep.label.clone(), legend: keep.legend.clone(), ..Default::default() };
+                            lib.store.add_figure(&mut figure, png)?;
+                            figures.push(figure);
+                            kept += 1;
                         }
-                        let mut figure = Figure { paper_id: paper_id.clone(), resource_id: resource_id.clone(), page: keep.page, bbox: Some(keep.bbox), label: keep.label.clone(), legend: keep.legend.clone(), ..Default::default() };
-                        lib.store.add_figure(&mut figure, png)?;
-                        figures.push(figure);
-                        kept += 1;
-                    }
-                    Ok(())
+                        Ok(())
+                    });
+                    done(cx);
+                    if !ok { return }
+                    let mut said = if held > 0 { tf!("已收藏 {kept} 张图到图片库，{held} 张已在图片库里，没有再收。", "Kept {kept} figures in the figure library; {held} were there already and were skipped.") } else { tf!("已收藏 {kept} 张图到图片库。", "Kept {kept} figures in the figure library.") };
+                    if failed > 0 { said.push_str(&tf!("{failed} 张画不出来，没有收。", " {failed} could not be drawn and were not kept.")) }
+                    this.say(said, cx);
                 });
-                done(cx);
-                if !ok { return }
-                let mut said = if held > 0 { tf!("已收藏 {kept} 张图到图片库，{held} 张已在图片库里，没有再收。", "Kept {kept} figures in the figure library; {held} were there already and were skipped.") } else { tf!("已收藏 {kept} 张图到图片库。", "Kept {kept} figures in the figure library.") };
-                if failed > 0 { said.push_str(&tf!("{failed} 张画不出来，没有收。", " {failed} could not be drawn and were not kept.")) }
-                this.say(said, cx);
             });
         })
         .detach();

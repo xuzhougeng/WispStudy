@@ -1,4 +1,4 @@
-//! A document (PDF, .docx, .pptx, .xlsx) made smaller as 压缩文档 and the 压缩 button make it, to look at:
+//! A document (PDF, .docx, .pptx, .xlsx) made smaller as 压缩文档 makes it, to look at:
 //!
 //!     cargo run -p wisp_core --release --example shrink -- in.docx [out.docx]   written smaller, with the sizes and the time
 //!     cargo run -p wisp_core --release --example shrink -- in.pdf --largest   the heaviest objects of a PDF, and what they are

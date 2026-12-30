@@ -346,7 +346,7 @@ impl Workspace {
             let mut none = 0;
             while let Ok(event) = events.recv().await {
                 let alive = this.update(cx, |this, cx| {
-                    let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return false };
+                    let Some(lib) = this.library_at(&library) else { return false };
                     if lib.citing.sources.generation != generation { return false }
                     let more = match event {
                         Event::Stage(stage) => {

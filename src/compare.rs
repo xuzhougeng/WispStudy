@@ -61,7 +61,7 @@ pub type Locate = fn(&mut Workspace) -> Option<&mut Comparison>;
 impl Workspace {
     /// Put each request to its model at once (`requests` in the comparison's row order; a request that could not be
     /// made fills its row's error), each answer streaming into its row while the comparison `locate` finds is still
-    /// of `generation` and the library `library` is open. `settled` runs after every change.
+    /// of `generation` and the window holds the library `library`, on show or off screen. `settled` runs after every change.
     pub(crate) fn compare_ask(&mut self, library: String, generation: u64, requests: Vec<(Result<HttpRequest, String>, Protocol)>, locate: Locate, settled: fn(&mut Workspace), cx: &mut Context<Self>) {
         for (n, (request, protocol)) in requests.into_iter().enumerate() {
             let request = match request {
@@ -76,8 +76,7 @@ impl Workspace {
             let library = library.clone();
             cx.spawn(async move |this, cx| {
                 while let Ok(event) = events.recv().await {
-                    let alive = this.update(cx, |this, cx| {
-                        if this.lib.as_ref().is_none_or(|lib| lib.info.id != library) { return false }
+                    let alive = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
                         let Some(row) = locate(this).filter(|comparison| comparison.generation == generation).and_then(|comparison| comparison.rows.get_mut(n)) else { return false };
                         if !row.busy { return false }
                         let more = match event {
@@ -106,8 +105,8 @@ impl Workspace {
                         settled(this);
                         cx.notify();
                         more
-                    });
-                    if !matches!(alive, Ok(true)) { break }
+                    }));
+                    if !matches!(alive, Ok(Some(true))) { break }
                 }
             })
             .detach();

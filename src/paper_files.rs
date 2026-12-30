@@ -1,5 +1,5 @@
 //! What is done to a paper's files: an attachment picked, one taken off or put in another's place, its note,
-//! a PDF made smaller, saved with its marks written in, read again, and the full texts that gave no text read
+//! a PDF saved with its marks written in, read again, and the full texts that gave no text read
 //! anew (`extract_missing`).
 
 use crate::app::{Choose, Cmd, Library, Modal, Pick, Workspace};
@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use wisp_core::model::*;
 use wisp_core::fulltext;
 use wisp_core::glance;
 use wisp_core::store::Store;
@@ -246,52 +245,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Make a stored PDF smaller (`shrink`), out of the window's way, and keep the result when it is worth it.
-    pub(crate) fn compress_file(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_mut() else { return };
-        let Some(file) = lib.files.iter().find(|f| f.id == id) else { return };
-        if file.format != "pdf" || !lib.shrinking.insert(id.clone()) { return }
-        let (library, path) = (lib.info.id.clone(), lib.store.file_path(file));
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let shrunk = cx.background_executor().spawn(async move { std::fs::read(&path).map_err(|e| anyhow::anyhow!(tf!("无法读取文件：{e}", "Cannot read file: {e}"))).and_then(|data| wisp_core::shrink::shrink(&data)) }).await;
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return };
-                lib.shrinking.remove(&id);
-                let (before, after) = match &shrunk { Ok(s) => (file_size(s.before as u64), file_size(s.bytes.len() as u64)), Err(_) => Default::default() };
-                match shrunk {
-                    Ok(shrunk) if shrunk.worth() => {
-                        let kept = lib.store.replace_file(&id, &shrunk.bytes).and_then(|_| lib.reload());
-                        match kept {
-                            Ok(()) => {
-                                // The viewer reads the file anew, at the place it was left.
-                                let showing = lib.pdf.as_ref().is_some_and(|view| view.read(cx).resource_id() == id);
-                                if showing {
-                                    lib.keep_places(cx);
-                                    lib.close_pdf();
-                                    this.ensure_pdf(cx);
-                                }
-                                this.say(tf!("已压缩：{before} → {after}。原文件移到了 removed 文件夹。", "Compressed: {before} → {after}. The original moved to the removed folder."), cx);
-                            }
-                            Err(err) => this.fail(format!("{err:#}"), cx),
-                        }
-                    }
-                    Ok(_) => {
-                        lib.no_smaller.insert(id);
-                        this.say(tf!("压缩后是 {after}（原来 {before}），小不到一成，文件保持原样。", "Compressed it would be {after} (now {before}): less than a tenth smaller, so the file stays as it is."), cx);
-                    }
-                    Err(err) => {
-                        lib.no_smaller.insert(id);
-                        this.fail(tf!("没有压缩：{err:#}", "Not compressed: {err:#}"), cx);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// A copy of a stored PDF with all its marks written in as PDF annotations, which other readers show (#273):
     /// saved where the person picks, or at `to` (a scripted run). The file in the library is not touched.
     /// A file without marks to write is said so, and nothing is saved: a plain copy is what 在文件夹中显示 gives.
@@ -348,8 +301,8 @@ impl Workspace {
                 let kept = Store::open(&dir).and_then(|mut store| store.save_fulltext_pages(&file, &pages));
                 (pages.map(|pages| pages.len()), kept)
             }).await;
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return };
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut() else { return };
                 lib.extracting.remove(&id);
                 let said = match &pages {
                     Ok(pages) => Ok(tf!("读出了 {} 页文字，现在可以用于提问。", "Read {} pages of text, now available for chat.", pages)),
@@ -363,7 +316,7 @@ impl Workspace {
                     (Ok(()), Err(said)) => this.fail(said, cx),
                 }
                 cx.notify();
-            })
+            }))
             .ok();
         })
         .detach();

@@ -358,7 +358,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 let alive = this.update(cx, |this, cx| {
-                    let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return false };
+                    let Some(lib) = this.library_at(&library) else { return false };
                     let writing = &mut lib.writing;
                     if writing.assist.generation != generation { return false }
                     // The person went on to another part: an answer about this one is not wanted there.

@@ -296,7 +296,7 @@ impl Workspace {
                 Ok::<_, String>((Opened { book: Arc::new(book), sizes, missing }, texts))
             }).await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+                let Some(lib) = this.library_at(&library) else { return };
                 let place = lib.file_places.get(&id).copied();
                 let opened = opened.map(|(opened, texts)| {
                     // Text kept by an earlier build, which read the file as one long page: kept anew by the pages shown.

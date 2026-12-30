@@ -664,7 +664,7 @@ impl Workspace {
         cx.spawn(async move |_, cx| loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let more = counting.update(cx, |this, cx| {
-                let working = this.lib.as_ref().is_some_and(|lib| lib.info.id == of && lib.graph.working);
+                let working = this.library_at(&of).is_some_and(|lib| lib.graph.working);
                 if working { cx.notify() }
                 working
             });
@@ -672,9 +672,9 @@ impl Workspace {
         }).detach();
         cx.spawn_in(window, async move |this, cx| {
             let made = work.await;
-            this.update_in(cx, |this, window, cx| {
+            this.update_in(cx, |this, window, cx| this.in_library(&library, cx, |this, cx| {
                 // Closed meanwhile, and perhaps opened again: that one makes its own.
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library && Arc::ptr_eq(&lib.graph.stop.0, &mine)) else { return };
+                let Some(lib) = this.lib.as_mut().filter(|lib| Arc::ptr_eq(&lib.graph.stop.0, &mine)) else { return };
                 lib.graph.working = false;
                 let (graph, said, lists) = match made { Ok(made) => made, Err(error) => return this.fail(format!("{error:#}"), cx) };
                 // Opened over a paper, the graph shows where that one stands.
@@ -684,7 +684,7 @@ impl Workspace {
                 (lib.graph.lists, lib.graph.drawn, lib.graph.pick) = (Some(lists), Some(drawn), pick);
                 this.graph_show(window, cx);
                 cx.notify();
-            }).ok();
+            })).ok();
         }).detach();
     }
 
@@ -838,8 +838,8 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move { reflist::deposited(&doi, &wisp_net::get_text) });
         cx.spawn(async move |this, cx| {
             let came = work.await;
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut() else { return };
                 let Some(asking) = lib.graph.asking.as_mut() else { return };
                 asking.out -= 1;
                 // A DOI of another agency is one Crossref does not know: it has no list of it.
@@ -853,7 +853,7 @@ impl Workspace {
                 }
                 this.graph_ask(cx);
                 cx.notify();
-            }).ok();
+            })).ok();
         }).detach();
     }
 
@@ -873,7 +873,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let came = work.await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library && lib.graph.open) else { return };
+                let Some(lib) = this.library_at(&library).filter(|lib| lib.graph.open) else { return };
                 let why = came.map_or(Why::NoText, |(found, cited)| Why::Found(found.into_iter().map(|passage| {
                     let entries = passage.selected.cited.iter().map(|(_, at)| at.and_then(|at| cited.entries.get(at).cloned())).collect();
                     (passage, entries)

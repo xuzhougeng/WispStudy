@@ -157,7 +157,12 @@ impl Workspace {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
             let going = this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return false };
+                // Left, its library may be kept off screen (`stays`): nobody would follow the reading there, nor could stop it.
+                if this.lib.as_ref().is_none_or(|lib| lib.info.id != library) {
+                    if let Some(lib) = this.library_at(&library) { lib.stop_reading(cx) }
+                    return false;
+                }
+                let Some(lib) = this.lib.as_mut() else { return false };
                 let Some(reading) = lib.aloud.as_ref() else { return false };
                 if let Some((sound, transcript)) = reading.take_recording() {
                     let resource = reading.resource.clone();

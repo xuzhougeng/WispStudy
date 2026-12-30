@@ -98,7 +98,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let learned = work.await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library && lib.screen.learn.counted == round) else { return };
+                let Some(lib) = this.library_at(&library).filter(|lib| lib.screen.learn.counted == round) else { return };
                 lib.screen.learn.counting = false;
                 lib.screen.learn.learned = Some(learned);
                 cx.notify();
@@ -137,7 +137,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let answer = work.await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library && lib.screen.learn.asked == round) else { return };
+                let Some(lib) = this.library_at(&library).filter(|lib| lib.screen.learn.asked == round) else { return };
                 let learning = &mut lib.screen.learn;
                 learning.asking = false;
                 match answer {

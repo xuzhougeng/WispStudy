@@ -599,7 +599,7 @@ impl Workspace {
                     }
                     Some((talk, library, selected)) => {
                         // Another library, or another paper's conversation by now: the pictures were not meant for it.
-                        let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == *library && (*talk != Talk::Paper || l.selected == *selected)) else { return };
+                        let Some(lib) = this.library_at(library).filter(|l| *talk != Talk::Paper || l.selected == *selected) else { return };
                         let chat = lib.chat_mut(*talk);
                         (&mut chat.attachments, &mut chat.attaching)
                     }
@@ -2616,16 +2616,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Run a library tool off the main thread, on a connection of its own
-    /// and with the network, and hand the result back if the same library
-    /// is still open.
+    /// Run a library tool off the main thread, on a connection of its own and with the network, and hand the result
+    /// back with the same library in `lib`'s place, on show or kept off screen (`in_library`); one closed meanwhile
+    /// hears nothing.
     pub fn library_tool(&mut self, name: &'static str, args: Value, cx: &mut Context<Self>, done: impl FnOnce(&mut Self, Result<Value, String>, &mut Context<Self>) + 'static) {
-        self.library_tool_on(name, args, false, cx, done)
-    }
-
-    /// The same, for a run that goes on when its library is left (`works.rs`): with `off_screen`, the result is also
-    /// handed back to a library kept at work, in `lib`'s place for the call (`in_library`).
-    pub fn library_tool_on(&mut self, name: &'static str, args: Value, off_screen: bool, cx: &mut Context<Self>, done: impl FnOnce(&mut Self, Result<Value, String>, &mut Context<Self>) + 'static) {
         let Some(lib) = self.lib.as_ref() else { return };
         let info = lib.info.clone();
         let library = info.id.clone();
@@ -2637,12 +2631,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
-                if off_screen {
-                    this.in_library(&library, cx, |this, cx| done(this, result, cx));
-                } else {
-                    if this.lib.as_ref().is_none_or(|l| l.info.id != library) { return }
-                    done(this, result, cx);
-                }
+                this.in_library(&library, cx, |this, cx| done(this, result, cx));
                 cx.notify();
             })
             .ok();

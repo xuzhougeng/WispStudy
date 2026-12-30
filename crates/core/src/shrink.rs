@@ -1,5 +1,5 @@
 //! A document made smaller: a PDF here, a Word file, slides or a workbook in `office`, by one rule. `file` takes any of
-//! them (工具 › 压缩文档); a library's PDFs come through `shrink` (#242).
+//! them (工具 › 压缩文档). A library's files are left as they were taken in.
 //!
 //! A paper of 30 pages can weigh 100 MB when its figures are kept as the camera or the scanner gave them.
 //!
@@ -33,7 +33,7 @@ use std::path::Path;
 pub const LONGEST: u32 = 2400;
 /// The quality of an image kept as a JPEG.
 pub const QUALITY: u8 = 80;
-/// A PDF this heavy is offered the 压缩 button beside its name; any PDF can be made smaller from its menu.
+/// A PDF put together in PDF 模式 that comes out this heavy is offered 压缩 (`src/pdf_mode.rs`).
 pub const HEAVY: u64 = 10 * 1024 * 1024;
 /// An image stream smaller than this is not worth writing anew.
 const SMALL: usize = 24 * 1024;

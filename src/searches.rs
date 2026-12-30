@@ -321,8 +321,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
-                if this.lib.as_ref().is_none_or(|lib| lib.info.id != library) { return }
-                done(this, result, cx);
+                this.in_library(&library, cx, |this, cx| done(this, result, cx));
                 cx.notify();
             })
             .ok();

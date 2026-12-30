@@ -181,8 +181,8 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             let made = work.await;
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library && l.writing.sorting.run == run) else { return };
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut().filter(|l| l.writing.sorting.run == run) else { return };
                 lib.writing.sorting.working.retain(|working| *working != file_id);
                 lib.writing.sorting.done += 1;
                 let saved = made.and_then(|made| {
@@ -229,7 +229,7 @@ impl Workspace {
                     }
                 }
                 cx.notify();
-            })
+            }))
             .ok();
         })
         .detach();

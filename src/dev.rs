@@ -1806,9 +1806,9 @@ impl Workspace {
                 })),
                 "notepick" => arg.parse().ok().map(Cmd::NotePick),
                 "submit" => Some(Cmd::SubmitModal),
-                "reread" | "byeye" | "compress" => {
+                "reread" | "byeye" => {
                     let Some(file) = self.lib.as_ref().and_then(|lib| lib.selected.as_deref().and_then(|id| lib.pdf_file(id)).map(|file| file.id.clone())) else { return };
-                    Some(match name { "reread" => Cmd::RereadFile(file), "compress" => Cmd::CompressFile(file), _ => Cmd::ReadPages(file) })
+                    Some(if name == "reread" { Cmd::RereadFile(file) } else { Cmd::ReadPages(file) })
                 }
                 // `swapfile:<path>` puts the file at the path in the place of the selected paper's file on show (换成另一个文件…, without the dialog).
                 "swapfile" => {

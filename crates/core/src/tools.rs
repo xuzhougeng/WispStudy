@@ -56,7 +56,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 47] = ["picture_to_svg", "record_citation_checks", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides", "add_paper", "add_files"];
+const WRITING: [&str; 46] = ["picture_to_svg", "record_citation_checks", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -66,7 +66,7 @@ const WRITING: [&str; 47] = ["picture_to_svg", "record_citation_checks", "import
 /// lose most of its words is asked about (`compose::Replacing::drops`). So are the two that write a version of a
 /// manuscript (`facing::WRITES`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 36] = ["picture_to_svg", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides"];
+const CONFIRMING: [&str; 35] = ["picture_to_svg", "import_cited_works", "copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "make_web_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -679,16 +679,6 @@ pub fn catalog() -> Vec<ToolDef> {
                 "paperId": {"type": "string", "description": "只为这一篇文献查找；省略时处理文献库里没有 PDF 的文献。"},
                 "limit": {"type": "integer", "description": "省略 paperId 时一次最多处理几篇，默认 10，最多 50。"},
                 "lookOnly": {"type": "boolean", "description": "只查找、不下载：返回每篇文献的候选地址。"},
-            }),
-            &[],
-        ),
-        scoped(
-            "compress_pdf",
-            "压缩 PDF",
-            "把文献库里过大的 PDF 变小：长边超过 2400 像素（约 A4 页面上 200 dpi）的图片缩到 2400 像素，照片存为 JPEG，线条图、图表和截图保持无损；文字、字体、页面和用户的标注都不变，压缩后会核对每页文字与原来一致。至少小一成才替换，附件 ID 不变；原文件移到文献库文件夹的 removed/（结果里的 original），以后再导入原文件仍认得这篇文献。带密码或权限保护的 PDF 不处理。给 resourceId 只压缩这个附件，给 paperId 压缩这篇文献的所有 PDF。",
-            json!({
-                "resourceId": {"type": "string", "description": "要压缩的 PDF 附件 ID，见 get_paper 的 files。"},
-                "paperId": {"type": "string", "description": "压缩这篇文献的所有 PDF 附件。"},
             }),
             &[],
         ),
@@ -1366,7 +1356,7 @@ pub const GROUPS: [Group; 11] = [
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word、LaTeX 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "检索授权的 Obsidian 笔记，把文献笔记和问答保存到 Obsidian、Notion 或本地", tools: &["search_obsidian", "list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save"] },
     Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，查一篇文献被引的次数和引用它的文献，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "list_citing", "export_library"] },
-    Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
+    Group { key: "pdf", title: "PDF 文件", about: "为扫描的 PDF 做文字识别", tools: &["ocr_pdf"] },
     // Both come in without being asked for where there is something to read: a pasted text and a picked excerpt name the tool
     // in the question, `get_paper` beside a Word attachment (`readWith`), and a paper's own open `files` (`ai::Context::names_files`).
     Group { key: "files", title: "Word 附件与本机文本", about: "读文献的 Word 附件（补充材料的图注、方法），读取、检索本机的文本文件", tools: &["read_text_file", "search_text_file"] },
@@ -2069,7 +2059,6 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "import_cited_works" => cited::import_cited_works(store, args, fetch, download),
         "list_citing" => web::list_citing(store, args, fetch),
         "find_pdf" => find_pdf(store, args, fetch, download),
-        "compress_pdf" => compress_pdf(store, args),
         "import_url" => web::import_url(store, args, fetch, download),
         "find_paper" => outside::find_paper(store, args),
         "add_paper" => outside::add_paper(store, args, fetch),
@@ -3099,34 +3088,6 @@ fn try_candidate(store: &mut Store, paper: &Paper, candidate: &openaccess::Candi
     }
 }
 
-/// Make the PDFs of a paper, or one of them, smaller (`shrink`), keeping each only when it is worth it.
-fn compress_pdf(store: &mut Store, args: &Value) -> Result<Value> {
-    let (resource, paper) = (text(args, "resourceId")?, text(args, "paperId")?);
-    let files: Vec<PaperFile> = match (resource.is_empty(), paper.is_empty()) {
-        (false, _) => store.list_files()?.into_iter().filter(|f| f.id == resource).collect(),
-        (true, false) => store.paper_files(store.get_paper(paper)?.id.as_str())?,
-        (true, true) => bail!("需要 resourceId 或 paperId。"),
-    };
-    if files.is_empty() { bail!("附件不存在：{resource}") }
-    let files: Vec<PaperFile> = files.into_iter().filter(|f| f.format == "pdf").collect();
-    if files.is_empty() { bail!("这里没有 PDF 附件。") }
-    let mut rows = vec![];
-    for file in files {
-        let path = store.file_path(&file);
-        let shrunk = std::fs::read(&path).map_err(|e| anyhow!("无法读取文件：{e}")).and_then(|data| crate::shrink::shrink(&data));
-        let row = match shrunk {
-            Ok(shrunk) if shrunk.worth() => {
-                let (_, original) = store.replace_file(&file.id, &shrunk.bytes)?;
-                json!({"resourceId": file.id, "title": file.title, "outcome": "compressed", "before": shrunk.before, "after": shrunk.bytes.len(), "images": shrunk.images, "original": original.to_string_lossy()})
-            }
-            Ok(shrunk) => json!({"resourceId": file.id, "title": file.title, "outcome": "not_worth", "before": shrunk.before, "after": shrunk.bytes.len(), "note": "压缩后小不到一成，原文件保持不变。"}),
-            Err(err) => json!({"resourceId": file.id, "title": file.title, "outcome": "failed", "error": format!("{err:#}")}),
-        };
-        rows.push(row);
-    }
-    Ok(json!({"files": rows}))
-}
-
 fn find_pdf(store: &mut Store, args: &Value, fetch: Fetch, download: Download) -> Result<Value> {
     let only = text(args, "paperId")?;
     let limit = number(args, "limit", 10, 50)?.max(1);
@@ -4058,33 +4019,6 @@ pub(crate) mod tests {
         let listed = call(&root, "list_papers", &json!({})).unwrap();
         assert_eq!(listed["papers"].as_array().unwrap().iter().filter(|p| p["notice"] == "retracted").count(), 1);
         assert_eq!(listed["papers"].as_array().unwrap().iter().filter(|p| p.get("notice").is_some()).count(), 1);
-        std::fs::remove_dir_all(root).ok();
-    }
-
-    #[test]
-    fn a_heavy_pdf_is_compressed_in_place_and_a_light_one_left_alone() {
-        let (root, paper) = sample();
-        let info = find_library(&root, "").unwrap();
-        let mut store = Store::open(&info.dir).unwrap();
-        let (heavy, light) = (root.join("heavy.pdf"), root.join("light.pdf"));
-        std::fs::write(&heavy, crate::shrink::tests::paper(4800, 3600, true, false)).unwrap();
-        // A file already as small as it gets.
-        std::fs::write(&light, crate::shrink::shrink(&crate::shrink::tests::paper(300, 200, false, false)).unwrap().bytes).unwrap();
-        let (heavy_file, light_file) = (store.import_file(&paper, &heavy, "fulltext").unwrap(), store.import_file(&paper, &light, "supplement").unwrap());
-        let done = call(&root, "compress_pdf", &json!({"paperId": paper})).unwrap();
-        let row = |id: &str| done["files"].as_array().unwrap().iter().find(|r| r["resourceId"] == id).unwrap().clone();
-        let (compressed, left) = (row(&heavy_file.id), row(&light_file.id));
-        assert_eq!((compressed["outcome"].as_str(), left["outcome"].as_str()), (Some("compressed"), Some("not_worth")));
-        assert!(compressed["after"].as_u64().unwrap() * 2 < compressed["before"].as_u64().unwrap());
-        // The same attachment, smaller; the original is set aside and still known.
-        let now = store.paper_files(&paper).unwrap().into_iter().find(|f| f.id == heavy_file.id).unwrap();
-        assert_eq!(now.size_bytes, compressed["after"].as_u64().unwrap());
-        assert!(Path::new(compressed["original"].as_str().unwrap()).is_file());
-        assert_eq!(store.paper_holding(&heavy).unwrap(), Some(paper.clone()));
-        // The text file of the sample is not a PDF; a missing id is said.
-        assert!(call(&root, "compress_pdf", &json!({"resourceId": "R-missing"})).unwrap_err().contains("附件不存在"));
-        assert!(call(&root, "compress_pdf", &json!({})).is_err());
-        assert!(super::CONFIRMING.contains(&"compress_pdf") && super::WRITING.contains(&"compress_pdf"));
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -5864,7 +5798,7 @@ pub(crate) mod tests {
         assert_eq!(names(&slides)[..bare.len()], names(&bare)[..]);
         // What `more_tools` answers names the group's tools, and so brings them in.
         let brought = bring(&library, &json!({"group": "pdf"})).unwrap();
-        assert_eq!(names(&table(&library, &[], &brought.to_string()))[bare.len()..], ["compress_pdf", "ocr_pdf"]);
+        assert_eq!(names(&table(&library, &[], &brought.to_string()))[bare.len()..], ["ocr_pdf"]);
         assert!(bring(&library, &json!({"group": "nothing"})).unwrap_err().contains("writing"));
         // A group the conversation is for is in from the start, in its place; `more_tools` offers only groups the conversation has tools of.
         let writing = table(&library, &["writing", "citing"], "");
@@ -6039,7 +5973,7 @@ pub(crate) mod tests {
             assert!(tool.writes || !tool.confirm, "{}", tool.name);
         }
         let confirming = library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>();
-        assert_eq!(confirming.len(), 30);
+        assert_eq!(confirming.len(), 29);
         assert!(confirming.contains(&"save_note_to_obsidian") && !confirming.contains(&"search_obsidian"));
         // The tools that write a manuscript, or a version of one, are asked about outside the conversation that writes it.
         assert!(MANUSCRIPT.iter().chain(&crate::facing::WRITES).all(|name| catalog().iter().any(|tool| tool.name == *name && tool.writes && tool.confirm)));

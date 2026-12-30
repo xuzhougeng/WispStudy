@@ -539,12 +539,6 @@ pub struct Library {
     pub extracting: HashSet<String>,
     /// How the reading of those texts stands, and when the library is next read again for it (`paper_files.rs`).
     pub texts: crate::paper_files::Reading,
-    /// PDFs being made smaller (`Cmd::CompressFile`).
-    pub shrinking: HashSet<String>,
-    /// PDFs made smaller before (`Store::shrunk_files`), and those found in this window to get no smaller:
-    /// neither is offered the button again.
-    pub shrunk: HashSet<String>,
-    pub no_smaller: HashSet<String>,
     /// The file of each paper chosen to read, when it is not the main text (`Cmd::ReadFile`).
     pub read_file: HashMap<String, String>,
     /// Where each file was read at when another took its place or its paper was left (`PdfView::place`):
@@ -1131,7 +1125,6 @@ impl Library {
         // Keys can come from outside the window (a co-author's package, a shared folder's round, `wisp`).
         self.citing.kept = self.store.cite_keys()?;
         self.origins = self.store.file_origins()?;
-        self.shrunk = self.store.shrunk_files()?;
         self.gallery.items = self.store.list_figures()?;
         self.excerpts.items = self.store.list_excerpts(None)?;
         self.excerpts.links = self.store.excerpt_links()?;
@@ -1488,6 +1481,8 @@ impl Workspace {
             self.watch_vault(cx);
             self.share_watch(cx);
             window.focus(&self.focus);
+            // A viewer put away off screen, for a file that came or changed there, is made now.
+            self.ensure_pdf(cx);
             self.extract_missing(cx);
             self.look_zotero(false, cx);
             return;
@@ -1718,9 +1713,6 @@ impl Workspace {
             detail_scroll: ScrollHandle::new(),
             extracting: HashSet::new(),
             texts: Default::default(),
-            shrinking: HashSet::new(),
-            shrunk: HashSet::new(),
-            no_smaller: HashSet::new(),
             read_file: HashMap::new(),
             file_places,
             mark_history: HashMap::new(),

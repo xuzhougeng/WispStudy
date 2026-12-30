@@ -283,7 +283,7 @@ impl Workspace {
                 .await;
             this.update(cx, |this, cx| {
                 // The library closed meanwhile, or a newer search asked: this answer is not wanted.
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+                let Some(lib) = this.library_at(&library) else { return };
                 if asks.load(Ordering::Relaxed) != ask { return }
                 match found {
                     Ok(found) if !found.stopped => {

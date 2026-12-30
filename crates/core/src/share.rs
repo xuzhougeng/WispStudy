@@ -1474,9 +1474,7 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             let local: Option<String> = tx.query_row("SELECT local_path FROM resources WHERE id = ?1", [&ours], |r| r.get(0)).optional()?;
             if let Some(local) = local {
                 let from = root.join(local.replace('/', std::path::MAIN_SEPARATOR_STR));
-                let aside = root.join("removed").join(from.file_name().unwrap_or_default());
-                let _ = std::fs::create_dir_all(root.join("removed"));
-                let _ = std::fs::rename(&from, &aside);
+                let _ = crate::store::move_aside(root, &from);
                 tx.execute("DELETE FROM resources WHERE id = ?1", [&ours])?;
             }
         }
@@ -1510,8 +1508,7 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             let local: Option<String> = tx.query_row("SELECT local_path FROM figures WHERE id = ?1", [&ours], |r| r.get(0)).optional()?;
             if let Some(local) = local {
                 let from = root.join(local.replace('/', std::path::MAIN_SEPARATOR_STR));
-                let _ = std::fs::create_dir_all(root.join("removed"));
-                let _ = std::fs::rename(&from, root.join("removed").join(from.file_name().unwrap_or_default()));
+                let _ = crate::store::move_aside(root, &from);
                 tx.execute("DELETE FROM figures WHERE id = ?1", [&ours])?;
             }
         }
@@ -2562,6 +2559,24 @@ mod tests {
         ben.sync_share().unwrap();
         let due: i64 = ben.db.query_row("SELECT count(*) FROM share_due", [], |r| r.get(0)).unwrap();
         assert_eq!(due, 0);
+    }
+
+    #[test]
+    fn a_file_made_smaller_here_before_and_taken_off_by_another_leaves_its_original() {
+        let (mut ann, mut ben, _place, paper, _) = shared();
+        let held = ben.paper_files(&paper).unwrap().remove(0);
+        let before = std::fs::read(ben.file_path(&held)).unwrap();
+        ben.smaller_as_before(&held.id, b"%PDF-1.4 l");
+        let theirs = ann.paper_files(&paper).unwrap().remove(0);
+        ann.remove_file(&theirs.id).unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        assert!(ben.paper_files(&paper).unwrap().is_empty());
+        let mut aside: Vec<Vec<u8>> = ben.root().join("removed").read_dir().unwrap().map(|entry| std::fs::read(entry.unwrap().path()).unwrap()).collect();
+        aside.sort();
+        let mut both = vec![before, b"%PDF-1.4 l".to_vec()];
+        both.sort();
+        assert_eq!(aside, both);
     }
 
     #[test]

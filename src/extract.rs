@@ -553,7 +553,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let (fields, answer) = work.await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return };
+                let Some(lib) = this.library_at(&library) else { return };
                 lib.extract.asking.remove(&key);
                 if let Err(err) = answer.and_then(|answer| lib.keep_answer(&fields[0], &key.0, answer, basis, &author)) {
                     lib.extract.ask_errors.insert(key, tf!("模型没有答上来：{err}", "Model request failed: {err}"));

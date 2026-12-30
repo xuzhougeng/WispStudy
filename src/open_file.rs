@@ -260,8 +260,11 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| {
                 // Taken into a library meanwhile, the paper is filled in there.
                 let (library, paper) = this.shelved_as(library, paper);
-                if let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) { lib.naming = false }
-                if let Some(name) = found.and_then(|found| this.fill_read(&library, &paper, &stem, found, cx)) { window.set_window_title(&format!("{name} — Wisp Study")) }
+                let named = this.in_library(&library, cx, |this, cx| {
+                    if let Some(lib) = this.lib.as_mut() { lib.naming = false }
+                    found.and_then(|found| this.fill_read(&library, &paper, &stem, found, cx))
+                }).flatten();
+                if let Some(name) = named && this.lib.as_ref().is_some_and(|lib| lib.info.id == library) { window.set_window_title(&format!("{name} — Wisp Study")) }
             }).ok();
         })
         .detach();

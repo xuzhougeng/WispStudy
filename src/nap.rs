@@ -31,12 +31,12 @@ pub(crate) fn awake(work: &mut dyn FnMut()) {
 
 impl Library {
     /// Whether something goes on by itself here that the person may be waiting for with another window in front: a run
-    /// (`works.rs`), a conversation that answers (one that waits for a yes does not) or, in the library on show, files
-    /// being taken in, which end with the library being left.
-    fn under_way(&self, on_show: bool) -> bool {
+    /// (`works.rs`), a conversation that answers (one that waits for a yes does not) or files being taken in, which go on
+    /// off screen too while the library is kept there.
+    fn under_way(&self) -> bool {
         self.talks().any(|(_, chat)| chat.busy && chat.pending.is_none())
             || self.picturing.as_ref().is_some_and(|lk| lk.working()) || self.replotting.as_ref().is_some_and(|rp| rp.working())
-            || (on_show && (self.import.as_ref().is_some_and(|run| run.running()) || self.zotero.as_ref().is_some_and(|run| run.running)))
+            || self.import.as_ref().is_some_and(|run| run.running()) || self.zotero.as_ref().is_some_and(|run| run.running)
             || self.works().iter().any(|work| work.running)
     }
 }
@@ -47,7 +47,7 @@ impl Workspace {
     pub(crate) fn watch_nap(&mut self, cx: &mut Context<Self>) {
         if !cfg!(target_os = "macos") { return }
         cx.observe_self(|this, _| {
-            let at_work = this.file_translate.busy() || this.compress.busy() || this.convert.busy() || this.to_svg.busy() || this.lib.as_ref().is_some_and(|lib| lib.under_way(true)) || this.parked.iter().any(|lib| lib.under_way(false));
+            let at_work = this.file_translate.busy() || this.compress.busy() || this.convert.busy() || this.to_svg.busy() || this.lib.iter().chain(&this.parked).any(|lib| lib.under_way());
             this.nap.hold_off(at_work);
         })
         .detach();

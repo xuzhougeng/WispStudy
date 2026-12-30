@@ -315,7 +315,7 @@ impl Workspace {
                 Ok::<_, anyhow::Error>((imported, run))
             }).await;
             let work = this.update(cx, |this, cx| {
-                let run = this.lib.as_mut().filter(|l| l.info.id == library)?.zotero.as_mut().filter(|r| r.id == run_id)?;
+                let run = this.library_at(&library)?.zotero.as_mut().filter(|r| r.id == run_id)?;
                 let work = match parsed {
                     Ok((imported, from)) => {
                         run.total = imported.entries.len();
@@ -347,12 +347,13 @@ impl Workspace {
         cx.spawn(async move |this, cx| Self::work_zotero(this, library, run_id, root, work, cx).await).detach();
     }
 
-    /// The run itself, one thing at a time in the background, for as long as its library is on show.
+    /// The run itself, one thing at a time in the background, for as long as the window holds its library: on show, or
+    /// off screen (`Workspace::stays`).
     async fn work_zotero(this: WeakEntity<Self>, library: String, run_id: String, root: PathBuf, work: Vec<Work>, cx: &mut AsyncApp) {
         for one in work {
             let title = match &one { Work::Update(changed, _) => changed.title.clone(), Work::Take(_, entry) => entry.paper.title.clone() };
             let active = this.update(cx, |this, cx| {
-                let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.zotero.as_mut()).filter(|r| r.id == run_id) else { return false };
+                let Some(run) = this.library_at(&library).and_then(|l| l.zotero.as_mut()).filter(|r| r.id == run_id) else { return false };
                 run.current = title.clone();
                 cx.notify();
                 true
@@ -367,7 +368,7 @@ impl Workspace {
                 }
             }).await;
             let active = this.update(cx, |this, cx| {
-                let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.zotero.as_mut()).filter(|r| r.id == run_id) else { return false };
+                let Some(run) = this.library_at(&library).and_then(|l| l.zotero.as_mut()).filter(|r| r.id == run_id) else { return false };
                 run.rows.push(row);
                 run.done.extend(done);
                 cx.notify();
@@ -375,8 +376,8 @@ impl Workspace {
             });
             if !matches!(active, Ok(true)) { return }
         }
-        this.update(cx, |this, cx| {
-            let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return };
+        this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+            let Some(lib) = this.lib.as_mut() else { return };
             let Some(run) = lib.zotero.as_mut().filter(|r| r.id == run_id) else { return };
             run.running = false;
             if let Err(err) = lib.reload() { this.fail(format!("{err:#}"), cx) }
@@ -384,7 +385,7 @@ impl Workspace {
             this.extract_missing(cx);
             this.look_zotero(false, cx);
             cx.notify();
-        }).ok();
+        })).ok();
     }
 
     pub(crate) fn pick_files(&mut self, prompt: &'static str, pdfs: bool, cx: &mut Context<Self>) {
@@ -645,7 +646,7 @@ impl Workspace {
                     for Coming { path, tags, owner } in group {
                         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let known = this.update(cx, |this, cx| {
-                            let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.import.as_mut()) else { return false };
+                            let Some(run) = this.library_at(&library).and_then(|l| l.import.as_mut()) else { return false };
                             run.working.push(name);
                             cx.notify();
                             true
@@ -661,15 +662,11 @@ impl Workspace {
                                 wisp_net::read_paper_file(&file)
                             })
                             .await;
-                        let done = this.update(cx, |this, cx| {
-                            if this.lib.as_ref().is_none_or(|l| l.info.id != library) { return false }
-                            match &owner {
-                                Some(owner) => this.add_kept_pdf(&path, owner, pages, cx),
-                                None => this.add_pdf(&path, &tags, pages, found, cx),
-                            }
-                            true
-                        });
-                        if !matches!(done, Ok(true)) { return }
+                        let done = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| match &owner {
+                            Some(owner) => this.add_kept_pdf(&path, owner, pages, cx),
+                            None => this.add_pdf(&path, &tags, pages, found, cx),
+                        }));
+                        if !matches!(done, Ok(Some(()))) { return }
                     }
                 }
             })
@@ -802,8 +799,9 @@ impl Workspace {
                 lib.notes.update(cx, |input, cx| input.set_text(&notes, cx));
             }
         }
-        // One file is one sentence; several are a report that stays until it is read.
-        if single {
+        // One file is one sentence; several are a report that stays until it is read. So does that of one file taken in
+        // off screen: the sentence would be read as said of the library on show.
+        if single && !self.away {
             lib.import = None;
             if failed { self.fail(said, cx) } else { self.say(said, cx) }
         }
@@ -834,7 +832,7 @@ impl Workspace {
                     let Some(id) = queue.borrow_mut().pop() else { break };
                     let (Identifier::Doi(name) | Identifier::Pmid(name)) = id.clone();
                     let known = this.update(cx, |this, cx| {
-                        let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.import.as_mut()) else { return false };
+                        let Some(run) = this.library_at(&library).and_then(|l| l.import.as_mut()) else { return false };
                         run.working.push(name.clone());
                         cx.notify();
                         true
@@ -842,7 +840,7 @@ impl Workspace {
                     if !matches!(known, Ok(true)) { break }
                     let found = cx.background_executor().spawn(async move { wisp_net::lookup_paper(&id) }).await;
                     let done = this.update(cx, |this, cx| {
-                        let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library) else { return false };
+                        let Some(lib) = this.library_at(&library) else { return false };
                         let stored = found.and_then(|paper| lib.take_in(paper, &tags).map_err(|e| format!("{e:#}")));
                         let mut row = ImportRow { name: name.clone(), outcome: Imported::Added, paper_id: None, unrecognised: false, textless: String::new(), no_pdf: String::new() };
                         match stored.map(|result| (result.added.into_iter().next(), result.skipped.into_iter().next())) {
@@ -910,7 +908,7 @@ impl Workspace {
             run.rows.push(row);
             if !run.running() { run.working.clear() }
             if let Some(err) = untagged { this.fail(format!("{err:#}"), cx) }
-            this.ensure_pdf(cx);
+            if !this.away { this.ensure_pdf(cx) }
             this.import_next_url(queue, tags, cx);
         });
     }

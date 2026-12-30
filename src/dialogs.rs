@@ -264,7 +264,7 @@ impl Workspace {
                         .when(!run.error.is_empty(), |d| d.child(ui::error_line(&run.error)))
                         .when(!run.running && run.total == 0 && run.error.is_empty(), |d| d.child(div().child(t("没有找到可导入的文献。回收站、订阅源、独立笔记和独立附件不导入。"))))
                         .when(run.other_attachments > 0, |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if run.other_attachments == 1 { t("另有 1 个非 PDF 附件未迁移。").to_string() } else { tf!("另有 {} 个非 PDF 附件未迁移。", "{} non-PDF attachments were not migrated.", run.other_attachments) })))
-                        .when(run.running, |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("可以收起此窗口。返回首页或切换文献库会停止后续条目，已导入的保留；重新导入会跳过重复项。"))))
+                        .when(run.running, |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("可以收起此窗口。返回首页或切换文献库会停止后续条目（阅读窗口里还开着这个库的文献时不会停），已导入的保留；重新导入会跳过重复项。"))))
                         .children(rows))
                     .child(div().flex().flex_none().items_center().gap(px(8.)).px(px(20.)).py(px(14.)).border_t_1().border_color(Theme::line()).when(run.undoable(), |d| d.child(ui::ghost_button("zotero-undo", Some("undo-2"), Some(t("撤销导入").into())).on_click(self.on(Cmd::ZoteroSince(crate::zotero_since::Do::AskUndo), cx)))).child(div().flex_1().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if run.running { t("收起后继续在后台导入") } else { t("点击结果可查看文献") })).child(ui::primary_button("zotero-close", if run.running { t("收起") } else { crate::i18n::tc("dialog.close", "关闭") }).on_click(self.on(Cmd::CloseModal, cx))))
             }

@@ -280,9 +280,9 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             let read = work.await;
-            this.update(cx, |this, cx| {
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
                 let count = read.len();
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+                let Some(lib) = this.lib.as_mut() else { return };
                 lib.write_figures.adding = lib.write_figures.adding.saturating_sub(count);
                 let (mut kept, mut failed): (Vec<String>, Vec<String>) = (vec![], vec![]);
                 // A picture the library holds already, to the byte, is not kept twice: it is the one meant.
@@ -315,6 +315,8 @@ impl Workspace {
                 if insert {
                     // In the order they were brought: each after the one before it.
                     for id in &kept { this.write_figures_put(id, cx); }
+                    // Off screen the editor is not listened to (`section_field`): what was put in is kept from here.
+                    if this.away && !kept.is_empty() && let Some(text) = this.lib.as_ref().map(|lib| lib.writing.editor.read(cx).text().to_string()) { this.write_typed(text, cx) }
                 }
                 match (kept.len(), failed.first()) {
                     (0, Some(first)) => this.fail(if failed.len() > 1 { tf!("{first}；另有 {} 个也没有放进来", "{first}; {} more were not brought in either", failed.len() - 1) } else { first.clone() }, cx),
@@ -325,7 +327,7 @@ impl Workspace {
                     (n, None) => this.say(tf!("已放进资料库 {n} 张，点一下放进稿件。", "{n} brought into Materials. Click one to put it into the manuscript."), cx),
                 }
                 cx.notify();
-            })
+            }))
             .ok();
         })
         .detach();

@@ -90,7 +90,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let came = asked.await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+                let Some(lib) = this.library_at(&library) else { return };
                 let cited = &mut lib.references.cited_by;
                 if cited.of != paper || cited.asked != asked_as { return }
                 cited.working = false;
@@ -149,7 +149,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let made = made.await;
             this.update(cx, |this, cx| {
-                if let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) { lib.references.cited_by.making = false }
+                if let Some(lib) = this.library_at(&library) { lib.references.cited_by.making = false }
                 this.libraries = wisp_core::libraries::list(&this.root);
                 match made {
                     Ok(made) => {

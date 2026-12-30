@@ -466,7 +466,6 @@ pub enum Cmd {
     /// Try once more to get the text of a stored file.
     RereadFile(String),
     /// Make a stored PDF smaller: its pictures written anew (#242).
-    CompressFile(String),
     /// Save a copy of a stored PDF with its reading marks written in as PDF annotations (#273), where the person picks.
     ExportMarkedPdf(String),
     /// Have a model that sees pictures read the pages of a file that gave no text.
@@ -1957,7 +1956,6 @@ impl Workspace {
             Cmd::SwapFile(id) => self.pick_swap(id, cx),
             Cmd::EditFileNote(id) => self.file_note_dialog(id, window, cx),
             Cmd::RereadFile(id) => self.reread_file(id, cx),
-            Cmd::CompressFile(id) => self.compress_file(id, cx),
             Cmd::PhoneFile(what) => self.phone_file(what, window, cx),
             Cmd::ExportMarkedPdf(id) => self.export_marked_pdf(id, None, cx),
             Cmd::ReadPages(id) => self.write_run_start(true, Some(id), cx),

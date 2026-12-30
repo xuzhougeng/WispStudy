@@ -272,8 +272,8 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             let ideas = work.await;
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library && l.guide.round == round) else { return };
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut().filter(|l| l.guide.round == round) else { return };
                 lib.guide.busy = false;
                 match ideas {
                     Err(err) => lib.guide.error = err,
@@ -297,7 +297,7 @@ impl Workspace {
                     }
                 }
                 cx.notify();
-            })
+            }))
             .ok();
         })
         .detach();

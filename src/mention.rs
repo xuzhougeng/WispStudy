@@ -628,12 +628,11 @@ impl Workspace {
             let library = library.clone();
             cx.spawn(async move |this, cx| {
                 let figures = work.await;
-                this.update(cx, |this, cx| {
-                    let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
-                    let Some(known) = lib.figure_lists.get_mut(&paper).filter(|known| known.files == ids) else { return };
+                this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                    let Some(known) = this.lib.as_mut().and_then(|lib| lib.figure_lists.get_mut(&paper)).filter(|known| known.files == ids) else { return };
                     known.figures = Some(figures);
                     this.figures_ready(cx);
-                })
+                }))
                 .ok();
             })
             .detach();
@@ -684,14 +683,14 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             let cut = work.await;
-            this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut() else { return };
                 lib.figure_cuts.insert(value, match cut {
                     Ok(image) => Cut::Ready(ChatImage { id, image: Arc::new(image) }),
                     Err(why) => Cut::Failed(why),
                 });
                 this.figures_ready(cx);
-            })
+            }))
             .ok();
         })
         .detach();
@@ -794,10 +793,14 @@ impl Workspace {
                 cx.spawn_in(window, async move |this, cx| {
                     let figures = work.await;
                     this.update_in(cx, |this, window, cx| {
-                        let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
-                        let Some(known) = lib.figure_lists.get_mut(&paper).filter(|known| known.files == ids) else { return };
-                        known.figures = Some(figures);
-                        this.figures_ready(cx);
+                        let kept = this.in_library(&library, cx, |this, cx| {
+                            let Some(known) = this.lib.as_mut().and_then(|lib| lib.figure_lists.get_mut(&paper)).filter(|known| known.files == ids) else { return false };
+                            known.figures = Some(figures);
+                            this.figures_ready(cx);
+                            !this.away
+                        });
+                        // Left meanwhile, the figure is not gone to: another library is on show.
+                        if kept != Some(true) { return }
                         this.answer_figure(talk, label, file, key, window, cx);
                     })
                     .ok();

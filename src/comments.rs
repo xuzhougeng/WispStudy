@@ -609,7 +609,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let reply = cx.background_executor().spawn(async move { wisp_net::complete(request, protocol) }).await;
             this.update(cx, |this, cx| {
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library && lib.writing.comments.generation == generation) else { return };
+                let Some(lib) = this.library_at(&library).filter(|lib| lib.writing.comments.generation == generation) else { return };
                 let writing = &mut lib.writing;
                 writing.comments.busy = false;
                 cx.notify();
