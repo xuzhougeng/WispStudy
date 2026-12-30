@@ -101,6 +101,11 @@ const PHRASES: &[(&str, &str)] = &[
     ("已写入「{}」，{n} 句和所引文献的原文大段相同", "Wrote “{0}”; {1} {1|sentence repeats|sentences repeat} the paper cited"),
     ("已把「{}」整节换成新写的：{n} 字 → {n} 字", "Replaced the whole of “{0}”: {1} → {2} {2|character|characters}"),
     ("已把「{}」整节换成新写的：{n} 词 → {n} 词", "Replaced the whole of “{0}”: {1} → {2} {2|word|words}"),
+    ("已写入「{}」：{n} 字 → {n} 字，原有的数字和引用少了 {n} 处", "Wrote “{0}”: {1} → {2} {2|character|characters}; {3} of its numbers and citations {3|is|are} gone"),
+    ("已写入「{}」：{n} 词 → {n} 词，原有的数字和引用少了 {n} 处", "Wrote “{0}”: {1} → {2} {2|word|words}; {3} of its numbers and citations {3|is|are} gone"),
+    ("已写入「{}」：{n} 字 → {n} 字", "Wrote “{0}”: {1} → {2} {2|character|characters}"),
+    ("已写入「{}」：{n} 词 → {n} 词", "Wrote “{0}”: {1} → {2} {2|word|words}"),
+    ("已写入「{}」，原有的数字和引用少了 {n} 处", "Wrote “{0}”; {1} of its numbers and citations {1|is|are} gone"),
     ("已写入「{}」", "Wrote “{0}”"),
     ("「{}」不用改", "“{0}” needs no change"),
     ("「{}」已经是稿件《{}》", "“{0}” is already the manuscript “{1}”"),
@@ -561,6 +566,9 @@ mod tests {
         assert_eq!(english_of("《Roots》的「Methods」：改 2 处").as_deref(), Some("“Methods” of “Roots”: 2 edits"));
         assert_eq!(english_of("《Roots》的「Methods」：整节 7409 字换成新写的 15 字").as_deref(), Some("“Methods” of “Roots”: the whole section, 7409 characters, replaced by 15 newly written"));
         assert_eq!(english_of("已把「Methods」整节换成新写的：7409 字 → 15 字").as_deref(), Some("Replaced the whole of “Methods”: 7409 → 15 characters"));
+        assert_eq!(english_of("已写入「Methods」：388 字 → 499 字").as_deref(), Some("Wrote “Methods”: 388 → 499 characters"));
+        assert_eq!(english_of("已写入「Methods」：120 词 → 96 词，原有的数字和引用少了 1 处").as_deref(), Some("Wrote “Methods”: 120 → 96 words; 1 of its numbers and citations is gone"));
+        assert_eq!(english_of("已写入「Methods」，原有的数字和引用少了 2 处").as_deref(), Some("Wrote “Methods”; 2 of its numbers and citations are gone"));
         assert_eq!(english_of("《Roots》的「Methods」：整节 900 词换成新写的 1 词").as_deref(), Some("“Methods” of “Roots”: the whole section, 900 words, replaced by 1 newly written"));
         assert_eq!(english_of("《Roots》的大纲改为：A、B").as_deref(), Some("The outline of “Roots” becomes: A、B"));
         assert_eq!(english_of("《Roots》的正文语言改为：英文").as_deref(), Some("The language of “Roots” becomes: English"));

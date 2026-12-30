@@ -7,12 +7,16 @@
 //!     cargo run -p wisp_net --example referee_probe -- --base http://127.0.0.1:3425/v1 --key … --model m FILE.pdf
 //!         [--picky] [--author] [--journal "Nature Genetics"] [--note "…"] [--referees 3] [--entries 80]
 //!         [--claims 12] [--language zh]
-//!         [--parallel 4] [--out dir] [--protocol openai|anthropic|responses] [--effort low]
+//!         [--after dir/referee.json] [--parallel 4] [--out dir] [--protocol openai|anthropic|responses] [--effort low]
 //!
 //! `--journal` names the journal the manuscript is sent to: what Europe PMC holds of it from the last three years
 //! on the same matter is looked for, an editor of the journal sets the manuscript beside it, and the referees (or
 //! the strict referee's verdict) are told to measure by it. A published paper standing in for a manuscript is
 //! itself among the journal's articles and is left out by its title.
+//!
+//! `--after dir/referee.json` reviews a manuscript revised after the review kept there (what `--out` wrote): the
+//! referees are told what that one said (`Refereeing::again`), and say what is still open. Run the revised file
+//! with and without it to see what telling them is worth: without, every round finds a list of its own.
 //!
 //! `--list` asks nothing of a model: it prints how the reference list was cut and what the text cites of it;
 //! `--grep "words"` shows where some words stand in the text as it was read. Nothing of a library is read or written.
@@ -73,7 +77,13 @@ fn main() {
         sources: first.sources,
         journal: value("--journal").unwrap_or_default(),
     };
-    let mut run = Refereeing::new(&script, plan);
+    // `--after dir/referee.json`: the record of a review before this one, of which this is the manuscript revised.
+    let earlier = value("--after").map(|path| std::fs::read_to_string(&path).map_err(|error| error.to_string()).and_then(|body| serde_json::from_str::<Refereeing>(&body).map_err(|error| error.to_string())).unwrap_or_else(|error| fail(format!("{path}: {error}"))));
+    let mut run = match &earlier {
+        Some(earlier) => earlier.again(&script, plan),
+        None => Refereeing::new(&script, plan),
+    };
+    if run.second() { println!("    修改稿的复审：告诉了上一轮的 {} 条意见", run.before.len()) }
     println!("=== {file}\n    《{}》 {} 页，{} 字", run.title, pages.len(), script.pages.iter().map(|page| page.chars().count()).sum::<usize>());
     if run.plan.mode == Mode::Picky {
         println!("    参考文献表 {} 条（另有 {} 条没有取），正文的引用方式：{:?}", run.refs.entries.len(), run.refs.more, run.refs.style);

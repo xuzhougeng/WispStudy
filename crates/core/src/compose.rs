@@ -248,11 +248,13 @@ pub fn edit(store: &mut Store, args: &Value) -> Result<Value> {
     let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
     let mut body = section.body.clone();
-    let (mut changed, mut missed, mut near) = (0, vec![], None);
+    // Whether any change wrote at the section's end (no words to find): that is new text asked for, not a change to what stands.
+    let (mut changed, mut missed, mut near, mut appended) = (0, vec![], None, false);
     for one in edits {
         let (old, new) = (one["old"].as_str().unwrap_or(""), worded(&section, one["new"].as_str().unwrap_or(""), &index));
         match revise::place(&body, &Edit { old: old.to_string(), new }, near) {
             Placed::At(range, new) => {
+                appended |= old.trim().is_empty();
                 near = Some(range.start + new.len());
                 body.replace_range(range, &new);
                 changed += 1;
@@ -262,11 +264,91 @@ pub fn edit(store: &mut Store, args: &Value) -> Result<Value> {
         }
     }
     let mut out = keep(store, &manuscript, &section, &body, changed, &index)?;
+    if changed > 0 && let Some(grown) = Grown::of(&section.reads(&section.body), &section.reads(&body)) {
+        let unit = grown.unit();
+        out["length"] = json!({"before": grown.before, "after": grown.after, "unit": unit});
+        // What the section said in numbers and citations and says no more: a change meant for its words took them along.
+        let (numbers, citations) = dropped(&section.reads(&section.body), &section.reads(&body), &index);
+        if !numbers.is_empty() || !citations.is_empty() {
+            out["dropped"] = json!({"numbers": numbers, "citations": citations});
+            out["droppedHint"] = json!("dropped 里是这一节改之前有、现在没有了的数字和引用。用户要删的就是这些内容时不用管；否则是改写时带掉的，用 edit_section 补回它们原来所在的句子里。");
+        }
+        if grown.welded && !appended {
+            out["lengthHint"] = json!(format!("这一节改之前 {} {unit}，现在 {} {unit}，长了 {} {unit}。用户要的就是补充或展开内容时，不用管。如果这次是照意见修改已有的文字，这是把话接在了原句后面：把刚改的那几句重新写紧凑，再删去同一段里重复、空泛的话，让这一节回到原来的篇幅上下；原文说到的事实、数字和引用一个不少，意见没有提到的句子保持原样。只是说给审稿人听、读者并不需要的解释不留在正文里，在对话里告诉用户这一条留到答复信里回应。", grown.before, grown.after, grown.after - grown.before));
+        }
+    }
     if !missed.is_empty() {
         out["missed"] = json!(missed);
         out["hint"] = json!("missed 里的原文没有在这一节里找到，这几处没有改。原文要从这一节现在的文字里逐字摘出：先用 read_manuscript 读这一节，再改。");
     }
     Ok(out)
+}
+
+/// A number as a text writes one: digits with a point or commas between them, and a percent sign after.
+static NUMBER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\d+(?:[.,]\d+)*\s?[%％]?").unwrap());
+
+/// The numbers and the citations `before` has and `after` has not, each once, in the order `before` has them. A
+/// number is looked for outside the citations (a key's year, a page) and is no item's number at the start of a line;
+/// a citation is one by what is written of it (`@Key`, or the name and year of an old-style one).
+pub fn dropped(before: &str, after: &str, index: &Index) -> (Vec<String>, Vec<String>) {
+    let read = |text: &str| {
+        let cited = cite::find(text, index);
+        let mut bare = String::new();
+        let mut at = 0;
+        for group in cited.iter().map(|one| one.group.clone()) {
+            if group.start < at { continue }
+            bare.push_str(&text[at..group.start]);
+            bare.push(' ');
+            at = group.end;
+        }
+        bare.push_str(&text[at..]);
+        let numbers: Vec<String> = bare.lines().flat_map(|line| {
+            // `1. ` and `12) ` before an item are its place in a list, not something the text says.
+            let line = line.trim_start();
+            let marker = line.find(|c: char| !c.is_ascii_digit()).filter(|end| *end > 0 && (line[*end..].starts_with(". ") || line[*end..].starts_with(") "))).unwrap_or(0);
+            NUMBER.find_iter(&line[marker..]).map(|found| found.as_str().split_whitespace().collect::<String>().replace('％', "%")).collect::<Vec<_>>()
+        }).collect();
+        (numbers, cited.into_iter().map(|one| one.written).collect::<Vec<String>>())
+    };
+    let ((had, cited), (has, cites)) = (read(before), read(after));
+    let gone = |had: Vec<String>, has: &[String]| {
+        let mut gone: Vec<String> = vec![];
+        for one in had { if !has.contains(&one) && !gone.contains(&one) { gone.push(one) } }
+        gone
+    };
+    (gone(had, &has), gone(cited, &cites))
+}
+
+/// A section longer by more than this share after changes to what stood in it has had words welded on (`Grown::welded`).
+const GROWS: f32 = 0.1;
+
+/// What changes to a section's words did to its length (`edit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grown {
+    /// How long it was and is, as the outline counts it (`manuscript::text_length`).
+    pub before: usize,
+    pub after: usize,
+    /// What the two count: letters (字) when either text has Chinese in it, else words (词).
+    pub letters: bool,
+    /// It is longer by more than `GROWS` of what it was, and by more than a clause (30 字, 15 词): where every
+    /// change was made to words that stood there, the answers to what was asked were added on and nothing made way.
+    pub welded: bool,
+}
+
+impl Grown {
+    /// `None` for a section that had nothing in it.
+    pub fn of(before: &str, after: &str) -> Option<Grown> {
+        if before.trim().is_empty() { return None }
+        let ((was, letters), (is, more)) = (manuscript::text_length(before), manuscript::text_length(after));
+        let letters = letters || more;
+        let more = is.saturating_sub(was);
+        Some(Grown { before: was, after: is, letters, welded: more as f32 > was as f32 * GROWS && more > if letters { 30 } else { 15 } })
+    }
+
+    /// What its numbers are called.
+    pub fn unit(&self) -> &'static str {
+        if self.letters { "字" } else { "词" }
+    }
 }
 
 /// The tool `write_section`: the whole text of one section, in place of what it holds: for a section with
@@ -529,6 +611,7 @@ pub fn note(asked: &Asked) -> String {
         "做法：\n\
 - 稿件只通过工具改动：edit_section 逐处修改一节，write_section 写出一节的全文（只用于空的一节，或用户明确要整节重写的一节），set_outline 调整各节、题目和正文语言（用户要的语言和上面写的不一样时，先用它改过来）。节里已有文字时用 edit_section：用户写的句子，要求之外的一字不动。要写进稿件的正文不要贴在对话里；对话里用几句话说明做了什么、依据哪些文献、参照了哪几篇的写法、还缺什么，让用户去右边看稿。\n\
 - 一节下面可以有小节（大纲里缩进的、编号像 3.1 的），最多三级（3.1.1）：方法里的每一项方法、结果里的每一个结果各是一个小节，各自用 write_section、edit_section 写，不要写进上一级的那一节；有小节的一节，自己的正文只是小节前的一两句概述，可以空着。要分小节或调整层级，用 set_outline 的 level。\n\
+- 照意见改稿不是加字，也不是重写。回应一条意见（审稿人的、合作者的、批注里的，或用户说哪里不好），是把它所指的那一句重新写好：不在句尾接上从句、括号或限定语，也不借机改写意见没有提到的句子。要补的话占多少地方，就在同一段里删去重复、空泛的话腾出来，这也在要求之内；删的是废话，原文说到的事实、数字和引用一个不少。改完这一节和原来差不多长（edit_section 的结果里 length 是改前和改后的长度）。一个前提或局限在全稿只说一次，说在它该在的那一节，别处不再重复。只是说给审稿人听、读者并不需要的解释不写进正文：在对话里告诉用户，这一条留到答复信里回应。\n\
 - 动笔前先读：要改的一节用 read_manuscript 读它现在的文字，用户可能刚亲手改过，以稿件现在的文字为准；edit_section 的 old 要从中逐字摘出。\n\
 - 论断要有出处：先用 find_sentences、find_citations、search_fulltext 等在文献库里找到文献和原句，再写。写进稿件的引用和回答里一样，尽量带上它所依据的原句：[P3 p.5 \"逐字摘出的原句\"]，出自摘要的原句不写页码：[P3 \"逐字摘出的原句\"]，实在没有可摘的原句才写 [P3]。写入时会换成稿件的引用格式，引的那句原文会记为这处引用的出处，用户点一下就能核对。文献库里找不到依据的论断不要配引用，更不要编造文献；在对话里指出来。\n\
 - {}\n\
@@ -908,6 +991,40 @@ mod tests {
         assert!(write(&mut store, &json!({"section": section.id})).unwrap_err().to_string().contains("edit_section"));
         assert!(write(&mut store, &json!({"section": section.id, "text": "  "})).unwrap_err().to_string().contains("清空"));
         assert!(write(&mut store, &json!({"text": "x"})).unwrap_err().to_string().contains("section"));
+    }
+
+    #[test]
+    fn a_change_says_what_it_did_to_the_sections_length() {
+        let (mut store, made, _) = library();
+        let section = made.sections[1].clone();
+        let held = "根尖的静止中心由 WOX5 维持 [@Zhang2021]。\n\n干细胞微环境的信号来自静止中心，这些信号让周围的干细胞保持不分化的状态。\n\n静止中心受损以后，邻近的干细胞会分裂来补上它。";
+        let length = |text: &str| manuscript::text_length(text).0 as u64;
+        store.save_section_body(&section.id, held).unwrap();
+        // A few words changed: the length before and after, and nothing more.
+        let done = edit(&mut store, &json!({"section": section.id, "edits": [{"old": "补上它", "new": "填补它"}]})).unwrap();
+        assert_eq!((done["length"].clone(), done["lengthHint"].is_null()), (json!({"before": length(held), "after": length(held), "unit": "字"}), true));
+        assert_eq!(crate::tools::describe_result(&Ok(done)), format!("已写入「{}」", section.name));
+        // A remark answered by a clause after the sentence it is about, nothing making way: the section is longer, and the model is told.
+        let welded = "邻近的干细胞会分裂来填补它，不过这一结论主要来自拟南芥的激光消融实验，在其他物种里是否同样成立还缺少直接的证据，需要谨慎看待。";
+        let done = edit(&mut store, &json!({"section": section.id, "edits": [{"old": "邻近的干细胞会分裂来填补它。", "new": welded}]})).unwrap();
+        let (before, after) = (done["length"]["before"].as_u64().unwrap(), done["length"]["after"].as_u64().unwrap());
+        assert!(after > before + 30 && done["lengthHint"].as_str().unwrap().contains(&format!("长了 {} 字", after - before)));
+        assert_eq!(crate::tools::describe_result(&Ok(done)), format!("已写入「{}」：{before} 字 → {after} 字", section.name));
+        // A paragraph asked for at the section's end is new text: longer, and nothing to be told.
+        let done = edit(&mut store, &json!({"section": section.id, "edits": [{"old": "", "new": "\n\n生长素在根尖形成的浓度梯度决定了静止中心的位置，这个梯度由极性运输的载体蛋白维持，载体蛋白的分布又受到细胞分裂素的调节。"}]})).unwrap();
+        assert!(done["length"]["after"].as_u64() > done["length"]["before"].as_u64() && done["lengthHint"].is_null());
+        // Made shorter, with a number and a citation gone that nobody asked to take out: both are said.
+        store.save_section_body(&section.id, "静止中心约有 4 个细胞，分裂一次要 120 小时 [@Zhang2021]。它在 2.5% 的根里缺失。\n\n1. 第一条。").unwrap();
+        let done = edit(&mut store, &json!({"section": section.id, "edits": [{"old": "静止中心约有 4 个细胞，分裂一次要 120 小时 [@Zhang2021]。", "new": "静止中心约有 4 个细胞，分裂很慢。"}]})).unwrap();
+        assert_eq!(done["dropped"], json!({"numbers": ["120"], "citations": ["@Zhang2021"]}));
+        assert!(done["droppedHint"].is_string() && crate::tools::describe_result(&Ok(done)).ends_with("，原有的数字和引用少了 2 处"));
+        // The year in a key, a number written again and an item's number are nothing lost.
+        let index = Index::new(&[], std::iter::empty(), &std::collections::BTreeMap::new());
+        assert_eq!(dropped("1. 占 2.5 %，共 1,200 株 [@Li2020, p. 7]。", "1. 共 1,200 株，占 2.5%。", &index), (vec![], vec!["@Li2020".to_string()]));
+        assert_eq!(dropped("1. 第一条\n2. 第二条，有 30 个", "第一条。", &index), (vec!["30".to_string()], vec![]));
+        assert_eq!(Grown::of("", "一二三"), None);
+        // Words of a language that spaces them are counted as words.
+        assert_eq!(Grown::of("one two three", "one two three four").map(|grown| (grown.before, grown.after, grown.unit(), grown.welded)), Some((3, 4, "词", false)));
     }
 
     #[test]

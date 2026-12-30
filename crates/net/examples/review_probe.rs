@@ -91,6 +91,13 @@ fn main() {
                 println!("  {}{}{} 「{}」 {}{}", if corrects { "↺" } else { " " }, if repeats { "=" } else { " " }, if remark.optional { "?" } else { "!" }, short(&remark.quote, 28), short(&remark.body, 60), if remark.suggestion.is_empty() { String::new() } else { format!(" → 「{}」", short(&remark.suggestion, 40)) });
             }
             table.push(([remarks.len(), proposals, on_own, again, held, lost], ready, caught));
+            // What taking every proposal does to the length: by weight, how many proposals, how many of them write more than they found, the characters found and written.
+            for (optional, name) in [(false, "must"), (true, "optional")] {
+                let of: Vec<_> = remarks.iter().filter(|remark| remark.optional == optional && !remark.suggestion.is_empty()).collect();
+                let (found, wrote): (usize, usize) = of.iter().fold((0, 0), |(found, wrote), remark| (found + remark.quote.chars().count(), wrote + remark.suggestion.chars().count()));
+                let longer = of.iter().filter(|remark| remark.suggestion.chars().count() > remark.quote.chars().count()).count();
+                println!("      {name}: {} proposals, {longer} longer than what they replace, {found} characters → {wrote}", of.len());
+            }
             for remark in &remarks {
                 let one = |fate: Fate| Earlier { fate, quote: remark.quote.clone(), was: String::new(), body: remark.body.clone(), suggestion: remark.suggestion.clone() };
                 if takes && !remark.suggestion.is_empty() {
@@ -113,8 +120,23 @@ fn main() {
         for (round, ([remarks, proposals, on_own, again, held, lost], ready, caught)) in table.iter().enumerate() {
             println!("  {} · {remarks} · {proposals} · {on_own} · {again} · {held} · {lost} · {}{}", round + 1, if *ready { "yes" } else { "no" }, if caught.is_empty() { String::new() } else { format!(" · {caught}") });
         }
-        println!("  the section went from {} to {} characters", draft.trim().chars().count(), text.chars().count());
+        println!("  the section went from {} to {} characters, {} of the draft's still in it", draft.trim().chars().count(), text.chars().count(), kept(draft.trim(), &text));
     }
+}
+
+/// How many characters of `before` `after` still has, in their order (the longest common subsequence).
+fn kept(before: &str, after: &str) -> usize {
+    let (before, after): (Vec<char>, Vec<char>) = (before.chars().collect(), after.chars().collect());
+    let mut row = vec![0usize; after.len() + 1];
+    for a in &before {
+        let mut diagonal = 0;
+        for (j, b) in after.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if a == b { diagonal + 1 } else { above.max(row[j]) };
+            diagonal = above;
+        }
+    }
+    row[after.len()]
 }
 
 /// The first characters of a text on one line.

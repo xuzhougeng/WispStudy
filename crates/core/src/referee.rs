@@ -50,6 +50,8 @@ const TEXT: usize = 150_000;
 /// Comments of each severity a referee of a quick review may make, and comments of one reading of a strict one.
 const MOST: usize = 5;
 const PER_LENS: usize = 6;
+/// The most comments of the review before it a review is told of.
+const MOST_PAST: usize = 40;
 /// Entries of a reference list looked up by one step.
 pub const CHUNK: usize = 10;
 /// Characters of an abstract handed over.
@@ -220,6 +222,19 @@ pub struct Comment {
     /// What would answer it.
     pub ask: String,
     /// The person struck it out: it is not handed on.
+    pub cut: bool,
+}
+
+/// A comment of the review before this one, as a review of the manuscript revised is told of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Past {
+    pub major: bool,
+    pub title: String,
+    pub body: String,
+    /// What would have answered it.
+    pub ask: String,
+    /// The person struck it out: it did not hold, and is not to be said again.
     pub cut: bool,
 }
 
@@ -522,6 +537,9 @@ pub struct Refereeing {
     /// What the journal named published of late on the same matter (`Plan::journal`).
     pub peers: Peers,
     pub spent: Spent,
+    /// The comments of the review before this one, when this is the manuscript revised and reviewed again
+    /// (`again`): the referees are told of them, so that a second round asks what is still open and not everything anew.
+    pub before: Vec<Past>,
 }
 
 /// The manuscript as it is read: its text by page, or by section under each section's name.
@@ -571,6 +589,8 @@ pub struct Job {
     pub checks: String,
     /// For a referee's report: the journal's articles of the manuscript's kind, as far as they were found.
     pub peers: Peers,
+    /// The comments of the review before this one (`Refereeing::before`), for the steps that write comments or the verdict.
+    pub before: Vec<Past>,
 }
 
 /// What `work` reaches outside with.
@@ -653,6 +673,19 @@ impl Refereeing {
     pub fn new(script: &Script, plan: Plan) -> Refereeing {
         let refs = if plan.mode == Mode::Picky { listed(script, plan.entries) } else { Refs::default() };
         Refereeing { id: crate::model::new_id("V"), created_at: crate::time::now_iso(), title: script.title.clone(), pages: script.pages.len(), read_to: script.pages.len(), sections: !script.names.is_empty(), plan, steps: vec![Step::default()], refs, ..Default::default() }
+    }
+
+    /// A review of the manuscript revised (`script`), after this one: as `new`, and told what this one said. The
+    /// comments struck out are told as such; those the verdict dropped as said twice are in the record no more.
+    pub fn again(&self, script: &Script, plan: Plan) -> Refereeing {
+        let all: Vec<Comment> = self.comments().cloned().collect();
+        let before = ordered(&all).into_iter().take(MOST_PAST).map(|comment| Past { major: comment.major, title: comment.title.clone(), body: comment.body.clone(), ask: comment.ask.clone(), cut: comment.cut }).collect();
+        Refereeing { before, ..Refereeing::new(script, plan) }
+    }
+
+    /// Whether this is a review after another: one that says only what must still be seen to.
+    pub fn second(&self) -> bool {
+        !self.before.is_empty()
     }
 
     pub fn referee(&self, id: usize) -> Option<&Referee> {
@@ -754,6 +787,7 @@ impl Refereeing {
             comments: if verdict { self.referees.first().map_or(vec![], |referee| referee.report.comments.iter().filter(|comment| !comment.cut).cloned().collect()) } else { vec![] },
             checks: if verdict { self.checks_in_words() } else { String::new() },
             peers: if step.kind == Kind::Review { self.peers.clone() } else { Peers::default() },
+            before: if matches!(step.kind, Kind::Review | Kind::Lens | Kind::Verdict) { self.before.clone() } else { vec![] },
         })
     }
 
@@ -1481,13 +1515,31 @@ fn measure_note(job: &Job) -> (String, String) {
     (note, format!("verdict 按《{}》的水平定：把稿件和上面 [J1] 到 [J{}] 这些本刊近年发表的同类文章比。它们你只看到摘要，稿件你看到了全文，所以只比摘要层面比得了的（问题的分量、材料和数据的规模、证据的层次、验证做到哪一步），不要因为正文里才看得到的细节毛病就判稿件不及它们；reason 里再用一句话说稿件与这些文章相比处在什么位置，点到具体的 [Jn]。", venue.name, peers.articles.len()))
 }
 
+/// What a review after another is told before its question: what the one before said, and what a second round
+/// is for. Empty for a first review. A second round says what is still open and what the revision broke; it does
+/// not read the manuscript as if nobody had, or every round would find its own list and the text grow with each.
+fn before_note(job: &Job) -> String {
+    if job.before.is_empty() { return String::new() }
+    let line = |past: &Past| format!("- [{}] {}：{}{}\n", if past.major { "major" } else { "minor" }, past.title, past.body.replace('\n', " "), if past.ask.is_empty() { String::new() } else { format!("（要求：{}）", past.ask) });
+    let (stood, struck): (Vec<&Past>, Vec<&Past>) = job.before.iter().partition(|past| !past.cut);
+    let mut note = String::from("这是修改稿的复审：这份稿件已经审过一轮，作者照意见改过，编辑把上一轮的意见转给了你。\n\n上一轮的意见：\n");
+    note.extend(stood.iter().map(|past| line(past)));
+    if !struck.is_empty() {
+        note.push_str("\n上一轮提出、经核对不成立而划掉的意见（不要再提，换一种说法再提也不行）：\n");
+        note.extend(struck.iter().map(|past| line(past)));
+    }
+    note.push_str("\n复审的规矩：\n- 先对照上一轮的每条 major 意见，看现在的稿件解决了没有。解决了的不再提；没有解决的可以再提，body 里说明上一轮提过、现在哪里仍然不行。\n- 上一轮没有提、这一轮才发现的问题，只有不解决结论就站不住的才提。复审不是把稿件重新审一遍：上一轮的 minor 意见不再追，新的 minor 意见不提。\n- 修改带来的新毛病要提：前后说法对不上、数字对不上，或者为回应意见加进正文的限定语和重复的说明让文字变得啰嗦（这种情况要求删减，不是再加）。\n- 这一轮的 comments 只报 major；没有这样的问题，comments 就是空数组，这是正常的结果。\n\n");
+    note
+}
+
 /// The question a referee of a quick review is asked: a whole report from the text.
 pub fn review_prompt(job: &Job, script: &Script) -> String {
     let (text, read_to) = text_of(script, &parted(script).body);
     let focus = if job.referee.focus.is_empty() { String::new() } else { format!("编辑请你重点看：{}\n", job.referee.focus) };
     let (peers, measure) = measure_note(job);
+    let (before, summary) = (before_note(job), if job.before.is_empty() { "两三句，这份稿件在你看来价值在哪里、最大的问题是什么。" } else { "两三句，上一轮的重要意见解决得怎样，现在还剩什么问题。" });
     format!(
-        "{}{focus}\n正文（{}）：\n\n{text}\n{peers}从你的专长出发审这份稿件：\n1. summary：两三句，这份稿件在你看来价值在哪里、最大的问题是什么。\n2. strengths：真实的优点，最多 3 条，各一句；没有就给空数组。\n3. comments：你的意见，重要的在前；major 最多 {MOST} 条，minor 最多 {MOST} 条，宁少勿滥，别的专长的审稿人更该提的问题留给他们。{}\n4. verdict：accept（可以接受）、minor（小修）、major（大修）、reject（拒稿）之一；reason 用一句话说为什么。{measure}summary、strengths 和 reason 用{}写。\n\n输出：\n{{\"summary\": \"…\", \"strengths\": [\"…\"], \"comments\": [{{\"severity\": \"major\", \"title\": \"…\", \"body\": \"…\", \"quote\": \"…\", \"page\": 3, \"ask\": \"…\"}}], \"verdict\": \"major\", \"reason\": \"…\"}}",
+        "{}{focus}\n正文（{}）：\n\n{text}\n{peers}{before}从你的专长出发审这份稿件：\n1. summary：{summary}\n2. strengths：真实的优点，最多 3 条，各一句；没有就给空数组。\n3. comments：你的意见，重要的在前；major 最多 {MOST} 条，minor 最多 {MOST} 条，宁少勿滥，别的专长的审稿人更该提的问题留给他们。{}\n4. verdict：accept（可以接受）、minor（小修）、major（大修）、reject（拒稿）之一；reason 用一句话说为什么。{measure}summary、strengths 和 reason 用{}写。\n\n输出：\n{{\"summary\": \"…\", \"strengths\": [\"…\"], \"comments\": [{{\"severity\": \"major\", \"title\": \"…\", \"body\": \"…\", \"quote\": \"…\", \"page\": 3, \"ask\": \"…\"}}], \"verdict\": \"major\", \"reason\": \"…\"}}",
         head(job), given(script, read_to), comment_note(script, &job.plan), language_note(&job.plan)
     )
 }
@@ -1497,8 +1549,8 @@ pub fn lens_prompt(job: &Job, script: &Script) -> String {
     let (text, read_to) = text_of(script, &parted(script).body);
     let (_, name, brief) = LENSES.get(job.of).copied().unwrap_or(LENSES[0]);
     format!(
-        "{}\n正文（{}）：\n\n{text}\n你要把这份稿件细读几遍，每遍只看一件事。这一遍看「{name}」：{brief}\n\ncomments：这一遍发现的问题，最多 {PER_LENS} 条，重要的在前；只报这一遍该看的，别的留给别的几遍；确实没有问题就给空数组，不要凑数。{}\n\n输出：\n{{\"comments\": [{{\"severity\": \"major\", \"title\": \"…\", \"body\": \"…\", \"quote\": \"…\", \"page\": 3, \"ask\": \"…\"}}]}}",
-        head(job), given(script, read_to), comment_note(script, &job.plan)
+        "{}\n正文（{}）：\n\n{text}\n{}你要把这份稿件细读几遍，每遍只看一件事。这一遍看「{name}」：{brief}\n\ncomments：这一遍发现的问题，最多 {PER_LENS} 条，重要的在前；只报这一遍该看的，别的留给别的几遍；确实没有问题就给空数组，不要凑数。{}\n\n输出：\n{{\"comments\": [{{\"severity\": \"major\", \"title\": \"…\", \"body\": \"…\", \"quote\": \"…\", \"page\": 3, \"ask\": \"…\"}}]}}",
+        head(job), given(script, read_to), before_note(job), comment_note(script, &job.plan)
     )
 }
 
@@ -1543,8 +1595,8 @@ pub fn verdict_prompt(job: &Job) -> String {
         _ => String::new(),
     };
     format!(
-        "{}\n你已经把这份稿件细读了几遍，下面是你记下的全部意见，和替你核对出来的结果。\n\n你的意见：\n{noted}\n核对的结果：\n{}\n现在写总评（用{}写）：\n1. summary：三到五句，你对这份稿件的总体判断：哪些结论站得住、哪些站不住，最要紧的问题是什么；核对的结果里有要紧的也说到。\n2. strengths：真实的优点，最多 3 条，各一句；没有就给空数组。\n3. drop：上面的意见里说的是同一件事的，只留说得最清楚的一条，其余的编号列在这里；没有重复就给空数组。\n4. verdict：accept（可以接受）、minor（小修）、major（大修）、reject（拒稿）之一；reason 用一句话说为什么。{measure}\n\n输出：\n{{\"summary\": \"…\", \"strengths\": [\"…\"], \"drop\": [\"C4\"], \"verdict\": \"major\", \"reason\": \"…\"}}",
-        head(job), if job.checks.is_empty() { "（没有可核对的。）\n" } else { &job.checks }, language_note(&job.plan)
+        "{}\n{}你已经把这份稿件细读了几遍，下面是你记下的全部意见，和替你核对出来的结果。\n\n你的意见：\n{noted}\n核对的结果：\n{}\n现在写总评（用{}写）：\n1. summary：三到五句，你对这份稿件的总体判断：{}哪些结论站得住、哪些站不住，最要紧的问题是什么；核对的结果里有要紧的也说到。\n2. strengths：真实的优点，最多 3 条，各一句；没有就给空数组。\n3. drop：上面的意见里说的是同一件事的，只留说得最清楚的一条，其余的编号列在这里；没有重复就给空数组。\n4. verdict：accept（可以接受）、minor（小修）、major（大修）、reject（拒稿）之一；reason 用一句话说为什么。{measure}\n\n输出：\n{{\"summary\": \"…\", \"strengths\": [\"…\"], \"drop\": [\"C4\"], \"verdict\": \"major\", \"reason\": \"…\"}}",
+        head(job), before_note(job), if job.checks.is_empty() { "（没有可核对的。）\n" } else { &job.checks }, language_note(&job.plan), if job.before.is_empty() { "" } else { "先说上一轮的重要意见解决得怎样；" }
     )
 }
 
@@ -1621,19 +1673,20 @@ fn comments_of(reply: &Value, script: &Script, most: (usize, usize)) -> Vec<Comm
     comments
 }
 
-/// Read a referee's report.
-pub fn read_report(reply: &str, script: &Script) -> Result<Report, String> {
+/// Read a referee's report. In a review after another (`second`) the comments that are not major are left out,
+/// whatever the referee made of what it was told: a second round is for what must still be seen to.
+pub fn read_report(reply: &str, script: &Script, second: bool) -> Result<Report, String> {
     let reply = object(reply)?;
-    let report = Report { summary: text(&reply, "summary"), strengths: strings(&reply, "strengths", 3), comments: comments_of(&reply, script, (MOST, MOST)), verdict: verdict_of(&reply), reason: text(&reply, "reason") };
+    let report = Report { summary: text(&reply, "summary"), strengths: strings(&reply, "strengths", 3), comments: comments_of(&reply, script, (MOST, if second { 0 } else { MOST })), verdict: verdict_of(&reply), reason: text(&reply, "reason") };
     if report.summary.is_empty() && report.comments.is_empty() { return Err("模型没有给出审稿意见。".into()) }
     Ok(report)
 }
 
 /// Read one reading's comments. None at all is an answer too.
-pub fn read_lens(reply: &str, script: &Script) -> Result<Vec<Comment>, String> {
+pub fn read_lens(reply: &str, script: &Script, second: bool) -> Result<Vec<Comment>, String> {
     let reply = object(reply)?;
     if !reply["comments"].is_array() { return Err("模型的回答不是要求的格式。".into()) }
-    Ok(comments_of(&reply, script, (PER_LENS, PER_LENS)))
+    Ok(comments_of(&reply, script, (PER_LENS, if second { 0 } else { PER_LENS })))
 }
 
 /// Read what the model made of the citing sentences.
@@ -1753,12 +1806,12 @@ pub fn work(job: &Job, script: &Script, outside: &Outside, report: &dyn Fn(Progr
         Kind::Review => {
             report(Progress::Asking);
             let prompt = review_prompt(job, script);
-            Came::Review(twice(|| ask(&prompt), |reply| read_report(reply, script)))
+            Came::Review(twice(|| ask(&prompt), |reply| read_report(reply, script, !job.before.is_empty())))
         }
         Kind::Lens => {
             report(Progress::Asking);
             let prompt = lens_prompt(job, script);
-            Came::Lens(twice(|| ask(&prompt), |reply| read_lens(reply, script)))
+            Came::Lens(twice(|| ask(&prompt), |reply| read_lens(reply, script, !job.before.is_empty())))
         }
         Kind::References => {
             let mut looked = vec![];
@@ -2144,7 +2197,7 @@ mod tests {
         let picked = citing(&script, &run.refs.entries, run.refs.style);
         assert_eq!((spread(&[1, 2, 3, 4, 5, 6], 3), spread(&[1, 2], 3)), (vec![1, 3, 5], vec![1, 2]));
         assert_eq!(picked.iter().map(|(sentence, page, entry)| (sentence.starts_with("Earlier work showed"), *page, *entry)).collect::<Vec<_>>(), vec![(false, 1, 0), (true, 1, 2)]);
-        let job = Job { step: 0, kind: Kind::Claims, of: 0, title: "T".into(), plan: run.plan.clone(), brief: Brief::default(), referee: Referee::default(), entries: run.refs.entries.clone(), style: run.refs.style, comments: vec![], checks: String::new(), peers: Peers::default() };
+        let job = Job { step: 0, kind: Kind::Claims, of: 0, title: "T".into(), plan: run.plan.clone(), brief: Brief::default(), referee: Referee::default(), entries: run.refs.entries.clone(), style: run.refs.style, comments: vec![], checks: String::new(), peers: Peers::default(), before: vec![] };
         let prompt = claims_prompt(&job, &picked, &script);
         assert!(prompt.contains("引用的文献 [3]：Yang (2019) Genome assembly") && prompt.contains("它的摘要：Deletions near"));
         let claims = read_claims(&json!({"claims": [{"n": 2, "verdict": "partial", "quote": "Deletions near metabolic gene clusters were catalogued", "note": "只是列出，没有说重塑性状。"}, {"n": 9, "verdict": "supports"}]}).to_string(), &picked, &run.refs.entries).unwrap();
@@ -2323,10 +2376,35 @@ mod tests {
     }
 
     #[test]
+    fn a_review_after_another_is_told_what_was_said_and_keeps_what_must_be_seen_to() {
+        let script = script();
+        let mut first = Refereeing::new(&script, Plan::default());
+        let said = vec![Comment { id: 1, major: false, title: "图注".into(), body: "不全。".into(), cut: true, ..Default::default() }, Comment { id: 2, major: true, title: "样本量".into(), body: "太小。".into(), ask: "补充功效分析".into(), ..Default::default() }];
+        first.referees.push(Referee { id: 1, role: "统计学家".into(), report: Report { comments: said, ..Default::default() }, ..Default::default() });
+        let again = first.again(&script, Plan::default());
+        assert!(again.second() && !first.second() && again.id != first.id && again.referees.is_empty());
+        // The important ones first, as a report is read; one struck out is told as struck out.
+        assert_eq!(again.before, [Past { major: true, title: "样本量".into(), body: "太小。".into(), ask: "补充功效分析".into(), cut: false }, Past { major: false, title: "图注".into(), body: "不全。".into(), ask: String::new(), cut: true }]);
+        // A record kept before reviews were told of one another reads as a first review.
+        let kept = serde_json::to_value(&first).unwrap();
+        assert!(kept["before"].as_array().unwrap().is_empty() && !serde_json::from_str::<Refereeing>("{\"id\": \"V-1\"}").unwrap().second());
+        let job = Job { step: 1, kind: Kind::Review, of: 1, title: "T".into(), plan: Plan::default(), brief: Brief::default(), referee: Referee::default(), entries: vec![], style: Style::Unknown, comments: vec![], checks: String::new(), peers: Peers::default(), before: again.before.clone() };
+        for prompt in [review_prompt(&job, &script), lens_prompt(&job, &script), verdict_prompt(&job)] {
+            assert!(prompt.contains("这是修改稿的复审") && prompt.contains("- [major] 样本量：太小。（要求：补充功效分析）") && prompt.contains("划掉的意见") && prompt.contains("- [minor] 图注：不全。"));
+        }
+        let fresh = Job { before: vec![], ..job.clone() };
+        assert!(![review_prompt(&fresh, &script), lens_prompt(&fresh, &script), verdict_prompt(&fresh)].iter().any(|prompt| prompt.contains("复审") || prompt.contains("上一轮")));
+        // Whatever the referee made of that, a second round keeps the comments that must be seen to.
+        let reply = "{\"summary\": \"s\", \"comments\": [{\"severity\": \"major\", \"title\": \"a\", \"body\": \"b\"}, {\"severity\": \"minor\", \"title\": \"c\", \"body\": \"d\"}], \"verdict\": \"minor\"}";
+        assert_eq!((read_report(reply, &script, false).unwrap().comments.len(), read_report(reply, &script, true).unwrap().comments.len()), (2, 1));
+        assert_eq!((read_lens(reply, &script, false).unwrap().len(), read_lens(reply, &script, true).unwrap().len()), (2, 1));
+    }
+
+    #[test]
     fn the_side_the_person_is_on_changes_what_a_comment_asks_for() {
         let script = script();
         let referee = Referee { id: 1, role: "统计学家".into(), ..Default::default() };
-        let job = |angle: Angle| Job { step: 1, kind: Kind::Review, of: 1, title: "T".into(), plan: Plan { angle, note: "目标期刊是 Nature Genetics".into(), ..Default::default() }, brief: Brief::default(), referee: referee.clone(), entries: vec![], style: Style::Unknown, comments: vec![], checks: String::new(), peers: Peers::default() };
+        let job = |angle: Angle| Job { step: 1, kind: Kind::Review, of: 1, title: "T".into(), plan: Plan { angle, note: "目标期刊是 Nature Genetics".into(), ..Default::default() }, brief: Brief::default(), referee: referee.clone(), entries: vec![], style: Style::Unknown, comments: vec![], checks: String::new(), peers: Peers::default(), before: vec![] };
         let (as_referee, as_author) = (review_prompt(&job(Angle::Referee), &script), review_prompt(&job(Angle::Author), &script));
         assert!(as_referee.contains("作者要补什么分析") && as_author.contains("投稿前可以怎么改") && as_author.contains("特别交代：目标期刊是 Nature Genetics"));
         assert!(persona(&referee, &job(Angle::Author).plan).contains("一点不放水") && !persona(&referee, &job(Angle::Author).plan).contains("以严格著称"));

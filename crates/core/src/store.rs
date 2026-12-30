@@ -693,6 +693,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("manuscript_comments", "member", "TEXT NOT NULL DEFAULT ''"),
     ("manuscript_comments", "proposal", "TEXT NOT NULL DEFAULT ''"),
     ("manuscript_comments", "blocks", "TEXT NOT NULL DEFAULT ''"),
+    // How much a remark of the assistant's weighs (`comment::OPTIONAL`, else empty).
+    ("manuscript_comments", "weight", "TEXT NOT NULL DEFAULT ''"),
     ("import_batches", "depth", "INTEGER NOT NULL DEFAULT 0"),
     ("pdf_annotations", "color", "TEXT NOT NULL DEFAULT ''"),
     // Where the words of a mark stand in a file without pages of its own (`annotation::Place`, JSON; empty on a PDF).
