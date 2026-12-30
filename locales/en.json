@@ -4758,6 +4758,8 @@
   "打不开这个文件": "This file cannot be opened",
   "图在正文里": "The figures are in the text",
   "收起目录": "Hide contents",
+  "正在读这篇 PDF 的目录…": "Reading this PDF's contents…",
+  "这份 PDF 没有自带目录，页面上也没有认出标题。可以用「页面总览」找到要看的页。": "This PDF has no contents of its own, and no headings were recognised on its pages. Use All pages to find the page you want.",
   "目录": "Contents",
   "回到刚才读的地方": "Back to where you were reading",
   "收起对照的正文": "Close the text beside",

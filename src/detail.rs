@@ -28,16 +28,21 @@ pub const BAR_H: f32 = 40.;
 /// by its icon (the names in their tooltips), all of them at this one step, so that the bar never reads half in
 /// words and half in icons (译文, 导图 and the way back to the fit among them); the zoom as its percentage alone;
 /// the tools under ⋯ (`Workspace::more_items`); the translation's count in a tooltip; the zoom's steps under ⋯
-/// too; 留在旁边 and the translation's next step under ⋯.
+/// too; 留在旁边 and the translation's next step under ⋯; the title cut shorter
+/// and the pages counted without their word (目录 stays on the bar of a panel of the default width by it); 目录 under ⋯.
 pub const BAR_ICONS: usize = 1;
 pub const BAR_SHORT_ZOOM: usize = 2;
 pub const BAR_NO_TOOLS: usize = 3;
 pub const BAR_BRIEF_FACING: usize = 4;
 pub const BAR_NO_ZOOM: usize = 5;
 pub const BAR_NO_KEEP: usize = 6;
-const BAR_LEVELS: usize = 7;
+pub const BAR_SHORT_TITLE: usize = 7;
+pub const BAR_NO_CONTENTS: usize = 8;
+const BAR_LEVELS: usize = 9;
 /// What a bar keeps for its title at the least: the rest of a long title is cut with an ellipsis.
 const BAR_TITLE_MIN: f32 = 72.;
+/// The same from `BAR_SHORT_TITLE` on.
+const BAR_TITLE_LEAST: f32 = 48.;
 
 /// What the bar of the paper on show draws (`Workspace::pdf_bar`).
 struct PdfBar {
@@ -49,6 +54,8 @@ struct PdfBar {
     others: bool,
     page: usize,
     count: usize,
+    /// 目录 is on show at the left of the pages.
+    contents: bool,
     /// 页面总览 is on show over the pages.
     overview: bool,
     /// The find bar is open over the pages.
@@ -846,11 +853,11 @@ impl Workspace {
         let title = lib.paper(&paper).map_or(String::new(), |p| ui::one_line(&p.title));
         let library_chat = lib.assistant_shown();
         view.update(cx, |pdf, _| {
+            pdf.clear = None;
             pdf.set_width(width);
             pdf.library_chat = library_chat;
             pdf.translates = true;
             pdf.maps = true;
-            pdf.clear = None;
         });
         let (page, count) = { let view = view.read(cx); (view.current_page(), view.page_count()) };
         let window: &Window = window;
@@ -955,8 +962,8 @@ impl Workspace {
         };
         for (view, half_width) in std::iter::once((&pdf, widths.0)).chain(pair.as_ref().map(|(view, ..)| (view, widths.1))) {
             view.update(cx, |pdf, cx| {
-                pdf.set_width(half_width);
                 pdf.clear = clear;
+                pdf.set_width(half_width);
                 pdf.library_chat = library_chat;
             pdf.translates = true;
             pdf.maps = true;
@@ -964,9 +971,9 @@ impl Workspace {
                 if !paned { pdf.fit_facing(cx) }
             });
         }
-        let (page, count, percent, zoom, cutting, split, pen, marks_open, overview, finding, turned) = {
+        let (page, count, percent, zoom, cutting, split, pen, marks_open, contents, overview, finding, turned) = {
             let view = pdf.read(cx);
-            (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.cutting(), pair.as_ref().map_or(view.split(), |(_, split, _)| *split), view.tool(), view.annotations_open(), view.overview_open(), view.finding(), view.page_turned())
+            (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.cutting(), pair.as_ref().map_or(view.split(), |(_, split, _)| *split), view.tool(), view.annotations_open(), view.contents_open(), view.overview_open(), view.finding(), view.page_turned())
         };
         let viewer = match pair {
             None => pdf.into_any_element(),
@@ -1016,7 +1023,7 @@ impl Workspace {
         let floating = self.settings.pdf_tools_floating;
         let pdf_map = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).map_shown());
         let pdf_figures = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).figures_shown());
-        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, figures: pdf_figures, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec(), figures_tab };
+        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, contents, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, figures: pdf_figures, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec(), figures_tab };
         // One line whatever the width: what it has no room for gives way level by level, the last of them under ⋯.
         let mut level = 0;
         let parts = loop {
@@ -1061,13 +1068,17 @@ impl Workspace {
         } else {
             div().id("pdf-files").flex_shrink().min_w_0().truncate().child(bar.file_title.clone()).tooltip(ui::tip(bar.file_title.clone()))
         // Among several panes, the one worked in has its title in the colour of what is read.
-        }.when(bar.paned, |d| d.text_color(Theme::text()).font_weight(FontWeight::MEDIUM)), held(), !bar.others, cx), BAR_TITLE_MIN));
+        }.when(bar.paned, |d| d.text_color(Theme::text()).font_weight(FontWeight::MEDIUM)), held(), !bar.others, cx), if level < BAR_SHORT_TITLE { BAR_TITLE_MIN } else { BAR_TITLE_LEAST }));
         // The title is only as wide as it reads; the space after it is no button.
         put((self.held_by(div().id("pdf-bar-space").flex_1().h_full(), held(), true, cx), 0.));
         if has {
-            let pages = tf!("{} / {} 页", "{} / {} pages", bar.page, bar.count);
+            let pages = if level < BAR_SHORT_TITLE { tf!("{} / {} 页", "{} / {} pages", bar.page, bar.count) } else { format!("{} / {}", bar.page, bar.count) };
             let width = wide(&pages);
-            // The three ways to a place in the file stand together: by its words, by the look of its page, by its number.
+            // The four ways to a place in the file stand together: by its heading, by its words, by the look of its page, by its number.
+            // With the pages alone the headings wait at the window's left edge (immersed.rs).
+            if level < BAR_NO_CONTENTS && !self.immersed() {
+                put((ui::ghost_button(if bar.contents { "pdf-contents-close" } else { "pdf-contents" }, None, None).h(text_px(24.)).min_w(px(24.)).child(ui::icon("list", 14., if bar.contents { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if bar.contents { t("收起目录") } else { t("目录") })).on_click(self.on(Cmd::PdfContents, cx)), 24.));
+            }
             // The find bar's button is lit while the bar is open and puts it away again; its tooltip names the key.
             let find_tip = if bar.finding { t("收起查找").to_string() } else { tf!("在 PDF 里查找 {}", "Find in PDF {}", crate::shortcuts::pretty(&crate::shortcuts::key_of("search", &self.settings.shortcuts))).trim_end().to_string() };
             put((ui::ghost_button(if bar.finding { "pdf-find-close-bar" } else { "pdf-find" }, None, None).h(text_px(24.)).min_w(px(24.)).child(ui::icon("search", 14., if bar.finding { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(find_tip)).on_click(self.on(Cmd::PdfFind(!bar.finding), cx)), 24.));

@@ -620,7 +620,7 @@ impl Render for Reader {
         }
         let Some(leaf) = self.leaves.get(self.tabs.on) else { return div().id("reader").size_full().bg(Theme::bg_body()) };
         let (view, loose) = (leaf.view.clone(), leaf.loose);
-        let (page, count, percent, zoom, overview, finding, turned, trimmed) = { let view = view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.overview_open(), view.finding(), view.page_turned(), view.trimmed()) };
+        let (page, count, percent, zoom, contents, overview, finding, turned, trimmed) = { let view = view.read(cx); (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.contents_open(), view.overview_open(), view.finding(), view.page_turned(), view.trimmed()) };
         // Asked of the pages: the workspace may be in the middle of its own update while this window is drawn.
         let color = view.read(cx).color();
         let find_tip = if finding { t("收起查找").to_string() } else { tf!("在 PDF 里查找 {}", "Find in PDF {}", crate::shortcuts::shown("search", cx)).trim_end().to_string() };
@@ -655,7 +655,8 @@ impl Render for Reader {
             .text_color(Theme::text_tertiary())
             .child(head)
             .when(count > 0, |d| {
-                d.child(ui::ghost_button(if finding { "reader-find-close" } else { "reader-find" }, None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("search", 14., if finding { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(find_tip)).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| if let Some(leaf) = this.leaves.get(this.tabs.on) { leaf.view.update(cx, |pdf, cx| pdf.show_finder(!finding, window, cx)) })))
+                d.child(ui::ghost_button(if contents { "reader-contents-close" } else { "reader-contents" }, None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("list", 14., if contents { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if contents { t("收起目录") } else { t("目录") })).on_click(pdf(|view, _, cx| view.toggle_contents(cx))))
+                    .child(ui::ghost_button(if finding { "reader-find-close" } else { "reader-find" }, None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("search", 14., if finding { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(find_tip)).on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| if let Some(leaf) = this.leaves.get(this.tabs.on) { leaf.view.update(cx, |pdf, cx| pdf.show_finder(!finding, window, cx)) })))
                     .child(ui::ghost_button("reader-overview", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("layout-grid", 14., if overview { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("页面总览"))).on_click(pdf(|view, _, cx| view.toggle_overview(cx))))
                     .child(div().flex_none().child(tf!("{page} / {count} 页", "{page} / {count} pages")))
                     .child(tool("reader-zoom-out", "minus").on_click(on(ZoomTo::Out)))

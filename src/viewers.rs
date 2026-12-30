@@ -178,12 +178,12 @@ impl Library {
     /// The viewer's size as it was laid out, both halves of it while it shows two files.
     pub fn pdf_area(&self, cx: &App) -> (f32, f32) {
         let Some(pdf) = &self.pdf else { return (0., 0.) };
-        let (width, height) = { let view = pdf.read(cx); (view.width(), view.height()) };
+        let (width, height) = { let view = pdf.read(cx); (view.full_width(), view.height()) };
         let Some(beside) = &self.beside else { return (width, height) };
         let other = beside.view.read(cx);
         match beside.split {
             Split::Stacked => (width, height + other.height() + crate::pdf::DIVIDER),
-            _ => (width + other.width() + crate::pdf::DIVIDER, height),
+            _ => (width + other.full_width() + crate::pdf::DIVIDER, height),
         }
     }
 
@@ -328,7 +328,7 @@ impl Workspace {
         let Some(paper) = lib.selected.clone() else { return };
         // The translation keeps the other half while it is on.
         if lib.facing_shown() { return }
-        let (shown, inner, width) = { let view = pdf.read(cx); (view.resource_id().to_string(), view.split(), view.width()) };
+        let (shown, inner, width) = { let view = pdf.read(cx); (view.resource_id().to_string(), view.split(), view.full_width()) };
         // As the halves stand now; split anew, side by side where there is room for two pages.
         let split = crate::pdf::beside_split(lib.beside.as_ref().map(|beside| beside.split), inner, width);
         if file == shown {
@@ -961,6 +961,8 @@ impl Workspace {
                 self.ensure_pdf(cx);
                 cx.notify();
             }
+            // Known already, they are handed over at once; else when they were read.
+            PdfEvent::Contents => { self.headings_of(&view, cx); }
             PdfEvent::Turned(resource) => self.keep_turns(&view, resource, cx),
             // A view's label asked for a translation, or gave up the last one: what the 译文 switch does.
             PdfEvent::Facing(on) => if self.lib.as_ref().is_some_and(|lib| lib.facing != *on) { self.toggle_facing(cx) },
@@ -1041,7 +1043,7 @@ impl Workspace {
             PdfEvent::FigureBeside { file: None, page, top, mark } => {
                 let Some(lib) = self.lib.as_ref() else { return };
                 let main = lib.pdf.as_ref() == Some(&view);
-                let (inner, width) = { let pdf = view.read(cx); (pdf.split(), pdf.width()) };
+                let (inner, width) = { let pdf = view.read(cx); (pdf.split(), pdf.full_width()) };
                 let split = crate::pdf::beside_split(lib.beside.as_ref().filter(|_| main).map(|beside| beside.split), inner, width);
                 // 自由: the other half is a viewer of the same file, there at the figure.
                 if main && self.settings.pdf_split_free && !lib.facing_shown() {
