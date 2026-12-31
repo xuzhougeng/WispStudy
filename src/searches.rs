@@ -418,7 +418,11 @@ impl Workspace {
             cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
             loop {
                 // Not before a first start has said where the libraries are kept (`place.rs`): there are none to look in.
-                let Ok(root) = this.update(cx, |this, _| (!this.placing()).then(|| this.root.clone())) else { break };
+                // Nor while they are on their way to another folder.
+                let Ok(root) = this.update(cx, |this, _| (!this.placing() && this.moving.is_none()).then(|| {
+                    this.looking = true;
+                    this.root.clone()
+                })) else { break };
                 let Some(root) = root else {
                     cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
                     continue;
@@ -426,6 +430,7 @@ impl Workspace {
                 // One look at a time: the next waits for this one's runs to end.
                 let outcome = cx.background_executor().spawn(async move { tools::call(&root, "sync_searches", &serde_json::json!({}), &wisp_net::get_text, &wisp_net::download) }).await;
                 let alive = this.update(cx, |this, cx| {
+                    this.looking = false;
                     let Ok(outcome) = outcome else { return };
                     this.note_retractions(&outcome["retractions"], cx);
                     let runs = outcome["runs"].as_array().cloned().unwrap_or_default();

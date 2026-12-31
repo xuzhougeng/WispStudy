@@ -18,6 +18,8 @@ impl Render for Workspace {
         theme::set_accent(self.lib.as_ref().map_or("blue", |lib| lib.info.color.as_str()));
         // A first start: where the libraries are kept is said before there is anything else to show (`place.rs`).
         if self.placing() { return self.render_placing(window, cx) }
+        // The libraries are on their way to another folder: nothing of them is to be opened meanwhile.
+        if self.moving.is_some() { return self.render_moving(window, cx) }
         self.filters_drawn = false;
         self.shelve_at.set(None);
         self.unshelved_tend(cx);

@@ -197,6 +197,8 @@ pub enum Cmd {
     CloseSettings,
     PickDataDir,
     ResetDataDir,
+    /// The libraries go to this folder, as it is (the way back from a move, `place.rs`).
+    DataDirTo(PathBuf),
     RevealDataDir,
     /// Open a folder in the system's file manager (存储空间).
     RevealDir(PathBuf),
@@ -1285,8 +1287,9 @@ impl Workspace {
             Cmd::SeekSetting(entry) => self.seek_setting(entry, window, cx),
             Cmd::ClearSettingsFind => self.clear_find(cx),
             Cmd::CloseSettings => self.close_settings(window, cx),
-            Cmd::PickDataDir => self.pick_data_dir(cx),
-            Cmd::ResetDataDir => self.set_data_dir(None, cx),
+            Cmd::PickDataDir => self.pick_data_dir(window, cx),
+            Cmd::ResetDataDir => self.set_data_dir(None, window, cx),
+            Cmd::DataDirTo(dir) => self.data_dir_to(dir, window, cx),
             Cmd::RevealDataDir => cx.open_with_system(&self.root),
             Cmd::RevealDir(dir) => cx.open_with_system(&dir),
             Cmd::RevealPath(path) => cx.reveal_path(&path),

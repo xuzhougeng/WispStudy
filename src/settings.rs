@@ -9,7 +9,7 @@
 //! cards, the title on the left and the control on the right.
 
 use crate::i18n::t;
-use crate::app::{Choose, Cmd, MenuKind, Modal, Pick, Workspace, default_root};
+use crate::app::{Choose, Cmd, MenuKind, Modal, Pick, Workspace};
 use crate::input::{InputEvent, TextInput};
 use crate::shortcuts::{self, GROUPS, SHORTCUTS};
 use crate::theme::{self, Theme, text_px};
@@ -898,41 +898,14 @@ impl Workspace {
 
     // ---- 通用
 
-    pub fn pick_data_dir(&mut self, cx: &mut Context<Self>) {
+    pub fn pick_data_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = self.pick_paths(Pick::DataFolder, Choose::Folder, t("选择"), None, cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await && let Some(dir) = paths.into_iter().next() {
-                this.update(cx, |this, cx| this.set_data_dir(Some(dir), cx)).ok();
+                this.update_in(cx, |this, window, cx| this.set_data_dir(Some(dir), window, cx)).ok();
             }
         })
         .detach();
-    }
-
-    /// Keep the libraries in `dir`; `None` goes back to the default folder.
-    /// Nothing is moved: the home page shows what the new folder holds.
-    pub fn set_data_dir(&mut self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
-        let default = default_root();
-        let root = dir.unwrap_or_else(|| default.clone());
-        if root == self.root { return }
-        // The other windows have libraries of the folder that would be left (`windows.rs`).
-        if self.has_other_windows(cx) { return self.fail(t("先关掉其他窗口，再更换数据目录。"), cx) }
-        if let Err(err) = std::fs::create_dir_all(&root) {
-            return self.fail(tf!("无法使用这个目录：{err}", "Cannot use this folder: {err}"), cx);
-        }
-        // The default folder is stored as "unset", so it follows the user's Documents folder.
-        self.settings.data_dir = if root == default { String::new() } else { root.to_string_lossy().to_string() };
-        self.root = root;
-        self.mcp.follow(&self.root);
-        self.phones.follow(&self.root);
-        // The open library belongs to the old folder, and those answering off screen.
-        self.close_reading(cx);
-        if let Some(mut lib) = self.lib.take() { lib.let_pictures_go(cx) }
-        self.parked.clear();
-        self.bell.forget(None);
-        theme::set_accent("blue");
-        self.libraries = libraries::list(&self.root);
-        self.save_settings(cx);
-        self.say(tf!("数据目录已改为 {}", "Data folder changed to {}", self.root.display()), cx);
     }
 
     // ---- 更新
@@ -1807,7 +1780,7 @@ impl Workspace {
             .child(group(None, vec![row(t("界面语言"), Some(t("立即生效，自动保存。").into()), segmented("language", vec![("中文", Cmd::SetLanguage(Language::Zh)), ("English", Cmd::SetLanguage(Language::En))], usize::from(self.settings.language == Language::En), self, cx)).into_any_element()]))
             .child(
                 group(Some(t("数据")), vec![row(t("数据目录"), Some(self.root.display().to_string().into()), folder).into_any_element()])
-                    .child(note(t("所有文献库都在这个文件夹下，每个文献库是其中的一个子文件夹。改到别的目录后，首页显示那个目录里的文献库；原目录里的文献库不会被移动。"))),
+                    .child(note(t("所有文献库都在这个文件夹下，每个文献库是其中的一个子文件夹。更改时，现有的文献库会搬到新文件夹；新文件夹里已经有文献库时改用那里的，这里的留在原处。"))),
             )
             .child(group(Some(t("启动")), vec![row(t("回到上次的界面"), Some(t("打开应用时回到上次离开的文献库、页面和文献；关闭后总是从首页开始。").into()), switch("restore-session", self.settings.restore_session).on_click(self.on(Cmd::ToggleRestoreSession, cx))).into_any_element()]))
             .child(group(Some(t("助手")), vec![row(t("没做完就离开时，对话浮在右下角"), Some(t("助手还在做事时离开「助手」页，对话变成右下角的小窗，做完留着给你看。小窗顶上的图钉让它做完以后也一直开着。").into()), switch("follow-at-work", self.settings.follow_at_work).on_click(self.on(Cmd::Follow(crate::follow::Do::Auto), cx))).into_any_element()]))

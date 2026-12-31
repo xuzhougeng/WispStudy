@@ -1052,6 +1052,11 @@ impl Workspace {
                     self.restore_session(window, cx);
                     return;
                 }
+                // `datadir:<folder>` is a folder chosen at 设置 › 通用's 更改…: the libraries are moved there (`place.rs`).
+                "datadir" => {
+                    self.set_data_dir(Some(arg.into()), window, cx);
+                    return;
+                }
                 // The page of a first start (`place.rs`): `place` opens it over a folder that is in use, `place:use` is
                 // its button, `place:<folder>` a folder chosen in the system's panel.
                 "place" => {

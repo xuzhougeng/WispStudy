@@ -5,6 +5,10 @@
 //!
 //! The page is the whole window, with none of the workspace's keys and no way to its other pages: a library made
 //! before the answer would lie where nobody chose. A file handed over meanwhile (打开方式, a link) waits for the answer.
+//!
+//! The place changed later (设置 › 通用 › 更改…) takes the libraries along (`data_dir_to`, `wisp_core::relocate`):
+//! they are moved to the folder chosen, off the main thread, while a page of the same make says how far it is and
+//! keeps everything else out of reach. A folder that holds libraries already is only changed to, as before.
 
 use crate::app::{Cmd, Workspace};
 use crate::i18n::t;
@@ -13,8 +17,10 @@ use crate::theme::{Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::path::PathBuf;
-use wisp_core::libraries;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use wisp_core::settings::{Language, default_root, placed_in};
+use wisp_core::{libraries, relocate, storage};
 
 /// The question while it is open.
 pub struct Placing {
@@ -43,6 +49,18 @@ impl Placing {
         self.dir = Some(dir);
         self.error.clear();
     }
+}
+
+/// The libraries on their way to another folder.
+pub struct Moving {
+    /// Where they go.
+    to: PathBuf,
+    /// The bytes in place and the bytes in all, as the move says them from its thread.
+    at: Arc<(AtomicU64, AtomicU64)>,
+    /// They are all there, and what was copied is being taken out of the old folder.
+    clearing: bool,
+    /// Files handed over from outside meanwhile: read once the libraries are there.
+    waiting: Vec<PathBuf>,
 }
 
 /// What the page's buttons do.
@@ -83,11 +101,116 @@ impl Workspace {
         self.placing.is_some()
     }
 
-    /// Files handed over while the question is open are kept for after it; false when it is not open.
+    /// Files handed over while the question is open, or while the libraries are on their way, are kept for after
+    /// it; false when neither is so.
     pub(crate) fn place_holds(&mut self, paths: &[PathBuf]) -> bool {
-        let Some(placing) = self.placing.as_mut() else { return false };
-        placing.waiting.extend(paths.iter().cloned());
+        let Some(waiting) = self.placing.as_mut().map(|placing| &mut placing.waiting).or(self.moving.as_mut().map(|moving| &mut moving.waiting)) else { return false };
+        waiting.extend(paths.iter().cloned());
         true
+    }
+
+    /// 设置 › 通用: keep the libraries in the folder chosen (`placed_in` says where in it); `None` is the default folder.
+    pub fn set_data_dir(&mut self, dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let root = dir.map(|dir| placed_in(&dir)).unwrap_or_else(default_root);
+        self.data_dir_to(root, window, cx);
+    }
+
+    /// Keep the libraries in `root` from now on, and take them there: what is the app's in the folder left is moved
+    /// (`relocate`). A folder that holds libraries already is changed to as it is, and those here stay where they
+    /// are: two shelves are not made one unasked.
+    pub(crate) fn data_dir_to(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if root == self.root || self.moving.is_some() { return }
+        // The other windows have libraries of the folder that would be left (`windows.rs`).
+        if self.has_other_windows(cx) { return self.fail(t("先关掉其他窗口，再更换数据目录。"), cx) }
+        // A library at work has its database open, and what it is doing would end with the folder.
+        if self.lib.as_ref().is_some_and(|lib| lib.at_work()) || !self.parked.is_empty() { return self.fail(t("有文献库还在做事（回答、筛选、翻译…），等它做完再更改数据目录。"), cx) }
+        if self.looking { return self.fail(t("正在自动更新检索，稍等一会儿再更改数据目录。"), cx) }
+        if let Err(err) = std::fs::create_dir_all(&root) {
+            return self.fail(tf!("无法使用这个目录：{err}", "Cannot use this folder: {err}"), cx);
+        }
+        // Half a library, left by a move the app was quit in the middle of, is no library there.
+        relocate::sweep(&root);
+        // The open library belongs to the old folder.
+        self.close_reading(cx);
+        if let Some(mut lib) = self.lib.take() { lib.let_pictures_go(cx) }
+        self.bell.forget(None);
+        crate::theme::set_accent("blue");
+        let from = self.root.clone();
+        let mine = !relocate::own(&from).is_empty();
+        if !mine || libraries::any(&root) {
+            self.data_dir_is(root, cx);
+            let said = if mine { tf!("数据目录已改为 {}，改用那里已有的文献库；原来的文献库留在原处。", "Data folder changed to {}; the libraries already there are used, and the ones here stay where they are.", self.root.display()) } else { tf!("数据目录已改为 {}", "Data folder changed to {}", self.root.display()) };
+            return self.say(said, cx);
+        }
+        // Nothing of the old folder is asked for by an agent or a phone while it is being emptied.
+        self.mcp.follow(&root);
+        self.phones.follow(&root);
+        let at = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        self.moving = Some(Moving { to: root.clone(), at: at.clone(), clearing: false, waiting: vec![] });
+        let moved = cx.background_executor().spawn({
+            let (from, to) = (from.clone(), root.clone());
+            async move {
+                relocate::move_all(&from, &to, &|done, total| {
+                    at.0.store(done, Ordering::Relaxed);
+                    at.1.store(total, Ordering::Relaxed);
+                })
+                .map_err(|err| format!("{err:#}"))
+            }
+        });
+        // The page is drawn anew while it has something to say.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+                if !this.update(cx, |this, cx| { cx.notify(); this.moving.is_some() }).unwrap_or(false) { break }
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            let moved = match moved.await {
+                Ok(moved) => moved,
+                Err(why) => {
+                    return this.update(cx, |this, cx| {
+                        this.moving = None;
+                        this.mcp.follow(&this.root);
+                        this.phones.follow(&this.root);
+                        this.fail(why, cx);
+                    }).unwrap_or(());
+                }
+            };
+            // The new folder is the one in use before anything is taken out of the old: a start in between finds its libraries.
+            let written = this.update(cx, |this, cx| {
+                this.data_dir_is(root.clone(), cx);
+                if let Some(moving) = this.moving.as_mut() { moving.clearing = true }
+                cx.notify();
+            });
+            if written.is_err() { return }
+            let originals = moved.originals.clone();
+            let left = cx.background_executor().spawn(async move { relocate::clear(&originals) }).await;
+            this.update_in(cx, |this, window, cx| {
+                let waiting = this.moving.take().map(|moving| moving.waiting).unwrap_or_default();
+                // As many as the home page shows: a conversation not yet made a library is no library to the person.
+                let shelved = this.libraries.iter().filter(|info| !info.draft && info.glance.is_none()).count();
+                let said = tn!("数据目录已改为 {}，{n} 个文献库已搬过去。", "Data folder changed to {}; {n} moved there.", shelved, "library", root.display());
+                // What would not go is still a copy of what is in use: said, since it takes room.
+                if left.is_empty() { this.say_undoable(said, Cmd::DataDirTo(from.clone()), cx) } else { this.say_with(tf!("{said}原文件夹里有 {} 项没能删掉，可以手动删除。", "{said} {} items in the old folder could not be deleted; you can delete them by hand.", left.len()), crate::ui::reveal_label(), Cmd::RevealDir(from.clone()), cx) }
+                if !waiting.is_empty() { this.open_handed(waiting, window, cx) }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `root` is where the libraries are kept from now on: written down, and what goes by the folder follows.
+    fn data_dir_is(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        // The default folder is stored as "unset", so it follows the person's Documents folder.
+        self.settings.data_dir = if root == default_root() { String::new() } else { root.to_string_lossy().to_string() };
+        self.root = root;
+        self.mcp.follow(&self.root);
+        self.phones.follow(&self.root);
+        self.parked.clear();
+        self.libraries = libraries::list(&self.root);
+        self.save_settings(cx);
     }
 
     pub(crate) fn place_do(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
@@ -214,8 +337,57 @@ impl Workspace {
                     .child(begin)
                     .child(div().flex_1().min_w_0().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("以后可以在「设置 › 通用」里更改。"))),
             );
+        self.place_frame("placing", t("开始之前，先定一件事。"), Some(language.into_any_element()), column.into_any_element(), window, cx)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() { this.place_use(window, cx) }
+            }))
+            .into_any_element()
+    }
+
+    /// The page while the libraries are on their way: where to, and how far it is.
+    pub(crate) fn render_moving(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(moving) = self.moving.as_ref() else { return div().into_any_element() };
+        let (done, total) = (moving.at.0.load(Ordering::Relaxed), moving.at.1.load(Ordering::Relaxed));
+        let path = moving.to.display().to_string();
+        let room = COLUMN_W.min(f32::from(window.viewport_size().width) - 80.) - 45.;
+        let shown = middle_cut(&ui::one_line(&path), |text| ui::text_width(text, text_px(13.), window) <= room);
+        let share = if moving.clearing || total == 0 { if moving.clearing { 1. } else { 0. } } else { (done as f32 / total as f32).clamp(0., 1.) };
+        let state = if moving.clearing { t("正在清理原来的文件夹…").to_string() } else if total == 0 { t("正在准备…").to_string() } else { format!("{} / {}", storage::human(done), storage::human(total)) };
+        let column = div()
+            .flex()
+            .flex_col()
+            .w(px(COLUMN_W))
+            .max_w_full()
+            .gap(px(12.))
+            .child(div().text_size(text_px(15.)).font_weight(FontWeight::MEDIUM).child(t("正在搬文献库")))
+            .child(div().text_color(Theme::text_secondary()).child(t("文献库正在搬到新的文件夹，搬完之前请不要退出。")))
+            .child(
+                div()
+                    .id("moving-path")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .w_full()
+                    .h(text_px(32.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(Theme::line_strong())
+                    .bg(Theme::bg_body())
+                    .child(ui::icon("folder-open", 15., Theme::text_tertiary()))
+                    .child(div().flex_1().min_w_0().truncate().child(shown.clone()))
+                    .when(shown != path, |d| d.tooltip(ui::tip(path.clone()))),
+            )
+            .child(div().w_full().h(px(6.)).rounded_full().bg(Theme::groove()).child(div().h_full().w(relative(share)).rounded_full().bg(Theme::accent())))
+            .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(state));
+        self.place_frame("moving", t("数据目录"), None, column.into_any_element(), window, cx).into_any_element()
+    }
+
+    /// The window as these two pages have it: the app's name where the home page has it, something to its right,
+    /// and a column under it. None of the workspace's actions is on it.
+    fn place_frame(&mut self, id: &'static str, under: &str, right: Option<AnyElement>, column: AnyElement, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
-            .id("placing")
+            .id(id)
             .key_context("Placing")
             .track_focus(&self.focus)
             .relative()
@@ -227,9 +399,6 @@ impl Workspace {
             .text_size(text_px(13.))
             .line_height(text_px(20.))
             .text_color(Theme::text())
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() { this.place_use(window, cx) }
-            }))
             .child(ui::title_strip())
             .child(
                 div().id("placing-page").flex_1().min_h_0().w_full().overflow_y_scroll().child(
@@ -249,15 +418,14 @@ impl Workspace {
                                 .items_end()
                                 .justify_between()
                                 .gap(px(16.))
-                                .child(div().flex().flex_col().flex_1().min_w_0().gap(px(4.)).child(div().text_size(text_px(24.)).line_height(text_px(32.)).font_weight(FontWeight::SEMIBOLD).child("Wisp Study")).child(div().text_color(Theme::text_secondary()).child(t("开始之前，先定一件事。"))))
-                                .child(language),
+                                .child(div().flex().flex_col().flex_1().min_w_0().gap(px(4.)).child(div().text_size(text_px(24.)).line_height(text_px(32.)).font_weight(FontWeight::SEMIBOLD).child("Wisp Study")).child(div().text_color(Theme::text_secondary()).child(under.to_string())))
+                                .children(right),
                         )
                         .child(column),
                 ),
             )
             .children(self.render_toast(cx))
             .children(ui::window_controls(window))
-            .into_any_element()
     }
 }
 
