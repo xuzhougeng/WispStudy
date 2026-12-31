@@ -661,6 +661,12 @@ pub struct Library {
 pub struct Workspace {
     /// 共享文件夹: the rounds with the open library's folder (`sharing.rs`).
     pub(crate) sharing: crate::sharing::Sharing,
+    /// A first start: where the libraries are kept is being asked, and nothing else is shown (`place.rs`).
+    pub(crate) placing: Option<crate::place::Placing>,
+    /// The libraries are on their way to another folder, and nothing else is shown (`place.rs`).
+    pub(crate) moving: Option<crate::place::Moving>,
+    /// The saved searches of every library are being looked at (`watch_searches`): the libraries are not moved meanwhile.
+    pub(crate) looking: bool,
     pub focus: FocusHandle,
     /// Scrolling with the middle button (`autoscroll.rs`).
     pub(crate) autoscroll: Entity<crate::autoscroll::Autoscroll>,
@@ -1181,17 +1187,22 @@ impl Workspace {
         // and from which installation, kept beside them (`this_device`). A file that could not be read is not
         // written over.
         settings.device = wisp_core::settings::this_device(&wisp_core::settings::device_file(), &settings.device);
-        if settings.ensure_member() && toast.is_none() { let _ = settings.save(&settings_path); }
+        // A first start says where the libraries are kept before anything is made there (`place.rs`): asked in the
+        // first window, and written down as open, so that a start quit on the question is asked again. A settings
+        // file that could not be read is no first start.
+        let placing = first && toast.is_none() && wisp_core::settings::place_due(&settings, settings_path.exists(), &default_root());
+        let asked = first && toast.is_none() && std::mem::replace(&mut settings.data_dir_pending, placing) != placing;
+        if (settings.ensure_member() | asked) && toast.is_none() { let _ = settings.save(&settings_path); }
         wisp_core::changes::set_me(settings.me());
         crate::i18n::set_language(settings.language);
         wisp_net::set_proxy(&settings.global_proxy());
         wisp_net::set_fulltext_proxy(&settings.fulltext_route());
         wisp_net::set_contact(settings.contact());
         let root = settings.data_root(&default_root());
-        let _ = std::fs::create_dir_all(&root);
+        if !placing { let _ = std::fs::create_dir_all(&root); }
         // A PDF was being read when the app ended, and nothing was done with it: its conversation goes as it does when it is left.
         // Not when a window opens beside another: there such a conversation may be the one that window reads.
-        if first { wisp_core::glance::sweep(&root); }
+        if first && !placing { wisp_core::glance::sweep(&root); }
         let focus = cx.focus_handle();
         window.focus(&focus);
         theme::set_accent("blue");
@@ -1209,7 +1220,7 @@ impl Workspace {
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
         let autoscroll = crate::autoscroll::Autoscroll::new(window, cx);
-        let mut this = Workspace { focus, autoscroll, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), press: Default::default(), offer: Default::default(), elsewhere: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, toolbox: false, file_translate: Default::default(), compress: Default::default(), convert: Default::default(), to_svg: Default::default(), mcp: Default::default(), phones: Default::default(), tex_found: Default::default(), layout_fetch: Default::default(), runtime_fetch: Default::default(), handing: 0, default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, media: vec![], media_opening: Default::default(), speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, autoscroll, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), press: Default::default(), offer: Default::default(), elsewhere: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, toolbox: false, file_translate: Default::default(), compress: Default::default(), convert: Default::default(), to_svg: Default::default(), mcp: Default::default(), phones: Default::default(), tex_found: Default::default(), layout_fetch: Default::default(), runtime_fetch: Default::default(), handing: 0, default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, media: vec![], media_opening: Default::default(), speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default(), placing: placing.then(crate::place::Placing::new), moving: None, looking: false };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if first && this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }

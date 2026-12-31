@@ -192,6 +192,7 @@ pub mod provider_text;
 pub mod quoting;
 pub mod referee;
 pub mod relay;
+pub mod relocate;
 pub mod delivery;
 pub mod derive;
 pub mod remote;

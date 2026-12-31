@@ -197,6 +197,8 @@ pub enum Cmd {
     CloseSettings,
     PickDataDir,
     ResetDataDir,
+    /// The libraries go to this folder, as it is (the way back from a move, `place.rs`).
+    DataDirTo(PathBuf),
     RevealDataDir,
     /// Open a folder in the system's file manager (存储空间).
     RevealDir(PathBuf),
@@ -568,6 +570,8 @@ pub enum Cmd {
     FoldChat(bool),
     /// 助手's conversation floating over the other pages: pinned, folded, put away (`follow.rs`).
     Follow(crate::follow::Do),
+    /// The page of a first start: where the libraries are kept (`place.rs`).
+    Place(crate::place::Do),
     /// A long section of the paper on show's 信息 opened or folded, for that paper (`folds.rs`).
     ToggleFold(crate::app::Fold),
     /// Show the selected paper's title and abstract translated, or stop showing it.
@@ -1283,8 +1287,9 @@ impl Workspace {
             Cmd::SeekSetting(entry) => self.seek_setting(entry, window, cx),
             Cmd::ClearSettingsFind => self.clear_find(cx),
             Cmd::CloseSettings => self.close_settings(window, cx),
-            Cmd::PickDataDir => self.pick_data_dir(cx),
-            Cmd::ResetDataDir => self.set_data_dir(None, cx),
+            Cmd::PickDataDir => self.pick_data_dir(window, cx),
+            Cmd::ResetDataDir => self.set_data_dir(None, window, cx),
+            Cmd::DataDirTo(dir) => self.data_dir_to(dir, window, cx),
             Cmd::RevealDataDir => cx.open_with_system(&self.root),
             Cmd::RevealDir(dir) => cx.open_with_system(&dir),
             Cmd::RevealPath(path) => cx.reveal_path(&path),
@@ -2158,6 +2163,7 @@ impl Workspace {
             Cmd::FloatChat(on) => self.float_chat(on, window, cx),
             Cmd::FoldChat(fold) => self.fold_chat(fold, window, cx),
             Cmd::Follow(what) => self.follow_do(what, window, cx),
+            Cmd::Place(what) => self.place_do(what, window, cx),
             Cmd::PdfNext => {
                 let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) else { return };
                 // Three columns already, none of them the next page: nothing can come, and the way that is left is said.

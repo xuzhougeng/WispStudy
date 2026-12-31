@@ -1052,6 +1052,22 @@ impl Workspace {
                     self.restore_session(window, cx);
                     return;
                 }
+                // `datadir:<folder>` is a folder chosen at 设置 › 通用's 更改…: the libraries are moved there (`place.rs`).
+                "datadir" => {
+                    self.set_data_dir(Some(arg.into()), window, cx);
+                    return;
+                }
+                // The page of a first start (`place.rs`): `place` opens it over a folder that is in use, `place:use` is
+                // its button, `place:<folder>` a folder chosen in the system's panel.
+                "place" => {
+                    match arg {
+                        "" => self.placing = Some(crate::place::Placing::new()),
+                        "use" => self.place_do(crate::place::Do::Use, window, cx),
+                        folder => self.place_named(folder.into(), cx),
+                    }
+                    cx.notify();
+                    return;
+                }
                 // `write:methods` shows another part of the manuscript; `draft:<text>` leaves text in it, as if typed.
                 "write" => Some(Cmd::WriteSection(arg.to_string())),
                 // `part:methods` chooses a section as its pill does: with 译文对照 on, it is read beside its translation there.

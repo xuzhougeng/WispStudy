@@ -73,6 +73,10 @@ pub const COMPARE_MOST: usize = 4;
 pub struct Settings {
     /// The folder holding every library; empty means the default.
     pub data_dir: String,
+    /// A first start was not told yet where the libraries are to be kept (`place_due`), and the next start asks
+    /// again. No file from before the question has it, so who used the app before is never asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub data_dir_pending: bool,
     /// The model services this person can reach, each with its models.
     pub providers: Vec<Provider>,
     /// What settings files before providers held: one service and one model each.
@@ -370,7 +374,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), tex: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), x_key: String::new(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, pdf_trim: false, pdf_color: String::new(), facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), following: Default::default(), follow_at_work: true, keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_whole: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_format: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], library_groups: vec![], hidden_libraries: vec![], hiding: false, shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, file_language: String::new(), file_both: false, file_prompt: String::new(), tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
+        let mut settings = Settings { data_dir: String::new(), data_dir_pending: false, providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), tex: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), x_key: String::new(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, pdf_trim: false, pdf_color: String::new(), facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), following: Default::default(), follow_at_work: true, keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_whole: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_format: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], library_groups: vec![], hidden_libraries: vec![], hiding: false, shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, file_language: String::new(), file_both: false, file_prompt: String::new(), tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -508,6 +512,36 @@ fn app_folder(base: &Path) -> PathBuf {
 /// Where the libraries live unless the settings name another folder.
 pub fn default_root() -> PathBuf {
     home_override().unwrap_or_else(|| app_folder(&dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."))))
+}
+
+/// A first start asks where the libraries are to be kept before anything is made (the window's `place.rs`), and this
+/// is whether this start is one. Nobody who has used the app is asked: a settings file from before the question is
+/// there (`file_there`) and says nothing of it, and a default folder that holds libraries is in use whatever the
+/// settings say (the file lost, or `wisp` used first). Nor is a run whose folder `WISP_STUDY_HOME` names, nor one
+/// whose settings name a folder. `data_dir_pending` is the question left open by a start that was quit on it.
+pub fn place_due(settings: &Settings, file_there: bool, default: &Path) -> bool {
+    home_override().is_none() && place_open(settings, file_there, crate::libraries::any(default))
+}
+
+/// `place_due` without what it reads off the computer: `in_use` is the default folder holding a library.
+fn place_open(settings: &Settings, file_there: bool, in_use: bool) -> bool {
+    settings.data_dir.trim().is_empty() && !in_use && (settings.data_dir_pending || !file_there)
+}
+
+/// The folder the libraries go into when the person chose `picked` at a first start. A folder with nothing in it, one
+/// that holds libraries already (carried over from another computer) and one named as the app's is the place
+/// itself. Any other has things of the person's in it (文稿, a drive), which the libraries' folders would lie among:
+/// there they get the app's folder inside it. The page shows the result before it is agreed to.
+pub fn placed_in(picked: &Path) -> PathBuf {
+    let named = picked.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.eq_ignore_ascii_case(FOLDER) || name.eq_ignore_ascii_case(FORMER_FOLDER));
+    if named || crate::libraries::any(picked) || bare(picked) { picked.to_path_buf() } else { app_folder(picked) }
+}
+
+/// Nothing of anyone's is in `dir`, or it is not there yet: what the system itself leaves in a folder (`.DS_Store`,
+/// `desktop.ini`) is not counted.
+fn bare(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return !dir.exists() };
+    entries.flatten().all(|entry| entry.file_name().to_str().is_some_and(|name| name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("Thumbs.db")))
 }
 
 /// Where what can be fetched again is kept (the screenshots of the tutorials): the system's cache folder, or
@@ -1996,6 +2030,60 @@ mod tests {
         assert_eq!(settings.chat_profile(Some("off")).effort, "off");
         assert_eq!(settings.chat_profile(Some("")).effort, "");
         assert_eq!(settings.chat_profile(Some("turbo")).effort, "medium");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn only_a_first_start_is_asked_where_the_libraries_go() {
+        let fresh = Settings::default();
+        // No settings file and nothing in the default folder: a first start.
+        assert!(place_open(&fresh, false, false));
+        // A settings file is there: the app was used before the question, whatever its folder holds.
+        assert!(!place_open(&fresh, true, false));
+        // The file is gone and the libraries are not, or `wisp` made them first: in use.
+        assert!(!place_open(&fresh, false, true));
+        // Quit on the question: it was written down, and the next start asks again, until libraries are there.
+        let open = Settings { data_dir_pending: true, ..fresh.clone() };
+        assert!(place_open(&open, true, false) && !place_open(&open, true, true));
+        // A folder named in the settings is the answer.
+        assert!(!place_open(&Settings { data_dir: "/x".into(), ..open.clone() }, true, false));
+        // The open question is kept in the file, and a file without it reads as answered.
+        let dir = std::env::temp_dir().join(format!("wisp-place-{}", crate::model::new_id("T")));
+        let path = dir.join("settings.json");
+        open.save(&path).unwrap();
+        assert!(Settings::load(&path).unwrap().data_dir_pending);
+        fresh.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("dataDirPending") && !Settings::load(&path).unwrap().data_dir_pending);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_chosen_folder_with_other_things_in_it_gets_the_apps_own() {
+        let dir = std::env::temp_dir().join(format!("wisp-placed-{}", crate::model::new_id("T")));
+        // Not there yet, or with nothing but what the system leaves: the place itself.
+        assert_eq!(placed_in(&dir.join("new")), dir.join("new"));
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(empty.join(".DS_Store"), "").unwrap();
+        assert_eq!(placed_in(&empty), empty);
+        // The person's own things are in it: the libraries go into a folder of the app's there.
+        let documents = dir.join("Documents");
+        std::fs::create_dir_all(documents.join("Thesis")).unwrap();
+        assert_eq!(placed_in(&documents), documents.join(FOLDER));
+        // One left there by a build from before the rename is gone on with.
+        std::fs::create_dir_all(documents.join(FORMER_FOLDER)).unwrap();
+        assert_eq!(placed_in(&documents), documents.join(FORMER_FOLDER));
+        // A folder that holds libraries, and one named as the app's, are taken as they are.
+        let carried = dir.join("carried");
+        std::fs::create_dir_all(carried.join("L1")).unwrap();
+        std::fs::write(carried.join("notes.txt"), "").unwrap();
+        assert_eq!(placed_in(&carried), carried.join(FOLDER));
+        std::fs::write(carried.join("L1").join(crate::libraries::INFO_FILE), "{}").unwrap();
+        assert!(crate::libraries::any(&carried) && !crate::libraries::any(&documents) && !crate::libraries::any(&dir.join("new")));
+        assert_eq!(placed_in(&carried), carried);
+        let named = dir.join("wispstudy");
+        std::fs::create_dir_all(named.join("other")).unwrap();
+        assert_eq!(placed_in(&named), named);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
