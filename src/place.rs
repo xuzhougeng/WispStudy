@@ -1,6 +1,6 @@
 //! Where the libraries are kept, said by the person at a first start. Until then the home page is not drawn and
-//! nothing is made on the disk: one page names a folder (文稿's, as before, is only what it begins with), lets
-//! another be chosen, and waits for 「开始使用」. Whether a start is a first one is `wisp_core::settings::place_due`:
+//! nothing is made on the disk: one page has a folder chosen (none is offered: there is no default to agree to
+//! unread), shows where the libraries would go for it, and only then lets 「开始使用」 be pressed. Whether a start is a first one is `wisp_core::settings::place_due`:
 //! who used the app before the question is not asked. Quit on the page, the next start asks again.
 //!
 //! The page is the whole window, with none of the workspace's keys and no way to its other pages: a library made
@@ -18,8 +18,8 @@ use wisp_core::settings::{Language, default_root, placed_in};
 
 /// The question while it is open.
 pub struct Placing {
-    /// The folder the libraries would go into: the default until another is chosen.
-    dir: PathBuf,
+    /// The folder the libraries would go into, once one was chosen.
+    dir: Option<PathBuf>,
     /// The folder the person chose, where the libraries go into a folder of the app's inside it (`placed_in`).
     inside: Option<PathBuf>,
     /// How many libraries the folder holds already, counted when it was named.
@@ -32,16 +32,15 @@ pub struct Placing {
 
 impl Placing {
     pub(crate) fn new() -> Self {
-        let mut placing = Placing { dir: PathBuf::new(), inside: None, held: 0, error: String::new(), waiting: vec![] };
-        placing.name(default_root());
-        placing
+        Placing { dir: None, inside: None, held: 0, error: String::new(), waiting: vec![] }
     }
 
     /// `picked` is the folder meant from now on.
     fn name(&mut self, picked: PathBuf) {
-        self.dir = placed_in(&picked);
-        self.inside = (self.dir != picked).then_some(picked);
-        self.held = libraries::list(&self.dir).iter().filter(|info| !info.draft && info.glance.is_none()).count();
+        let dir = placed_in(&picked);
+        self.held = libraries::list(&dir).iter().filter(|info| !info.draft && info.glance.is_none()).count();
+        self.inside = (dir != picked).then_some(picked);
+        self.dir = Some(dir);
         self.error.clear();
     }
 }
@@ -49,9 +48,9 @@ impl Placing {
 /// What the page's buttons do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Do {
-    /// Choose another folder in the system's panel.
+    /// Choose a folder in the system's panel.
     Pick,
-    /// The folder on show is the one: the app begins.
+    /// The folder on show is the one: the app begins. With none chosen yet, the panel.
     Use,
 }
 
@@ -116,18 +115,20 @@ impl Workspace {
     }
 
     /// The libraries are kept in the folder on show from now on, and the window is the app's: what a start does
-    /// with its folder is done now, and what was handed over meanwhile is read.
+    /// with its folder is done now, and what was handed over meanwhile is read. Nothing begins before a folder was
+    /// chosen: Enter then opens the panel, as the page's one filled button does.
     fn place_use(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(placing) = self.placing.as_mut() else { return };
-        if let Err(err) = std::fs::create_dir_all(&placing.dir) {
+        let Some(dir) = placing.dir.clone() else { return self.place_pick(cx) };
+        if let Err(err) = std::fs::create_dir_all(&dir) {
             placing.error = tf!("无法使用这个文件夹：{err}", "Cannot use this folder: {err}");
             return cx.notify();
         }
         let Some(placing) = self.placing.take() else { return };
         // The default folder is stored as "unset", so it follows the person's Documents folder.
-        self.settings.data_dir = if placing.dir == default_root() { String::new() } else { placing.dir.to_string_lossy().to_string() };
+        self.settings.data_dir = if dir == default_root() { String::new() } else { dir.to_string_lossy().to_string() };
         self.settings.data_dir_pending = false;
-        self.root = placing.dir;
+        self.root = dir;
         self.mcp.follow(&self.root);
         self.phones.follow(&self.root);
         // A folder carried over from another computer may hold what a start clears away.
@@ -141,22 +142,25 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The page: the app's name where the home page has it, and under it the folder, the way to another, and the
-    /// one button that goes on. Enter is that button.
+    /// The page: the app's name where the home page has it, and under it the folder and the button that goes on.
+    /// One button is filled at a time, the next thing to do: choosing a folder, then beginning. Enter is that one.
     pub(crate) fn render_placing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(placing) = self.placing.as_ref() else { return div().into_any_element() };
-        let path = placing.dir.display().to_string();
+        let chosen = placing.dir.is_some();
+        let path = placing.dir.as_ref().map(|dir| dir.display().to_string()).unwrap_or_default();
         // The end of a path says the most (the folder itself), so one too long for its box loses its middle.
-        let pick_label = t("选择其他文件夹…");
+        let pick_label = if chosen { t("选择其他文件夹…") } else { t("选择文件夹…") };
         let room = COLUMN_W.min(f32::from(window.viewport_size().width) - 80.) - ui::text_width(pick_label, text_px(13.), window) - PATH_TRIM;
         let shown = middle_cut(&ui::one_line(&path), |text| ui::text_width(text, text_px(13.), window) <= room);
         // What the folder is now says what the button will do with it (design 42: the line says what holds).
         let held = placing.held;
-        let state = if let Some(inside) = &placing.inside {
+        let state = if !chosen {
+            t("选好文件夹，才能开始使用。").to_string()
+        } else if let Some(inside) = &placing.inside {
             tf!("「{}」里还有别的东西，文献库放进其中新建的这个文件夹。", "“{}” holds other things, so the libraries go into this new folder inside it.", inside.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| inside.display().to_string()))
         } else if held > 0 {
             tn!("这个文件夹里已有 {n} 个文献库，会接着用。", "This folder already holds {n}; they are used as they are.", held, "library")
-        } else if placing.dir.is_dir() {
+        } else if placing.dir.as_ref().is_some_and(|dir| dir.is_dir()) {
             t("这个文件夹是空的。").to_string()
         } else {
             t("这个文件夹还不存在，开始使用时新建。").to_string()
@@ -182,10 +186,15 @@ impl Workspace {
                     .border_color(if placing.error.is_empty() { Theme::line_strong() } else { Theme::danger() })
                     .bg(Theme::bg_body())
                     .child(ui::icon("folder-open", 15., Theme::text_tertiary()))
-                    .child(div().flex_1().min_w_0().truncate().child(shown.clone()))
+                    .cursor_pointer()
+                    .on_click(self.on(Cmd::Place(Do::Pick), cx))
+                    .when(chosen, |d| d.child(div().flex_1().min_w_0().truncate().child(shown.clone())))
+                    .when(!chosen, |d| d.child(div().flex_1().min_w_0().truncate().text_color(Theme::text_placeholder()).child(t("还没有选择文件夹"))))
                     .when(shown != path, |d| d.tooltip(ui::tip(path.clone()))),
             )
-            .child(ui::secondary_button("place-pick", pick_label).on_click(self.on(Cmd::Place(Do::Pick), cx)));
+            .child(if chosen { ui::secondary_button("place-pick", pick_label) } else { ui::primary_button("place-pick", pick_label) }.on_click(self.on(Cmd::Place(Do::Pick), cx)));
+        // Not to be pressed before a folder was chosen, and drawn so: the filled button is then the one that chooses.
+        let begin = if chosen { ui::primary_button("place-use", t("开始使用")).on_click(self.on(Cmd::Place(Do::Use), cx)) } else { div().id("place-use").flex().flex_none().items_center().justify_center().h(text_px(32.)).px(px(14.)).rounded(px(8.)).border_1().border_color(Theme::line()).text_color(Theme::text_placeholder()).font_weight(FontWeight::MEDIUM).child(t("开始使用")) };
         let column = div()
             .flex()
             .flex_col()
@@ -193,7 +202,7 @@ impl Workspace {
             .max_w_full()
             .gap(px(12.))
             .child(div().text_size(text_px(15.)).font_weight(FontWeight::MEDIUM).child(t("文献库放在哪里？")))
-            .child(div().text_color(Theme::text_secondary()).child(t("文献、PDF、笔记和对话都保存在这个文件夹里，每个文献库是其中的一个子文件夹。文件留在你的电脑上。")))
+            .child(div().text_color(Theme::text_secondary()).child(t("选一个文件夹来存放文献库：文献、PDF、笔记和对话都保存在里面，每个文献库是其中的一个子文件夹。文件留在你的电脑上。")))
             .child(folder)
             .child(if placing.error.is_empty() { div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(state) } else { div().text_size(text_px(12.)).text_color(Theme::danger()).child(placing.error.clone()) })
             .child(
@@ -202,7 +211,7 @@ impl Workspace {
                     .items_center()
                     .gap(px(12.))
                     .pt(px(12.))
-                    .child(ui::primary_button("place-use", t("开始使用")).on_click(self.on(Cmd::Place(Do::Use), cx)))
+                    .child(begin)
                     .child(div().flex_1().min_w_0().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("以后可以在「设置 › 通用」里更改。"))),
             );
         div()
