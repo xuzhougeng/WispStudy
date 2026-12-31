@@ -16,6 +16,8 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The accent is one for the app while it draws: each window draws in its own library's (`windows.rs`).
         theme::set_accent(self.lib.as_ref().map_or("blue", |lib| lib.info.color.as_str()));
+        // A first start: where the libraries are kept is said before there is anything else to show (`place.rs`).
+        if self.placing() { return self.render_placing(window, cx) }
         self.filters_drawn = false;
         self.shelve_at.set(None);
         self.unshelved_tend(cx);
@@ -223,6 +225,7 @@ impl Render for Workspace {
             // The same while the middle button scrolls.
             .child(self.autoscroll.clone())
             .children(ui::window_controls(window))
+            .into_any_element()
     }
 }
 
@@ -353,7 +356,7 @@ impl Workspace {
         )
     }
 
-    fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
         if let crate::app::ToastKind::Passage(view) = toast.kind {
             if self.modal.is_some() || self.settings_view.is_some() { return None }

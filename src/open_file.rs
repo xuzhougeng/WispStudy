@@ -103,6 +103,8 @@ impl Workspace {
     /// window, a tab of it, and this window stays as it is (`reading.rs`). Several are put together on PDF 模式's page,
     /// wherever the window was, and the window comes to the front.
     pub(crate) fn open_handed(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        // A first start has not said yet where a file read would be kept: they wait for that (`place.rs`).
+        if self.place_holds(&paths) { return crate::background::come_front(self.first, window) }
         // A link among them is followed, the last if several came: each would put the window somewhere else.
         if let Some(target) = paths.iter().rev().find_map(|path| link_of(path)) { return self.open_link(target, window, cx) }
         let pdfs: Vec<PathBuf> = paths.into_iter().filter(|path| is_pdf(path)).collect();

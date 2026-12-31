@@ -417,7 +417,12 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
             loop {
-                let Ok(root) = this.update(cx, |this, _| this.root.clone()) else { break };
+                // Not before a first start has said where the libraries are kept (`place.rs`): there are none to look in.
+                let Ok(root) = this.update(cx, |this, _| (!this.placing()).then(|| this.root.clone())) else { break };
+                let Some(root) = root else {
+                    cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
+                    continue;
+                };
                 // One look at a time: the next waits for this one's runs to end.
                 let outcome = cx.background_executor().spawn(async move { tools::call(&root, "sync_searches", &serde_json::json!({}), &wisp_net::get_text, &wisp_net::download) }).await;
                 let alive = this.update(cx, |this, cx| {

@@ -186,6 +186,11 @@ pub fn list(root: &Path) -> Vec<LibraryInfo> {
     found
 }
 
+/// `root` holds a library, of any kind: asked before a folder is taken for one in use, without reading what it holds.
+pub fn any(root: &Path) -> bool {
+    std::fs::read_dir(root).is_ok_and(|entries| entries.flatten().any(|entry| entry.path().join(INFO_FILE).is_file()))
+}
+
 pub fn create(root: &Path, name: &str, topic: &str, color: &str) -> Result<LibraryInfo> {
     make(root, name, topic, color, false)
 }
