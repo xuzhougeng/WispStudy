@@ -57,7 +57,7 @@ impl Project {
         let mut files: Vec<(&str, &[u8])> = vec![(MAIN, self.tex.as_bytes())];
         if !self.bib.is_empty() { files.push((REFERENCES, self.bib.as_bytes())) }
         files.extend(self.pictures.iter().chain(&self.support).map(|(path, bytes)| (path.as_str(), bytes.as_slice())));
-        manuscript::stored_zip(&files)
+        manuscript::zipped(&files)
     }
 }
 
@@ -974,7 +974,8 @@ Thanks.
         assert_eq!((project.unknown, project.xelatex, project.left_out.len()), (1, false, 0));
         // The zip holds both files whole.
         let zip = project.zip();
-        assert!(zip.starts_with(b"PK") && zip.windows(project.tex.len()).any(|part| part == project.tex.as_bytes()) && zip.windows(14).any(|name| name == b"references.bib"));
+        let read = crate::docx::Zip::read(&zip).unwrap();
+        assert!(zip.starts_with(b"PK") && read.text(MAIN).unwrap() == project.tex && read.has(REFERENCES));
     }
 
     #[test]

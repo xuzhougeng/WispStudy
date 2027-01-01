@@ -109,10 +109,19 @@ impl Zip {
         Ok(self.get(name)?.map(|bytes| String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string()).unwrap_or_default())
     }
 
-    /// Put an entry in, or another content in its place.
+    /// Put an entry in, or another content in its place: packed, where that makes it smaller.
     pub fn set(&mut self, name: &str, data: &[u8]) {
         let mut packer = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
         let packed = packer.write_all(data).and_then(|_| packer.finish()).ok().filter(|packed| packed.len() < data.len());
+        self.put(name, data, packed)
+    }
+
+    /// Put an entry in as it is: for what is packed by its own kind (a picture), where trying once more is time for nothing.
+    pub(crate) fn set_bare(&mut self, name: &str, data: &[u8]) {
+        self.put(name, data, None)
+    }
+
+    fn put(&mut self, name: &str, data: &[u8], packed: Option<Vec<u8>>) {
         let entry = Entry { name: name.to_string(), method: if packed.is_some() { 8 } else { 0 }, crc: crc32(data), size: data.len() as u32, data: packed.unwrap_or_else(|| data.to_vec()) };
         match self.entries.iter_mut().find(|entry| entry.name == name) {
             Some(found) => *found = entry,
