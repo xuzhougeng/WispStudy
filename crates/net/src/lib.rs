@@ -95,12 +95,31 @@ fn contact() -> Contact {
 /// model profile): an address of its own, `direct` for none at all, or empty
 /// for the global one, which when empty too is the environment's.
 fn proxy_for(own: &str) -> Result<Option<ureq::Proxy>, String> {
+    let global = PROXY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    route(own, &global)
+}
+
+/// The names this computer answers to itself by: a model, an MCP server or a relay running here.
+const HERE: [&str; 5] = ["localhost", ".localhost", "127.0.0.1", "::1", "[::1]"];
+
+/// `proxy_for`, the global proxy given. The global one is the way out to the network, so a request to this computer
+/// itself (`HERE`) does not take it: a proxy that sends everything on to a server elsewhere would look for the local
+/// model there. A service's own address is what the person said of that service, and is taken whatever it asks; the
+/// environment's proxy has its own say in `NO_PROXY`.
+fn route(own: &str, global: &str) -> Result<Option<ureq::Proxy>, String> {
     let own = own.trim();
     if own.eq_ignore_ascii_case("direct") { return Ok(None) }
-    let global = PROXY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-    let address = if own.is_empty() { global.as_str() } else { own };
+    let address = if own.is_empty() { global } else { own };
     if address.is_empty() { return Ok(ureq::Proxy::try_from_env()) }
-    ureq::Proxy::new(address).map(Some).map_err(|err| format!("代理地址 {address} 无法使用：{err}"))
+    let unusable = |err: ureq::Error| format!("代理地址 {address} 无法使用：{err}");
+    let proxy = ureq::Proxy::new(address).map_err(unusable)?;
+    if !own.is_empty() { return Ok(Some(proxy)) }
+    // The same proxy, said again part by part: only so can it be told what not to take.
+    let mut sparing = ureq::Proxy::builder(proxy.protocol()).host(proxy.host()).port(proxy.port()).resolve_target(proxy.resolve_target());
+    if let Some(name) = proxy.username() { sparing = sparing.username(name) }
+    if let Some(password) = proxy.password() { sparing = sparing.password(password) }
+    for name in HERE { sparing = sparing.no_proxy(name) }
+    sparing.build().map(Some).map_err(unusable)
 }
 
 fn agent(overall: Option<Duration>, proxy: &str) -> Result<ureq::Agent, String> {
@@ -1205,6 +1224,30 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
         let (base, direct) = serve("HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\n%PDF");
         assert_eq!(sources::for_fulltext(|| download(&format!("{base}/b.pdf"))).as_deref(), Ok(&b"%PDF"[..]));
         assert!(direct.join().unwrap().starts_with("GET /b.pdf "));
+    }
+
+    /// The global proxy is the way out to the network: what is asked of this computer itself does not take it.
+    #[test]
+    fn this_computer_is_not_asked_through_the_global_proxy() {
+        let spared = |proxy: &ureq::Proxy, url: &str| proxy.is_no_proxy(&url.parse::<ureq::http::Uri>().unwrap());
+        // The proxy that was written, whatever it was written with.
+        let global = route("", "socks5://ann:p%40ss@10.0.0.2:1081").unwrap().unwrap();
+        assert_eq!((global.protocol(), global.host(), global.port(), global.username(), global.password()), (ureq::ProxyProtocol::Socks5, "10.0.0.2", 1081, Some("ann"), Some("p@ss")));
+        for here in ["http://localhost:11434/v1", "http://LOCALHOST/", "http://127.0.0.1:8787/v1/chat/completions", "http://[::1]:4880/", "https://wisp.localhost/mcp"] { assert!(spared(&global, here), "{here}") }
+        for there in ["https://api.example.com/v1", "http://192.168.1.5:11434/v1", "http://localhost.example.com/", "http://mylocalhost/"] { assert!(!spared(&global, there), "{there}") }
+        // A service's own proxy takes whatever the service asks; `direct` and an address that is none are what they were.
+        let own = route("http://10.0.0.2:8080", "socks5://10.0.0.3:1081").unwrap().unwrap();
+        assert!((own.host(), own.port()) == ("10.0.0.2", 8080) && !spared(&own, "http://localhost:11434/v1"));
+        assert!(route("direct", "http://10.0.0.2:8080").unwrap().is_none());
+        assert!(route("", "ftp://10.0.0.2:21").unwrap_err().starts_with("代理地址 ftp://10.0.0.2:21 无法使用"));
+
+        // Asked for real: the proxy's port has nobody behind it, and the model on this computer answers all the same.
+        let gone = format!("http://{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
+        let (base, server) = serve("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(20))).proxy(route("", &gone).unwrap()).build().into();
+        let answer = agent.get(format!("{base}/v1/models")).call().map_err(|err| err.to_string()).and_then(|mut response| response.body_mut().read_to_string().map_err(|err| err.to_string()));
+        assert_eq!(answer.as_deref(), Ok("ok"));
+        assert!(server.join().unwrap().starts_with("GET /v1/models "));
     }
 
     /// A profile's own proxy takes its request; `direct` and a bad address are what they say.
