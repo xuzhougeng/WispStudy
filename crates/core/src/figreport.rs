@@ -176,7 +176,7 @@ fn readme(name: &str) -> String {
 pub fn zip(report: &Report, pdf: &[u8]) -> Vec<u8> {
     let figures = serde_json::to_vec_pretty(&json(report, pdf)).unwrap_or_default();
     let readme = readme(report.name);
-    crate::manuscript::stored_zip(&[(report.name, pdf), ("figures.json", &figures), ("README.txt", readme.as_bytes())])
+    crate::manuscript::zipped(&[(report.name, pdf), ("figures.json", &figures), ("README.txt", readme.as_bytes())])
 }
 
 #[cfg(test)]

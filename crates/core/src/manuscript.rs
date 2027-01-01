@@ -1366,8 +1366,8 @@ pub(crate) fn xml_escape(text: &str) -> String {
 
 /// The manuscript as a Word document (.docx): a title, a Heading 1 for
 /// each section, a paragraph for each line, a table for the lines of one
-/// (`word_table`). Written by hand, with the zip entries stored: Word reads
-/// a docx without compression.
+/// (`word_table`). Written by hand, its parts packed as Word packs them
+/// (`zipped`).
 pub fn docx(manuscript: &Manuscript) -> Vec<u8> {
     let read = in_markdown(manuscript);
     let manuscript = &*read;
@@ -1544,7 +1544,7 @@ pub(crate) fn word_file(body: &str, language: &str, layout: Layout) -> Vec<u8> {
     let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/></Types>";
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
     let document_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rIdFooter\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/></Relationships>";
-    stored_zip(&[("[Content_Types].xml", content_types.as_bytes()), ("_rels/.rels", rels.as_bytes()), ("word/document.xml", document.as_bytes()), ("word/_rels/document.xml.rels", document_rels.as_bytes()), ("word/styles.xml", styles.as_bytes()), ("word/footer1.xml", footer.as_bytes())])
+    zipped(&[("[Content_Types].xml", content_types.as_bytes()), ("_rels/.rels", rels.as_bytes()), ("word/document.xml", document.as_bytes()), ("word/_rels/document.xml.rels", document_rels.as_bytes()), ("word/styles.xml", styles.as_bytes()), ("word/footer1.xml", footer.as_bytes())])
 }
 
 pub(crate) fn crc32(data: &[u8]) -> u32 {
@@ -1556,37 +1556,17 @@ pub(crate) fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// A zip archive of these files, stored without compression.
-pub(crate) fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let (mut out, mut central) = (Vec::new(), Vec::new());
-    let u16le = |v: &mut Vec<u8>, n: u16| v.extend_from_slice(&n.to_le_bytes());
-    let u32le = |v: &mut Vec<u8>, n: u32| v.extend_from_slice(&n.to_le_bytes());
+/// The files packed by their own kind, by the end of their names: packing one again takes time and gains nothing.
+const PACKED: [&str; 8] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp3", ".m4a", ".mp4"];
+
+/// A zip archive of these files, each packed (Deflate) where that makes it smaller: the XML of a Word or PowerPoint
+/// file is a fifth to a tenth of its size so, which is how Word writes one itself.
+pub(crate) fn zipped(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = crate::docx::Zip::default();
     for (name, data) in files {
-        let (offset, crc, size) = (out.len() as u32, crc32(data), data.len() as u32);
-        // Local header: version 2.0, UTF-8 names (bit 11), stored, 1980-01-01.
-        u32le(&mut out, 0x0403_4b50);
-        for n in [20, 0x0800, 0, 0, 0x21] { u16le(&mut out, n) }
-        for n in [crc, size, size] { u32le(&mut out, n) }
-        u16le(&mut out, name.len() as u16);
-        u16le(&mut out, 0);
-        out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(data);
-        u32le(&mut central, 0x0201_4b50);
-        for n in [20, 20, 0x0800, 0, 0, 0x21] { u16le(&mut central, n) }
-        for n in [crc, size, size] { u32le(&mut central, n) }
-        for n in [name.len() as u16, 0, 0, 0, 0] { u16le(&mut central, n) }
-        u32le(&mut central, 0);
-        u32le(&mut central, offset);
-        central.extend_from_slice(name.as_bytes());
+        if PACKED.iter().any(|end| name.to_ascii_lowercase().ends_with(end)) { zip.set_bare(name, data) } else { zip.set(name, data) }
     }
-    let (start, length) = (out.len() as u32, central.len() as u32);
-    out.extend_from_slice(&central);
-    u32le(&mut out, 0x0605_4b50);
-    for n in [0, 0, files.len() as u16, files.len() as u16] { u16le(&mut out, n) }
-    u32le(&mut out, length);
-    u32le(&mut out, start);
-    u16le(&mut out, 0);
-    out
+    zip.write()
 }
 
 // ---- starting from a file
@@ -4099,6 +4079,12 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    /// A written archive as the words it holds, each part after its name: in the file itself they are packed.
+    fn parts(bytes: &[u8]) -> String {
+        let zip = crate::docx::Zip::read(bytes).unwrap();
+        zip.names().map(|name| format!("{name}\n{}\n", zip.text(name).unwrap())).collect()
+    }
+
     #[test]
     fn a_table_to_begin_with_goes_in_beside_the_tables_there_are() {
         for language in ["zh", "en"] {
@@ -4355,7 +4341,7 @@ mod tests {
         assert_eq!(section_markdown("# A\n## B\n### C", 1), "## A\n\n## B\n\n### C");
         let manuscript = Manuscript { title: "T".into(), sections: vec![section("Methods", 1, "## Plants\n\nSown.\n\n### Soil\n\nLoam.")], ..Default::default() };
         assert_eq!(markdown(&manuscript), "# T\n\n## Methods\n\n### Plants\n\nSown.\n\n#### Soil\n\nLoam.\n");
-        let xml = String::from_utf8_lossy(&docx(&manuscript)).to_string();
+        let xml = parts(&docx(&manuscript));
         for (style, text) in [("Heading1", "Methods"), ("Heading2", "Plants"), ("Heading3", "Soil")] {
             assert!(xml.contains(&format!("<w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{text}<")), "{style} {text}");
         }
@@ -4567,7 +4553,7 @@ mod tests {
         let manuscript = Manuscript { title: "T".into(), sections: vec![section("Methods", 1, ""), section("Cell culture", 2, "Cells grew.\n\n# Media\n\nDMEM."), section("Unwritten", 2, ""), section("Imaging", 2, ""), section("Confocal", 3, "Zeiss.")], ..Default::default() };
         let written = markdown(&manuscript);
         assert_eq!(written, "# T\n\n## Methods\n\n### Cell culture\n\nCells grew.\n\n#### Media\n\nDMEM.\n\n### Imaging\n\n#### Confocal\n\nZeiss.\n");
-        let xml = String::from_utf8_lossy(&docx(&manuscript)).to_string();
+        let xml = parts(&docx(&manuscript));
         for (style, text) in [("Heading1", "Methods"), ("Heading2", "Cell culture"), ("Heading3", "Media"), ("Heading2", "Imaging"), ("Heading3", "Confocal")] {
             assert!(xml.contains(&format!("<w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{text}<")), "{style} {text}");
         }
@@ -4978,7 +4964,7 @@ mod tests {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         let bytes = docx(&sample());
         assert_eq!(&bytes[..4], b"PK\x03\x04");
-        let text = String::from_utf8_lossy(&bytes);
+        let text = parts(&bytes);
         assert!(text.contains("word/document.xml") && text.contains("[Content_Types].xml"));
         assert!(text.contains("Roots &amp; &lt;shoots&gt;"));
         assert!(text.contains("<w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Results"));
@@ -4990,13 +4976,26 @@ mod tests {
     }
 
     #[test]
+    fn a_written_archive_is_packed() {
+        let words = "<w:p><w:r><w:t>Roots grow toward water.</w:t></w:r></w:p>".repeat(200);
+        let picture: Vec<u8> = (0..4000u32).map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+        let bytes = zipped(&[("word/document.xml", words.as_bytes()), ("word/media/image1.PNG", &picture), ("tiny.txt", b"a")]);
+        let read = crate::docx::Zip::read(&bytes).unwrap();
+        // Read back whole, whichever way each was put in.
+        assert_eq!((read.get("word/document.xml").unwrap().as_deref(), read.get("word/media/image1.PNG").unwrap().as_deref(), read.text("tiny.txt").unwrap().as_str()), (Some(words.as_bytes()), Some(&picture[..]), "a"));
+        // The words take a small part of what they were; a picture, and what packing would only lengthen, are as they came.
+        assert!(bytes.len() < words.len() / 5 + picture.len() + 400, "{}", bytes.len());
+        assert_eq!((read.packed("word/media/image1.PNG"), read.packed("tiny.txt")), (picture.len(), 1));
+    }
+
+    #[test]
     fn markdown_written_in_a_section_is_exported_as_markdown_and_as_formatting() {
         let section = Section { name: "Results".into(), kind: "results".into(), body: "# Roots\nThey **grew** fast.\n- one\n- two\n\n```\nlet x = 1;\n\nlet y = 2;\n```\n---".into(), ..Default::default() };
         let manuscript = Manuscript { title: "T".into(), sections: vec![section], ..Default::default() };
         // The heading goes under the section's; a list and code keep their lines together.
         assert_eq!(markdown(&manuscript), "# T\n\n## Results\n\n### Roots\n\nThey **grew** fast.\n\n- one\n- two\n\n```\nlet x = 1;\n\nlet y = 2;\n```\n\n---\n");
         assert_eq!(plain_text(&manuscript), "T\n\nResults\n\nRoots\n\nThey grew fast.\n\n• one\n\n• two\n\n```\n\nlet x = 1;\n\nlet y = 2;\n\n```\n");
-        let text = String::from_utf8_lossy(&docx(&manuscript)).to_string();
+        let text = parts(&docx(&manuscript));
         assert!(text.contains("<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Roots</w:t></w:r></w:p>"));
         assert!(text.contains("<w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">grew</w:t></w:r>"));
         assert!(!text.contains("**") && !text.contains("---"));
@@ -5287,7 +5286,7 @@ mod tests {
         let raised = docx::Zip::read(&store.manuscript_word(&now, &[], false, "Xu", nature).unwrap().0.bytes).unwrap().text("word/document.xml").unwrap();
         assert!(raised[raised.find("<w:tbl>").unwrap()..raised.find("</w:tbl>").unwrap()].contains(r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t xml:space="preserve">1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#), "{raised}");
         // The document made without a library says the table too, its citations as written; two tables stay two, and none ends the document.
-        let alone = String::from_utf8_lossy(&docx(&Manuscript { title: "T".into(), sections: vec![Section { name: "Results".into(), body: format!("{body}\n| a | b |\n|---|---|\n\n| c | d |\n|---|---|"), ..Default::default() }], ..Default::default() })).to_string();
+        let alone = parts(&docx(&Manuscript { title: "T".into(), sections: vec![Section { name: "Results".into(), body: format!("{body}\n| a | b |\n|---|---|\n\n| c | d |\n|---|---|"), ..Default::default() }], ..Default::default() }));
         assert!(alone.matches("<w:tbl>").count() == 3 && alone.contains("[@Zhang2024]") && alone.contains("</w:tbl><w:p/><w:tbl>") && alone.contains("</w:tbl><w:p/><w:sectPr>") && !alone.contains("| a"), "{alone}");
     }
 

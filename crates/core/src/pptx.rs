@@ -1,5 +1,5 @@
 //! Slides (.pptx), written by hand the way `manuscript::docx` writes a Word
-//! file: a zip of XML parts, stored without compression.
+//! file: a zip of XML parts, packed where that makes them smaller.
 //!
 //! A deck is a title and slides; a slide is a title, a few points (two
 //! levels), a picture, a caption, a line saying where it is from and notes
@@ -24,7 +24,7 @@
 //! in the places that file's layouts have for a title and a text (`Stage`),
 //! saying sizes and frames and leaving colours, fonts and bullets to it.
 
-use crate::manuscript::{crc32, stored_zip, xml_escape as escape};
+use crate::manuscript::{crc32, xml_escape as escape, zipped};
 use crate::markdown;
 use anyhow::{Result, bail};
 
@@ -977,7 +977,7 @@ fn package(deck: &Deck, pages: Vec<Page>, wide: f32, high: f32) -> Written {
     let mut all: Vec<(&str, &[u8])> = vec![("[Content_Types].xml", content_types.as_bytes())];
     all.extend(files.iter().chain(&made.files).map(|(name, bytes)| (name.as_str(), bytes.as_slice())));
     all.extend(made.media.iter().map(|(name, bytes)| (name.as_str(), *bytes)));
-    written(stored_zip(&all), &pages)
+    written(zipped(&all), &pages)
 }
 
 /// The deck as a .pptx file that stands on the masters and layouts of another: the reference's background, colours,

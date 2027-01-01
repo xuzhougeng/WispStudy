@@ -359,18 +359,28 @@ fn script_string(html: &str, name: &str) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
+/// The elements whose content is none of a page's words: a program, a style sheet, what stands in where scripts do not run.
+const UNREAD: [&str; 4] = ["script", "style", "noscript", "template"];
+
 /// The text of a piece of HTML, a paragraph a line: tags dropped, the blocks they close made line ends, entities read.
+/// What a script or a style sheet holds is left out, and a comment, as a browser leaves them out: to the tag that
+/// closes each, or to the end where none does.
 fn text_of(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
     let mut out = String::new();
-    let mut rest = html;
-    while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        let Some(end) = rest[at..].find('>') else { rest = ""; break };
-        let tag = rest[at + 1..at + end].trim_start_matches('/').split([' ', '\n', '\t', '/']).next().unwrap_or_default().to_ascii_lowercase();
-        if ["p", "br", "div", "section", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "blockquote"].contains(&tag.as_str()) { out.push('\n') }
-        rest = &rest[at + end + 1..];
+    let mut from = 0;
+    while let Some(at) = html[from..].find('<').map(|at| from + at) {
+        out.push_str(&html[from..at]);
+        // A comment ends at its own mark, whatever stands in it.
+        if html[at..].starts_with("<!--") { from = html[at..].find("-->").map_or(html.len(), |end| at + end + 3); continue }
+        let Some(end) = html[at..].find('>').map(|end| at + end) else { from = html.len(); break };
+        let closing = html[at + 1..].starts_with('/');
+        let tag = lower[at + 1..end].trim_start_matches('/').split([' ', '\n', '\r', '\t', '/']).next().unwrap_or_default();
+        if ["p", "br", "div", "section", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "blockquote"].contains(&tag) { out.push('\n') }
+        from = end + 1;
+        if !closing && UNREAD.contains(&tag) { from = lower[from..].find(&format!("</{tag}")).map_or(html.len(), |close| from + close) }
     }
-    out.push_str(rest);
+    out.push_str(&html[from..]);
     let read = entities(&out);
     let mut lines: Vec<String> = vec![];
     for line in read.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")) {
@@ -505,5 +515,17 @@ mod tests {
         // No tags: the title, the host and the body.
         let bare = article("<html><head><title>Plain</title></head><body><p>Words.</p></body></html>", "https://www.example.com/a");
         assert_eq!((bare.title.as_str(), bare.site.as_str(), bare.text.as_str()), ("Plain", "example.com", "Words."));
+    }
+
+    #[test]
+    fn what_a_page_runs_and_is_styled_by_is_none_of_its_text() {
+        let page = r#"<html><body><article><h1>Roots</h1>
+            <script type="text/javascript">if (a < b) { track("<p>not a paragraph</p>") }</script>
+            <STYLE>p > a { color: red }</STYLE><p>They grow <!-- a note > with a mark --> toward water.</p>
+            <noscript><p>Please turn JavaScript on.</p></noscript><template><p>a row to be</p></template>
+            <p>A &lt;script&gt; is named here.</p><script>window.data = {"text": "never closed"}</article></body></html>"#;
+        assert_eq!(article(page, "https://lab.example.org/post/2").text, "Roots\nThey grow toward water.\nA <script> is named here.");
+        // A tag that only begins like one of those is read as any other.
+        assert_eq!(text_of("<scripted>kept</scripted><p>and <styles>this</styles></p>"), "kept\nand this");
     }
 }

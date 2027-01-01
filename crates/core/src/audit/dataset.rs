@@ -99,7 +99,7 @@ pub fn zip(run: &Picturing, app: &str, read: impl Fn(&str) -> Result<Vec<u8>, St
     let pictures = run.figures.iter().map(|figure| Ok((format!("images/{}", picture_name(run, &figure.picture)), read(&figure.picture)?))).collect::<Result<Vec<_>, String>>()?;
     let mut parts: Vec<(&str, &[u8])> = vec![("annotations.json", &frames), ("README.txt", README.as_bytes())];
     parts.extend(pictures.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())));
-    Ok(crate::manuscript::stored_zip(&parts))
+    Ok(crate::manuscript::zipped(&parts))
 }
 
 #[cfg(test)]
