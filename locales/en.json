@@ -2110,7 +2110,7 @@
   "核对全文": "Verify all",
   "/verify 已保存的各节正文": "/verify the saved sections",
   "已纳入的文献都有按当前目标的建议了。": "Every included paper already has a suggestion under the current criteria.",
-  "检索或共享带来的新文献会先出现在这里。要收得更紧：先改上面的筛选目标，再在已纳入的文献里继续筛。": "New papers from searches or sharing appear here first. To narrow further, change the criteria above, then screen within the included papers.",
+  "要再筛一级，就在这里写上新的条件；助手只读已纳入的文献": "To screen once more, add the new condition here; only included papers are read",
   "你自己加进来的文献（导入的文库、PDF、DOI）直接算作纳入，检索或共享带来的才先到这里等你判断。加进来的本来就是要筛的检索结果（比如从数据库下载的题录）时，把它们放进筛选。": "Papers you add yourself (an imported library, PDFs, a DOI) are included as they come in; only what a search or sharing brings waits here first. If what you added was itself search results to screen (records downloaded from a database), send them to screening.",
   "放进筛选": "Sent to screening",
   "清空回收站？": "Empty the trash?",

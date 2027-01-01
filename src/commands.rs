@@ -809,6 +809,8 @@ pub enum Cmd {
     /// The assistant asked again about the papers already decided, against the goal as it is now;
     /// with `true`, only about the included ones (继续筛: the next, tighter round of the funnel).
     ScreenRecheck(bool),
+    /// 继续筛 with no new goal yet: to the field the next level's condition is written in.
+    ScreenNextLevel,
     /// Move the papers judged irrelevant to the trash, after asking.
     AskTrashUnincluded,
     /// 下一轮: the papers left as 不确定 wait for a decision again.
@@ -2918,6 +2920,7 @@ impl Workspace {
             }
             Cmd::ScreenStart => self.screen_start("pending", None, cx),
             Cmd::ScreenRecheck(included) => self.screen_start(if included { "included" } else { "decided" }, None, cx),
+            Cmd::ScreenNextLevel => self.screen_next_level(window, cx),
             Cmd::AskTrashUnincluded => {
                 let Some(lib) = self.lib.as_ref() else { return };
                 let ids = lib.unincluded();

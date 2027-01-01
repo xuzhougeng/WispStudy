@@ -28,8 +28,9 @@ pub struct Screen {
     pub failed: usize,
     /// Failures since the last answer that could be used.
     streak: usize,
-    /// The model the run was started with.
-    pub model: String,
+    /// The model the run was started with. It reads the run to its end: another one chosen meanwhile (under a
+    /// conversation's box, in 设置) is for the next run.
+    pub with: ai::Profile,
     /// Which part of the queue is on show: a suggested verdict, `none` for the papers without a suggestion, empty for all.
     pub filter: String,
     pub error: String,
@@ -90,7 +91,7 @@ impl Screen {
     pub(crate) fn new(criteria: &str, cx: &mut App) -> Screen {
         let criteria = cx.new(|cx| TextInput::new("例如：只收以人类样本做单细胞测序的原始研究；综述、方法学文章不收。留空则按文献库的主题判断。", cx).multiline(3).with_text(criteria));
         let titles_find = cx.new(|cx| TextInput::new("题目里有这些词", cx));
-        Screen { criteria, todo: vec![], reading: vec![], total: 0, done: 0, failed: 0, streak: 0, model: String::new(), filter: String::new(), error: String::new(), run: 0, mode: ScreenMode::Batch, round: Round::default(), confirm: Confirming::default(), titles: Default::default(), titles_find, titles_scroll: UniformListScrollHandle::new(), learn: Default::default(), confirmed: None, standing: Default::default(), open: None, steps: vec![], rail_scroll: UniformListScrollHandle::new(), confirm_scroll: UniformListScrollHandle::new(), paper_scroll: ScrollHandle::new() }
+        Screen { criteria, todo: vec![], reading: vec![], total: 0, done: 0, failed: 0, streak: 0, with: ai::Profile::default(), filter: String::new(), error: String::new(), run: 0, mode: ScreenMode::Batch, round: Round::default(), confirm: Confirming::default(), titles: Default::default(), titles_find, titles_scroll: UniformListScrollHandle::new(), learn: Default::default(), confirmed: None, standing: Default::default(), open: None, steps: vec![], rail_scroll: UniformListScrollHandle::new(), confirm_scroll: UniformListScrollHandle::new(), paper_scroll: ScrollHandle::new() }
     }
 
     /// Whether the assistant is working through the papers right now.
@@ -226,12 +227,23 @@ impl Workspace {
         screen.run += 1;
         (screen.total, screen.done, screen.failed, screen.streak, screen.todo) = (todo.len(), 0, 0, 0, todo);
         screen.reading.clear();
-        screen.model = profile.labelled();
+        screen.with = profile;
         let run = screen.run;
         for _ in 0..workers {
             self.screen_next(run, cx);
         }
         cx.notify();
+    }
+
+    /// 继续筛 before its goal is written: the caret goes to the end of 筛选目标, where the next level's condition is added.
+    /// The button that led here starts the run once the goal is another one.
+    pub(crate) fn screen_next_level(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        lib.screen.criteria.update(cx, |input, cx| {
+            let end = input.text().len();
+            input.select_range(end..end, cx);
+            input.focus(window);
+        });
     }
 
     /// 下一轮: every paper left as 不确定 waits for a decision again, as one write of 筛选记录 that Z takes back whole.
@@ -273,8 +285,8 @@ impl Workspace {
     /// the answer is in. A paper without a usable answer is counted and
     /// left waiting; several of them in a row end the run.
     fn screen_next(&mut self, run: u64, cx: &mut Context<Self>) {
-        let profile = self.settings.profile_for_or_default(Task::Screen);
         let Some(lib) = self.lib.as_mut().filter(|l| l.screen.run == run) else { return };
+        let profile = lib.screen.with.clone();
         let Some(id) = lib.screen.todo.pop() else { return };
         // A paper that left the library meanwhile is done with, so the run still ends at its total.
         let Some(paper) = lib.paper(&id).cloned() else {

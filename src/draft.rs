@@ -844,7 +844,7 @@ impl Workspace {
                     .children(self.voice_control("home-voice".into(), crate::mention::Place::Home, cx))
                     .child(send),
             );
-        let model_button = self.model_button("home-model".into(), &model, cx);
+        let model_button = self.model_button("home-model".into(), wisp_core::settings::Task::Chat, &model, cx);
         let effort_button = self.effort_button("home-effort".into(), crate::mention::Place::Home, &profile.effort, cx);
         let shelved = !self.settings.shelf(&self.libraries).is_empty();
         let starts = self.render_starts(shelved, window, cx);

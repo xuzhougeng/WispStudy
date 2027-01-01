@@ -15,6 +15,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::time::Duration;
 use wisp_core::model::{Paper, SCREENINGS};
 use wisp_core::screening;
+use wisp_core::settings::Task;
 use wisp_core::store::Suggestion;
 
 /// The rows drawn at most: a longer queue is worked off from the top.
@@ -124,6 +125,9 @@ impl Workspace {
         let (waiting, unchecked) = (pending - suggested, standing.unchecked);
         // 继续筛: the included papers not yet asked about under the goal as it is now.
         let narrowing = standing.narrowing;
+        // With nothing waiting, the next level of the funnel takes the place of 让助手判断, which has nothing to read: under
+        // another goal it starts the run (`narrowing`), before that it leads to the goal, where the level is written (`leveling`).
+        let leveling = standing.queue.is_empty() && !screen.running() && narrowing == 0 && standing.included > 0;
         let unincluded = lib.unincluded().len();
         // 不确定: decided for now, and the next round's. Those the assistant sees otherwise are in the queue already.
         let uncertain = lib.uncertain().len();
@@ -151,6 +155,11 @@ impl Workspace {
         // A run that is over leads on to confirming what it suggested.
         let next = (confirming > 0 && !screen.running() && screen.total > 0).then(|| div().id("screen-run-confirm").flex().flex_none().items_center().gap(px(2.)).cursor_pointer().text_size(text_px(12.)).text_color(Theme::accent()).hover(|s| s.underline()).on_click(self.on(Cmd::ScreenMode(ScreenMode::Confirm), cx)).child(t("助手读完了，去确认它的建议")).child(ui::icon("chevron-right", 13., Theme::accent())));
         let configured = self.screen_configured();
+        let next_level = pending == 0 && confirm.is_none() && narrowing > 0 && screening::next_level(&lib.rounds, &lib.info.criteria);
+        // The model that is about to read, by the buttons that have it read; a run under way names its own (`render_screen_run`).
+        // One without a key is named too while another has one: the menu is then the nearest way out.
+        let pickable = configured || self.settings.profiles().iter().any(|profile| !profile.key().is_empty());
+        let model = (!screen.running() && pickable && (waiting > 0 || standing.unchecked > 0)).then(|| self.settings.profile_for(Task::Screen)).flatten().map(|profile| self.model_button("screen-model".into(), Task::Screen, &profile.title(), cx).text_size(text_px(12.)));
         let mut status = if pending == 0 { t("没有待判断的文献。").to_string() } else { tf!("待判断 {pending} 篇，其中 {suggested} 篇已有按当前目标的建议。", "{pending} pending papers, {suggested} with suggestions under the current criteria.") };
         // What a search brought in waits here, outside the list, until it is decided.
         let inbox = lib.inbox.iter().filter(|p| p.screening == "pending").count();
@@ -195,7 +204,7 @@ impl Workspace {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(div().flex().items_baseline().gap(px(8.)).child(div().flex_none().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).child(t("筛选目标"))).child(ui::hint("criteria-hint", t("随时可以换一个目标：已有的建议会标为「按旧目标」，再让助手按新目标判断一遍；已判断的文献也可以复核，你的判断不会被改动。"))).child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if lib.info.criteria.is_empty() && !lib.info.topic.trim().is_empty() { tf!("留空时按主题判断：{}", "Leave blank to use the topic: {}", lib.info.topic.trim()) } else { t("什么样的文献应当收进这个文献库").to_string() })))
+                            .child(div().flex().items_baseline().gap(px(8.)).child(div().flex_none().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).child(t("筛选目标"))).child(ui::hint("criteria-hint", t("随时可以换一个目标：已有的建议会标为「按旧目标」，再让助手按新目标判断一遍；已判断的文献也可以复核，你的判断不会被改动。"))).child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if leveling { t("要再筛一级，就在这里写上新的条件；助手只读已纳入的文献").to_string() } else if lib.info.criteria.is_empty() && !lib.info.topic.trim().is_empty() { tf!("留空时按主题判断：{}", "Leave blank to use the topic: {}", lib.info.topic.trim()) } else { t("什么样的文献应当收进这个文献库").to_string() })))
                             .child(ui::field(&screen.criteria, window, cx))
                             .children(self.render_screen_history(cx)),
                     )
@@ -209,19 +218,28 @@ impl Workspace {
                             .when(!configured, |d| d.child(self.screen_setup_button(cx)))
                             // With papers still waiting, the next round is one quiet step away; with none, it is what comes next (below).
                             .when(!screen.running() && uncertain > 0 && pending > 0, |d| d.child(ui::ghost_button("screen-next-round", None, Some(tf!("现在就看不确定的 {uncertain} 篇", "Bring the {uncertain} uncertain back now").into())).on_click(self.on(Cmd::ScreenNextRound, cx))))
+                            .children(model)
                             // The decided papers looked at again against the goal as it is now; only those seen otherwise come back.
                             // Where they are all included ones (a library the person brought in, nothing judged yet), that
                             // is 继续筛 under another name, and one button says it.
                             .when(!screen.running() && unchecked > narrowing, |d| d.child(ui::secondary_button("screen-recheck", tf!("复核已判断的 {unchecked} 篇", "Review {unchecked} screened papers")).on_click(self.on(Cmd::ScreenRecheck(false), cx))))
                             // The next round of the funnel: only the included papers, against the goal as it is now.
-                            .when(!screen.running() && narrowing > 0, |d| d.child(ui::secondary_button("screen-narrow", tf!("在已纳入的 {narrowing} 篇里继续筛", "Screen within {narrowing} included papers")).on_click(self.on(Cmd::ScreenRecheck(true), cx))))
-                            .child(if screen.running() {
-                                ui::secondary_button("screen-stop", t("停止")).on_click(self.on(Cmd::ScreenStop, cx))
+                            // Under a goal that changed it is the step that comes next, and the page's one solid button.
+                            .when(!screen.running() && narrowing > 0, |d| {
+                                let text = tn!("在已纳入的 {n} 篇里继续筛", "Screen within {n}", narrowing, "included paper");
+                                d.child(if next_level { ui::primary_button("screen-narrow", text) } else { ui::secondary_button("screen-narrow", text) }.on_click(self.on(Cmd::ScreenRecheck(true), cx)))
+                            })
+                            .when(leveling, |d| d.child(ui::secondary_button("screen-level", tn!("在已纳入的 {n} 篇里继续筛…", "Screen within {n}…", standing.included, "included paper")).on_click(self.on(Cmd::ScreenNextLevel, cx))))
+                            .children(if screen.running() {
+                                Some(ui::secondary_button("screen-stop", t("停止")).on_click(self.on(Cmd::ScreenStop, cx)))
+                            } else if pending == 0 && standing.included > 0 {
+                                // Nothing for it to read: what comes next is a level of the funnel, or confirming.
+                                None
                             } else if waiting == 0 && confirm.is_some() {
                                 // Everything waiting has a suggestion: asking again is no longer the thing to do.
-                                ui::secondary_button("screen-start", start).opacity(0.5).on_click(self.on(Cmd::ScreenStart, cx))
+                                Some(ui::secondary_button("screen-start", start).opacity(0.5).on_click(self.on(Cmd::ScreenStart, cx)))
                             } else {
-                                ui::primary_button("screen-start", start).when(waiting == 0, |d| d.opacity(0.5)).on_click(self.on(Cmd::ScreenStart, cx))
+                                Some(ui::primary_button("screen-start", start).when(waiting == 0, |d| d.opacity(0.5)).on_click(self.on(Cmd::ScreenStart, cx)))
                             })
                             .children(confirm),
                     )
@@ -233,8 +251,12 @@ impl Workspace {
             .child(if rows.is_empty() {
                 // What was not included can go to the trash in one go.
                 let trash = (unincluded > 0).then(|| ui::secondary_button("screen-trash-rest", tn!("把排除的 {n} 篇移到回收站…", "Move {n} to trash…", unincluded, "excluded paper")).on_click(self.on(Cmd::AskTrashUnincluded, cx)));
-                // Nothing waits: the papers left as 不确定 are the next round.
-                let next = (uncertain > 0).then(|| ui::primary_button("screen-next-round-empty", tn!("开始下一轮：再看不确定的 {n} 篇", "Next round: {n}", uncertain, "uncertain paper")).on_click(self.on(Cmd::ScreenNextRound, cx)));
+                // Nothing waits: the papers left as 不确定 are the next round. Once the goal is another one, the included papers
+                // under it come first (`next_level`, above), and this is the quieter of the two.
+                let next = (uncertain > 0).then(|| {
+                    let text = tn!("开始下一轮：再看不确定的 {n} 篇", "Next round: {n}", uncertain, "uncertain paper");
+                    if next_level { ui::secondary_button("screen-next-round-empty", text) } else { ui::primary_button("screen-next-round-empty", text) }.on_click(self.on(Cmd::ScreenNextRound, cx))
+                });
                 // What the person brought in themselves is included by coming in and never stood here. Only they know
                 // when it was a search's results all the same (records downloaded from a database): one quiet step.
                 let taken = if uncertain == 0 { lib.taken().len() } else { 0 };
@@ -244,7 +266,7 @@ impl Workspace {
                 } else if taken > 0 {
                     (t("没有待判断的文献"), t("你自己加进来的文献（导入的文库、PDF、DOI）直接算作纳入，检索或共享带来的才先到这里等你判断。加进来的本来就是要筛的检索结果（比如从数据库下载的题录）时，把它们放进筛选。"))
                 } else {
-                    (t("都判断过了"), t("检索或共享带来的新文献会先出现在这里。要收得更紧：先改上面的筛选目标，再在已纳入的文献里继续筛。"))
+                    (t("都判断过了"), t("检索或共享带来的新文献会先出现在这里，判断之后才进入文献列表。"))
                 };
                 div().flex().flex_col().flex_1().items_center().justify_center().gap(px(8.)).child(ui::empty_state("check", title, hint).flex_none()).children(next).children(own).children(trash).into_any_element()
             } else {
@@ -319,7 +341,7 @@ impl Workspace {
                             .child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(format!("{} / {}", screen.done, screen.total)))
                             // What the assistant said is counted in the parts of the queue below; what it could not say, here.
                             .when(screen.failed > 0, |d| d.child(ui::chip(tf!("没判断成 {}", "{} could not be screened", screen.failed), Theme::danger(), Theme::danger_soft())))
-                            .child(div().flex_1().min_w_0().truncate().text_right().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(tf!("{} · 同时 {} 篇", "{} · {} papers at a time", screen.model, self.settings.screen_workers))),
+                            .child(div().flex_1().min_w_0().truncate().text_right().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(tf!("{} · 同时 {} 篇", "{} · {} papers at a time", screen.with.labelled(), self.settings.screen_workers))),
                     )
                     .child(progress_bar(screen.done, screen.total))
                     .children(next.map(|next| div().flex().child(next)))

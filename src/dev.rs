@@ -1903,6 +1903,7 @@ impl Workspace {
                     return;
                 }
                 // `screen` starts the assistant on the pending papers, `screen:decided` on the decided ones, `screen:included` on the included ones;
+                // `screen:level` is 「在已纳入的 N 篇里继续筛…」 before the goal is another one: the caret in 筛选目标;
                 // `screen:unincluded` asks to move the decided papers not included to the trash.
                 // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;
                 // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones; `screen:translate` is its 翻译题目;
@@ -1912,6 +1913,7 @@ impl Workspace {
                 "screen" => Some(match arg {
                     "decided" => Cmd::ScreenRecheck(false),
                     "included" => Cmd::ScreenRecheck(true),
+                    "level" => Cmd::ScreenNextLevel,
                     "unincluded" => Cmd::AskTrashUnincluded,
                     "single" => Cmd::ScreenMode(ScreenMode::Single),
                     "titles" => Cmd::ScreenMode(ScreenMode::Titles),

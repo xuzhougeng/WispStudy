@@ -3023,7 +3023,7 @@ impl Workspace {
                             .when(!chat.busy || ready, |d| d.child(round(format!("chat-send-{side}"), "send", ready).on_click(self.on(Cmd::Ask(talk), cx))))
                     }),
             )
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if chat.busy { t("Enter 排队，助手做完这一步就读到 · 回答可能有误，请对照原文") } else if talk == Talk::Paper { t("Enter 发送 · 回答可能有误，请对照原文") } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文") })).when(chat.permissions.full(), |d| d.child(div().id(SharedString::from(format!("chat-full-{side}"))).min_w_0().truncate().px(px(4.)).rounded(px(4.)).text_color(Theme::warning()).cursor_pointer().hover(|s| s.bg(Theme::hover())).tooltip(ui::tip(t("这次对话里，助手改动文献库、使用连接器、在这台电脑上运行程序都不再问你。点一下恢复询问。"))).on_click(self.on(Cmd::Permission(talk, false), cx)).child(t("全部权限")))).child(render_held(side, chat, window_room, self.on_menu(MenuKind::ChatContext(Place::Chat(talk)), cx))).child(self.model_button(SharedString::from(format!("chat-model-{side}")), model, cx)).child(self.effort_button(SharedString::from(format!("chat-effort-{side}")), Place::Chat(talk), effort, cx)))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if chat.busy { t("Enter 排队，助手做完这一步就读到 · 回答可能有误，请对照原文") } else if talk == Talk::Paper { t("Enter 发送 · 回答可能有误，请对照原文") } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文") })).when(chat.permissions.full(), |d| d.child(div().id(SharedString::from(format!("chat-full-{side}"))).min_w_0().truncate().px(px(4.)).rounded(px(4.)).text_color(Theme::warning()).cursor_pointer().hover(|s| s.bg(Theme::hover())).tooltip(ui::tip(t("这次对话里，助手改动文献库、使用连接器、在这台电脑上运行程序都不再问你。点一下恢复询问。"))).on_click(self.on(Cmd::Permission(talk, false), cx)).child(t("全部权限")))).child(render_held(side, chat, window_room, self.on_menu(MenuKind::ChatContext(Place::Chat(talk)), cx))).child(self.model_button(SharedString::from(format!("chat-model-{side}")), wisp_core::settings::Task::Chat, model, cx)).child(self.effort_button(SharedString::from(format!("chat-effort-{side}")), Place::Chat(talk), effort, cx)))
     }
 
     /// The questions that wait their turn (`Chat::queued`), at the head of the box: each on one line with what came with
@@ -3226,9 +3226,10 @@ impl Workspace {
         out
     }
 
-    /// The model that answers, under a conversation's box (a library's and the home page's): picked here as in
-    /// 设置 › AI › 任务 (助手's model), so another can be tried without a trip to the settings.
-    pub(crate) fn model_button(&self, id: SharedString, model: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The model of a task, named where its work is asked for (助手's under a conversation's box, a library's and the home
+    /// page's; 筛选's beside the buttons that start a run): picked here as in 设置 › AI › 任务, so another can be tried
+    /// without a trip to the settings.
+    pub(crate) fn model_button(&self, id: SharedString, task: wisp_core::settings::Task, model: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(id)
             .flex()
@@ -3241,7 +3242,7 @@ impl Workspace {
             .text_color(Theme::text_tertiary())
             .cursor_pointer()
             .hover(|s| s.bg(Theme::hover()).text_color(Theme::text_secondary()))
-            .on_click(self.on_menu(MenuKind::TaskModel(wisp_core::settings::Task::Chat), cx))
+            .on_click(self.on_menu(MenuKind::TaskModel(task), cx))
             .child(div().min_w_0().truncate().child(model.to_string()))
             .child(ui::icon("chevron-down", 10., Theme::text_tertiary()))
     }
