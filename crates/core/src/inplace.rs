@@ -15,7 +15,7 @@
 
 mod content;
 mod epub;
-mod fonts;
+pub(crate) mod fonts;
 mod md;
 mod office;
 mod pdf;

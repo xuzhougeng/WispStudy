@@ -589,14 +589,13 @@ pub struct Return {
 /// A page of a PDF as a picture, `scale` pixels to the point: its size in pixels and its bytes as GPUI wants
 /// them (BGRA). For a page of a file no viewer has open.
 fn page_picture(path: &Path, index: usize, scale: f32) -> Option<(u32, u32, Vec<u8>)> {
-    use hayro::hayro_interpret::InterpreterSettings;
     use hayro::hayro_syntax::Pdf;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
     let pdf = Pdf::new(std::fs::read(path).ok()?).ok()?;
     let pages = pdf.pages();
     let page = pages.get(index)?;
-    let (cache, interpreter, settings) = (RenderCache::new(), InterpreterSettings::default(), RenderSettings::default());
+    let (cache, interpreter, settings) = (RenderCache::new(), wisp_net::pages::interpreter(), RenderSettings::default());
     let pixmap = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render(page, &cache, &interpreter, &settings, &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE }))).ok()?;
     let mut bytes = pixmap.data_as_u8_slice().to_vec();
     for pixel in bytes.as_chunks_mut::<4>().0 {
@@ -1040,7 +1039,6 @@ impl Frame {
 /// The size of every page of a file and where its ink stands (`wisp_core::trim`), read off small pictures of them. Nothing
 /// when the file cannot be read, or nobody waits for it any more (`wanted`).
 fn page_inks(path: &Path, wanted: &std::sync::Weak<()>) -> Option<Vec<PageInk>> {
-    use hayro::hayro_interpret::InterpreterSettings;
     use hayro::hayro_syntax::Pdf;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
@@ -1049,7 +1047,7 @@ fn page_inks(path: &Path, wanted: &std::sync::Weak<()>) -> Option<Vec<PageInk>> 
     for page in pdf.pages().iter() {
         wanted.upgrade()?;
         let size = page.render_dimensions();
-        let (cache, interpreter, settings) = (RenderCache::new(), InterpreterSettings::default(), RenderSettings::default());
+        let (cache, interpreter, settings) = (RenderCache::new(), wisp_net::pages::interpreter(), RenderSettings::default());
         // A page that cannot be drawn says nothing: all of it is taken for ink, and it is shown whole.
         let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render(page, &cache, &interpreter, &settings, &PixmapSettings { x_scale: INK_SCALE, y_scale: INK_SCALE, bg_color: WHITE }))).ok();
         inks.push((size, drawn.map_or(Some(Ink::whole()), |pixmap| trim::ink(pixmap.width() as u32, pixmap.height() as u32, pixmap.data_as_u8_slice(), INK_SCALE))));
@@ -1464,7 +1462,7 @@ mod device {
 }
 
 pub(crate) fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_channel::Sender<Reply>) {
-    use hayro::hayro_interpret::{Context, InterpreterCache, InterpreterSettings, TransformExt, interpret_page};
+    use hayro::hayro_interpret::{Context, InterpreterCache, TransformExt, interpret_page};
     use hayro::hayro_syntax::Pdf;
     use hayro::kurbo::Rect;
     use hayro::vello_cpu::color::palette::css::WHITE;
@@ -1491,7 +1489,7 @@ pub(crate) fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: 
     if replies.send_blocking(Reply::Opened(pages.iter().map(|p| p.render_dimensions()).collect())).is_err() { return }
     let cache = RenderCache::new();
     let text_cache = InterpreterCache::new();
-    let (interpreter, settings) = (InterpreterSettings::default(), RenderSettings::default());
+    let (interpreter, settings) = (wisp_net::pages::interpreter(), RenderSettings::default());
     // The glyphs of pages read for a quotation or a search, kept for the next one (of a long file, the first pages read).
     let mut read: HashMap<usize, Arc<Glyphs>> = HashMap::new();
     // The part of the paper (a key of `structure::SECTIONS`) the pages read for their figures have come to.

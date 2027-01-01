@@ -24,10 +24,10 @@ struct Font {
 }
 
 /// A font's file, and the font of it that is meant where it holds several.
-type Choice = (&'static str, &'static str);
+pub(crate) type Choice = (&'static str, &'static str);
 
 #[cfg(target_os = "macos")]
-mod here {
+pub(crate) mod here {
     use super::Choice;
     pub const FOLDERS: [&str; 3] = ["/System/Library/Fonts/Supplemental", "/System/Library/Fonts", "/Library/Fonts"];
     pub const LATIN: [[&[Choice]; 4]; 2] = [
@@ -46,7 +46,7 @@ mod here {
 }
 
 #[cfg(target_os = "windows")]
-mod here {
+pub(crate) mod here {
     use super::Choice;
     pub const FOLDERS: [&str; 1] = ["C:\\Windows\\Fonts"];
     pub const LATIN: [[&[Choice]; 4]; 2] = [
@@ -66,7 +66,7 @@ mod here {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-mod here {
+pub(crate) mod here {
     use super::Choice;
     pub const FOLDERS: [&str; 6] = ["/usr/share/fonts/opentype/noto", "/usr/share/fonts/noto-cjk", "/usr/share/fonts/google-noto-cjk", "/usr/share/fonts/truetype/liberation", "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/liberation"];
     pub const LATIN: [[&[Choice]; 4]; 2] = [
@@ -85,17 +85,23 @@ mod here {
 }
 
 /// The folders fonts are in: the system's, and on Windows the person's own.
-fn folders() -> Vec<PathBuf> {
+pub(crate) fn folders() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = here::FOLDERS.iter().map(PathBuf::from).collect();
     if let Some(root) = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) { out.insert(0, PathBuf::from(root).join("Fonts")) }
     out
 }
 
+/// Which font of a file is the one called `name` (its PostScript name): the first where it holds one only, none is
+/// named, or none is called so.
+pub(crate) fn face(data: &[u8], name: &str) -> u32 {
+    let count = ttf_parser::fonts_in_collection(data).unwrap_or(1);
+    let called = |index: u32| ttf_parser::Face::parse(data, index).is_ok_and(|face| face.names().into_iter().any(|said| said.name_id == ttf_parser::name_id::POST_SCRIPT_NAME && said.to_string().as_deref() == Some(name)));
+    if name.is_empty() { 0 } else { (0..count).find(|index| called(*index)).unwrap_or(0) }
+}
+
 fn load((file, name): Choice) -> Option<Font> {
     let data = folders().iter().find_map(|folder| std::fs::read(folder.join(file)).ok())?;
-    let count = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
-    let called = |index: u32| ttf_parser::Face::parse(&data, index).is_ok_and(|face| face.names().into_iter().any(|said| said.name_id == ttf_parser::name_id::POST_SCRIPT_NAME && said.to_string().as_deref() == Some(name)));
-    let index = if name.is_empty() { 0 } else { (0..count).find(|index| called(*index)).unwrap_or(0) };
+    let index = face(&data, name);
     let face = ttf_parser::Face::parse(&data, index).ok()?;
     // One its maker lets nobody put into a file.
     if face.permissions() == Some(ttf_parser::Permissions::Restricted) { return None }

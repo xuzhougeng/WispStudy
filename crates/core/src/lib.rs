@@ -222,6 +222,7 @@ pub mod socket;
 pub mod slideref;
 pub mod software;
 pub mod sources;
+pub mod standin;
 pub mod storage;
 pub mod table;
 pub mod tablepic;
