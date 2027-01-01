@@ -11,6 +11,7 @@
 //! and the conversation goes on.
 
 use crate::fulltext::{bare, matching_pages, terms};
+use crate::journals;
 use crate::model::{FieldDef, PUBLICATION_STATUSES, Paper, PaperFile, READINGS, SCREENINGS, label};
 use crate::reflist;
 use crate::skill::{self, Skill};
@@ -2724,13 +2725,14 @@ pub fn parse_queries(reply: &str) -> Result<Vec<QueryIdea>, String> {
 /// Room for a paper's full text in one screening or extraction request, in bytes.
 const SCREEN_BUDGET: usize = 240_000;
 
-const SCREEN_SYSTEM: &str = "你是文献筛选助手。用户正在为一个文献库逐篇筛选文献，会给出筛选标准和一篇文献的信息（题目、书目信息、摘要，可能还有全文）。\n\
+const SCREEN_SYSTEM: &str = "你是文献筛选助手。用户正在为一个文献库逐篇筛选文献，会给出筛选标准和一篇文献的信息（题目、书目信息、期刊指标、摘要，可能还有全文）。\n\
 按筛选标准判断这篇文献该不该纳入，结论只有三种：\n\
 - include：可以确定符合筛选标准，应当纳入。\n\
 - irrelevant：可以确定不符合筛选标准，不该纳入；与主题沾边但不是这个文献库要收的，也属于这一类。\n\
 - uncertain：凭给出的内容定不了：信息不够，或者正好落在标准的边界上。拿不准时选这一类，留给用户下一轮再看，不要勉强归入前两类。\n\
 要求：\n\
 - 只依据给出的内容判断，不要补充文中没有的信息。\n\
+- 「期刊指标」一行是从期刊表里按刊名查到的影响因子和分区。筛选标准提到影响因子、分区或期刊的档次时，以这一行为准，不凭记忆，标准说的是哪一种分区就只看哪一种（中科院分区和新锐分区是两个不同的表，不能互相代替）；标准没有提到这些时，不要考虑这一行。这一行写着没有查到刊名，而标准要求影响因子或分区达到某一档时，按达不到处理，选 irrelevant，并在 reason 里说明期刊表里没有查到；只有你认得这个刊名是一本收录期刊的另一种写法时，才选 uncertain。\n\
 - reason 用中文写 1 到 3 句，说出文中的具体依据。\n\
 - excerpt 是支持判断的一段原文，必须逐字摘自给出的摘要或全文，不超过 300 字，不翻译、不改写、不把几处拼在一起；没有合适的就留空字符串。\n\
 - confidence 是你对这个判断的把握，0 到 1 之间的小数。\n\
@@ -2771,12 +2773,14 @@ pub fn screen_prompt(topic: &str, criteria: &str, paper: &Paper, pages: Option<&
     about_paper(SCREEN_SYSTEM, &asked, paper, pages)
 }
 
-/// A paper as a model reads it one at a time (筛选, 提取): its record, its
+/// A paper as a model reads it one at a time (筛选, 提取): its record with
+/// its journal's impact factor and partitions (`journals::told`), its
 /// abstract and, when stored, its full text page by page; and what that
 /// comes to: "fulltext", "abstract", or "none" when there is neither.
 pub fn paper_to_read(paper: &Paper, pages: Option<&[String]>) -> (String, &'static str) {
     let mut prompt = format!("\n## 文献\n题目：{}\n", paper.title);
-    for (name, value) in [("作者", paper.authors.clone()), ("期刊", paper.journal.clone()), ("年份", paper.year.map(|y| y.to_string()).unwrap_or_default())] {
+    // The journal's metrics stand beside its name: a goal may ask for them, and from the name alone a model guesses.
+    for (name, value) in [("作者", paper.authors.clone()), ("期刊", paper.journal.clone()), ("期刊指标", journals::told(&paper.journal).unwrap_or_default()), ("年份", paper.year.map(|y| y.to_string()).unwrap_or_default())] {
         if !value.trim().is_empty() { prompt.push_str(&format!("{name}：{}\n", value.trim())) }
     }
     if !paper.abstract_text.trim().is_empty() { prompt.push_str(&format!("摘要：{}\n", paper.abstract_text.trim())) }
@@ -3877,6 +3881,16 @@ mod tests {
         // A goal longer than the abstract is worth sharing between the papers instead.
         let long = screen_prompt("根", &"只收原始研究。".repeat(60), &p, None).1;
         assert!(long.starts_with("## 筛选依据\n筛选标准：只收原始研究。") && long.trim_end().ends_with("Arabidopsis root."));
+    }
+
+    /// A goal may ask for the journal's standing (#921): 筛选 and 提取 are both told it, in the block they share.
+    #[test]
+    fn a_paper_comes_with_its_journals_metrics() {
+        let with = |journal: &str| paper_to_read(&Paper { journal: journal.into(), year: Some(2024), ..paper("a", "Root stem cell niche", "WOX5 maintains the quiescent centre.") }, None).0;
+        assert!(with("Nat Commun").contains("期刊：Nat Commun\n期刊指标：影响因子 18.1（JCR 2025）；JCR Q1；中科院分区 1 区 Top（升级版 2025）；新锐分区 1 区 Top（2026）\n年份：2024\n"));
+        assert!(with("bioRxiv").contains("期刊：bioRxiv\n期刊指标：期刊表里没有查到这个刊名"));
+        assert!(!with("").contains("期刊指标"));
+        assert!(SCREEN_SYSTEM.contains("期刊指标"));
     }
 
     #[test]

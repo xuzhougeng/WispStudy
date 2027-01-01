@@ -71,7 +71,7 @@ const VERDICTS: [(&str, &str, &str); 2] = [
 /// abstract), or "none" when there is nothing to read and nothing to ask.
 pub fn screen_request(profile: &Profile, topic: &str, criteria: &str, paper: &Paper, pages: Option<&[String]>) -> Result<(HttpRequest, &'static str), String> {
     let mut record = json!({"title": paper.title});
-    for (name, value) in [("authors", paper.authors.clone()), ("journal", paper.journal.clone()), ("year", paper.year.map(|y| y.to_string()).unwrap_or_default())] {
+    for (name, value) in [("authors", paper.authors.clone()), ("journal", paper.journal.clone()), ("journal_metrics", crate::journals::told(&paper.journal).unwrap_or_default()), ("year", paper.year.map(|y| y.to_string()).unwrap_or_default())] {
         if !value.trim().is_empty() { record[name] = json!(value.trim()) }
     }
     let basis = if !paper.abstract_text.trim().is_empty() {
@@ -150,6 +150,9 @@ mod tests {
         let question = &asked.body["questions"]["verdict"];
         assert_eq!((question["type"].as_str(), question["criteria"].as_object().map(|options| { let mut names: Vec<_> = options.keys().cloned().collect(); names.sort(); names })), (Some("choice"), Some(vec!["include".to_string(), "irrelevant".into()])));
         assert!(question["instructions"].as_str().unwrap().contains("screening goal"));
+        // The journal comes with its metrics.
+        let (asked, _) = screen_request(&jev(), "", "中科院一区", &Paper { journal: "Nature Communications".into(), ..paper.clone() }, None).unwrap();
+        assert!(asked.body["state"]["paper"]["journal_metrics"].as_str().unwrap().contains("影响因子 18.1（JCR 2025）；JCR Q1；中科院分区 1 区 Top"));
         // Without an abstract the first pages are read, as far as the budget goes; without either, nothing is.
         let bare = Paper { title: "Untitled scan".into(), ..Default::default() };
         let long = vec!["页".repeat(BUDGET), "second page".to_string()];
