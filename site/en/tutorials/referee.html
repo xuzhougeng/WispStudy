@@ -60,6 +60,7 @@
         <li><a href="#s6">Yours to weigh, and one more referee</a></li>
         <li><a href="#s7">One report for the editor</a></li>
         <li><a href="#s8">Strict: the references and citations looked up</a></li>
+        <li><a href="#s9">Review the revision</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -202,6 +203,30 @@
         <aside class="note"><b>Tip</b>The review is kept: every step is saved in the conversation, it goes on in the background when you leave it, and the bell says when it is done; close the app and open it again and the review comes back as it was, what was not done waiting for “Resume”. If the network drops, the steps that did not get through are tried again after a while, and the overall verdict waits until every step is back.</aside>
       </section>
 
+      <section id="s9">
+        <h2><i>9</i>After revising: review the revision</h2>
+        <p>You have revised by the comments and want to know whether it is enough. Handing the new file in from the home page again is a review from scratch: each one finds a fresh batch of comments, and there is no end to it. Since v0.47.0 there is “Review the revision…” at the end of the report, beside “Have the assistant plan the revision”: the referees know what was said the last time and look at whether it was dealt with.</p>
+        <p>This section uses a shorter manuscript of six parts, its data made up too, on the endodermis of Arabidopsis roots keeping a memory of drought, reviewed quickly from the author's side. In the first round one referee said “Reject” and two “Major revision”, with 25 comments, 15 major and 10 minor.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/referee-11-again.jpg" width="1372" height="870" loading="lazy" alt="The end of the first report: comments C15, C16 and C17, and below them “Have the assistant plan the revision” and “Review the revision…”.">
+          <figcaption><b>Figure 10.</b> The end of the first report. A comment you strike out is told to the next round too, and is not raised again in other words.</figcaption>
+        </figure>
+
+        <p>The manuscript was revised accordingly: three biological replicates for every condition, pseudobulk by replicate in place of single nuclei, a sample after rewatering, a written definition of “memory genes”, and no more claims of a “faster” response or of better crops. Two things were left on purpose: the Discussion still says a stronger suberin barrier protects the root, and the endodermis has both the most nuclei and the most differentially expressed genes with nothing to rule out that the one causes the other. The number of nuclei in the Abstract was forgotten.</p>
+        <p>Click “Review the revision…” and choose the revised Word file. The second review is a conversation of its own, titled “Second review:” and the file name; the first report stays as it was. Its “Manuscript” tab begins: “A second review of the revised manuscript: the referees know the 25 comments of the round before, and raise only what is still open and what is newly serious.” The three referees are chosen anew for this version and need not be the same three.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/referee-12-second.jpg" width="1372" height="870" loading="lazy" alt="The report of the second review: 15 major, 0 minor; the drought stress physiologist says “Major revision”, first what the revision has addressed, then what remains, including a sample size that differs between Abstract and Results.">
+          <figcaption><b>Figure 11.</b> The second review. First what has been dealt with, then what has not; there are no minor comments.</figcaption>
+        </figure>
+
+        <p>There are 15 comments this time, all major. Nobody raises the missing replicates again; all three name both things left on purpose; and two of them see the forgotten number: 18,426 nuclei in the Abstract, 71,350 in the Results. All three still say “Major revision”.</p>
+        <p>Which comments to follow is still up to you. All three now say, for example, that plants in their second drought are older and have a drought behind them; whether that needs another control or a sentence on the limits is your call. When what is left is what you have decided not to change, you can stop.</p>
+
+        <aside class="note"><b>Tip</b>When qualifications and repeated explanations added in answer to comments make the text wordy, the referees of a second review ask for them to go. For having the assistant revise by the comments, and tightening before the final version, see section 9 of <a href="revise.html#s9">Revise with co-authors</a>.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -210,6 +235,7 @@
           <li>Every comment has a number and points at a sentence of the text; the page number takes you to it in the PDF; striking, handing over and asking one more referee are yours.</li>
           <li>The assistant merges the reports into one, and lists what to check before you send it.</li>
           <li>A strict review is one referee reading four times, with the references, the citations and earlier work looked up; found is not the same as fine, and the judgment is still yours.</li>
+          <li>After revising, “Review the revision…” takes the new file: the referees know the comments of the round before, and raise only what is still open and what is newly serious.</li>
         </ul>
       </section>
     </article>
@@ -233,7 +259,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots and numbers come from two real reviews on December 2, 2026 on macOS with v0.26.0, in the English interface; the Chinese page shows the same steps in the Chinese interface, so the referees and their wording differ between the two. The model was claude/claude-sonnet-5-5 (thinking Default) through a model gateway on this machine; the journal comparison and earlier work came from the real Europe PMC, the reference check from the real Crossref. The manuscript is a 4-page short paper written for this tutorial; its data are made up, its 16 references are real papers, and three problems were planted in it: entry 2's year is wrong, entry 13 is cited for something it does not say, and entry 16 is listed but never cited. The quick review with the referee asked for afterwards took 8 model requests, the strict one 11. A model writes other comments every time and Europe PMC and Crossref change, so your report will differ; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots and numbers come from two real reviews on December 2, 2026 on macOS with v0.26.0, in the English interface; the Chinese page shows the same steps in the Chinese interface, so the referees and their wording differ between the two. The model was claude/claude-sonnet-5-5 (thinking Default) through a model gateway on this machine; the journal comparison and earlier work came from the real Europe PMC, the reference check from the real Crossref. The manuscript is a 4-page short paper written for this tutorial; its data are made up, its 16 references are real papers, and three problems were planted in it: entry 2's year is wrong, entry 13 is cited for something it does not say, and entry 16 is listed but never cited. The quick review with the referee asked for afterwards took 8 model requests, the strict one 11. Section 9 is a run of its own on January 2, 2027 on macOS with v0.47.0: another short manuscript written for this tutorial, its data made up and its references real; the model was deepseek-v4-pro, with 4 requests in each round. A model writes other comments every time and Europe PMC and Crossref change, so your report will differ; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> The referees' comments, the journal comparison and the checks are all for you to judge; the report you give the editor carries your name, so check each point against the manuscript.</p>
     </div>
   </div>

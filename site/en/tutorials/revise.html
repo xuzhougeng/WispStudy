@@ -60,6 +60,7 @@
         <li><a href="#s6">Revise one spot as you tell it</a></li>
         <li><a href="#s7">Export Word with tracked changes</a></li>
         <li><a href="#s8">Typed citations: make them citations of the library</a></li>
+        <li><a href="#s9">Revise by referee comments, then tighten</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -142,9 +143,10 @@
 
         <figure class="shot">
           <img src="../../img/en/t/revise-04-review.jpg" width="1372" height="870" loading="lazy" alt="The Comments tab: under Zhang Ming's comment that the research gap is too vague is a comment by the assistant with a “Suggested change” giving a new English sentence, and the buttons “Apply” and “Dismiss”; at the top of the tab is “Apply all 2 changes”. In the manuscript the research-gap sentence is selected.">
-          <figcaption><b>Figure 6.</b> Your advisor says the research gap is too vague, and the assistant's comment sits right next to it with a rewritten sentence. “Apply all 2 changes” at the top accepts every comment that carries a suggestion in one go.</figcaption>
+          <figcaption><b>Figure 6.</b> Your advisor says the research gap is too vague, and the assistant's comment sits right next to it with a rewritten sentence. “Apply all 2 changes” at the top accepts the comments that carry a suggestion in one go; the picture is from v0.24.0, and since v0.47.0 it applies only what must change.</figcaption>
         </figure>
 
+        <p>Since v0.47.0 the assistant marks suggestions on wording, word order and style “May stay as written”. When there are any, the button at the top reads “Apply the … that must change” and applies only those; the rest are left for you to decide one by one, so that one click does not trade your way of putting things for its own.</p>
         <p>The answer to your advisor's first comment (cite Denyer 2019 and Shulse 2019) suggests adding the words “(Denyer et al., 2019; Shulse et al., 2019)” and asks you to match the reference style of the manuscript. The answer to your own comment gives no fix: it says it cannot supply this reference reliably, so please add it. Neither paper is in the library, and applying a suggestion like that only writes a string of text into the manuscript: take the papers into the library first, then insert them with “Find citations”.</p>
         <aside class="note warn"><b>Note</b>For a review, the text of this section (or of the selected part), what you wrote as the request, and this section's open comments (with the authors' names) are sent to the model provider you configured in Settings.</aside>
       </section>
@@ -263,6 +265,34 @@
         <aside class="note warn"><b>Note</b>The entries the library does not hold yet are sent to Crossref to be checked: the DOI where there is one, the entry's words where there is not. “Ask the assistant about the rest” sends the manuscript and your question to the model provider configured in Settings.</aside>
       </section>
 
+      <section id="s9">
+        <h2><i>9</i>Revise by referee comments, then tighten</h2>
+        <p>The paper went out and the referees' comments came back. Revising by comments tends to make a text longer and longer: each one hangs another qualification on the end of a sentence, and after a few rounds the Discussion is full of “at least under the conditions tested here”. Since v0.47.0 the assistant is told to write the sentence a comment points at anew, and to make room for anything it must add by cutting repetition and empty phrases in the same paragraph.</p>
+        <p>This section uses another manuscript, on the memory of drought in Arabidopsis roots, with made-up data. Open Discussion in the outline, switch to “Assistant writes” and hand it three comments:</p>
+        <blockquote><cite>Assistant writes</cite><p>Revise the Discussion by these three referee comments. (1) Expression data alone do not show that a stronger suberin barrier protects the root. (2) A large effect size does not rule out pseudoreplication; that claim does not hold. (3) Without functional experiments you cannot say that engineering these genes will improve drought tolerance in crops.</p></blockquote>
+        <p>It changed three sentences and left the rest alone. Open the line above the answer, “Read manuscript · Edit manuscript”: the step that made the change says how long the section was before and after, “Wrote “Discussion”: 117 → 129 words”. If a change drops a number or a citation that was there, the same line says so.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/revise-15-length.jpg" width="1372" height="870" loading="lazy" alt="“Assistant writes”: in the opened list of steps, “Edit manuscript” is followed by “Wrote “Discussion”: 117 → …”; the answer below explains the changes comment by comment, and the revised Discussion is at the right.">
+          <figcaption><b>Figure 16.</b> Three comments answered; the section went from 117 to 129 words.</figcaption>
+        </figure>
+
+        <p>The three changes: “shows that a stronger suberin barrier protects the root” became “suggesting a role for suberin in the endodermis' response to recurrent drought”; the sentence that took a large effect for proof now says the memory genes “should be treated as provisional until confirmed in replicated samples”; and “will improve drought tolerance” became “promising candidates …, but this remains to be tested functionally”. It added that the referees' reasoning itself belongs in the response letter, not in the manuscript. What it did not mention is that the Abstract makes the same claim about crops: a comment points at one place, and the trouble is often in more than one, so look for the others yourself.</p>
+
+        <h3>Before the final version: <code>/tighten</code></h3>
+        <p>A text that has been through several rounds deserves a pass that only deletes. To show what it does, a paragraph written wordy on purpose was added to this section, 264 words in all. In “Assistant writes”, type:</p>
+        <blockquote><cite>Assistant writes</cite><p>/tighten the Discussion section and tell me in two or three sentences what went</p></blockquote>
+        <p>264 words became 194. What went was the stacked opening (“It is important to note that, as far as we are aware…”), a whole sentence that said the numbers just given over again (“In other words…”), and endings such as “to some extent”. The numbers (1,284, 611, 402) and both citations are still there, and the first paragraph, which was tight already, was not touched. Where it hesitated it kept the words and said so: the last sentence of the first paragraph partly repeats its opening, and whether it goes is up to you.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/revise-16-tighten.jpg" width="1372" height="870" loading="lazy" alt="/tighten in “Assistant writes”: the answer says the Discussion went from 264 to 194 words, what was cut and what was kept after hesitating; the two tightened paragraphs are at the right.">
+          <figcaption><b>Figure 17.</b> After <code>/tighten</code>. The answer says what kinds of words went, and what it hesitated over and kept.</figcaption>
+        </figure>
+
+        <p>With no amount given it aims at a tenth to a fifth, and cuts more where there is more padding, as here; you can also name it, for example <code>/tighten Discussion 20%</code>, or ask for the whole manuscript. The same paragraph was tightened twice: once to 194 words, once to 215, the difference being how many of the hedges stayed. A hedge is sometimes needed, so compare with the version before (the arrows beside “4/4” above the manuscript) and put back what should not have gone.</p>
+        <aside class="note"><b>Tip</b>To see whether the referees still have something to say, use “Review the revision…”, section 9 of <a href="referee.html#s9">Referee a manuscript</a>. The assistant may answer <code>/tighten</code> in Chinese, as it did in one of the runs here; the manuscript stays in its own language.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -273,6 +303,7 @@
           <li>To change the manuscript from a sentence of yours, switch to “Assistant writes” (<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd>); every spot it changes gets a comment automatically.</li>
           <li>With track changes on, export “track changes as revisions”: your changes and the assistant's are tracked changes under your name, your advisor's are settled as you decided, and paragraphs you did not change stay exactly as they were.</li>
           <li>A co-author's typed citations ([1], raised numbers, author–year): “Make them citations of the library” links them by the reference list in one go, with no model; any it is unsure of stays as typed, and the rest can go to the assistant.</li>
+          <li>Revising by referee comments, look at the length before and after; before the final version, <code>/tighten</code> makes a pass that only deletes.</li>
           <li>If the manuscript is not written yet, see <a href="write.html">Write a paper: candidate sentences, citations and sources</a>; once it is revised and you want to follow newly published papers, see <a href="follow.html">Keep up with new papers, and hand the library to other tools</a>.</li>
           <li>If your advisor uses Wisp Study too, Word is not needed: a manuscript package goes back and forth with everyone's name on their changes, see <a href="coauthor.html">Write one manuscript with a co-author</a>.</li>
         </ul>
@@ -298,7 +329,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots and numbers come from one real run on November 29, 2026 on macOS with the build released as v0.24.0, with the English interface and a real model, Claude Sonnet 5.5, called through a local gateway; the Chinese page is a run of its own with the same file. Your advisor's Word file was written by a script, its comments and tracked changes in the form Word writes them (<code>w:comment</code>, <code>w:ins</code>, <code>w:del</code>, author “Zhang Ming”). Figure 2 imports the same file with its heading styles removed. Figure 11 is the first page of the file exported in the run of the Chinese page, laid out by LibreOffice; it shows another application, not the interface. Section 8 is a later run, on December 9, 2026 on macOS with v0.34.0, in the Chinese interface, so figures 12 to 15 show it: Wang Lei's Word file was written by a script too, with typed numbers for citations; taking entries into the library asked Crossref over the network, and “Ask the assistant about the rest” used the same model. A model answers differently each time, so the wording will differ when you follow along; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots and numbers come from one real run on November 29, 2026 on macOS with the build released as v0.24.0, with the English interface and a real model, Claude Sonnet 5.5, called through a local gateway; the Chinese page is a run of its own with the same file. Your advisor's Word file was written by a script, its comments and tracked changes in the form Word writes them (<code>w:comment</code>, <code>w:ins</code>, <code>w:del</code>, author “Zhang Ming”). Figure 2 imports the same file with its heading styles removed. Figure 11 is the first page of the file exported in the run of the Chinese page, laid out by LibreOffice; it shows another application, not the interface. Section 8 is a later run, on December 9, 2026 on macOS with v0.34.0, in the Chinese interface, so figures 12 to 15 show it: Wang Lei's Word file was written by a script too, with typed numbers for citations; taking entries into the library asked Crossref over the network, and “Ask the assistant about the rest” used the same model. Section 9 was done on January 2, 2027 on macOS with v0.47.0, in the English interface, with deepseek-v4-pro; the manuscript was written for this tutorial with made-up data, and the paragraph tightened was wordy on purpose. “May stay as written” and “Apply the … that must change” are described from the feature list of v0.47.0, with no new picture. A model answers differently each time, so the wording will differ when you follow along; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
     </div>
   </div>
