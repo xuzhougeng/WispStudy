@@ -129,13 +129,15 @@ pub struct Standing {
     /// The decided papers without a suggestion for the goal as it is now, and the included ones among them.
     pub unchecked: usize,
     pub narrowing: usize,
+    /// The included papers, whatever was said of them.
+    pub included: usize,
     /// The suggestions of the queue that can be confirmed, by verdict in the order of `SCREENINGS`.
     pub confirmable: [usize; 4],
 }
 
 impl Standing {
     pub fn of(papers: &[&Paper], suggestions: &HashMap<String, Suggestion>, goal: &str, order: &str) -> Standing {
-        let mut standing = Standing { queue: places(papers, suggestions, goal, order), ..Default::default() };
+        let mut standing = Standing { queue: places(papers, suggestions, goal, order), included: papers.iter().filter(|p| p.screening == "included").count(), ..Default::default() };
         for paper in papers.iter().filter(|p| p.screening != "pending" && !suggestions.get(&p.id).is_some_and(|s| s.made_for(goal))) {
             standing.unchecked += 1;
             if paper.screening == "included" { standing.narrowing += 1 }
@@ -369,6 +371,13 @@ pub fn funnel(rounds: &[ScreeningRound], now: [usize; 4]) -> Vec<Stage> {
     }).collect()
 }
 
+/// Whether asking about the included papers is what comes next: the goal is another one than the latest round's, or
+/// that round was over the included papers and stopped before its end. Included papers nobody was asked about (brought
+/// in by the person, decided by hand) under the goal of the latest round, or before any round, are no next level.
+pub fn next_level(rounds: &[ScreeningRound], goal: &str) -> bool {
+    rounds.last().is_some_and(|round| round.criteria.trim() != goal.trim() || round.scope == "included")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,6 +438,7 @@ mod tests {
             assert_eq!(standing.suggested, queue.iter().filter(|p| p.screening == "pending" && now(p).is_some()).count());
             assert_eq!(standing.unchecked, papers.iter().filter(|p| p.screening != "pending" && now(p).is_none()).count());
             assert_eq!(standing.narrowing, papers.iter().filter(|p| p.screening == "included" && now(p).is_none()).count());
+            assert_eq!(standing.included, papers.iter().filter(|p| p.screening == "included").count());
             assert_eq!(standing.parts.iter().map(|(_, count)| count).sum::<usize>(), queue.len());
             for (key, count) in &standing.parts { assert_eq!(*count, queue.iter().filter(|p| group(p, suggestions.get(&p.id), goal) == *key).count(), "{key}") }
             assert!(["differs", "stale", "none"].iter().all(|key| standing.part(key) > 0) && standing.part("pending") == 0);
@@ -528,6 +538,14 @@ mod tests {
         // A recheck of everything decided enters all of them.
         assert_eq!(funnel(&[round("decided", [5, 1, 2, 7])], [0; 4])[0].entered, 10);
         assert!(funnel(&[], [1; 4]).is_empty());
+    }
+
+    #[test]
+    fn another_goal_or_a_level_half_read_is_the_next_level() {
+        let round = |criteria: &str, scope: &str| ScreeningRound { criteria: criteria.into(), scope: scope.into(), ..Default::default() };
+        assert!(!next_level(&[], "roots"));
+        assert!(!next_level(&[round("roots", "pending")], "roots") && next_level(&[round("roots", "pending")], "roots, single-cell"));
+        assert!(next_level(&[round("roots", "pending"), round("roots, single-cell", "included")], "roots, single-cell"));
     }
 
     #[test]
