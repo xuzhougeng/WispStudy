@@ -17,7 +17,7 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wisp_core::pdfnav::{self, Heading};
 
 /// How near a side the pointer comes to what waits there, and how far past a panel it may go before it has left it.
@@ -29,6 +29,9 @@ const TOP: f32 = 10.;
 /// nothing up; and away from a panel this long before it goes, so a slip does not take it away.
 const SHOW: Duration = Duration::from_millis(120);
 const HIDE: Duration = Duration::from_millis(380);
+/// After the window came to the front again, where the pointer seems to be says nothing for this long: a full screen slides in
+/// from a side, and the places told meanwhile are of a window still on its way.
+const SETTLE: Duration = Duration::from_millis(800);
 /// How long the header and the marks at the sides are shown when reading starts: where things are, said once each time.
 const GREET: Duration = Duration::from_millis(2400);
 /// The width of the way through the paper.
@@ -91,6 +94,9 @@ pub struct Immersed {
     /// Where the pointer is, and the panel put away under it (Esc), which does not come again before it has left.
     over: Option<Panel>,
     shut: Option<Panel>,
+    /// The window came to the front again then, and the pointer was not seen over the pages since: an edge it is at is where
+    /// it came back to, not one it was brought to, and calls nothing.
+    back: Option<Instant>,
     /// The change the pointer's place asks for is waited for; bumped when another one is.
     turn: u64,
     waiting: Option<Option<Panel>>,
@@ -115,6 +121,34 @@ impl Immersed {
         (self.shut, self.waiting) = (self.over, None);
         self.turn += 1;
     }
+
+    /// The window is no longer the one in front. What the pointer called goes with it, so that it does not stand there when
+    /// the person is back; the conversation the pointer is in stays, for the file or the words being fetched for it.
+    fn left(&mut self, held: [bool; 3]) {
+        self.over = self.over.filter(|over| *over == Panel::Talk && self.is_open(Panel::Talk));
+        self.open = settled(self.open, self.over, held);
+        self.waiting = None;
+        self.turn += 1;
+    }
+
+    /// The window is in front again. A move told just before counts as little as those that follow (`back`).
+    fn came_back(&mut self, now: Instant) {
+        self.over = self.over.filter(|over| self.is_open(*over));
+        (self.back, self.waiting) = (Some(now), None);
+        self.turn += 1;
+    }
+
+    /// The pointer is at a panel's place or none, `inside` the window or past it; says whether that is another than before.
+    fn moved(&mut self, over: Option<Panel>, inside: bool, now: Instant) -> bool {
+        if let Some(back) = self.back {
+            if over.is_none() && inside && now.duration_since(back) >= SETTLE { self.back = None }
+            if over.is_some_and(|over| !self.is_open(over)) { self.shut = over }
+        }
+        if over == self.over { return false }
+        self.over = over;
+        if over != self.shut { self.shut = None }
+        true
+    }
 }
 
 /// How big the window is and how much of it each panel takes.
@@ -129,6 +163,8 @@ struct Room {
 
 /// The panel the pointer is at: one that is open and under it (or nearly), else the one past the edge it is near.
 fn panel_at((x, y): (f32, f32), open: [bool; 3], room: Room) -> Option<Panel> {
+    // The window in front is told of the pointer wherever it is, on another screen too: a little past the edge is the edge, further is away.
+    if x < -SLACK || y < -SLACK || x > room.size.0 + SLACK || y > room.size.1 + SLACK { return None }
     let reach = |panel: Panel| if open[panel as usize] { Some(room.takes[panel as usize] + SLACK) } else { None };
     let within = |panel: Panel, reach: f32| match panel {
         Panel::Nav => x < reach,
@@ -217,7 +253,7 @@ impl Workspace {
         let now = lib.talk_now();
         if !lib.immersed.on {
             lib.immersed.put_away();
-            (lib.immersed.on, lib.immersed.greeting, lib.immersed.seen, lib.immersed.over, lib.immersed.shut) = (true, true, now, None, None);
+            (lib.immersed.on, lib.immersed.greeting, lib.immersed.seen, lib.immersed.over, lib.immersed.shut, lib.immersed.back) = (true, true, now, None, None, None);
             lib.immersed.open[Panel::Tools as usize] = true;
             let turn = lib.immersed.turn;
             cx.spawn_in(window, async move |this, cx| {
@@ -306,11 +342,23 @@ impl Workspace {
         if !self.immersed() || self.modal.is_some() || self.menu.is_some() || self.palette.is_some() { return }
         let room = self.immersed_room(window);
         let Some(lib) = self.lib.as_mut() else { return };
-        let over = panel_at((f32::from(at.x), f32::from(at.y)), lib.immersed.open, room);
-        if over == lib.immersed.over { return }
-        lib.immersed.over = over;
-        if over != lib.immersed.shut { lib.immersed.shut = None }
-        self.immersed_follow(window, cx);
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        let over = panel_at((x, y), lib.immersed.open, room);
+        let inside = x >= 0. && y >= 0. && x <= room.size.0 && y <= room.size.1;
+        if lib.immersed.moved(over, inside, Instant::now()) { self.immersed_follow(window, cx) }
+    }
+
+    /// The window went behind another or came to the front again (`watch_outside`).
+    pub(crate) fn immersed_front(&mut self, front: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.immersed() { return }
+        let held = self.immersed_held(cx);
+        let Some(lib) = self.lib.as_mut() else { return };
+        if front { return lib.immersed.came_back(Instant::now()) }
+        let was = lib.immersed.open;
+        lib.immersed.left(held);
+        if lib.immersed.open == was { return }
+        self.immersed_keyboard(was, window, cx);
+        cx.notify();
     }
 
     /// A press on the pages: back to reading. What was typed stays in the box.
@@ -544,7 +592,8 @@ fn edge_tab(id: &'static str, left: bool, picture: AnyElement) -> Stateful<Div> 
 
 #[cfg(test)]
 mod tests {
-    use super::{Mark, Panel, Room, mark_of, panel_at, settled};
+    use super::{Immersed, Mark, Panel, Room, SETTLE, mark_of, panel_at, settled};
+    use std::time::{Duration, Instant};
 
     const ROOM: Room = Room { size: (1400., 900.), strip: 36., takes: [264., 500., 76.] };
 
@@ -561,6 +610,62 @@ mod tests {
         assert_eq!([270., 290.].map(|x| panel_at((x, 400.), [true, false, false], ROOM)), [Some(Panel::Nav), None]);
         // Without a strip the top's own edge is enough.
         assert_eq!([5., 30.].map(|y| panel_at((700., y), shut, Room { strip: 0., ..ROOM })), [Some(Panel::Tools), None]);
+    }
+
+    #[test]
+    fn a_pointer_beside_the_window_is_at_no_edge_of_it() {
+        // On the screen at the left, or the window still sliding in from the right.
+        assert_eq!([(-700., 400.), (2100., 400.), (700., -300.), (700., 1200.)].map(|at| panel_at(at, [false; 3], ROOM)), [None; 4]);
+        assert_eq!(panel_at((-700., 400.), [true, false, false], ROOM), None);
+        // Swung a little past the edge it was brought to, it is still there.
+        assert_eq!(panel_at((-10., 400.), [false; 3], ROOM), Some(Panel::Nav));
+    }
+
+    /// What the pointer asks for, as `immersed_follow` reads it.
+    fn asked(state: &Immersed) -> Option<Panel> {
+        state.over.filter(|over| state.shut != Some(*over))
+    }
+
+    #[test]
+    fn coming_back_to_the_window_calls_nothing_up() {
+        let (now, late) = (Instant::now(), Duration::from_millis(20));
+        let mut state = Immersed::default();
+        state.moved(Some(Panel::Nav), true, now);
+        assert_eq!(asked(&state), Some(Panel::Nav));
+        state.open[Panel::Nav as usize] = true;
+        // Left by that edge: the headings are not there when the person is back, nor is the pointer held to be at them.
+        state.left([false; 3]);
+        assert_eq!((state.open, asked(&state)), ([false; 3], None));
+        // Told of a place at the edge before the window knows that it is in front, and after.
+        state.moved(Some(Panel::Nav), true, now);
+        state.came_back(now);
+        assert_eq!(asked(&state), None);
+        state.moved(Some(Panel::Nav), true, now + late);
+        assert_eq!(asked(&state), None);
+        // Over the pages while the window slides in, and at the edge again: still nothing, however long it stays there.
+        state.moved(None, true, now + late * 2);
+        state.moved(Some(Panel::Nav), true, now + late * 3);
+        state.moved(Some(Panel::Nav), true, now + SETTLE * 2);
+        assert_eq!(asked(&state), None);
+        // Beside the window is not over its pages.
+        state.moved(None, false, now + SETTLE * 2);
+        state.moved(Some(Panel::Nav), true, now + SETTLE * 2);
+        assert_eq!(asked(&state), None);
+        // Over the pages and then brought to the edge, it calls as ever.
+        state.moved(None, true, now + SETTLE * 3);
+        state.moved(Some(Panel::Nav), true, now + SETTLE * 3);
+        assert_eq!(asked(&state), Some(Panel::Nav));
+    }
+
+    #[test]
+    fn what_was_called_by_key_and_the_conversation_in_use_outlast_another_window() {
+        let mut state = Immersed { open: [true, true, true], over: Some(Panel::Talk), ..Default::default() };
+        // A file is chosen for the question in a panel of the system's; the headings were called by key.
+        state.left([true, false, false]);
+        assert_eq!((state.open, state.over), ([true, true, false], Some(Panel::Talk)));
+        state.came_back(Instant::now());
+        state.moved(Some(Panel::Talk), true, Instant::now());
+        assert_eq!(asked(&state), Some(Panel::Talk));
     }
 
     #[test]
