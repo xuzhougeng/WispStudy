@@ -94,6 +94,28 @@ impl Journal {
         }
         parts.join(" · ")
     }
+
+    /// Every metric in one line, for a model: each with the table and the edition it is from, since a goal asks for
+    /// one of them by name, and a table that does not list the journal named too, so that a gap is not guessed at:
+    /// `影响因子 18.1（JCR 2025）；JCR Q1；中科院分区 1 区 Top（升级版 2025）；新锐分区 1 区 Top（2026）`.
+    fn spelled(&self) -> String {
+        let zone = |which: &str| self.zone(which).map(|zone| zone.replace('区', " 区"));
+        let mut parts = vec![
+            self.impact_text().map_or(format!("影响因子未列出（JCR {JCR_YEAR}）"), |impact| format!("影响因子 {impact}（JCR {JCR_YEAR}）")),
+            zone("jcr").map_or("JCR 分区未列出".into(), |quartile| format!("JCR {quartile}")),
+            zone("cas").map_or(format!("中科院分区未列出（升级版 {CAS_YEAR}）"), |zone| format!("中科院分区 {zone}（升级版 {CAS_YEAR}）")),
+            zone("xr").map_or(format!("新锐分区未列出（{XR_YEAR}）"), |zone| format!("新锐分区 {zone}（{XR_YEAR}）")),
+        ];
+        if !self.warning.is_empty() { parts.push(format!("期刊预警：{}", self.warning)) }
+        parts.join("；")
+    }
+}
+
+/// What a model is told of a paper's journal (`Journal::spelled`), or that the tables were asked and do not know
+/// the name, which is not the same as not being told. `None` when the paper names no journal.
+pub fn told(name: &str) -> Option<String> {
+    if name.trim().is_empty() { return None }
+    Some(find(name).map_or_else(|| format!("期刊表里没有查到这个刊名（JCR {JCR_YEAR}、中科院分区升级版 {CAS_YEAR}、新锐分区 {XR_YEAR}，共两万多种期刊），多半是这几个表没有收录它，也可能是刊名写法不同"), Journal::spelled))
 }
 
 /// The table and the ways into it.
@@ -237,6 +259,19 @@ mod tests {
         assert!(nature.impact.unwrap() > 10.);
         assert_eq!((nature.quartile.as_str(), nature.cas, nature.cas_top), ("Q1", Some(1), true));
         assert_eq!(t.by_issn("0028-0836").map(Journal::name), Some(nature.name()));
+    }
+
+    #[test]
+    fn what_a_model_is_told() {
+        assert_eq!(told("Nat Commun").unwrap(), "影响因子 18.1（JCR 2025）；JCR Q1；中科院分区 1 区 Top（升级版 2025）；新锐分区 1 区 Top（2026）");
+        // The two partitions differ: each under its own name.
+        assert!(told("Nucleic Acids Research").unwrap().contains("中科院分区 2 区 Top（升级版 2025）；新锐分区 1 区 Top（2026）"));
+        // What one table leaves out is said, and why a journal is warned against.
+        let partly = Journal { impact: Some(12.), warning: "国际期刊预警名单 2025：论文工厂".into(), ..Default::default() };
+        assert_eq!(partly.spelled(), "影响因子 12.0（JCR 2025）；JCR 分区未列出；中科院分区未列出（升级版 2025）；新锐分区未列出（2026）；期刊预警：国际期刊预警名单 2025：论文工厂");
+        // A name the tables do not have: said, and not as a journal without metrics.
+        assert!(told("bioRxiv : the preprint server for biology").unwrap().starts_with("期刊表里没有查到这个刊名"));
+        assert_eq!(told(" "), None);
     }
 
     #[test]
