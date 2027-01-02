@@ -12,6 +12,8 @@ impl Workspace {
     pub(crate) fn watch_outside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         announce_wisp();
         cx.observe_window_activation(window, |this, window, cx| {
+            // The panels at the edges of reading mode do not come up for a pointer that only came back (`immersed.rs`).
+            this.immersed_front(window.is_window_active(), window, cx);
             if window.is_window_active() { this.catch_up_outside(cx) }
             // Another window may have made, named or removed a library meanwhile (`windows.rs`).
             if window.is_window_active() && this.has_other_windows(cx) { this.libraries = wisp_core::libraries::list(&this.root) }
