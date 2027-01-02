@@ -3,7 +3,8 @@
     python3 -I crates/core/data/journals.py <folder with the CSVs> > crates/core/data/journals.tsv
 
 The folder is ShowJCR's `中科院分区表及JCR原始数据文件/` (https://github.com/hitfyd/ShowJCR). A new edition is
-a change of the four names below, a run of this script, and of `EDITIONS` in `crates/core/src/journals.rs`.
+a change of the four names below, a run of this script, then of `journal_names.py` (how PubMed writes the names of
+these journals), and of `EDITIONS` in `crates/core/src/journals.rs`.
 
 One row per journal, the editions joined by ISSN, then by name. Columns, tab separated:
 names (`|` between), ISSN, eISSN, impact factor, best JCR quartile, its JCR category,
@@ -27,8 +28,8 @@ def rows(folder, name):
 
 
 def key(name):
-    """The same key `journals::key` makes: lower case, & as and, words of letters and digits, no leading 'the'."""
-    words = re.sub(r"[^\w]+", " ", name.lower().replace("&", " and ")).split()
+    """The same key `journals::key` makes: lower case, & as and, a possessive 's without its apostrophe, words of letters and digits, no leading 'the'."""
+    words = re.sub(r"[\W_]+", " ", re.sub(r"['’]s\b", "s", name.lower().replace("&", " and "))).split()
     if words and words[0] == "the":
         words = words[1:]
     return " ".join(words)

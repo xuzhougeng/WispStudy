@@ -3,7 +3,9 @@
 //!
 //! A paper keeps only the journal's name, as its source wrote it: in full from Crossref ("Nature
 //! Communications"), abbreviated from PubMed ("Nat Commun", "J. Biol. Chem."). A name is found as it is
-//! first, then as an abbreviation of exactly one journal's name. A name that fits several is not guessed.
+//! first, among the table's names and those PubMed has for its journals (`data/journal_names.tsv`, built by
+//! `data/journal_names.py`), then as an abbreviation of exactly one journal's name. A name that fits several is
+//! not guessed.
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -122,16 +124,24 @@ pub fn told(name: &str) -> Option<String> {
 pub struct Table {
     pub journals: Vec<Journal>,
     by_key: HashMap<String, usize>,
+    /// The names PubMed has for the table's journals, by their `key`.
+    by_pubmed: HashMap<String, usize>,
+    /// The names before the subtitle JCR sets behind a hyphen (`head`). `None` when several journals have it.
+    by_head: HashMap<String, Option<usize>>,
     by_issn: HashMap<String, usize>,
-    /// Each name's words without the small ones, under their initials, for abbreviations.
-    by_initials: HashMap<String, Vec<(usize, Vec<String>)>>,
+    /// Each name's words without the small ones, under their initials, for abbreviations, and whether it is the
+    /// whole name or its `head`.
+    by_initials: HashMap<String, Vec<(usize, Vec<String>, bool)>>,
+    /// What PubMed cuts a word to (`physics` → `phys`, `physiological` → `physiol`), read off the abbreviations it
+    /// has for the table's journals.
+    cuts: HashMap<String, Vec<String>>,
 }
 
 static TABLE: OnceLock<Table> = OnceLock::new();
 
 /// The table the app carries, read on first use.
 pub fn table() -> &'static Table {
-    TABLE.get_or_init(|| Table::read(include_str!("../data/journals.tsv")))
+    TABLE.get_or_init(|| Table::read(include_str!("../data/journals.tsv"), include_str!("../data/journal_names.tsv")))
 }
 
 /// The journal a paper's journal name is, if the table knows it.
@@ -139,9 +149,12 @@ pub fn find(name: &str) -> Option<&'static Journal> {
     table().find(name)
 }
 
-/// Lower case, `&` as and, words of letters and digits, no leading "the": `The Plant Cell` and `PLANT CELL` are one.
+/// Lower case, `&` as and, a possessive without its apostrophe, as JCR writes it (`ALZHEIMERS`), words of letters and
+/// digits, no leading "the": `The Plant Cell` and `PLANT CELL` are one.
 pub fn key(name: &str) -> String {
-    let lower = crate::model::strip_markup(name).to_lowercase().replace('&', " and ");
+    let mut lower = crate::model::strip_markup(name).to_lowercase().replace('&', " and ").replace('’', "'");
+    // `alzheimer's`, not `l'homme`, which JCR writes `L HOMME`.
+    while let Some(at) = lower.match_indices("'s").map(|(at, _)| at).find(|at| !lower[at + 2..].starts_with(char::is_alphanumeric)) { lower.remove(at); }
     let mut words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     if words.first() == Some(&"the") { words.remove(0); }
     words.join(" ")
@@ -165,13 +178,31 @@ fn shortens(short: &str, long: &str) -> bool {
     s.all(|c| l.any(|d| d == c))
 }
 
-/// The name without what PubMed adds to it: the subtitle after ` : ` (`The Plant journal : for cell and molecular
-/// biology`) and the place in brackets at its end (`Advanced science (Weinheim, Baden-Wurttemberg, Germany)`,
-/// `Adv Sci (Weinh)`). `None` when the name has neither.
+/// The name without what PubMed adds to it: the place in brackets at its end (`Advanced science (Weinheim,
+/// Baden-Wurttemberg, Germany)`, `Adv Sci (Weinh)`, `Structure (London, England : 1993)`), the subtitle after ` : `
+/// (`The Plant journal : for cell and molecular biology`) and the title in another language after ` = `. `None` when
+/// the name has none of them.
 fn plain(name: &str) -> Option<&str> {
-    let mut kept = name.split(" : ").next().unwrap_or(name).trim_end();
-    if let Some(open) = kept.strip_suffix(')').and_then(|inside| inside.rfind('(')) { kept = kept[..open].trim_end() }
+    let mut kept = name.trim_end();
+    if kept.ends_with(')') {
+        let mut depth = 0;
+        let open = kept.char_indices().rev().find(|(_, c)| {
+            depth += i32::from(*c == ')') - i32::from(*c == '(');
+            depth == 0
+        });
+        if let Some((open, _)) = open { kept = kept[..open].trim_end() }
+    }
+    for mark in [" : ", " = "] { kept = kept.split(mark).next().unwrap_or(kept).trim_end() }
     (!kept.is_empty() && kept.len() < name.trim_end().len()).then_some(kept)
+}
+
+/// A table name before the subtitle or the place JCR sets behind a hyphen: `PHYSICS REPORTS-REVIEW SECTION OF
+/// PHYSICS LETTERS`, `JOURNAL OF PHYSIOLOGY-LONDON`. Two words at least: a word before a hyphen is as often half a
+/// compound (`Nano-Micro Letters`), and so is one before `-to-` (`Journal of Business-to-Business Marketing`).
+fn head(name: &str) -> Option<&str> {
+    let (at, _) = name.match_indices('-').find(|(at, _)| name[..*at].trim_end().contains(' '))?;
+    let compound = name[at..].get(..4).is_some_and(|rest| rest.eq_ignore_ascii_case("-to-"));
+    (!compound).then(|| name[..at].trim_end())
 }
 
 pub fn issn_key(issn: &str) -> String {
@@ -179,8 +210,9 @@ pub fn issn_key(issn: &str) -> String {
 }
 
 impl Table {
-    pub fn read(tsv: &str) -> Table {
-        let mut table = Table { journals: vec![], by_key: HashMap::new(), by_issn: HashMap::new(), by_initials: HashMap::new() };
+    /// The table out of its two files: `journals.tsv` and the names PubMed has for them, `journal_names.tsv`.
+    pub fn read(tsv: &str, pubmed: &str) -> Table {
+        let mut table = Table { journals: vec![], by_key: HashMap::new(), by_pubmed: HashMap::new(), by_head: HashMap::new(), by_issn: HashMap::new(), by_initials: HashMap::new(), cuts: HashMap::new() };
         for line in tsv.lines() {
             let cells: Vec<&str> = line.split('\t').collect();
             if cells.len() < 13 { continue }
@@ -204,16 +236,46 @@ impl Table {
             for name in &journal.names {
                 let key = key(name);
                 if key.is_empty() { continue }
-                table.by_key.entry(key.clone()).or_insert(at);
-                let words = long_words(&key);
-                if words.len() >= 2 { table.by_initials.entry(initials(&words)).or_default().push((at, words)) }
+                // A journal renamed has its new name in the row of the old one, and that name may be another journal's
+                // (`HEART RHYTHM` in the row of Cardiovascular Digital Health Journal): the one shown under it has it,
+                // unless its row is still empty and the metrics are all in the other.
+                let own = name == journal.name() && !journal.summary().is_empty();
+                if own { table.by_key.insert(key.clone(), at); } else { table.by_key.entry(key.clone()).or_insert(at); }
+                table.index_words(at, &key, true);
+                if let Some(head) = head(name).map(self::key) {
+                    table.index_words(at, &head, false);
+                    table.by_head.entry(head).and_modify(|held| *held = held.filter(|i| *i == at)).or_insert(Some(at));
+                }
             }
             for issn in [&journal.issn, &journal.eissn] {
                 if !issn.is_empty() { table.by_issn.entry(issn_key(issn)).or_insert(at); }
             }
             table.journals.push(journal);
         }
+        for line in pubmed.lines() {
+            let Some((issn, names)) = line.split_once('\t') else { continue };
+            let Some(&at) = table.by_issn.get(&issn_key(issn)) else { continue };
+            let names: Vec<&str> = names.split('|').filter(|name| !name.is_empty()).collect();
+            let journal = &table.journals[at].names;
+            let whole: Vec<Vec<String>> = names.iter().copied().chain(journal.iter().flat_map(|name| [Some(name.as_str()), head(name)]).flatten()).map(|name| long_words(&key(name))).collect();
+            for name in names {
+                let short = long_words(&key(plain(name).unwrap_or(name)));
+                for long in &whole {
+                    if short.len() < 2 || short.len() != long.len() || !short.iter().zip(long).all(|(s, l)| shortens(s, l)) { continue }
+                    for (s, l) in short.iter().zip(long) {
+                        let known = table.cuts.entry(l.clone()).or_default();
+                        if !known.contains(s) { known.push(s.clone()) }
+                    }
+                }
+                table.by_pubmed.entry(key(name)).or_insert(at);
+            }
+        }
         table
+    }
+
+    fn index_words(&mut self, at: usize, key: &str, whole: bool) {
+        let words = long_words(key);
+        if words.len() >= 2 { self.by_initials.entry(initials(&words)).or_default().push((at, words, whole)) }
     }
 
     pub fn by_issn(&self, issn: &str) -> Option<&Journal> {
@@ -223,27 +285,47 @@ impl Table {
     /// The journal of that name, or the one journal it abbreviates; a name PubMed wrote with a place or a subtitle
     /// (`plain`) is looked for as it is first, then without them.
     pub fn find(&self, name: &str) -> Option<&Journal> {
-        self.named(name).or_else(|| self.named(plain(name)?))
+        let forms: Vec<String> = std::iter::once(name).chain(plain(name)).map(key).filter(|key| !key.is_empty()).collect();
+        let named = |key: &String| self.by_key.get(key).or_else(|| self.by_pubmed.get(key)).copied();
+        if let Some(at) = forms.iter().find_map(named) { return Some(&self.journals[at]) }
+        // A place in brackets is how PubMed tells journals of one name apart: `Soc Sci (Winfield)` is not the other
+        // `Soc Sci`, so nothing less than a name is taken for it.
+        if name.trim_end().ends_with(')') { return None }
+        let headed = |key: &String| self.by_head.get(key).copied().flatten();
+        let at = forms.iter().find_map(headed).or_else(|| forms.iter().find_map(|key| self.abbreviated(key)))?;
+        Some(&self.journals[at])
     }
 
-    fn named(&self, name: &str) -> Option<&Journal> {
-        let key = key(name);
-        if key.is_empty() { return None }
-        if let Some(&i) = self.by_key.get(&key) { return Some(&self.journals[i]) }
+    /// The one journal a name can be an abbreviation of.
+    fn abbreviated(&self, key: &str) -> Option<usize> {
         // An abbreviation has two words at least: a word alone fits too many journals.
-        let words = long_words(&key);
+        let words = long_words(key);
         if words.len() < 2 { return None }
-        let fits: Vec<(usize, bool)> = self.by_initials.get(&initials(&words))?.iter().filter(|(_, long)| long.len() == words.len() && words.iter().zip(long).all(|(s, l)| shortens(s, l))).map(|(i, long)| (*i, words.iter().zip(long).all(|(s, l)| l.starts_with(s.as_str())))).collect();
-        let mut fits: Vec<(usize, bool)> = fits.into_iter().fold(vec![], |mut kept, fit| {
-            if !kept.iter().any(|(i, _)| *i == fit.0) { kept.push(fit) }
-            kept
-        });
-        // `Nat Commun` cuts each word short, which a name with a letter taken from the middle does not; that one is the likelier.
-        if fits.len() > 1 && fits.iter().filter(|(_, prefix)| *prefix).count() == 1 { fits.retain(|(_, prefix)| *prefix) }
-        match fits.as_slice() {
-            [(i, _)] => Some(&self.journals[*i]),
-            _ => None,
+        let mut fits: Vec<(usize, (u8, bool))> = vec![];
+        for (at, long, whole) in self.by_initials.get(&initials(&words))? {
+            if long.len() != words.len() { continue }
+            let Some(fit) = words.iter().zip(long).map(|(short, long)| self.cut(short, long)).try_fold(2, |least, fit| Some(least.min(fit?))) else { continue };
+            // Half a name is taken only when every word is cut as PubMed cuts it.
+            if !whole && fit < 2 { continue }
+            match fits.iter_mut().find(|(i, _)| i == at) {
+                Some(held) => held.1 = held.1.max((fit, *whole)),
+                None => fits.push((*at, (fit, *whole))),
+            }
         }
+        // The one that fits best: `Phys Rep` is Physics Reports, since Physiological Reports would be `Physiol Rep`.
+        let best = fits.iter().map(|(_, fit)| *fit).max()?;
+        let mut best = fits.iter().filter(|(_, fit)| *fit == best);
+        best.next().filter(|_| best.next().is_none()).map(|(at, _)| *at)
+    }
+
+    /// How well `short` stands for `long`: 2 as PubMed cuts the word, 1 as the word's beginning, 0 as some of its
+    /// letters (`natl`), which goes only for a word PubMed is not known to cut another way. `None` when it does not.
+    fn cut(&self, short: &str, long: &str) -> Option<u8> {
+        if !shortens(short, long) { return None }
+        let known = self.cuts.get(long);
+        if short == long || known.is_some_and(|known| known.iter().any(|cut| cut == short)) { return Some(2) }
+        if long.starts_with(short) { return Some(1) }
+        known.is_none().then_some(0)
     }
 }
 
@@ -311,9 +393,75 @@ mod tests {
         assert_eq!(serde_json::to_value(find("Nature Communications").unwrap()).unwrap()["impact"].to_string(), find("Nature Communications").unwrap().impact_text().unwrap());
     }
 
+    /// Each way `find` missed the journals of PubMed, by the ISSN of the journal meant.
+    #[test]
+    fn names_pubmed_writes_that_were_missed() {
+        for (name, issn) in [
+            // JCR's subtitle behind a hyphen, which no source writes.
+            ("JAMA", "0098-7484"),
+            ("BMJ", "0959-535X"),
+            ("BMJ (Clinical research ed.)", "0959-535X"),
+            ("Physics reports", "0370-1573"),
+            // Another name for the edition, and its abbreviation.
+            ("Angewandte Chemie (International ed. in English)", "1433-7851"),
+            ("Angew Chem Int Ed Engl", "1433-7851"),
+            // Abbreviations that fit several journals by their letters.
+            ("Mol Cell", "1097-2765"),
+            ("Water Res", "0043-1354"),
+            ("Chem Rev", "0009-2665"),
+            ("Phys Rep", "0370-1573"),
+            ("J Physiol", "0022-3751"),
+            // A bracket with ` : ` or a bracket inside it, and a possessive.
+            ("Structure (London, England : 1993)", "0969-2126"),
+            ("Journal of Crohn's & colitis", "1873-9946"),
+            ("Journal of Crohn’s and Colitis", "1873-9946"),
+            // Two journals of one name, told apart by the place.
+            ("Microbiology (Reading, England)", "1350-0872"),
+            // A name that stands in the row of another journal as well.
+            ("Heart rhythm", "1547-5271"),
+        ] {
+            let meant = table().by_issn(issn).unwrap_or_else(|| panic!("{issn}"));
+            assert_eq!(find(name).map(Journal::name), Some(meant.name()), "{name}");
+        }
+        assert_eq!(find("Physiol Rep").map(Journal::name), find("Physiological Reports").map(Journal::name));
+        // Another journal of the name, which the table has not: its place is not overlooked.
+        assert_eq!(find("Soc Sci (Winfield)"), None);
+    }
+
+    #[test]
+    fn abbreviations_that_are_not_guessed() {
+        let row = |name: &str, issn: &str| format!("{name}\t{issn}\t\t1\tQ1\tX\t1\t1\t\t\t\t\t\n");
+        let rows = [row("PHYSICS REPORTS-REVIEW SECTION OF PHYSICS LETTERS", "0000-0001"), row("Physiological Reports", "0000-0002"), row("SIGNAL PROCESSING", "0000-0003"), row("SIGNAL PROCESSING-IMAGE COMMUNICATION", "0000-0004"), row("Nano-Micro Letters", "0000-0005"), row("Journal of Business-to-Business Marketing", "0000-0006"), row("Physics Letters", "0000-0007")].concat();
+        let found = |pubmed: &str, name: &str| Table::read(&rows, pubmed).find(name).map(|j| j.issn.clone()).unwrap_or_default();
+        // By the letters alone it is the one whole name that fits. How PubMed cuts the words of other journals tells better.
+        assert_eq!(found("", "Phys Rep"), "0000-0002");
+        assert_eq!(found("0000-0007\tPhys Lett\n0000-0002\tPhysiol Rep\n", "Phys Rep"), "0000-0001");
+        assert_eq!(found("0000-0007\tPhys Lett\n0000-0001\tPhys Rep\n", "Phys Rep"), "0000-0001");
+        // The name before a subtitle is the journal's, unless another has it for its own.
+        assert_eq!(found("", "Physics Reports"), "0000-0001");
+        assert_eq!((found("", "Signal Processing"), found("", "Signal Process")), ("0000-0003".into(), "0000-0003".into()));
+        // Half a compound is no name.
+        assert_eq!((found("", "Nano"), found("", "Journal of Business")), (String::new(), String::new()));
+    }
+
+    /// The names PubMed has are each for a journal of the table, and lead to it.
+    #[test]
+    fn the_names_of_pubmed_read() {
+        let mut names = 0;
+        for line in include_str!("../data/journal_names.tsv").lines() {
+            let (issn, written) = line.split_once('\t').unwrap();
+            let journal = table().by_issn(issn).unwrap_or_else(|| panic!("{issn}"));
+            for name in written.split('|') {
+                names += 1;
+                assert!(find(name).is_some_and(|found| std::ptr::eq(found, journal)), "{name} ({issn})");
+            }
+        }
+        assert!(names > 12_000);
+    }
+
     #[test]
     fn rows_and_zones() {
-        let t = Table::read("A Journal|甲刊\t1234-5678\t\t3.25\tQ2\tX\t1\t1\t生物学\t2\t0\t生物学\t国际期刊预警名单 2025\nshort line\n");
+        let t = Table::read("A Journal|甲刊\t1234-5678\t\t3.25\tQ2\tX\t1\t1\t生物学\t2\t0\t生物学\t国际期刊预警名单 2025\nshort line\n", "");
         assert_eq!(t.journals.len(), 1);
         let j = t.find("甲刊").unwrap();
         assert_eq!(j.impact_text().as_deref(), Some("3.2"));
