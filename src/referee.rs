@@ -331,6 +331,14 @@ impl Workspace {
         true
     }
 
+    /// 审修改稿 with the file already chosen, for a scripted step.
+    #[cfg(debug_assertions)]
+    pub(crate) fn referee_after(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(earlier) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()).map(|rv| rv.run.clone()) else { return eprintln!("refereeagain: no review is on show") };
+        let plan = earlier.plan.clone();
+        self.referee_begin_after(file, Setup { angle: plan.angle, mode: plan.mode }, plan.journal, plan.note, Some(earlier), window, cx)
+    }
+
     /// The field for a referee of one's own, filled by a scripted step.
     #[cfg(debug_assertions)]
     pub(crate) fn referee_own_words(&mut self, words: &str, cx: &mut Context<Self>) {

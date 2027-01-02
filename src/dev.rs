@@ -707,6 +707,11 @@ impl Workspace {
                     self.referee_begin(file.into(), setup, journal.into(), note.join(";"), window, cx);
                     None
                 }
+                // `refereeagain:<file>` is 审修改稿… with the file chosen: the review on show is the one before it.
+                "refereeagain" => {
+                    self.referee_after(arg.into(), window, cx);
+                    None
+                }
                 "refereeset" => {
                     use crate::draft::Do;
                     use wisp_core::referee::{Angle, Mode};

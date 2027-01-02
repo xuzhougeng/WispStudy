@@ -47,7 +47,7 @@
     <dl class="facts">
       <div><dt>Which to read first</dt><dd>No papers yet: start with 01, and see 02 when a search brings back too many. Only an idea or a manuscript, and no clear topic: start with 03. Only a direction, and a project to find: see 04. Papers already in Zotero or in a folder: start with 06. Just one PDF that you want to read first: see 07. Several PDFs to merge or split, one to turn into Word, or a PDF, Word or PowerPoint file that is too large: see 08. A file to put into another language: see 09. Word files, web pages or EPUBs to read: see 11. A manuscript to write in LaTeX: see 25. Several manuscripts to put in order: see 31. Only a picture left of a figure whose labels have to change: see 32. After that, the tutorials do not depend on each other.</dd></div>
       <div><dt>Which need a model</dt><dd>All except 06, 07, 08, 21 and 36 use the assistant (02 only in the last two steps, 14 in three steps, 19 only in the last step, 11, 22, 25 and 28 in one step), so first set up a model provider of your own in “Settings › AI”. The first step of 01 explains how. The voices in 15 also need a DeepSeek API key, and so do text recognition in 06 and web search in 18.</dd></div>
-      <div><dt>Version</dt><dd>Written for v0.10.0 to v0.46.0 (09 needs v0.42.0 or later, 11 and 25 need v0.43.0 or later, 17 needs v0.44.0 or later, 34 needs v0.45.0 or later, 31 and 32 need v0.46.0 or later), run on macOS. On Windows, read Ctrl for ⌘; everything else is the same.</dd></div>
+      <div><dt>Version</dt><dd>Written for v0.10.0 to v0.47.0 (09 needs v0.42.0 or later, 11 and 25 need v0.43.0 or later, 17 needs v0.44.0 or later, 34 needs v0.45.0 or later, 31 and 32 need v0.46.0 or later; section 8 of 01 and section 9 of 27 and 30 need v0.47.0 or later), run on macOS. On Windows, read Ctrl for ⌘; everything else is the same.</dd></div>
     </dl>
   </header>
 
@@ -59,7 +59,7 @@
           <span class="num">01</span>
           <div>
             <h3>Start from a topic: search, import, screen</h3>
-            <p>You have just taken over a research direction and have no papers. Write down the topic, let the assistant draft search queries, import in bulk from PubMed and Europe PMC; the new papers wait in Screening, where you rule some out by their titles, then have the assistant read each paper while you decide whether to include it.</p>
+            <p>You have just taken over a research direction and have no papers. Write down the topic, let the assistant draft search queries, import in bulk from PubMed and Europe PMC; the new papers wait in Screening, where you rule some out by their titles, then have the assistant read each paper while you decide whether to include it; if too many are included, add a condition and screen one level further.</p>
           </div>
           <dl><div><dt>Needs</dt><dd>A model provider</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
         </a>
@@ -137,7 +137,7 @@
           <span class="num">10</span>
           <div>
             <h3>Read one paper closely: read, mark, ask, note</h3>
-            <p>One paper you need to understand thoroughly. Read it next to its translation, highlight and underline, ask the assistant about the passage you do not follow, save the answer as a note, and capture the key figures and tables into Figures. Click a figure number in the text to see the figure, and write a text box on the page. Drag a split wider on one side, and read original, translation and original in three columns. Get around a long paper with the scrollbar, the page overview and two pages side by side.</p>
+            <p>One paper you need to understand thoroughly. Read it next to its translation, highlight and underline, ask the assistant about the passage you do not follow, save the answer as a note, and capture the key figures and tables into Figures. Click a figure number in the text to see the figure, and write a text box on the page. Drag a split wider on one side, and read original, translation and original in three columns. Get around a long paper with the scrollbar, the contents, the page overview and two pages side by side.</p>
           </div>
           <dl><div><dt>Needs</dt><dd>A paper with a PDF, a model provider</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
         </a>
@@ -285,7 +285,7 @@
           <span class="num">27</span>
           <div>
             <h3>Revise with co-authors: Word comments and tracked changes</h3>
-            <p>Your advisor left a string of comments in Word and changed a few places with Track Changes on. Import the manuscript, accept or reject those changes one by one in track changes, deal with the comments, have the assistant review it once more, and finally export a Word file with tracked changes to send back, with the layout untouched.</p>
+            <p>Your advisor left a string of comments in Word and changed a few places with Track Changes on. Import the manuscript, accept or reject those changes one by one in track changes, deal with the comments, have the assistant review it once more, and finally export a Word file with tracked changes to send back, with the layout untouched. Then revise by referee comments, and tighten before the final version.</p>
           </div>
           <dl><div><dt>Needs</dt><dd>A .docx manuscript, a model provider</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
         </a>
@@ -309,7 +309,7 @@
           <span class="num">30</span>
           <div>
             <h3>Referee a manuscript: several referees, each on their own</h3>
-            <p>Invited to referee, or about to submit your own. Pick a PDF and name the journal: three referees with different expertise each write a report, measured against what that journal has published like it in the last three years; every comment points to a sentence of the manuscript, and you decide which to keep. The strict mode asks one exacting referee to read closely and checks the references and citations one by one.</p>
+            <p>Invited to referee, or about to submit your own. Pick a PDF and name the journal: three referees with different expertise each write a report, measured against what that journal has published like it in the last three years; every comment points to a sentence of the manuscript, and you decide which to keep. The strict mode asks one exacting referee to read closely and checks the references and citations one by one. After revising, a second review looks only at whether the earlier comments were dealt with.</p>
           </div>
           <dl><div><dt>Needs</dt><dd>A PDF or Word manuscript, a model provider</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
         </a>

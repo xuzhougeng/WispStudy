@@ -47,7 +47,7 @@
     shelfOpen: 'All tutorials',
     shelfClose: 'Close tutorial list',
     // Search palette
-    searchPlaceholder: 'Search 41 tutorials, 339 sections, tools and FAQ…',
+    searchPlaceholder: 'Search 41 tutorials, 344 sections, tools and FAQ…',
     searchClear: 'Clear search',
     searchLoading: 'Loading index…',
     searchFailed: 'Search index is only available on the built site.',
@@ -105,7 +105,7 @@
     shelfAll: 'All',
     shelfNoModel: 'No model needed',
     shelfShown: (n, total) => `Showing ${n} of ${total} tutorials`,
-    shelfFullSearch: 'Search inside all 339 sections',
+    shelfFullSearch: 'Search inside all 344 sections',
     shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 276 tutorial sections instead.`,
     shelfReset: 'Reset filter',
     // BYOK Web Assistant entry
@@ -142,7 +142,7 @@
     toLight: '切换到浅色纸面',
     shelfOpen: '全部教程',
     shelfClose: '收起教程目录',
-    searchPlaceholder: '检索 41 篇教程、339 个小节、工具与问答…',
+    searchPlaceholder: '检索 41 篇教程、344 个小节、工具与问答…',
     searchClear: '清空搜索',
     searchLoading: '正在载入索引…',
     searchFailed: '检索索引需在构建后的站点中加载。',
@@ -195,8 +195,8 @@
     shelfAll: '全部',
     shelfNoModel: '无需模型',
     shelfShown: (n, total) => `显示 ${n} / ${total} 篇教程`,
-    shelfFullSearch: '在 339 个小节正文里全文检索',
-    shelfEmptyText: q => `41 篇教程标题和简介里没有找到「${q}」，可以到全部 339 个小节正文里检索。`,
+    shelfFullSearch: '在 344 个小节正文里全文检索',
+    shelfEmptyText: q => `41 篇教程标题和简介里没有找到「${q}」，可以到全部 344 个小节正文里检索。`,
     shelfReset: '显示全部',
     askFab: '助手',
     askFabBusy: '回答中…',
@@ -1118,7 +1118,8 @@
       `).join('') + `<p class="shelf-rail-empty" hidden>${esc(SAY.railEmpty)}</p>`;
 
       const current = $('.shelf-rail-item[aria-current="page"]', body);
-      if (current) current.scrollIntoView({ block: 'center' });
+      // Only the rail is scrolled: scrollIntoView would stop the page on its way to the section of a #s9 link.
+      if (current) body.scrollTop += current.getBoundingClientRect().top - body.getBoundingClientRect().top - (body.clientHeight - current.offsetHeight) / 2;
 
       const filterInput = $('.shelf-rail-filter', rail);
       const emptyMsg = $('.shelf-rail-empty', body);
