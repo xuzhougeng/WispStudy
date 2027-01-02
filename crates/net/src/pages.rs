@@ -3,6 +3,7 @@
 //! hayro, the renderer the window shows pages with, so `wisp` draws what the
 //! window draws.
 
+use hayro::hayro_interpret::font::{FallbackFontQuery, FontData, FontQuery};
 use hayro::hayro_interpret::{InterpreterSettings, RenderContent, TransformExt};
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::page::Page;
@@ -10,7 +11,9 @@ use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render, render_into};
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A page as it was drawn: its pixels (RGBA, on white, so every one is opaque) and the page's size in points.
 pub struct Drawn {
@@ -18,6 +21,46 @@ pub struct Drawn {
     pub height: u32,
     pub rgba: Vec<u8>,
     pub size: (f32, f32),
+}
+
+/// How a page is drawn, here and in the window: as the renderer does it by itself, but with a font of this computer
+/// standing in for one of East Asia that the file names and does not carry (`wisp_core::standin`, #920). By itself
+/// the renderer has the fourteen standard fonts and nothing else, so the Chinese of such a file was blank. A font
+/// that is no such one, and any font where this computer has no stand-in, goes to the standard fonts as before.
+pub fn interpreter() -> InterpreterSettings {
+    let plain = InterpreterSettings::default();
+    let standard = plain.font_resolver.clone();
+    let font_resolver = Arc::new(move |query: &FontQuery| match query {
+        FontQuery::Fallback(asked) => stand_in(asked).or_else(|| standard(query)),
+        FontQuery::Standard(_) => standard(query),
+    });
+    InterpreterSettings { font_resolver, ..plain }
+}
+
+/// A font file of `wisp_core::standin::choices`, and which font of it.
+type Choice = (&'static str, &'static str);
+
+/// The first of a font's stand-ins this computer has, as the renderer takes a font: the file's bytes and the number
+/// of the font in it. A file is opened once and kept for as long as the app runs, and so is the answer that it is
+/// not there.
+fn stand_in(asked: &FallbackFontQuery) -> Option<(FontData, u32)> {
+    static HELD: OnceLock<Mutex<HashMap<Choice, Option<(FontData, u32)>>>> = OnceLock::new();
+    wisp_core::standin::choices(asked).into_iter().find_map(|choice| {
+        let mut held = HELD.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        held.entry(choice).or_insert_with(|| mapped(choice)).clone()
+    })
+}
+
+/// A font file mapped, not read: a collection of Chinese fonts is some 60 MB. Read, they would be the app's own
+/// memory for as long as it runs; mapped, they are the system's pages of the file, which it lets go of when it
+/// needs the room (the renderer goes through all of them once, for the font's hash).
+fn mapped((file, name): Choice) -> Option<(FontData, u32)> {
+    let file = std::fs::File::open(wisp_core::standin::file(file)?).ok()?;
+    // SAFETY: the map is only read, and the file is one of the system's fonts, which nothing writes or cuts short
+    // while programs run (an update of the system replaces the file, and the map keeps the old one).
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    let index = wisp_core::standin::face(&map, name)?;
+    Some((Arc::new(map), index))
 }
 
 /// Draw the pages of a PDF that `wanted` names (from 0), `limit` at the most, each `scale(width, height)`
@@ -34,7 +77,7 @@ pub fn draw_unmarked(data: Vec<u8>, wanted: impl Fn(usize) -> bool, limit: usize
 
 fn drawn(data: Vec<u8>, render_content: RenderContent, wanted: impl Fn(usize) -> bool, limit: usize, scale: impl Fn(f32, f32) -> f32, each: &mut dyn FnMut(usize, Drawn) -> Result<(), String>) -> Result<usize, String> {
     let pdf = Pdf::new(data).map_err(|err| format!("无法解析这个 PDF（{err:?}）。"))?;
-    let (cache, interpreter, settings) = (RenderCache::new(), InterpreterSettings { render_content, ..Default::default() }, RenderSettings::default());
+    let (cache, interpreter, settings) = (RenderCache::new(), InterpreterSettings { render_content, ..interpreter() }, RenderSettings::default());
     let count = pdf.pages().len();
     for (index, page) in pdf.pages().iter().enumerate().filter(|(index, _)| wanted(*index)).take(limit) {
         let (w, h) = page.render_dimensions();
@@ -318,6 +361,49 @@ pub(crate) mod tests {
         draw(pdf.clone().into_bytes(), |_| true, 1, |_, _| 1., &mut see).unwrap();
         draw_unmarked(pdf.into_bytes(), |_| true, 1, |_, _| 1., &mut see).unwrap();
         assert_eq!(seen, vec![[[255, 255, 0], [0, 0, 0]], [[255, 255, 255], [0, 0, 0]]]);
+    }
+
+    /// A PDF of one page that says 「构树」 in a font it names and does not carry: Founder's Song, its letters by
+    /// their GBK bytes, as the papers CNKI hands out have it.
+    fn pdf_without_its_font() -> Vec<u8> {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>".to_string(),
+            "<< /Length 37 >>\nstream\nBT /F1 40 Tf 20 30 Td <B9B9CAF7> Tj ET\nendstream".to_string(),
+            "<< /Type /Font /Subtype /Type0 /BaseFont /FZSSK--GBK1-0 /Encoding /GBK-EUC-H /DescendantFonts [6 0 R] >>".to_string(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FZSSK--GBK1-0 /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /DW 1000 /FontDescriptor 7 0 R >>".to_string(),
+            "<< /Type /FontDescriptor /FontName /FZSSK--GBK1-0 /Flags 6 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>".to_string(),
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = vec![];
+        for (n, object) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", n + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets { out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes()) }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+        out
+    }
+
+    #[test]
+    fn chinese_in_a_font_the_file_does_not_carry_is_drawn_in_one_of_this_computer() {
+        let pdf = Pdf::new(pdf_without_its_font()).unwrap();
+        let page = &pdf.pages()[0];
+        // How many pixels of the page are not white.
+        let ink = |interpreter: &InterpreterSettings| {
+            let pixmap = render(page, &RenderCache::new(), interpreter, &RenderSettings::default(), &PixmapSettings { x_scale: 2., y_scale: 2., bg_color: WHITE });
+            pixmap.data_as_u8_slice().chunks(4).filter(|pixel| pixel[0] < 128).count()
+        };
+        // The standard fonts have no such letters: nothing is drawn, which is what the window showed.
+        assert_eq!(ink(&InterpreterSettings::default()), 0);
+        let query = FallbackFontQuery { post_script_name: Some("FZSSK--GBK1-0".into()), ..Default::default() };
+        // A computer with none of the fonts looked for (a bare Linux) draws as before.
+        if !wisp_core::standin::choices(&query).into_iter().any(|(file, _)| wisp_core::standin::file(file).is_some()) { return assert_eq!(ink(&interpreter()), 0) }
+        // Two letters of 40 points at two pixels to the point: some hundreds of dark pixels at the least.
+        assert!(ink(&interpreter()) > 400, "{}", ink(&interpreter()));
     }
 
     #[test]
